@@ -1,5 +1,9 @@
 {
   "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "companyAnnouncements": [
+    "Welcome to Glitch! Review our code guidelines before contributing.",
+    "Reminder: Code reviews required for all PRs."
+  ],
   "permissions": {
     "allow": [
       "Bash(git status:*)",
@@ -16,6 +20,7 @@
       "Bash(git stash:*)",
       "Bash(ls:*)",
       "Bash(find:*)",
+      "Bash(cargo:*)",
       "Bash(python:*)",
       "Bash(pip:*)",
       "Bash(uv:*)",
@@ -26,13 +31,5 @@
       "Bash(gh:*)"
     ],
     "deny": ["Bash(git push:*)", "Read(./.env)", "Read(./.env.*)"]
-  },
-  "env": {
-    "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS": "1"
-  },
-  "teammateMode": "tmux",
-  "companyAnnouncements": [
-    "Welcome to Glitch! Review our code guidelines before contributing.",
-    "Reminder: Code reviews required for all PRs."
-  ]
+  }
 }

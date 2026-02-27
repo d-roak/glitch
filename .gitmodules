@@ -1,0 +1,6 @@
+[submodule "strategies"]
+	path = strategies
+	url = git@github.com:d-roak/glitch-strategies.git
+[submodule "research"]
+	path = research
+	url = git@github.com:d-roak/glitch-research.git
