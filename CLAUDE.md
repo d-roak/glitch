@@ -1,0 +1,71 @@
+# Glitch
+
+Quant trading monorepo — statistical arbitrage, market making, and prediction markets across CEXs, DEXs, and prediction markets.
+
+## Project Structure
+
+```
+glitch/
+├── knowledge/      Obsidian vault (learning roadmap, books, papers, concepts)
+├── research/       Jupyter notebooks, experiments, findings
+├── strategies/     One directory per strategy (self-contained: logic, backtest, config)
+├── execution/      Engines, broker adapters, order types, simulators
+├── risk/           Limits, monitors, reports
+├── data/           Scrapers, pipelines, schemas, vendor adapters
+├── visualization/  Dashboards, plots, reports
+├── libs/           Shared libraries (core types, utils, math helpers, I/O)
+├── infra/          Docker, CI/CD, scripts
+├── docs/           Architecture decisions, runbooks, API docs
+├── tests/          Integration tests (unit tests live next to source)
+└── config/         Base/dev/prod config (no secrets — use env vars)
+```
+
+## Conventions
+
+### Git
+- Conventional commits: `feat:`, `fix:`, `refactor:`, `docs:`, `test:`, `chore:`
+- Short descriptions, no Claude attribution
+- Commits signed as the user
+- Never force push to main
+
+### Python
+- Python is the primary language for research and strategy code
+- Rust or C++ for latency-critical execution paths (when needed)
+- Key libraries: numpy, pandas, scipy, statsmodels, ccxt, web3.py
+
+### Knowledge Base
+- `knowledge/` is an Obsidian vault — notes use `[[wikilinks]]` and YAML frontmatter
+- Templates in `knowledge/templates/` for books, papers, concepts, courses
+- Maps of Content (MOCs) in `knowledge/concepts/` organize topics
+- Notes follow the structure: What It Is, Why It Matters, Key Equations, Resources, Connections
+- New concept notes go in `knowledge/concepts/`, books in `books/`, papers in `papers/`
+
+### Strategies
+- Each strategy is a self-contained directory under `strategies/`
+- Contains: strategy logic, backtest harness, config.yaml, README with hypothesis/results
+- Use `strategies/_template/` as starting point for new strategies
+
+### Testing
+- Unit tests live next to their source (e.g., `data/scrapers/test_nasdaq_scraper.py`)
+- Integration and cross-system tests go in `tests/`
+
+### Secrets
+- Never commit `.env`, credentials, API keys, or private keys
+- Use `.env.example` as reference for required environment variables
+- Secrets go in environment variables or a vault service
+
+## Key Architectural Decisions
+
+- **Monorepo**: everything in one repo for easy cross-referencing and shared libs
+- **Obsidian for knowledge**: interconnected notes with graph view, not flat docs
+- **Strategy isolation**: each strategy is self-contained and independently deployable
+- **Research → production pipeline**: `research/` for exploration, `strategies/` for validated approaches
+- **Data pipeline**: ingestion → normalization → storage → feature computation → signal → execution
+
+## What Not to Do
+
+- Don't create documentation files unless explicitly asked
+- Don't add features beyond what's requested
+- Don't over-abstract — three similar lines is better than a premature helper
+- Don't commit large data files (parquet, csv, h5) — they're gitignored
+- Don't modify `knowledge/.obsidian/workspace.json` — it's user-specific
