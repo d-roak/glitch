@@ -1,0 +1,77 @@
+# List available recipes
+default:
+    @just --list
+
+# ── Build & Check ──────────────────────────────────────────────
+
+# Check the entire workspace compiles
+check:
+    cargo check --workspace
+
+# Build the entire workspace
+build:
+    cargo build --workspace
+
+# Clean build artifacts
+clean:
+    cargo clean
+
+# ── Test ───────────────────────────────────────────────────────
+
+# Run all tests
+test:
+    cargo test --workspace
+
+# Run tests for a specific package (e.g. just test-pkg glitch-data)
+test-pkg pkg:
+    cargo test -p {{pkg}}
+
+# ── Lint & Format ──────────────────────────────────────────────
+
+# Run clippy lints
+lint:
+    cargo clippy --workspace -- -D warnings
+
+# Format code
+fmt:
+    cargo fmt --all
+
+# Check formatting without modifying
+fmt-check:
+    cargo fmt --all -- --check
+
+# Full CI check: fmt, lint, test
+ci: fmt-check lint test
+
+# ── Data Feeds ─────────────────────────────────────────────────
+
+# Run the live data feed (Binance + optional Uniswap V3)
+feed:
+    cargo run --example feed -p glitch-data
+
+# Run the live data feed with Uniswap V3 (requires ETH_WS_URL)
+feed-uni ws_url:
+    ETH_WS_URL={{ws_url}} cargo run --example feed -p glitch-data
+
+# ── Visualization ──────────────────────────────────────────────
+
+# Start Prometheus metrics endpoint (runs feed with metrics on :9000)
+metrics:
+    @echo "Prometheus metrics at http://localhost:9000/metrics"
+    cargo run --example feed -p glitch-data
+
+# Scrape current Prometheus metrics
+metrics-scrape:
+    curl -s http://localhost:9000/metrics
+
+# Tail the JSONL sink output for a venue (e.g. just sink-tail binance)
+sink-tail venue:
+    tail -f data_output/{{venue}}.jsonl
+
+# List JSONL sink files and their line counts
+sink-ls:
+    @if [ -d data_output ]; then wc -l data_output/*.jsonl 2>/dev/null || echo "No sink files yet"; else echo "No data_output/ directory — run 'just feed' first"; fi
+
+# Pretty-print the last N events from a venue sink (default: 5)
+sink-last venue n="5":
+    tail -n {{n}} data_output/{{venue}}.jsonl | python3 -m json.tool --no-ensure-ascii
