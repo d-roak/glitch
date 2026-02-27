@@ -1,4 +1,5 @@
 {
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
   "permissions": {
     "allow": [
       "Bash(git status:*)",
@@ -24,6 +25,14 @@
       "Bash(docker-compose:*)",
       "Bash(gh:*)"
     ],
-    "deny": ["Bash(git push:*)"]
-  }
+    "deny": ["Bash(git push:*)", "Read(./.env)", "Read(./.env.*)"]
+  },
+  "env": {
+    "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS": "1"
+  },
+  "teammateMode": "tmux",
+  "companyAnnouncements": [
+    "Welcome to Glitch! Review our code guidelines before contributing.",
+    "Reminder: Code reviews required for all PRs."
+  ]
 }
