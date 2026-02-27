@@ -62,6 +62,20 @@
         "a": 1,
         "rgb": 16744192
       }
+    },
+    {
+      "query": "tag:#concept",
+      "color": {
+        "a": 1,
+        "rgb": 14701233
+      }
+    },
+    {
+      "query": "tag:#course",
+      "color": {
+        "a": 1,
+        "rgb": 14701138
+      }
     }
   ],
   "collapse-display": false,
@@ -74,6 +88,6 @@
   "repelStrength": 10.6736111111111,
   "linkStrength": 1,
   "linkDistance": 392,
-  "scale": 1.425869737431224,
+  "scale": 0.5863359311301305,
   "close": false
 }
