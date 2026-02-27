@@ -1,0 +1,79 @@
+{
+  "collapse-filter": false,
+  "search": "",
+  "showTags": true,
+  "showAttachments": false,
+  "hideUnresolved": false,
+  "showOrphans": true,
+  "collapse-color-groups": false,
+  "colorGroups": [
+    {
+      "query": "tag:#tier-1",
+      "color": {
+        "a": 1,
+        "rgb": 5285785
+      }
+    },
+    {
+      "query": "tag:#tier-2",
+      "color": {
+        "a": 1,
+        "rgb": 5301186
+      }
+    },
+    {
+      "query": "tag:#tier-3",
+      "color": {
+        "a": 1,
+        "rgb": 14701138
+      }
+    },
+    {
+      "query": "tag:#tier-4",
+      "color": {
+        "a": 1,
+        "rgb": 14423100
+      }
+    },
+    {
+      "query": "tag:#tier-5",
+      "color": {
+        "a": 1,
+        "rgb": 8359053
+      }
+    },
+    {
+      "query": "tag:#tier-6",
+      "color": {
+        "a": 1,
+        "rgb": 10724259
+      }
+    },
+    {
+      "query": "tag:#book",
+      "color": {
+        "a": 1,
+        "rgb": 3308529
+      }
+    },
+    {
+      "query": "tag:#paper",
+      "color": {
+        "a": 1,
+        "rgb": 16744192
+      }
+    }
+  ],
+  "collapse-display": false,
+  "showArrow": true,
+  "textFadeMultiplier": 0,
+  "nodeSizeMultiplier": 1,
+  "lineSizeMultiplier": 1,
+  "collapse-forces": false,
+  "centerStrength": 0.455078125,
+  "repelStrength": 10.6736111111111,
+  "linkStrength": 1,
+  "linkDistance": 392,
+  "scale": 1.425869737431224,
+  "close": false
+}
