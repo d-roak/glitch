@@ -1,0 +1,30 @@
+[workspace]
+resolver = "2"
+members = [
+    "libs/core",
+    "libs/utils",
+    "libs/math",
+    "libs/io",
+    "data",
+    "execution",
+    "risk",
+    "visualization",
+    "strategies/_template",
+]
+
+[workspace.dependencies]
+glitch-core = { path = "libs/core" }
+glitch-utils = { path = "libs/utils" }
+glitch-math = { path = "libs/math" }
+glitch-io = { path = "libs/io" }
+glitch-data = { path = "data" }
+glitch-execution = { path = "execution" }
+glitch-risk = { path = "risk" }
+
+tokio = { version = "1", features = ["full"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rust_decimal = "1"
+chrono = { version = "0.4", features = ["serde"] }
+thiserror = "2"
+tracing = "0.1"

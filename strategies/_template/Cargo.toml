@@ -1,0 +1,10 @@
+[package]
+name = "glitch-strategy-template"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+glitch-core = { workspace = true }
+glitch-data = { workspace = true }
+glitch-execution = { workspace = true }
+glitch-risk = { workspace = true }

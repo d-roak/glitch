@@ -29,11 +29,12 @@ glitch/
 - Commits signed as the user
 - Never force push to main
 
-### Python
+### Languages
 
-- Python is the primary language for research and strategy code
-- Rust or C++ for latency-critical execution paths (when needed)
-- Key libraries: numpy, pandas, scipy, statsmodels, ccxt, web3.py
+- Rust is the primary language for strategies, execution, data pipelines, risk, and libs
+- Python only for research notebooks, exploratory analysis, and quick prototyping
+- Key Rust crates: tokio, serde, reqwest, rust_decimal, ta
+- Key Python libraries (research only): numpy, pandas, scipy, statsmodels, matplotlib
 
 ### Knowledge Base
 
@@ -51,7 +52,7 @@ glitch/
 
 ### Testing
 
-- Unit tests live next to their source (e.g., `data/scrapers/test_nasdaq_scraper.py`)
+- Unit tests live next to their source (`#[cfg(test)]` modules in Rust, `test_*.py` for Python)
 - Integration and cross-system tests go in `tests/`
 
 ### Secrets

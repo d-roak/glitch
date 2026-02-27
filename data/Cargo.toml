@@ -1,0 +1,9 @@
+[package]
+name = "glitch-data"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+glitch-core = { workspace = true }
+tokio = { workspace = true }
+serde = { workspace = true }

@@ -3,15 +3,15 @@
 .env.*
 !.env.example
 
-# Python
+# Rust
+target/
+Cargo.lock
+
+# Python (research only)
 __pycache__/
 *.py[cod]
 *$py.class
 *.egg-info/
-dist/
-build/
-.eggs/
-*.egg
 .venv/
 venv/
 
