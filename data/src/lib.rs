@@ -1,12 +1,4 @@
-pub mod dex;
-pub mod error;
-pub mod exchange;
-pub mod util;
-pub mod vendors;
-
-pub use dex::{DexConfig, DexConnector, PoolConfig, TokenInfo};
-pub use error::DataError;
-pub use exchange::{ConnectorConfig, Exchange};
-pub use vendors::binance::Binance;
-pub use vendors::polymarket::Polymarket;
-pub use vendors::uniswap::UniswapV3;
+pub use glitch_data_core::*;
+pub use glitch_data_binance::Binance;
+pub use glitch_data_polymarket::Polymarket;
+pub use glitch_data_uniswap::UniswapV3;

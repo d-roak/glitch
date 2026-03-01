@@ -1,0 +1,16 @@
+[package]
+name = "glitch-data-binance"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+glitch-core = { workspace = true }
+glitch-data-core = { workspace = true }
+tokio = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+chrono = { workspace = true }
+rust_decimal = { workspace = true }
+tracing = { workspace = true }
+tokio-tungstenite = { workspace = true }
+futures-util = { workspace = true }

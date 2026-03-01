@@ -1,0 +1,14 @@
+[package]
+name = "glitch-data-uniswap"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+glitch-core = { workspace = true }
+glitch-data-core = { workspace = true }
+tokio = { workspace = true }
+chrono = { workspace = true }
+rust_decimal = { workspace = true }
+tracing = { workspace = true }
+futures-util = { workspace = true }
+alloy = { workspace = true }

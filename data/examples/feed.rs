@@ -1,8 +1,7 @@
 use std::path::PathBuf;
 
 use glitch_core::{Chain, MarketEvent};
-use glitch_data::{Binance, ConnectorConfig, DexConfig, Exchange, PoolConfig, TokenInfo, UniswapV3};
-use glitch_data::dex::DexConnector;
+use glitch_data::{Binance, ConnectorConfig, DexConfig, DexConnector, Exchange, PoolConfig, TokenInfo, UniswapV3};
 use metrics_exporter_prometheus::PrometheusBuilder;
 use tokio::sync::broadcast;
 use tracing_subscriber::EnvFilter;

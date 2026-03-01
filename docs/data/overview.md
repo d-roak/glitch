@@ -35,24 +35,36 @@ Both traits follow the same pattern:
 3. The task streams events into the broadcast channel
 4. Returns a `JoinHandle` to monitor the task
 
-## Modules
+## Crate Structure
 
-| Module | Purpose |
-|--------|---------|
-| `exchange` | `Exchange` trait and `ConnectorConfig` for CEX connectors |
-| `dex` | `DexConnector` trait, `DexConfig`, `PoolConfig`, `TokenInfo` for DEX connectors |
-| `vendors::binance` | Binance combined stream connector |
-| `vendors::polymarket` | Polymarket CLOB WebSocket connector |
-| `vendors::uniswap` | Uniswap V3 on-chain Swap event subscriber |
-| `error` | `DataError` enum for all connector errors |
-| `util` | Shared retry/backoff constants and helpers |
+Each connector is an independent crate, usable standalone without pulling in unrelated dependencies:
+
+```
+data/
+├── core/             glitch-data-core       (traits, errors, retry utils)
+├── binance/          glitch-data-binance    (Binance combined stream)
+├── polymarket/       glitch-data-polymarket (Polymarket CLOB WebSocket)
+├── uniswap/          glitch-data-uniswap   (Uniswap V3 Swap events)
+├── Cargo.toml        glitch-data            (umbrella re-export crate)
+├── src/lib.rs
+└── examples/feed.rs
+```
+
+| Crate | Purpose | Key deps |
+|-------|---------|----------|
+| `glitch-data-core` | `Exchange`/`DexConnector` traits, `DataError`, retry utils | glitch-core, tokio, thiserror |
+| `glitch-data-binance` | Binance combined stream connector | glitch-data-core, tokio-tungstenite |
+| `glitch-data-polymarket` | Polymarket CLOB WebSocket connector | glitch-data-core, tokio-tungstenite |
+| `glitch-data-uniswap` | Uniswap V3 on-chain Swap event subscriber | glitch-data-core, alloy |
+| `glitch-data` | Umbrella crate that re-exports all of the above | all sub-crates |
 
 ## Dependencies
 
 - **glitch-core** — `MarketEvent`, `Venue`, `Symbol`, `Chain`
+- **glitch-data-core** — shared traits and error types for all connectors
 - **tokio** — async runtime, broadcast channels, task spawning
 - **tokio-tungstenite** — WebSocket client (Binance, Polymarket)
-- **alloy** — Ethereum RPC client, `sol!` macro, log subscription (Uniswap)
+- **alloy** — Ethereum RPC client, `sol!` macro, log subscription (Uniswap only)
 - **rust_decimal** — precise decimal arithmetic for prices/quantities
 - **serde/serde_json** — JSON message parsing
 - **tracing** — structured logging

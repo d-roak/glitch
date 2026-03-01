@@ -5,6 +5,10 @@ members = [
     "libs/utils",
     "libs/math",
     "libs/io",
+    "data/core",
+    "data/binance",
+    "data/polymarket",
+    "data/uniswap",
     "data",
     "execution",
     "risk",
@@ -18,6 +22,10 @@ glitch-utils = { path = "libs/utils" }
 glitch-math = { path = "libs/math" }
 glitch-io = { path = "libs/io" }
 glitch-data = { path = "data" }
+glitch-data-core = { path = "data/core" }
+glitch-data-binance = { path = "data/binance" }
+glitch-data-polymarket = { path = "data/polymarket" }
+glitch-data-uniswap = { path = "data/uniswap" }
 glitch-execution = { path = "execution" }
 glitch-risk = { path = "risk" }
 

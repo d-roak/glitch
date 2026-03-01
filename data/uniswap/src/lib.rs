@@ -6,14 +6,13 @@ use alloy::sol_types::SolEvent;
 use chrono::Utc;
 use futures_util::StreamExt;
 use glitch_core::{MarketEvent, Quote, Symbol, TradeUpdate, Venue};
+use glitch_data_core::dex::{DexConfig, DexConnector, PoolConfig};
+use glitch_data_core::error::DataError;
+use glitch_data_core::util;
 use rust_decimal::Decimal;
 use tokio::sync::broadcast;
 use tokio::task::JoinHandle;
 use tracing::{info, warn};
-
-use crate::dex::{DexConfig, DexConnector, PoolConfig};
-use crate::error::DataError;
-use crate::util;
 
 sol! {
     event Swap(
@@ -263,7 +262,7 @@ fn i256_abs_to_decimal(v: &I256, decimals: u8) -> Decimal {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::dex::TokenInfo;
+    use glitch_data_core::dex::TokenInfo;
 
     fn usdc_token() -> TokenInfo {
         TokenInfo {

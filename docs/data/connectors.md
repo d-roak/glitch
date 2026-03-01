@@ -2,7 +2,7 @@
 
 ## Exchange (CEX)
 
-Defined in `data/src/exchange.rs`. Used by Binance and Polymarket.
+Defined in `glitch-data-core` (`data/core/src/exchange.rs`). Used by Binance and Polymarket.
 
 ```rust
 pub struct ConnectorConfig {
@@ -31,7 +31,7 @@ let handle = binance.start(
 
 ## DexConnector (DEX)
 
-Defined in `data/src/dex.rs`. Used by UniswapV3. Separate from `Exchange` because DEXs need RPC URLs, chain identification, and pool-level configuration rather than symbol strings.
+Defined in `glitch-data-core` (`data/core/src/dex.rs`). Used by UniswapV3. Separate from `Exchange` because DEXs need RPC URLs, chain identification, and pool-level configuration rather than symbol strings.
 
 ```rust
 pub struct TokenInfo {
@@ -86,12 +86,13 @@ let handle = uniswap.start(
 
 ## Adding a New Connector
 
-For a **CEX**: implement `Exchange` on a new struct in `data/src/vendors/`.
+For a **CEX**: implement `Exchange` in a new crate under `data/` (e.g. `data/kraken/`).
 
-For a **DEX**: implement `DexConnector`. The trait is ready for SushiSwap, Curve, PancakeSwap, etc. — each just needs its own event decoding logic.
+For a **DEX**: implement `DexConnector` in a new crate under `data/` (e.g. `data/sushiswap/`).
 
 In both cases:
-1. Create a new file in `data/src/vendors/`
-2. Implement the trait
-3. Add the module to `vendors/mod.rs`
-4. Re-export from `data/src/lib.rs`
+1. Create a new crate directory under `data/` (e.g. `data/kraken/`)
+2. Add `Cargo.toml` with `glitch-data-core` dependency
+3. Implement the trait in `src/lib.rs`
+4. Add the crate to the workspace `members` and `[workspace.dependencies]` in root `Cargo.toml`
+5. Re-export from `data/src/lib.rs` (umbrella crate)

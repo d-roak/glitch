@@ -64,6 +64,7 @@ glitch/
 ## Key Architectural Decisions
 
 - **Monorepo**: everything in one repo for easy cross-referencing and shared libs
+- **Component independence**: most crates should be usable standalone — e.g. `glitch-data-polymarket` should let someone fetch Polymarket data without pulling in Binance, Uniswap, or anything else. Prefer one crate per connector/component over monolithic crates with feature flags. Shared types live in `glitch-core`.
 - **Obsidian for knowledge**: interconnected notes with graph view, not flat docs
 - **Strategy isolation**: each strategy is self-contained and independently deployable
 - **Research → production pipeline**: `research/` for exploration, `strategies/` for validated approaches

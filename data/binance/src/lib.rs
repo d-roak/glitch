@@ -1,16 +1,15 @@
 use chrono::Utc;
 use futures_util::{SinkExt, StreamExt};
 use glitch_core::{MarketEvent, Quote, Symbol, TradeUpdate, Venue};
+use glitch_data_core::error::DataError;
+use glitch_data_core::exchange::{ConnectorConfig, Exchange};
+use glitch_data_core::util;
 use rust_decimal::Decimal;
 use serde::Deserialize;
 use tokio::sync::broadcast;
 use tokio::task::JoinHandle;
 use tokio_tungstenite::tungstenite::Message;
 use tracing::{error, info, warn};
-
-use crate::error::DataError;
-use crate::exchange::{ConnectorConfig, Exchange};
-use crate::util;
 
 pub struct Binance;
 
