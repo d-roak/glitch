@@ -1,14 +1,14 @@
 # Glitch
 
-Quant trading monorepo — statistical arbitrage, market making, and prediction markets across CEXs, DEXs, and prediction markets.
+Quant trading monorepo — market data, execution, and risk infrastructure across CEXs, DEXs, and prediction markets.
 
 ## Project Structure
 
 ```
 glitch/
 ├── knowledge/      Obsidian vault (learning roadmap, books, papers, concepts)
-├── research/       Jupyter notebooks, experiments, findings
-├── strategies/     One directory per strategy (self-contained: logic, backtest, config)
+├── strategies/     Private submodule (git@github.com:d-roak/glitch-strategies.git)
+├── research/       Private submodule
 ├── execution/      Engines, broker adapters, order types, simulators
 ├── risk/           Limits, monitors, reports
 ├── data/           Scrapers, pipelines, schemas, vendor adapters
@@ -31,10 +31,10 @@ glitch/
 
 ### Languages
 
-- Rust is the primary language for strategies, execution, data pipelines, risk, and libs
-- Python only for research notebooks, exploratory analysis, and quick prototyping
+- Rust is the primary language for execution, data pipelines, risk, and libs
+- Python only for notebooks, exploratory analysis, and quick prototyping
 - Key Rust crates: tokio, serde, reqwest, rust_decimal, ta
-- Key Python libraries (research only): numpy, pandas, scipy, statsmodels, matplotlib
+- Key Python libraries: numpy, pandas, scipy, statsmodels, matplotlib
 
 ### Knowledge Base
 
@@ -44,11 +44,11 @@ glitch/
 - Notes follow the structure: What It Is, Why It Matters, Key Equations, Resources, Connections
 - New concept notes go in `knowledge/concepts/`, books in `books/`, papers in `papers/`
 
-### Strategies
+### Private Submodules
 
-- Each strategy is a self-contained directory under `strategies/`
-- Contains: strategy logic, backtest harness, config.yaml, README with hypothesis/results
-- Use `strategies/_template/` as starting point for new strategies
+- `strategies/` and `research/` are private git submodules — never leak their contents into the main repo
+- Do not reference specific strategy names, logic, signals, or research findings in public code, docs, or commit messages
+- The `strategies/_template/` provides shared types (Strategy trait, Signal struct) used by concrete strategies in the submodule
 
 ### Testing
 
@@ -66,8 +66,6 @@ glitch/
 - **Monorepo**: everything in one repo for easy cross-referencing and shared libs
 - **Component independence**: most crates should be usable standalone — e.g. `glitch-data-polymarket` should let someone fetch Polymarket data without pulling in Binance, Uniswap, or anything else. Prefer one crate per connector/component over monolithic crates with feature flags. Shared types live in `glitch-core`.
 - **Obsidian for knowledge**: interconnected notes with graph view, not flat docs
-- **Strategy isolation**: each strategy is self-contained and independently deployable
-- **Research → production pipeline**: `research/` for exploration, `strategies/` for validated approaches
 - **Data pipeline**: ingestion → normalization → storage → feature computation → signal → execution
 
 ## Best Practices
@@ -75,10 +73,8 @@ glitch/
 - Write clear, concise commit messages without mentioning Claude
 - Keep documentation in `knowledge/` and `docs/`, not in code comments
 - Break down complex logic into small, testable functions
-- Separate research code (not optimized) from production code (optimized, tested)
-- Before implementing a new strategy, write a research note outlining the hypothesis and approach
 - Before committing, run tests and ensure no secrets are included
-- Clean up code and notes regularly — remove dead code, update stale notes, archive old strategies
+- Clean up code and notes regularly — remove dead code, update stale notes
 
 ## What Not to Do
 
@@ -86,3 +82,4 @@ glitch/
 - Don't over-abstract — three similar lines is better than a premature helper
 - Don't commit large data files (parquet, csv, h5) — they're gitignored
 - Don't modify `knowledge/.obsidian/workspace.json` — it's user-specific
+- Don't reference strategy or research details in public code, docs, or commit messages

@@ -40,6 +40,7 @@ tokio-tungstenite = { version = "0.26", features = ["native-tls"] }
 futures-util = "0.3"
 url = "2"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+toml = "0.8"
 metrics = "0.24"
 metrics-exporter-prometheus = "0.16"
 alloy = { version = "1", default-features = false, features = ["provider-ws", "sol-types", "rpc-types"] }

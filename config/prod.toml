@@ -1,2 +1,5 @@
 [logging]
 level = "warn"
+
+[data.binance]
+symbols = ["btcusdt", "ethusdt", "solusdt"]

@@ -75,3 +75,10 @@ sink-ls:
 # Pretty-print the last N events from a venue sink (default: 5)
 sink-last venue n="5":
     tail -n {{n}} data_output/{{venue}}.jsonl | python3 -m json.tool --no-ensure-ascii
+
+# ── Strategies ────────────────────────────────────────────────
+
+# Run a strategy by crate name (e.g. just strategy my-strat)
+strategy name env="dev":
+    GLITCH_ENV={{env}} cargo run -p {{name}}
+

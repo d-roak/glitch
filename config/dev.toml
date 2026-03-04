@@ -1,2 +1,5 @@
 [logging]
 level = "debug"
+
+[data.binance]
+symbols = ["btcusdt"]
