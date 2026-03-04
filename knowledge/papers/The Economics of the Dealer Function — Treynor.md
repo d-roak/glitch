@@ -34,4 +34,4 @@ Intuitive treatment of why market makers exist, how they set spreads, and what r
 
 - Intuitive precursor to [[Avellaneda-Stoikov]]'s formal model
 - Complements [[Trading and Exchanges — Larry Harris]] chapters 7-13
-- [[Optiver — Trading as a Market Maker]] for practitioner perspective
+- Search YouTube for Optiver and Jane Street talks for practitioner perspective

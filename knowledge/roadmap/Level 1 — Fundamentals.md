@@ -102,7 +102,7 @@ This is what the [[Avellaneda-Stoikov]] paper models:
 - **[[Adverse Selection]]:** sometimes counterparties know something you don't. When informed traders hit your quotes, you're on the wrong side.
 - **The [[Spread]] as compensation:** bid-ask spread exists because market makers need payment for these risks.
 
-- **Resource:** [[Trading and Exchanges — Larry Harris]] chapters 7-13. Also: [[The Economics of the Dealer Function — Treynor]]. [[Optiver — Trading as a Market Maker]] and search for Jane Street talks on market making.
+- **Resource:** [[Trading and Exchanges — Larry Harris]] chapters 7-13. Also: [[The Economics of the Dealer Function — Treynor]]. Search YouTube for Jane Street and Optiver talks on market making.
 
 #### DEX and CEX Specifics
 Map general concepts to crypto venues:
