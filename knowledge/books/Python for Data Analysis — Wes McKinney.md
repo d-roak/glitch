@@ -6,9 +6,9 @@ status: unread
 tags:
   - book
   - programming
-tier: 1
+level: 1
 topics:
-  - "[[Tier 1 — Fundamentals]]"
+  - "[[Level 1 — Fundamentals]]"
 ---
 
 # Python for Data Analysis — Wes McKinney
@@ -29,8 +29,7 @@ Not a trading book — a tools book. But you can't do quantitative work without 
 - **Time series**: DatetimeIndex, resampling, timezone handling, period arithmetic. Essential for financial data.
 - **matplotlib**: Basic plotting. Sufficient for exploratory analysis; you'll likely graduate to plotly or seaborn for production visuals.
 
-## Chapter Notes
 
 ## Connections
 
-- [[Tier 1 — Fundamentals]] — Core programming skill for the entire roadmap
+- [[Level 1 — Fundamentals]] — Core programming skill for the entire roadmap

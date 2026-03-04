@@ -22,7 +22,7 @@ tags:
 ## Fat Tails & Extreme Events
 - [[Fat Tails]]
 - [[Power Law Distribution]]
-- Extreme value theory (Tier 6)
+- Extreme value theory (Level 6)
 - Correlation ≠ 1 until a crash (contagion)
 
 ## Crypto-Specific Risks

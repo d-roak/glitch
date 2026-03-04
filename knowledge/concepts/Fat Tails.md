@@ -5,7 +5,7 @@ tags:
   - concept
   - probability
   - risk
-tier: 1
+level: 1
 prerequisites: []
 ---
 

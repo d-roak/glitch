@@ -5,7 +5,7 @@ tags:
   - concept
   - strategies
   - arbitrage
-tier: 2
+level: 2
 prerequisites: []
 ---
 

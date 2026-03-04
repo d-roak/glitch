@@ -4,7 +4,7 @@ title: "Probability Distributions"
 tags:
   - concept
   - probability
-tier: 1
+level: 1
 prerequisites: []
 ---
 

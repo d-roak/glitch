@@ -1,5 +1,5 @@
 {
-  "collapse-filter": false,
+  "collapse-filter": true,
   "search": "",
   "showTags": true,
   "showAttachments": false,
@@ -76,18 +76,32 @@
         "a": 1,
         "rgb": 14701138
       }
+    },
+    {
+      "query": "tag:#strategies",
+      "color": {
+        "a": 1,
+        "rgb": 14725458
+      }
+    },
+    {
+      "query": "tag:#roadmap",
+      "color": {
+        "a": 1,
+        "rgb": 11657298
+      }
     }
   ],
-  "collapse-display": false,
+  "collapse-display": true,
   "showArrow": true,
   "textFadeMultiplier": 0,
   "nodeSizeMultiplier": 1,
   "lineSizeMultiplier": 1,
-  "collapse-forces": false,
+  "collapse-forces": true,
   "centerStrength": 0.455078125,
   "repelStrength": 10.6736111111111,
   "linkStrength": 1,
   "linkDistance": 392,
-  "scale": 0.5863359311301305,
+  "scale": 0.5304560885879778,
   "close": false
 }

@@ -5,7 +5,7 @@ tags:
   - concept
   - DeFi
   - AMM
-tier: 1
+level: 1
 prerequisites: []
 ---
 

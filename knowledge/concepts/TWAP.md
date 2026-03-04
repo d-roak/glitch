@@ -4,7 +4,7 @@ title: "TWAP"
 tags:
   - concept
   - execution
-tier: 4
+level: 4
 prerequisites:
   - "[[Market Impact]]"
 ---

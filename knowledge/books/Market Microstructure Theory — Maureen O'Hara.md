@@ -6,7 +6,7 @@ status: unread
 tags:
   - book
   - microstructure
-tier: 6
+level: 6
 topics:
   - "[[Adverse Selection]]"
   - "[[Market Impact]]"
@@ -31,7 +31,6 @@ It's dense and academic, but it provides the theoretical foundations that applie
 - **Market design.** How the rules of the market (continuous vs. call auction, maker-taker fees, tick sizes, priority rules) affect outcomes for different participants. Relevant for understanding differences between CEX order books and DEX AMMs.
 - **Transparency and anonymity.** How much information should be public? Pre-trade transparency (visible order book) vs. post-trade transparency (published trades). Anonymity protects informed traders but hurts price discovery.
 
-## Chapter Notes
 
 ## Connections
 

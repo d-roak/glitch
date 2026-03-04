@@ -1,33 +1,30 @@
 ---
 type: roadmap
-tier: 6
-duration: 3-6 months (ongoing)
+level: 6
 status: not-started
 tags:
-  - tier-6
+  - level-6
   - roadmap
 prerequisites:
-  - "[[Tier 5 — Profitable Strategies]]"
+  - "[[Level 5 — Profitable Strategies]]"
 ---
 
-# Tier 6 — Advanced Topics
+# Level 6 — Advanced Topics
 
 **Goal:** Push the frontier — ML-driven signal generation, infrastructure optimization, and sophisticated multi-asset strategies. This is where you compete with (or become) a professional quant operation.
 
-**Duration: Ongoing (3-6 months of focused study + indefinite iteration)**
-
 ## Sections
 
-### 6.1 Machine Learning for Finance (4-5 weeks)
+### 6.1 Machine Learning for Finance
 
-#### Classification & Prediction (1-2 weeks)
-- Random forests, gradient boosting (XGBoost / LightGBM), SVMs
+#### Classification & Prediction
+- Random forests, gradient boosting (XGBoost / LightGBM / CatBoost), SVMs
 - Application: "Given these 20 features about a prediction market event and current prices, will there be an arb opportunity in the next hour?"
 - Key insight: signal-to-noise in finance is terrible compared to typical ML. Regularization and feature selection matter enormously.
 
-- **Resource:** [[Introduction to Statistical Learning (ISLR)]] chapters 5-8. Kaggle "Jane Street Market Prediction" competition notebooks.
+- **Resource:** [[Introduction to Statistical Learning (ISLR)]] chapters 5-8. Kaggle "Jane Street Market Prediction" competition notebooks. Microsoft Qlib (17K+ stars) for end-to-end quant research.
 
-#### Feature Engineering for Markets (1 week)
+#### Feature Engineering for Markets
 Raw prices are useless as features. Transform data into signals:
 - Returns over multiple windows, rolling volatilities, volume ratios
 - [[Order Book]] imbalance metrics (bid volume vs ask volume at various depths)
@@ -37,7 +34,7 @@ Raw prices are useless as features. Transform data into signals:
 
 - **Resource:** [[Advances in Financial Machine Learning — López de Prado]], chapters 2-5.
 
-#### Cross-Validation in Finance (3-4 days)
+#### Cross-Validation in Finance
 Standard k-fold CV doesn't work for time series (leaks future into training). You need:
 - Walk-forward validation (train on past, test on future, roll forward)
 - Purging and embargo to prevent lookahead bias
@@ -47,23 +44,29 @@ This is the single biggest source of false confidence in quant backtests.
 
 - **Resource:** [[Advances in Financial Machine Learning — López de Prado]] chapters 7-8.
 
-#### NLP & Sentiment Signals (1 week)
+#### NLP & Sentiment Signals
 Process CT posts, news headlines, governance proposals, Discord/Telegram chatter. Use pre-trained models (FinBERT, or Claude API) and focus on the pipeline: unstructured text → quantitative signal → trading decision. Don't train from scratch — build the data flow.
 
-#### Reinforcement Learning for Trading (1-2 weeks, exploratory)
+#### Transformers for Time Series (exploratory)
+Transformer architectures adapted for financial time series forecasting. Attention mechanisms can capture long-range dependencies that RNNs miss. Still early in finance but promising for multi-asset regime detection.
+
+#### Reinforcement Learning for Trading (exploratory)
 RL agents that learn optimal execution or [[Market Making]] policies. Conceptually elegant but hard to make work in practice due to non-stationarity.
 
 - Deep Q-Networks for order execution
 - Policy gradient methods for market making
 - The challenge of reward signal design in financial RL
+- **Resource:** FinRL (10K+ stars) — open-source RL framework for trading
 
-### 6.2 Advanced Infrastructure (3-4 weeks)
+### 6.2 Advanced Infrastructure
 
 #### Low-Latency Architecture
 - Event-driven systems vs polling
 - In-memory data structures for order book management
 - Connection pooling, websocket multiplexing
 - Language choice: Python for research, Rust/C++ for latency-critical execution paths
+- Consider polars as a 10-50x faster alternative to pandas for large datasets
+- FPGA infrastructure for ultra-low-latency strategies (sub-microsecond)
 - If pursuing on-chain [[MEV]]: understand block builder APIs, bundle submission, tips
 
 #### Database & Data Engineering
@@ -78,7 +81,7 @@ RL agents that learn optimal execution or [[Market Making]] policies. Conceptual
 - Anomaly detection on execution quality
 - Automated kill switches triggered by drawdown, error rate, or latency degradation
 
-### 6.3 Advanced Market Microstructure (2-3 weeks)
+### 6.3 Advanced Market Microstructure
 
 #### Order Flow Analysis
 - Order flow imbalance as a predictor of short-term price movement
@@ -86,7 +89,7 @@ RL agents that learn optimal execution or [[Market Making]] policies. Conceptual
 - Volume clock vs time clock — resampling data by volume rather than time reveals different patterns
 
 #### [[Market Impact]] Models (Advanced)
-- Almgren-Chriss optimal execution model
+- [[Optimal Execution of Portfolio Transactions — Almgren & Chriss|Almgren-Chriss]] optimal execution model
 - Kyle's lambda (permanent price impact per unit of order flow)
 - Propagator models for transient impact
 
@@ -97,7 +100,7 @@ RL agents that learn optimal execution or [[Market Making]] policies. Conceptual
 
 - **Resource:** [[Algorithmic and High-Frequency Trading — Cartea et al.]] (extends [[Avellaneda-Stoikov]]). [[Trades, Quotes and Prices — Bouchaud et al.]] — the best book on empirical market microstructure.
 
-### 6.4 DeFi Quantitative Deep Dives (2-3 weeks)
+### 6.4 DeFi Quantitative Deep Dives
 
 #### JIT Liquidity Provision
 - Provide concentrated liquidity on Uniswap v3 in a tight range right before a large swap, earn fees, withdraw immediately after
@@ -116,7 +119,20 @@ Instead of competing as a searcher:
 - Providing order flow
 - Different risk/reward profile, less zero-sum than searching
 
-### 6.5 Advanced Statistical Methods (2-3 weeks)
+### 6.5 Advanced Derivatives
+
+#### Exotic Options
+Barrier options, Asian options, lookback options — these appear in structured DeFi products and require MC simulation or PDE methods to price.
+
+#### Advanced Volatility Models
+- Heston stochastic volatility model — vol is itself a random process, captures the vol smile
+- Merton jump-diffusion — adds Poisson jumps to GBM for sudden moves (crypto-relevant)
+- Local volatility (Dupire) — calibrate the vol surface from market prices
+
+#### Martingale Pricing
+Discounted prices are martingales under the risk-neutral measure. Understand the change of measure (Girsanov's theorem) and why it matters for derivative pricing. This is the theoretical foundation beneath Black-Scholes.
+
+### 6.6 Advanced Statistical Methods
 
 #### Bayesian Methods for Trading
 - Prior beliefs + new data → updated beliefs. Natural framework for combining prediction market signals with other information sources.
@@ -133,7 +149,7 @@ Instead of competing as a searcher:
 - Estimate the probability and magnitude of extreme losses
 - Critical for proper risk management in crypto (where 20%+ daily moves happen)
 
-- **Resource:** [[Quantitative Risk Management — McNeil, Frey & Embrechts]] for EVT. Any Bayesian statistics textbook + Kolm & Ritter, "Dynamic Replication and Hedging" for Kalman filters in finance.
+- **Resource:** [[Quantitative Risk Management — McNeil, Frey & Embrechts]] for EVT. Any Bayesian statistics textbook + [[Dynamic Replication and Hedging — Kolm & Ritter]] for Kalman filters in finance.
 
 ## Prerequisites
-- [[Tier 5 — Profitable Strategies]]
+- [[Level 5 — Profitable Strategies]]

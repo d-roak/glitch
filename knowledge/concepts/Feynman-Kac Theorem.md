@@ -5,7 +5,7 @@ tags:
   - concept
   - stochastic-calculus
   - PDEs
-tier: 2
+level: 2
 prerequisites:
   - "[[Stochastic Differential Equations]]"
   - "[[Partial Differential Equations]]"

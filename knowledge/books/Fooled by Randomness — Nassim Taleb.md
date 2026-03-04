@@ -7,7 +7,7 @@ tags:
   - book
   - philosophy
   - risk
-tier: 5
+level: 5
 topics:
   - "[[Fat Tails]]"
   - "[[Overfitting]]"
@@ -32,7 +32,6 @@ Read this before you start attributing your backtest results to skill. Read it a
 - **Emotional resilience.** Even knowing about randomness intellectually doesn't prevent the emotional pain of drawdowns. The practical solution: don't look at your P&L too frequently. Higher sampling frequency = more noise = more suffering.
 - **[[Fat Tails]] are the norm.** Real-world distributions are not Gaussian. Extreme events are far more common than standard models predict. Build your risk management for the real distribution, not the convenient one.
 
-## Chapter Notes
 
 ## Connections
 

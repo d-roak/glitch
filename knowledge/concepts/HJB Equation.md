@@ -6,7 +6,7 @@ tags:
   - optimization
   - control-theory
   - PDEs
-tier: 2
+level: 2
 prerequisites:
   - "[[Bellman Equation]]"
   - "[[Stochastic Differential Equations]]"

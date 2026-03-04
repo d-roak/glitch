@@ -6,7 +6,7 @@ status: unread
 tags:
   - book
   - template
-tier:
+level:
 topics: []
 ---
 
@@ -18,7 +18,6 @@ topics: []
 
 ## Key Takeaways
 
-## Chapter Notes
 
 ## Connections
 

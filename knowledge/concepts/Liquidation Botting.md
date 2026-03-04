@@ -6,7 +6,7 @@ tags:
   - MEV
   - DeFi
   - strategies
-tier: 4-5
+level: 4-5
 prerequisites:
   - "[[MEV]]"
 ---

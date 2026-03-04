@@ -32,3 +32,12 @@ The best signal in the world paired with bad [[Position Sizing]] and no kill swi
 
 ## 8. Be honest about what you don't know
 Markets punish overconfidence faster than anything else. If a strategy is working and you don't understand why, reduce size until you do.
+
+## 9. Estimation error is the real enemy
+Full Kelly, unconstrained Markowitz, ML with too many features — all fail for the same reason: overfitting noisy data. The gap between theory and practice is always estimation error.
+
+## 10. Tools are democratized, conviction isn't
+Anyone can access QuantLib, Polygon.io, PyTorch. Edge lives in unique data, unique models, or unique execution — not better pip installs. Borrowed edge expires.
+
+## 11. Math is the moat
+The ability to derive *why* Itô's lemma has an extra term, why discounted prices are martingales — mathematical fluency separates quants who build edge from those who borrow it.

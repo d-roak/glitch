@@ -4,7 +4,7 @@ title: "Sandwich Attack"
 tags:
   - concept
   - MEV
-tier: 4
+level: 4
 prerequisites:
   - "[[Frontrunning]]"
   - "[[Backrunning]]"

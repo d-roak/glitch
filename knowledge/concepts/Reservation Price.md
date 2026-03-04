@@ -4,7 +4,7 @@ title: "Reservation Price"
 tags:
   - concept
   - market-making
-tier: 2
+level: 2
 prerequisites:
   - "[[Utility Theory]]"
   - "[[Avellaneda-Stoikov]]"

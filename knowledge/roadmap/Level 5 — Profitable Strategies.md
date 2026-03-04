@@ -1,24 +1,21 @@
 ---
 type: roadmap
-tier: 5
-duration: 8-12 weeks
+level: 5
 status: not-started
 tags:
-  - tier-5
+  - level-5
   - roadmap
 prerequisites:
-  - "[[Tier 4 — MEV & Algorithmic Trading]]"
+  - "[[Level 4 — MEV & Algorithmic Trading]]"
 ---
 
-# Tier 5 — Hands-On With Some Profit
+# Level 5 — Hands-On With Some Profit
 
 **Goal:** Deploy capital strategically across multiple strategies with proper risk management. You should be consistently identifying real (not backtested-only) edges and sizing them appropriately.
 
-**Duration: 8-12 weeks (ongoing iteration)**
-
 ## Sections
 
-### 5.1 Portfolio Theory & Multi-Strategy Management (2 weeks)
+### 5.1 Portfolio Theory & Multi-Strategy Management
 
 #### Modern Portfolio Theory
 - Mean-variance optimization, efficient frontier, [[Sharpe Ratio]]
@@ -35,7 +32,7 @@ prerequisites:
 - Simple regime indicators: realized vol regimes, funding rate regime, correlation regime
 - Build systems that detect regime changes and adapt allocation or shut down
 
-### 5.2 On-Chain Information Alpha (2-3 weeks)
+### 5.2 On-Chain Information Alpha
 
 #### Whale Wallet Tracking with Context
 Not just "big wallet moved tokens." The edge is interpreting *intent*:
@@ -52,7 +49,7 @@ Model: governance outcome → expected token impact → [[Position Sizing]].
 #### Smart Contract Deployment Monitoring
 New contracts deployed on-chain signal upcoming launches, upgrades, new pools. Watch factory contracts for major DEXs, lending protocols, launchpads. Early signal before public announcements.
 
-### 5.3 Statistical Arbitrage: Prediction Markets ↔ Spot/Derivatives (3-4 weeks)
+### 5.3 Statistical Arbitrage: Prediction Markets ↔ Spot/Derivatives
 
 #### Signal Extraction
 - Connect to prediction market data feeds. Detect statistically significant probability movements.
@@ -74,7 +71,7 @@ New contracts deployed on-chain signal upcoming launches, upgrades, new pools. W
 - Track signal Sharpe over time, not just P&L
 - Be willing to retire a signal that stops working
 
-### 5.4 Funding Rate & Basis Strategies (2-3 weeks)
+### 5.4 Funding Rate & Basis Strategies
 
 #### [[Funding Rate Arbitrage]] Harvesting Across Perp DEXs
 - Long a perp on a venue with negative funding (you get paid), short same asset on a venue with positive funding (also get paid). Delta neutral.
@@ -86,7 +83,7 @@ New contracts deployed on-chain signal upcoming launches, upgrades, new pools. W
 - Carry trade: earn the basis convergence + funding.
 - Risk: basis can widen before converging. Size accordingly.
 
-### 5.5 Structural DeFi Opportunities (1-2 weeks)
+### 5.5 Structural DeFi Opportunities
 
 #### [[Liquidation Botting]]
 - Monitor health factors across lending protocols (Aave, Compound, Morpho, smaller ones)
@@ -125,7 +122,7 @@ Who's on the other side?
 - **Resource:** Soros, [[The Alchemy of Finance]]. Taleb, [[Fooled by Randomness]]. Follow quant finance blogs/Twitter (Quantocracy aggregates).
 
 ## Prerequisites
-- [[Tier 4 — MEV & Algorithmic Trading]]
+- [[Level 4 — MEV & Algorithmic Trading]]
 
 ## Unlocks
-- [[Tier 6 — Advanced Topics]]
+- [[Level 6 — Advanced Topics]]

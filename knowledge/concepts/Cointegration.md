@@ -6,7 +6,7 @@ tags:
   - statistics
   - time-series
   - stat-arb
-tier: 3
+level: 3
 prerequisites:
   - "[[Stationarity]]"
   - "[[Regression]]"

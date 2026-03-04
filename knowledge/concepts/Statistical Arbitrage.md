@@ -5,7 +5,7 @@ tags:
   - concept
   - strategies
   - stat-arb
-tier: 2-5
+level: 2-5
 prerequisites: []
 ---
 

@@ -5,7 +5,7 @@ tags:
   - concept
   - statistics
   - ML
-tier: 3
+level: 3
 prerequisites:
   - "[[Regression]]"
 ---

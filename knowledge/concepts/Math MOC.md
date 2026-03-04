@@ -20,7 +20,7 @@ tags:
 - Vectors, matrices, dot products
 - Systems of equations
 
-## Stochastic Calculus (Tier 2)
+## Stochastic Calculus (Level 2)
 - [[Brownian Motion]]
 - [[Geometric Brownian Motion]]
 - [[Itô Calculus]]

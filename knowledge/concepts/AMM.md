@@ -5,7 +5,7 @@ tags:
   - concept
   - DeFi
   - market-structure
-tier: 1
+level: 1
 prerequisites: []
 ---
 

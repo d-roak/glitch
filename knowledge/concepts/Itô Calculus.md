@@ -4,7 +4,7 @@ title: "Itô Calculus"
 tags:
   - concept
   - stochastic-calculus
-tier: 2
+level: 2
 prerequisites:
   - "[[Brownian Motion]]"
   - "[[Calculus]]"

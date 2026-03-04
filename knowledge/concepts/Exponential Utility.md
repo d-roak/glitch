@@ -4,7 +4,7 @@ title: "Exponential Utility"
 tags:
   - concept
   - optimization
-tier: 2
+level: 2
 prerequisites:
   - "[[Utility Theory]]"
   - "[[Risk Aversion]]"

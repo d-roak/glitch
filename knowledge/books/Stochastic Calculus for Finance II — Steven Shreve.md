@@ -6,7 +6,7 @@ status: unread
 tags:
   - book
   - stochastic-calculus
-tier: 2
+level: 2
 topics:
   - "[[Brownian Motion]]"
   - "[[Itô Calculus]]"
@@ -29,7 +29,12 @@ Provides all the stochastic calculus needed for the [[Avellaneda-Stoikov]] paper
 
 ## Key Takeaways
 
-## Chapter Notes
+- **`(dW)² = dt` is the key fact.** Brownian motion is rough enough that quadratic variation doesn't vanish. This single fact drives the entire theory — Itô's lemma, the drift correction, Black-Scholes, everything.
+- **Itô's lemma is the chain rule for stochastic calculus.** For `f(S,t)` where S follows an SDE: `df = f_t dt + f_S dS + ½ f_SS (dS)²`. The extra `½ f_SS` term is what makes stochastic calculus different from ordinary calculus.
+- **The drift correction `−σ²/2`.** Apply Itô's lemma to `ln(S)` where S follows GBM → the log return has drift `μ − σ²/2`, not `μ`. This is why geometric mean < arithmetic mean for volatile assets.
+- **Martingales and risk-neutral pricing.** Under the risk-neutral measure, discounted asset prices are martingales. This change of measure (Girsanov's theorem) is the theoretical foundation for derivative pricing.
+- **Feynman-Kac connects expectations to PDEs.** Expected values of functions of diffusion processes satisfy PDEs. This is why the [[Avellaneda-Stoikov]] optimization (maximize expected utility) becomes an [[HJB Equation]].
+
 
 ## Connections
 - Enables reading [[Avellaneda-Stoikov]]

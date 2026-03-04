@@ -6,7 +6,7 @@ tags:
   - statistics
   - time-series
   - volatility
-tier: 3
+level: 3
 prerequisites:
   - "[[Time Series Analysis]]"
 ---

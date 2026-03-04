@@ -7,7 +7,7 @@ status: not-started
 tags:
   - course
   - template
-tier:
+level:
 topics: []
 ---
 
@@ -18,7 +18,7 @@ topics: []
 
 ## What It Covers
 
-## Progress
+## Key Takeaways
 
-## Notes
+## Connections
 

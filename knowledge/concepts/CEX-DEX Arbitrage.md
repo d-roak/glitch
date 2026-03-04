@@ -6,7 +6,7 @@ tags:
   - strategies
   - arbitrage
   - MEV
-tier: 2-4
+level: 2-4
 prerequisites: []
 ---
 

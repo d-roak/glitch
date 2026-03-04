@@ -4,7 +4,7 @@ title: "Itô's Lemma"
 tags:
   - concept
   - stochastic-calculus
-tier: 2
+level: 2
 prerequisites:
   - "[[Itô Calculus]]"
   - "[[Chain Rule]]"

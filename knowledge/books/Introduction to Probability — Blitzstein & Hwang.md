@@ -6,7 +6,7 @@ status: unread
 tags:
   - book
   - probability
-tier: 1
+level: 1
 topics:
   - "[[Probability Distributions]]"
   - "[[Bayes' Theorem]]"
@@ -30,7 +30,6 @@ It pairs perfectly with the Harvard Stat 110 lecture videos (also free). Togethe
 - **Markov chains.** The final chapters cover Markov chains, which are directly relevant to modeling market microstructure and trading dynamics.
 - **Common pitfalls.** Gambler's fallacy, prosecutor's fallacy, Simpson's paradox, base rate neglect — the book systematically addresses the traps that trip up practitioners.
 
-## Chapter Notes
 
 ## Connections
 

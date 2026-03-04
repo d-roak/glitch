@@ -5,7 +5,7 @@ tags:
   - concept
   - probability
   - distributions
-tier: 1
+level: 1
 prerequisites: []
 ---
 

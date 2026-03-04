@@ -5,7 +5,7 @@ tags:
   - concept
   - optimization
   - economics
-tier: 2
+level: 2
 prerequisites:
   - "[[Probability & Statistics MOC]]"
 ---

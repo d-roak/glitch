@@ -10,7 +10,7 @@ tags:
   - paper
   - market-making
   - core
-tier: 2
+level: 2
 topics:
   - "[[Market Making]]"
   - "[[Inventory Risk]]"

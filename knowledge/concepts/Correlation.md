@@ -4,7 +4,7 @@ title: "Correlation"
 tags:
   - concept
   - statistics
-tier: 3
+level: 3
 prerequisites: []
 ---
 

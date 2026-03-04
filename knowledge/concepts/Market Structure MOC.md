@@ -35,14 +35,14 @@ tags:
 - [[Market Impact]]
 - Iceberg orders
 
-## MEV (Tier 4)
+## MEV (Level 4)
 - [[MEV]]
 - [[Frontrunning]]
 - [[Backrunning]]
 - [[Sandwich Attack]]
 - [[Liquidation Botting]]
 
-## Microstructure (Tier 6)
+## Microstructure (Level 6)
 - Order flow analysis
 - Kyle's lambda
 - Lead-lag relationships

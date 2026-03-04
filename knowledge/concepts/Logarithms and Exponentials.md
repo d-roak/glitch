@@ -4,7 +4,7 @@ title: "Logarithms and Exponentials"
 tags:
   - concept
   - math
-tier: 1
+level: 1
 prerequisites: []
 ---
 

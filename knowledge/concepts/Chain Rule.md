@@ -5,7 +5,7 @@ tags:
   - concept
   - math
   - calculus
-tier: 1
+level: 1
 prerequisites: []
 ---
 

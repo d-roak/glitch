@@ -1,46 +1,45 @@
 ---
 type: roadmap
-tier: 1
-duration: 8-10 weeks
+level: 1
 status: not-started
 tags:
-  - tier-1
+  - level-1
   - roadmap
 ---
 
-# Tier 1 — Fundamentals
+# Level 1 — Fundamentals
 
 **Goal:** Build the mathematical, programming, and market literacy foundation that everything else sits on. Nothing here is optional.
 
-**Duration: 8-10 weeks**
-
 ## Sections
 
-### 1.1 Mathematical Foundations (3-4 weeks)
+### 1.1 Mathematical Foundations
 
-#### Algebra & Functions Refresher (3-5 days)
+#### Algebra & Functions Refresher
 Logarithms (natural log especially), exponentials, summation/product notation, multi-variable function notation. You'll see `e^(-γx)`, `ln(1 + γ/k)`, and nested functions everywhere — these need to be effortless to read.
 
-- **Resource:** Khan Academy — Algebra II and Precalculus. Skip what you know, but don't skip [[Logarithms and Exponentials]].
+- **Resource:** [[Khan Academy — Algebra II & Precalculus]]. Skip what you know, but don't skip [[Logarithms and Exponentials]].
 
-#### Calculus (2-3 weeks)
+#### Calculus
 [[Derivatives]] (single and partial), [[Integrals]], [[Chain Rule]], product rule. You need to understand "rate of change of X with respect to Y" intuitively. [[Taylor Series]] / asymptotic expansions are used heavily in the [[Avellaneda-Stoikov]] paper and in approximating nonlinear systems.
 
-- **Resource:** 3Blue1Brown "Essence of Calculus" YouTube series (~3 hours, for intuition). Then Khan Academy Calculus for drill. Focus on: derivatives, partial derivatives, chain rule, basic integration, Taylor series.
+- **Resource:** [[3Blue1Brown — Essence of Calculus]] (~3 hours, for intuition). Then [[Khan Academy — Calculus]] for drill. Focus on: derivatives, partial derivatives, chain rule, basic integration, Taylor series.
 
-#### Linear Algebra Basics (3-4 days)
-Vectors, matrices, dot products, systems of equations. You'll need this for [[Portfolio Optimization]], [[Regression]], and ML later. For now, just fluency.
+#### Linear Algebra
+Vectors, matrices, dot products, systems of equations. But also eigenvalue decomposition, quadratic forms, and covariance matrices — these are the machinery behind [[Portfolio Optimization]], PCA, and neural networks. The covariance matrix Σ encodes all pairwise relationships. Portfolio variance is a quadratic form: `w^T Σ w`. The first 5 eigenvectors of stock returns typically explain ~70% of variance — this is the basis of factor investing.
 
-- **Resource:** 3Blue1Brown "Essence of Linear Algebra" (~3 hours).
+- **Resource:** [[3Blue1Brown — Essence of Linear Algebra]] (~3 hours, for intuition). Then [[MIT 18.06 — Linear Algebra]] for depth. [[Introduction to Linear Algebra — Gilbert Strang]] for problems.
+- **Exercise:** PCA on a basket of crypto returns — plot the eigenvalue spectrum, identify what the top components represent. Implement Markowitz mean-variance optimization from scratch using numpy.
 
-### 1.2 Probability & Statistics (3-4 weeks)
+### 1.2 Probability & Statistics
 
-#### Core Probability (1 week)
-Random variables (discrete and continuous), [[Probability Distributions]], [[Expected Value]], [[Variance]], standard deviation, probability density functions, [[Conditional Probability]], independence, [[Bayes' Theorem]].
+#### Core Probability
+Random variables (discrete and continuous), [[Probability Distributions]], [[Expected Value]], [[Variance]], standard deviation, probability density functions, [[Conditional Probability]], independence, [[Bayes' Theorem]]. The core question: "What are the odds, and are the odds in my favor?" Expected value is conviction, variance is risk. [[Bayes' Theorem]] is how you update beliefs with new information — this is conditional thinking applied everywhere.
 
-- **Resource:** Khan Academy Statistics & Probability, or [[Harvard Stat 110]] (Joe Blitzstein, YouTube — excellent lecturer, free).
+- **Resource:** [[Introduction to Probability — Blitzstein & Hwang]], chapters 1-6 (free Harvard PDF). Or [[Harvard Stat 110]] lectures on YouTube.
+- **Exercise:** Simulate 10,000 coin flips and verify the law of large numbers. Implement a Bayesian updater: start with a prior, feed in observations, watch the posterior converge.
 
-#### Key Distributions (1 week)
+#### Key Distributions
 Each of these shows up repeatedly in quant finance:
 
 - **[[Normal Distribution]]** — price returns are modeled as normal. Understand the bell curve, standard deviations, z-scores.
@@ -51,7 +50,7 @@ Each of these shows up repeatedly in quant finance:
 
 - **Resource:** Continue [[Harvard Stat 110]], or [[Introduction to Probability — Blitzstein & Hwang]] (free PDF). For power laws: first sections of [[Power-Law Distributions in Empirical Data — Clauset et al.]].
 
-#### Stochastic Processes — Intro Level (1-2 weeks)
+#### Stochastic Processes — Intro
 This bridges basic probability into the continuous-time world:
 
 - **[[Random Walk]]** — a sequence of random steps. The discrete version of what stock prices do. Simulate one in code.
@@ -61,7 +60,7 @@ This bridges basic probability into the continuous-time world:
 
 - **Resource:** [[Introduction to Probability Models — Sheldon Ross]], chapters 5 (Poisson) and 10 (Brownian motion). Read for understanding, not for solving every exercise.
 
-### 1.3 Programming for Quant (2-3 weeks, parallel with math)
+### 1.3 Programming for Quant (parallel with math)
 
 #### Python Data Science Stack
 Python is the lingua franca. Focus on the quant-specific libraries:
@@ -80,9 +79,9 @@ Python is the lingua franca. Focus on the quant-specific libraries:
 - Calculate returns, rolling volatility, correlation matrices
 - Simulate a [[Random Walk]] and a [[Poisson Process]] in code
 
-### 1.4 Market Mechanics from Zero (2-3 weeks)
+### 1.4 Market Mechanics from Zero
 
-#### How Markets Work (1 week)
+#### How Markets Work
 Start from absolute basics:
 
 - **[[Order Types]]:** market orders (execute now at best available) vs limit orders (execute only at my price or better). This distinction is the entire foundation of [[Market Making]].
@@ -95,7 +94,7 @@ Start from absolute basics:
 
 - **Resource:** [[Trading and Exchanges — Larry Harris]], chapters 1-6. THE book for market structure from scratch.
 
-#### Market Making (1 week)
+#### Market Making
 This is what the [[Avellaneda-Stoikov]] paper models:
 
 - **What a [[Market Maker]] does:** posts limit orders on both sides, earns the [[Spread]], carries [[Inventory Risk]].
@@ -103,9 +102,9 @@ This is what the [[Avellaneda-Stoikov]] paper models:
 - **[[Adverse Selection]]:** sometimes counterparties know something you don't. When informed traders hit your quotes, you're on the wrong side.
 - **The [[Spread]] as compensation:** bid-ask spread exists because market makers need payment for these risks.
 
-- **Resource:** [[Trading and Exchanges — Larry Harris]] chapters 7-13. Also: Treynor, "The Economics of the Dealer Function." YouTube talks from Optiver or Jane Street on market making.
+- **Resource:** [[Trading and Exchanges — Larry Harris]] chapters 7-13. Also: [[The Economics of the Dealer Function — Treynor]]. [[Optiver — Trading as a Market Maker]] and search for Jane Street talks on market making.
 
-#### DEX and CEX Specifics (1 week)
+#### DEX and CEX Specifics
 Map general concepts to crypto venues:
 
 - **CEX [[Order Book]]s:** Binance, Bybit, Coinbase — traditional limit order books for crypto. APIs, websocket feeds, L2 data.
@@ -115,7 +114,7 @@ Map general concepts to crypto venues:
 - **Resource:** [[Uniswap v2 Whitepaper]] (5 pages, very readable). Binance API docs — connect to a websocket and stream order book data.
 
 ## Prerequisites
-None — this is the starting tier.
+None — this is the starting level.
 
 ## Unlocks
-- [[Tier 2 — Basic Probabilistic Arbitrage]]
+- [[Level 2 — Basic Probabilistic Arbitrage]]

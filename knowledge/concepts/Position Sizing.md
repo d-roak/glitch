@@ -4,7 +4,7 @@ title: "Position Sizing"
 tags:
   - concept
   - risk
-tier: 3
+level: 3
 prerequisites: []
 ---
 

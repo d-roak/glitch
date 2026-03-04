@@ -5,7 +5,7 @@ tags:
   - concept
   - market-structure
   - execution
-tier: 1
+level: 1
 prerequisites:
   - "[[Order Book]]"
   - "[[Liquidity]]"

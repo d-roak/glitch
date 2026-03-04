@@ -1,33 +1,30 @@
 ---
 type: roadmap
-tier: 3
-duration: 8-10 weeks
+level: 3
 status: not-started
 tags:
-  - tier-3
+  - level-3
   - roadmap
 prerequisites:
-  - "[[Tier 2 — Basic Probabilistic Arbitrage]]"
+  - "[[Level 2 — Basic Probabilistic Arbitrage]]"
 ---
 
-# Tier 3 — Hands-On, Barely Profitable Quant in Niche Markets
+# Level 3 — Hands-On, Barely Profitable Quant in Niche Markets
 
 **Goal:** Run your first real strategies on small capital in low-competition niches. Learn what actually works vs what looks good on paper. Expect to break even or lose small amounts — you're paying tuition.
 
-**Duration: 8-10 weeks**
-
 ## Sections
 
-### 3.1 Statistics & Econometrics for Trading (3-4 weeks)
+### 3.1 Statistics & Econometrics for Trading
 
-#### [[Regression]] & [[Correlation]] (1 week)
+#### [[Regression]] & [[Correlation]]
 Linear regression, multiple regression, R², residuals, p-values. This is your primary tool for modeling "when prediction market probability moves X%, spot price moves Y%." [[Logistic Regression]] for binary outcome modeling (prediction markets output probabilities).
 
 Deeply understand correlation ≠ causation. In markets, spurious correlations will bankrupt you.
 
 - **Resource:** [[Introduction to Statistical Learning (ISLR)]], chapters 2-4. Free PDF, excellent writing.
 
-#### [[Time Series Analysis]] (2 weeks)
+#### [[Time Series Analysis]]
 Financial data is sequential. You need:
 
 - **[[Autocorrelation]]** / partial autocorrelation — does today's return predict tomorrow's?
@@ -36,23 +33,30 @@ Financial data is sequential. You need:
 - **[[Cointegration]]** — arguably the single most important concept for stat arb. Two prices can each be random walks, but their *spread* is mean-reverting. This is the math behind pairs trading and cross-venue arb. Engle-Granger method, Johansen test.
 - **[[GARCH]]** — volatility is predictable. Big moves follow big moves (volatility clustering). Model and forecast it.
 
-- **Resource:** "Analysis of Financial Time Series" by Ruey Tsay, chapters 1-3 and 8. Or [[Algorithmic Trading — Ernie Chan]] for code-first approach with cointegration strategies.
+- **Resource:** [[Analysis of Financial Time Series — Ruey Tsay]], chapters 1-3 and 8. Or [[Algorithmic Trading — Ernie Chan]] for code-first approach with cointegration strategies.
 
-#### Hypothesis Testing & Avoiding Self-Deception (3-4 days)
-p-values, confidence intervals, multiple testing correction (test 100 strategies → 5 look significant by chance). [[Overfitting]] and data snooping are the graveyard of quant strategies.
+#### Maximum Likelihood Estimation
+MLE is how you fit distributions to data properly. Financial returns aren't normal — fitting a t-distribution via MLE gives you fatter tails and better risk estimates. Understand likelihood functions, log-likelihood, and why MLE is the workhorse of parametric statistics.
 
-- **Resource:** [[Introduction to Statistical Learning (ISLR)]] chapters 2-3. [[The Deflated Sharpe Ratio — Bailey & López de Prado]] for finance-specific multiple testing.
+- **Exercise:** Download real stock/crypto returns, test for normality (they'll fail), fit a t-distribution via MLE, compare tail probabilities.
 
-### 3.2 Prediction Market Theory (2 weeks)
+#### Hypothesis Testing & Avoiding Self-Deception
+p-values, confidence intervals, multiple testing correction (test 100 strategies → 5 look significant by chance). [[Overfitting]] and data snooping are the graveyard of quant strategies. Know Bonferroni correction (conservative) and Benjamini-Hochberg (less conservative, controls false discovery rate). Use Newey-West standard errors for financial data — standard errors are wrong when returns are autocorrelated or heteroskedastic.
 
-#### How Prediction Markets Work (3-4 days)
+- **Resource:** [[All of Statistics — Larry Wasserman]], chapters 1-13. [[Introduction to Statistical Learning (ISLR)]] chapters 2-3. [[The Deflated Sharpe Ratio — Bailey & López de Prado]] for finance-specific multiple testing.
+- **Exercise:** Run a Fama-French 3-factor regression using statsmodels — decompose returns into market, size, and value factors. Then run a permutation test: shuffle returns 10,000 times and compare your strategy's Sharpe to the shuffled distribution.
+
+### 3.2 Prediction Market Theory
+
+#### How Prediction Markets Work
 - Order book-based (Polymarket, Kalshi) vs AMM-based (Azuro). CLOB prediction markets = normal exchange but the asset is a binary contract paying $1 on event resolution.
 - How prices map to implied probabilities. How resolution works. How liquidity provision works.
+- The [[Logarithmic Market Scoring Rule]] (LMSR) by Robin Hanson: the cost function tracks outstanding shares, the price function is a softmax (same function powering neural network classifiers). Prices always sum to 1 and lie in (0,1). Market maker's max loss is bounded at `b × ln(n)` where n is the number of outcomes.
 
-#### Calibration and Efficiency (3-4 days)
+#### Calibration and Efficiency
 How well-calibrated are prediction markets? Generally good in aggregate but significantly wrong on individual events, especially illiquid or asymmetric-information ones. Read Manski on interpreting prediction market prices.
 
-#### Cross-Venue Information Flow (1 week)
+#### Cross-Venue Information Flow
 This is your [[Statistical Arbitrage]] edge:
 - Event happens → informed traders move prediction market → signal propagates to spot/derivatives
 - Participant pools differ: prediction market traders are event-focused, CEX/DEX traders are price-action focused. Information transfer isn't instant.
@@ -60,7 +64,7 @@ This is your [[Statistical Arbitrage]] edge:
 
 - **Resource:** Robin Hanson's papers on prediction markets. Polymarket docs + historical resolution data. Academic literature on "event studies."
 
-### 3.3 Backtesting & Simulation (2 weeks)
+### 3.3 Backtesting & Simulation
 
 #### Build a Backtesting Framework
 Either build your own or learn vectorbt / Backtrader. The framework must model:
@@ -82,7 +86,7 @@ Either build your own or learn vectorbt / Backtrader. The framework must model:
 
 - **Resource:** [[Algorithmic Trading — Ernie Chan]] — the best practical backtesting guide with code. [[Advances in Financial Machine Learning — López de Prado]], chapters 7-8 on cross-validation for financial data.
 
-### 3.4 Risk Management (2 weeks, non-negotiable)
+### 3.4 Risk Management (non-negotiable)
 
 #### [[Position Sizing]]
 - **[[Kelly Criterion]]** — mathematically optimal bet size given your edge and variance. In practice use fractional Kelly (1/2 or 1/4) because real tails are fatter than your model assumes.
@@ -109,14 +113,14 @@ In calm markets, assets have normal correlations. In a crash, everything goes to
 
 - **Resource:** [[Quantitative Risk Management — McNeil, Frey & Embrechts]], chapters 1-4, 7.
 
-### 3.5 First Live Strategies (2-3 weeks)
+### 3.5 First Live Strategies
 
 #### Go live with tiny capital. Rules:
 - Start with ONE well-understood strategy on ONE venue pair
 - Maximum position size: amount you can afford to lose entirely
 - Hard stop-loss per hour and per day
 - Kill switch that flattens all positions instantly
-- Monitor obsessively — check every 30 minutes for the first week
+- Monitor obsessively — check every 30 minutes initially
 - Log everything: every order, fill, rejection, error, P&L tick
 
 #### Good First Strategies
@@ -128,7 +132,7 @@ In calm markets, assets have normal correlations. In a crash, everything goes to
 The goal isn't profit. It's validating that your system works end-to-end: data ingestion → signal → execution → position management → P&L tracking. Every failure here saves you from a bigger failure later.
 
 ## Prerequisites
-- [[Tier 2 — Basic Probabilistic Arbitrage]]
+- [[Level 2 — Basic Probabilistic Arbitrage]]
 
 ## Unlocks
-- [[Tier 4 — MEV & Algorithmic Trading]]
+- [[Level 4 — MEV & Algorithmic Trading]]

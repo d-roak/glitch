@@ -5,7 +5,7 @@ tags:
   - concept
   - DeFi
   - AMM
-tier: 4
+level: 4
 prerequisites:
   - "[[Constant Product Formula]]"
   - "[[AMM]]"

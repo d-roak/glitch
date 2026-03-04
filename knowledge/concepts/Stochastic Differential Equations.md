@@ -4,7 +4,7 @@ title: "Stochastic Differential Equations"
 tags:
   - concept
   - stochastic-calculus
-tier: 2
+level: 2
 prerequisites:
   - "[[Itô Calculus]]"
   - "[[Brownian Motion]]"

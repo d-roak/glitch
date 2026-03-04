@@ -7,7 +7,7 @@ tags:
   - book
   - philosophy
   - macro
-tier: 5
+level: 5
 topics:
   - "[[Statistical Arbitrage]]"
 ---
@@ -30,7 +30,6 @@ The book is part philosophy, part real-time trading diary. The diary sections ar
 - **The human element.** Soros trades based on "feel" as much as analysis. He famously said his back pain told him when positions were wrong. The book doesn't teach a replicable system — it teaches a way of thinking about macro relationships.
 - **Macro as reflexive system.** Currency markets, credit markets, and regulatory cycles are all reflexive. Understanding the feedback loops is more valuable than understanding the "fundamentals" in isolation.
 
-## Chapter Notes
 
 ## Connections
 

@@ -4,7 +4,7 @@ title: "Frontrunning"
 tags:
   - concept
   - MEV
-tier: 4
+level: 4
 prerequisites:
   - "[[MEV]]"
 ---

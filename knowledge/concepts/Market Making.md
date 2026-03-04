@@ -5,7 +5,7 @@ tags:
   - concept
   - market-structure
   - strategies
-tier: 1-2
+level: 1-2
 prerequisites:
   - "[[Order Book]]"
   - "[[Spread]]"

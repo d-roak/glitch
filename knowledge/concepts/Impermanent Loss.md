@@ -6,7 +6,7 @@ tags:
   - DeFi
   - AMM
   - risk
-tier: 1-4
+level: 1-4
 prerequisites:
   - "[[Constant Product Formula]]"
   - "[[AMM]]"

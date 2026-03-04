@@ -1,24 +1,21 @@
 ---
 type: roadmap
-tier: 4
-duration: 6-8 weeks
+level: 4
 status: not-started
 tags:
-  - tier-4
+  - level-4
   - roadmap
 prerequisites:
-  - "[[Tier 3 — Hands-On Niche Markets]]"
+  - "[[Level 3 — Hands-On Niche Markets]]"
 ---
 
-# Tier 4 — MEV & Algorithmic Trading
+# Level 4 — MEV & Algorithmic Trading
 
-**Goal:** Understand the adversarial on-chain environment and build more sophisticated execution. This tier is about surviving and profiting in the MEV ecosystem rather than being eaten by it.
-
-**Duration: 6-8 weeks**
+**Goal:** Understand the adversarial on-chain environment and build more sophisticated execution. This level is about surviving and profiting in the MEV ecosystem rather than being eaten by it.
 
 ## Sections
 
-### 4.1 MEV Fundamentals (2 weeks)
+### 4.1 MEV Fundamentals
 
 #### What [[MEV]] Is
 Maximal Extractable Value — the profit that can be extracted by manipulating transaction ordering within a block. Anyone transacting on-chain is exposed to MEV whether they know it or not.
@@ -40,7 +37,7 @@ Understand each role and where value accrues. Most independent operators compete
 
 - **Resource:** Flashbots documentation and research. [[Flash Boys 2.0 — Daian et al.]]. Phil Daian's YouTube talks.
 
-### 4.2 On-Chain Execution (2 weeks)
+### 4.2 On-Chain Execution
 
 #### Smart Contract Interaction
 - web3.py or ethers.js for transaction construction
@@ -61,7 +58,21 @@ Understand each role and where value accrues. Most independent operators compete
 - Handle failures gracefully (reverts still cost gas on some chains)
 - Start on L2s (Arbitrum, Base, Optimism) where competition is thinner than mainnet
 
-### 4.3 AMM Mathematics — Deep Dive (1-2 weeks)
+### 4.3 Derivatives & the Greeks
+
+Understanding options is essential even for non-options strategies — LPing is selling options, many DeFi positions have embedded optionality, and the Greeks framework applies broadly.
+
+- **Delta (Δ):** option price change per $1 underlying move — your hedge ratio
+- **Gamma (Γ):** delta's sensitivity to price — convexity, the reason market makers care about large moves
+- **Theta (Θ):** time decay — options lose value daily, this is the cost of holding
+- **Vega (V):** sensitivity to implied volatility — the profit center for vol trading
+- **Rho (ρ):** interest rate sensitivity — less relevant for crypto, critical in TradFi
+
+Taylor expansion connects to hedging: delta hedging is 1st order, gamma hedging is 2nd order. Understand why delta-hedged portfolios still have gamma risk.
+
+- **Resource:** [[Options, Futures, and Other Derivatives — John Hull]], chapters on Black-Scholes and Greeks. [[Option Volatility and Pricing — Sheldon Natenberg]] for practical intuition.
+
+### 4.4 AMM Mathematics — Deep Dive
 
 #### Uniswap v3 Concentrated Liquidity
 - Virtual reserves, tick math, fee tiers
@@ -76,9 +87,9 @@ Understand each role and where value accrues. Most independent operators compete
 #### [[Impermanent Loss]] — Mathematical Derivation
 Derive it from first principles. Understand when IL is real loss vs opportunity cost. Understand that LPing is equivalent to selling options (short gamma).
 
-- **Resource:** [[Uniswap v3 Whitepaper]] + Dan Robinson's concentrated liquidity deep dive. [[Curve Whitepaper — Michael Egorov]]. "Uniswap v3: The Universal AMM" by Adams et al.
+- **Resource:** [[Uniswap v3 Whitepaper]] + Dan Robinson's concentrated liquidity deep dive. [[Curve Whitepaper — Michael Egorov]]. [[Uniswap v3 — The Universal AMM — Adams et al.]].
 
-### 4.4 Oracle Mechanics (3-4 days)
+### 4.5 Oracle Mechanics
 
 - Chainlink, Pyth, UMA — update frequencies, deviation thresholds, heartbeat intervals
 - The gap between oracle price and true market price creates both risk and opportunity
@@ -87,7 +98,7 @@ Derive it from first principles. Understand when IL is real loss vs opportunity 
 
 - **Resource:** Chainlink docs, Pyth docs, research on OEV.
 
-### 4.5 Algorithmic Order Execution (1-2 weeks)
+### 4.6 Algorithmic Order Execution
 
 #### Execution Algorithms
 Moving beyond "just send a market order":
@@ -107,7 +118,7 @@ Understanding [[Market Impact]] is critical for sizing strategies — a strategy
 - **Resource:** [[Algorithmic and High-Frequency Trading — Cartea et al.]], chapters on optimal execution.
 
 ## Prerequisites
-- [[Tier 3 — Hands-On Niche Markets]]
+- [[Level 3 — Hands-On Niche Markets]]
 
 ## Unlocks
-- [[Tier 5 — Profitable Strategies]]
+- [[Level 5 — Profitable Strategies]]

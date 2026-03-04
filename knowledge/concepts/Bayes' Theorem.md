@@ -4,7 +4,7 @@ title: "Bayes' Theorem"
 tags:
   - concept
   - probability
-tier: 1
+level: 1
 prerequisites: []
 ---
 

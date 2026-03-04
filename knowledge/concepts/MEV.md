@@ -5,7 +5,7 @@ tags:
   - concept
   - MEV
   - DeFi
-tier: 4
+level: 4
 prerequisites:
   - "[[AMM]]"
 ---

@@ -4,7 +4,7 @@ title: "Value at Risk"
 tags:
   - concept
   - risk
-tier: 3
+level: 3
 prerequisites: []
 ---
 

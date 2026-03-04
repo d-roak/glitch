@@ -28,7 +28,7 @@ tags:
 - [[Poisson Process]]
 - [[Brownian Motion]]
 
-## Econometrics (Tier 3)
+## Econometrics (Level 3)
 - [[Regression]]
 - [[Correlation]]
 - [[Logistic Regression]]
@@ -39,7 +39,7 @@ tags:
 - [[Cointegration]]
 - [[GARCH]]
 
-## Advanced (Tier 6)
+## Advanced (Level 6)
 - Bayesian methods
 - Kalman filters
 - Extreme value theory

@@ -5,7 +5,7 @@ tags:
   - concept
   - market-making
   - risk
-tier: 1-2
+level: 1-2
 prerequisites:
   - "[[Market Making]]"
   - "[[Order Book]]"

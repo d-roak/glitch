@@ -4,7 +4,7 @@ title: "Order Types"
 tags:
   - concept
   - market-structure
-tier: 1
+level: 1
 prerequisites: []
 ---
 
