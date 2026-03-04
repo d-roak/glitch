@@ -1,3 +1,4 @@
+pub mod monte_carlo;
 pub mod moving_average;
 pub mod returns;
 pub mod spread;

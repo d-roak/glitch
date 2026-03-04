@@ -44,3 +44,5 @@ toml = "0.8"
 metrics = "0.24"
 metrics-exporter-prometheus = "0.16"
 alloy = { version = "1", default-features = false, features = ["provider-ws", "sol-types", "rpc-types"] }
+rand = "0.9"
+rand_distr = "0.5"
