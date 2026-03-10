@@ -18,10 +18,6 @@ venv/
 # Jupyter
 .ipynb_checkpoints/
 
-# Obsidian (workspace is user-specific, don't track)
-knowledge/.obsidian/workspace.json
-knowledge/.obsidian/workspace-mobile.json
-
 # OS
 .DS_Store
 Thumbs.db
