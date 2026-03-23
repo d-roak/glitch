@@ -36,8 +36,8 @@ data/raw/
 *.csv
 !tests/fixtures/*.csv
 
-# Claude (local settings are private)
-.claude/settings.local.json
+# Claude
+.claude
 
 # Secrets
 credentials/
