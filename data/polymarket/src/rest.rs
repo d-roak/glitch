@@ -33,6 +33,9 @@ impl GammaClient {
         if let Some(ref v) = query.tag_id {
             params.push(("tag_id", v.clone()));
         }
+        if let Some(ref v) = query.tag_slug {
+            params.push(("tag_slug", v.clone()));
+        }
         if let Some(ref v) = query.order {
             params.push(("order", v.clone()));
         }

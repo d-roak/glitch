@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -6,13 +7,16 @@ use glitch_data::{ConnectorConfig, Exchange, Polymarket};
 use glitch_data_polymarket::rest::GammaClient;
 use glitch_data_polymarket::types::EventQuery;
 use glitch_io::config::{load_config, AppConfig};
-use glitch_viz::tui::{self, SelectableMarket, TuiAction};
+use glitch_viz::tui::{self, OutcomeToken, SelectableEvent, SelectableQuestion, TuiAction};
 use metrics_exporter_prometheus::PrometheusBuilder;
 use tokio::sync::broadcast;
+use tokio::task::JoinHandle;
+
+const CONFIG_PATH: &str = "config";
 
 #[tokio::main]
 async fn main() -> io::Result<()> {
-    let config: AppConfig = load_config(Path::new("config")).expect("failed to load config");
+    let config: AppConfig = load_config(Path::new(CONFIG_PATH)).expect("failed to load config");
 
     let port = config.visualization.prometheus_port;
     PrometheusBuilder::new()
@@ -22,45 +26,71 @@ async fn main() -> io::Result<()> {
 
     let (mut terminal, mut state) = tui::init()?;
 
-    // Check for pre-configured asset IDs (env var or config)
-    let preconfigured = resolve_preconfigured(&config);
+    // Populate config values for display
+    state.set_config_from_app(
+        &config.logging.level,
+        config.visualization.prometheus_port,
+        &config.visualization.output_dir,
+        &config.data.polymarket.tags,
+        config.data.polymarket.auto_fetch_limit,
+    );
 
-    let asset_ids = if !preconfigured.is_empty() {
-        // Skip selection, go straight to feed
-        preconfigured
-    } else {
-        // Fetch markets and show selector
-        match fetch_selectable_markets(config.data.polymarket.auto_fetch_limit).await {
-            Ok(markets) => state.set_available_markets(markets),
-            Err(e) => state.set_select_error(e.to_string()),
-        }
+    // Resolve initial asset IDs
+    let mut asset_ids = resolve_asset_ids(&config).await;
 
-        match tui::run_select(&mut terminal, &mut state)? {
-            TuiAction::StartFeed(ids) => ids,
-            TuiAction::Quit => {
-                tui::teardown(terminal)?;
-                return Ok(());
-            }
-        }
-    };
-
-    if asset_ids.is_empty() {
-        tui::teardown(terminal)?;
-        eprintln!("no markets selected");
-        return Ok(());
+    // Load available markets for the config tab
+    let tags = config.data.polymarket.tags.clone();
+    let limit = config.data.polymarket.auto_fetch_limit;
+    match fetch_selectable_events(limit, &tags).await {
+        Ok(events) => state.set_select_events(events, &asset_ids),
+        Err(e) => state.set_select_error(e.to_string()),
     }
 
-    // Start infrastructure
+    let output_dir = PathBuf::from(&config.visualization.output_dir);
+
+    // Start feed
+    let (mut tx, mut feed_handle) = start_feed(&asset_ids, &output_dir);
+
+    loop {
+        let market_rx = tx.subscribe();
+        let (_exec_tx, exec_rx) = tui::dummy_exec_channel();
+
+        match tui::run(&mut terminal, &mut state, market_rx, exec_rx).await? {
+            Some(TuiAction::ConfigSaved(new_ids)) => {
+                save_asset_ids_to_config(CONFIG_PATH, &new_ids);
+                state.push_log(
+                    glitch_viz::tui::LogLevel::Info,
+                    format!("saved {} markets to config", new_ids.len() / 2),
+                );
+
+                feed_handle.abort();
+                state.markets.clear();
+                state.event_count = 0;
+                asset_ids = new_ids;
+
+                let (new_tx, new_handle) = start_feed(&asset_ids, &output_dir);
+                tx = new_tx;
+                feed_handle = new_handle;
+
+                state.push_log(glitch_viz::tui::LogLevel::Info, "feed restarted".into());
+            }
+            None => break,
+        }
+    }
+
+    feed_handle.abort();
+    tui::teardown(terminal)?;
+    Ok(())
+}
+
+fn start_feed(asset_ids: &[String], output_dir: &Path) -> (broadcast::Sender<MarketEvent>, JoinHandle<()>) {
     let (tx, _) = broadcast::channel::<MarketEvent>(4096);
 
     let rx_sink = tx.subscribe();
-    let _sink = glitch_viz::sink::start_jsonl_sink(
-        rx_sink,
-        PathBuf::from(&config.visualization.output_dir),
-    );
+    let _sink = glitch_viz::sink::start_jsonl_sink(rx_sink, output_dir.to_path_buf());
 
     let mut rx_metrics = tx.subscribe();
-    let _metrics = tokio::spawn(async move {
+    tokio::spawn(async move {
         loop {
             match rx_metrics.recv().await {
                 Ok(event) => glitch_viz::metrics::record_event(&event),
@@ -70,65 +100,104 @@ async fn main() -> io::Result<()> {
         }
     });
 
-    // Start Polymarket WebSocket feed
-    let polymarket = Polymarket;
-    let _handle = polymarket.start(
-        ConnectorConfig { symbols: asset_ids },
-        tx.clone(),
-    );
+    let symbols = asset_ids.to_vec();
+    let feed_tx = tx.clone();
+    let handle = tokio::spawn(async move {
+        if symbols.is_empty() { return; }
+        let polymarket = Polymarket;
+        let _h = polymarket.start(ConnectorConfig { symbols }, feed_tx);
+        tokio::signal::ctrl_c().await.ok();
+    });
 
-    // Run execution monitoring TUI
-    let market_rx = tx.subscribe();
-    let (_exec_tx, exec_rx) = tui::dummy_exec_channel();
-
-    tui::run_feed_loop(&mut terminal, &mut state, market_rx, exec_rx).await?;
-
-    tui::teardown(terminal)?;
-    Ok(())
+    (tx, handle)
 }
 
-fn resolve_preconfigured(config: &AppConfig) -> Vec<String> {
+async fn resolve_asset_ids(config: &AppConfig) -> Vec<String> {
     if let Ok(ids) = std::env::var("POLYMARKET_ASSET_IDS") {
-        let ids: Vec<String> = ids.split(',')
-            .map(|s| s.trim().into())
-            .filter(|s: &String| !s.is_empty())
-            .collect();
-        if !ids.is_empty() {
-            return ids;
+        let ids: Vec<String> = ids.split(',').map(|s| s.trim().into()).filter(|s: &String| !s.is_empty()).collect();
+        if !ids.is_empty() { return ids; }
+    }
+
+    if !config.data.polymarket.asset_ids.is_empty() {
+        return config.data.polymarket.asset_ids.clone();
+    }
+
+    let gamma = GammaClient::new();
+    let mut all_ids = Vec::new();
+    let mut seen = HashSet::new();
+    for tag in &config.data.polymarket.tags {
+        if let Ok(events) = gamma.get_events(&EventQuery {
+            active: Some(true), closed: Some(false),
+            order: Some("volume".into()), ascending: Some(false),
+            limit: Some(config.data.polymarket.auto_fetch_limit),
+            tag_slug: if tag.is_empty() { None } else { Some(tag.clone()) },
+            ..Default::default()
+        }).await {
+            for id in events.iter().flat_map(|e| &e.markets)
+                .filter(|m| m.active && !m.closed && m.enable_order_book)
+                .flat_map(|m| &m.clob_token_ids)
+            {
+                if seen.insert(id.clone()) { all_ids.push(id.clone()); }
+            }
+        }
+    }
+    all_ids
+}
+
+async fn fetch_selectable_events(limit: u32, tags: &[String]) -> Result<Vec<SelectableEvent>, reqwest::Error> {
+    let gamma = GammaClient::new();
+    let mut all_events = Vec::new();
+    let mut seen_ids = HashSet::new();
+
+    for tag in tags {
+        let events = gamma.get_events(&EventQuery {
+            active: Some(true), closed: Some(false),
+            order: Some("volume".into()), ascending: Some(false),
+            limit: Some(limit),
+            tag_slug: if tag.is_empty() { None } else { Some(tag.clone()) },
+            ..Default::default()
+        }).await?;
+
+        for event in events {
+            if seen_ids.insert(event.id.clone()) { all_events.push(event); }
         }
     }
 
-    config.data.polymarket.asset_ids.clone()
+    Ok(all_events.into_iter()
+        .filter(|e| !e.markets.is_empty())
+        .map(|event| {
+            let questions: Vec<SelectableQuestion> = event.markets.iter()
+                .filter(|m| m.active && !m.closed && m.enable_order_book && !m.clob_token_ids.is_empty())
+                .map(|m| {
+                    let outcomes: Vec<OutcomeToken> = m.clob_token_ids.iter().enumerate()
+                        .map(|(i, tid)| OutcomeToken {
+                            label: m.outcomes.get(i).cloned().unwrap_or_else(|| format!("Outcome {}", i + 1)),
+                            token_id: tid.clone(),
+                        }).collect();
+                    SelectableQuestion { question: m.question.clone(), outcomes, selected: false }
+                }).collect();
+            let single = questions.len() == 1;
+            SelectableEvent { title: event.title, questions, expanded: single }
+        })
+        .filter(|e| !e.questions.is_empty())
+        .collect())
 }
 
-async fn fetch_selectable_markets(limit: u32) -> Result<Vec<SelectableMarket>, reqwest::Error> {
-    let gamma = GammaClient::new();
-    let events = gamma
-        .get_events(&EventQuery {
-            active: Some(true),
-            closed: Some(false),
-            order: Some("volume".into()),
-            ascending: Some(false),
-            limit: Some(limit),
-            ..Default::default()
-        })
-        .await?;
+fn save_asset_ids_to_config(config_dir: &str, asset_ids: &[String]) {
+    let base_path = Path::new(config_dir).join("base.toml");
+    let content = match std::fs::read_to_string(&base_path) { Ok(c) => c, Err(_) => return };
+    let mut doc: toml::Value = match content.parse() { Ok(v) => v, Err(_) => return };
 
-    let markets: Vec<SelectableMarket> = events
-        .iter()
-        .flat_map(|event| {
-            event
-                .markets
-                .iter()
-                .filter(|m| m.active && !m.closed && m.enable_order_book && !m.clob_token_ids.is_empty())
-                .map(|m| SelectableMarket {
-                    event_title: event.title.clone(),
-                    question: m.question.clone(),
-                    token_ids: m.clob_token_ids.clone(),
-                    selected: false,
-                })
-        })
-        .collect();
+    if let Some(data) = doc.get_mut("data") {
+        if let Some(poly) = data.get_mut("polymarket") {
+            if let Some(tbl) = poly.as_table_mut() {
+                let arr: Vec<toml::Value> = asset_ids.iter().map(|id| toml::Value::String(id.clone())).collect();
+                tbl.insert("asset_ids".into(), toml::Value::Array(arr));
+            }
+        }
+    }
 
-    Ok(markets)
+    if let Ok(output) = toml::to_string_pretty(&doc) {
+        let _ = std::fs::write(&base_path, output);
+    }
 }

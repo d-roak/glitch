@@ -1,7 +1,9 @@
 mod render;
 mod state;
 
-pub use state::{ExecEvent, LogLevel, Phase, SelectableMarket, TuiState};
+pub use state::{
+    ExecEvent, LogLevel, OutcomeToken, SelectableEvent, SelectableQuestion, TuiAction, TuiState,
+};
 
 use std::io;
 use std::time::Duration;
@@ -15,25 +17,8 @@ use glitch_core::MarketEvent;
 use ratatui::prelude::*;
 use tokio::sync::{broadcast, mpsc};
 
-/// Action returned from the TUI main loop to the caller.
-pub enum TuiAction {
-    /// User confirmed market selection — caller should start the feed with these token IDs.
-    StartFeed(Vec<String>),
-    /// User quit during selection.
-    Quit,
-}
+use state::{ConfigView, Tab};
 
-/// Run the TUI. Returns selected token IDs when user confirms, or None if quit.
-///
-/// The caller provides:
-/// - `state`: pre-populated with available markets (or loading)
-/// - `market_rx`: broadcast receiver for market events (connected after selection)
-/// - `exec_rx`: execution events channel
-///
-/// Flow:
-/// 1. Selection phase: user browses/selects markets, presses Enter
-/// 2. `run` returns `TuiAction::StartFeed(ids)` — caller starts the WS feed
-/// 3. Caller calls `run_feed_loop` with the active channels
 pub fn init() -> io::Result<(Terminal<CrosstermBackend<io::Stdout>>, TuiState)> {
     enable_raw_mode()?;
     let mut stdout = io::stdout();
@@ -49,55 +34,21 @@ pub fn teardown(mut terminal: Terminal<CrosstermBackend<io::Stdout>>) -> io::Res
     Ok(())
 }
 
-/// Run the selection phase. Returns when user presses Enter or q.
-pub fn run_select(
-    terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
-    state: &mut TuiState,
-) -> io::Result<TuiAction> {
-    loop {
-        terminal.draw(|f| render::render(f, state))?;
-
-        if event::poll(Duration::from_millis(50))? {
-            if let Event::Key(key) = event::read()? {
-                if key.kind == KeyEventKind::Press {
-                    match key.code {
-                        KeyCode::Char('q') | KeyCode::Esc => return Ok(TuiAction::Quit),
-                        KeyCode::Up | KeyCode::Char('k') => state.select_move_up(),
-                        KeyCode::Down | KeyCode::Char('j') => state.select_move_down(),
-                        KeyCode::Char(' ') => state.select_toggle(),
-                        KeyCode::Char('a') => state.select_all(),
-                        KeyCode::Enter => {
-                            let ids = state.selected_token_ids();
-                            if !ids.is_empty() {
-                                return Ok(TuiAction::StartFeed(ids));
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-            }
-        }
-    }
-}
-
-/// Run the main feed/execution monitoring loop.
-pub async fn run_feed_loop(
+pub async fn run(
     terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
     state: &mut TuiState,
     mut market_rx: broadcast::Receiver<MarketEvent>,
     mut exec_rx: mpsc::UnboundedReceiver<ExecEvent>,
-) -> io::Result<()> {
-    state.start_running();
-
+) -> io::Result<Option<TuiAction>> {
     loop {
         if event::poll(Duration::from_millis(50))? {
             if let Event::Key(key) = event::read()? {
                 if key.kind == KeyEventKind::Press {
-                    match key.code {
-                        KeyCode::Char('q') => break,
-                        KeyCode::Tab => state.next_tab(),
-                        KeyCode::BackTab => state.prev_tab(),
-                        _ => {}
+                    if let Some(action) = handle_key(state, key.code) {
+                        return Ok(Some(action));
+                    }
+                    if key.code == KeyCode::Char('q') && state.config_view == ConfigView::Overview {
+                        return Ok(None);
                     }
                 }
             }
@@ -106,11 +57,9 @@ pub async fn run_feed_loop(
         // Drain market events
         loop {
             match market_rx.try_recv() {
-                Ok(event) => state.on_market_event(&event),
+                Ok(ev) => state.on_market_event(&ev),
                 Err(broadcast::error::TryRecvError::Empty) => break,
-                Err(broadcast::error::TryRecvError::Lagged(n)) => {
-                    state.events_dropped += n;
-                }
+                Err(broadcast::error::TryRecvError::Lagged(n)) => state.events_dropped += n,
                 Err(broadcast::error::TryRecvError::Closed) => break,
             }
         }
@@ -118,19 +67,58 @@ pub async fn run_feed_loop(
         // Drain execution events
         loop {
             match exec_rx.try_recv() {
-                Ok(event) => state.on_exec_event(event),
+                Ok(ev) => state.on_exec_event(ev),
                 Err(mpsc::error::TryRecvError::Empty) => break,
                 Err(mpsc::error::TryRecvError::Disconnected) => break,
             }
         }
 
-        terminal.draw(|f| render::render(f, state))?;
+        terminal.draw(|f| render::render(f, &mut *state))?;
     }
-
-    Ok(())
 }
 
-/// Create a no-op exec channel for when there's no execution layer running.
+fn handle_key(state: &mut TuiState, code: KeyCode) -> Option<TuiAction> {
+    // Market selector sub-screen
+    if state.active_tab == Tab::Config && state.config_view == ConfigView::MarketSelect {
+        match code {
+            KeyCode::Esc | KeyCode::Backspace => state.select_back(),
+            KeyCode::Up | KeyCode::Char('k') => state.select_move_up(),
+            KeyCode::Down | KeyCode::Char('j') => state.select_move_down(),
+            KeyCode::Char(' ') => state.select_toggle(),
+            KeyCode::Char('a') => state.select_all(),
+            KeyCode::Enter if state.select_dirty => {
+                let ids = state.select_selected_ids();
+                state.select_dirty = false;
+                state.select_back();
+                return Some(TuiAction::ConfigSaved(ids));
+            }
+            _ => {}
+        }
+        return None;
+    }
+
+    // Config overview
+    if state.active_tab == Tab::Config {
+        match code {
+            KeyCode::Up | KeyCode::Char('k') => state.config_overview_up(),
+            KeyCode::Down | KeyCode::Char('j') => state.config_overview_down(),
+            KeyCode::Enter => state.config_overview_enter(),
+            KeyCode::Tab => state.next_tab(),
+            KeyCode::BackTab => state.prev_tab(),
+            _ => {}
+        }
+        return None;
+    }
+
+    // All other tabs
+    match code {
+        KeyCode::Tab => state.next_tab(),
+        KeyCode::BackTab => state.prev_tab(),
+        _ => {}
+    }
+    None
+}
+
 pub fn dummy_exec_channel() -> (mpsc::UnboundedSender<ExecEvent>, mpsc::UnboundedReceiver<ExecEvent>) {
     mpsc::unbounded_channel()
 }

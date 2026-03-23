@@ -30,24 +30,37 @@
 
 | Command | Description |
 |---------|-------------|
-| `just feed` | Start live Binance feed (+ Uniswap V3 if `ETH_WS_URL` is set) |
-| `just feed-uni wss://eth-mainnet.g.alchemy.com/v2/KEY` | Start feed with explicit Uniswap V3 RPC URL |
+| `just feed` | Start Polymarket feed (config-driven, stdout output) |
+| `just tui` | Start Polymarket TUI (execution monitor + config) |
+| `just tui-poly id1,id2` | Start TUI with specific asset IDs (skips config) |
 
-The feed example starts:
-- A **Binance** connector streaming BTC/USDT trades + quotes
-- A **Uniswap V3** connector streaming USDC/WETH swaps (if `ETH_WS_URL` is provided)
-- A **JSONL sink** writing events to `data_output/<venue>.jsonl`
-- A **Prometheus exporter** on `http://localhost:9000/metrics`
+### `just feed`
+
+Reads `config/base.toml` and starts a Polymarket WebSocket feed:
+- Uses `asset_ids` from config, or auto-fetches top markets by volume from configured tags
+- Outputs events to stdout
+- Writes events to `data_output/polymarket.jsonl`
+- Exposes Prometheus metrics on `http://localhost:9000/metrics`
+
+### `just tui`
+
+Full TUI execution monitor with 5 tabs:
+- **Markets** — live bid/ask/spread/last trade (human-readable names, not token IDs)
+- **Orders** — open orders with fill progress
+- **Fills** — trade history with lifecycle status
+- **Log** — execution events, heartbeat, errors
+- **Config** — view/edit settings, open market selector to add/remove markets
+
+Market selections are saved to `config/base.toml` and persist across restarts.
 
 ## Visualization
 
 | Command | Description |
 |---------|-------------|
-| `just metrics` | Start the feed with Prometheus metrics on `:9000` |
 | `just metrics-scrape` | Curl the Prometheus endpoint (feed must be running) |
-| `just sink-tail binance` | Live-follow the JSONL sink for a venue |
+| `just sink-tail polymarket` | Live-follow the JSONL sink for a venue |
 | `just sink-ls` | List sink files with event counts |
-| `just sink-last binance 10` | Pretty-print the last N events from a venue sink |
+| `just sink-last polymarket 10` | Pretty-print the last N events from a venue sink |
 
 ### Prometheus Metrics Exposed
 
@@ -59,11 +72,11 @@ The feed example starts:
 ### Typical Workflow
 
 ```bash
-# Terminal 1: start the feed + metrics
-just feed
+# Terminal 1: start the TUI
+just tui
 
-# Terminal 2: watch live events
-just sink-tail binance
+# Terminal 2: watch live JSONL events
+just sink-tail polymarket
 
 # Terminal 3: check metrics
 just metrics-scrape

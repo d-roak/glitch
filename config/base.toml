@@ -1,28 +1,43 @@
-[logging]
-level = "info"
-
 [data.binance]
-symbols = ["btcusdt", "ethusdt"]
+symbols = [
+    "btcusdt",
+    "ethusdt",
+]
 
 [data.polymarket]
-enabled = true
-asset_ids = []
+asset_ids = [
+    "36611601994598064963963945126836931092898876276285483846643989066909260027976",
+    "35142269008368447344149200162172988768455458523912390200720542353563349846516",
+    "31350568862092723935541057382024368459043069835193724413917125584476924354161",
+    "16634232271505914208808176854232892311168886246510764140551751125927613861239",
+]
 auto_fetch_limit = 10
+enabled = true
+tags = [
+    "crypto",
+    "5m",
+    "15m",
+    "1h",
+    "daily",
+]
 
 [data.uniswap]
-enabled = false
 chain = "ethereum"
+enabled = false
 
 [[data.uniswap.pools]]
 address = "0x88e6A0c2dDD26FEEb64F039a2c41296FcB3f5640"
-token0_symbol = "USDC"
+invert_price = true
 token0_address = "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48"
 token0_decimals = 6
-token1_symbol = "WETH"
+token0_symbol = "USDC"
 token1_address = "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2"
 token1_decimals = 18
-invert_price = true
+token1_symbol = "WETH"
+
+[logging]
+level = "info"
 
 [visualization]
-prometheus_port = 9000
 output_dir = "data_output"
+prometheus_port = 9000

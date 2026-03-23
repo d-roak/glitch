@@ -124,36 +124,46 @@ async fn resolve_asset_ids(config: &AppConfig) -> Vec<String> {
         return config.data.polymarket.asset_ids.clone();
     }
 
-    // 3. Auto-fetch top markets
+    // 3. Auto-fetch top markets across all configured tags
     let limit = config.data.polymarket.auto_fetch_limit;
-    tracing::info!(limit, "no asset IDs configured, fetching top markets...");
+    let tags = &config.data.polymarket.tags;
+    tracing::info!(limit, ?tags, "no asset IDs configured, fetching top markets...");
 
     let gamma = GammaClient::new();
-    match gamma
-        .get_events(&EventQuery {
-            active: Some(true),
-            closed: Some(false),
-            order: Some("volume".into()),
-            ascending: Some(false),
-            limit: Some(limit),
-            ..Default::default()
-        })
-        .await
-    {
-        Ok(events) => {
-            let ids: Vec<String> = events
-                .iter()
-                .flat_map(|e| &e.markets)
-                .filter(|m| m.active && !m.closed && m.enable_order_book)
-                .flat_map(|m| &m.clob_token_ids)
-                .cloned()
-                .collect();
-            tracing::info!(count = ids.len(), "fetched markets from Gamma API");
-            ids
-        }
-        Err(e) => {
-            tracing::error!(err = %e, "failed to fetch markets from Gamma API");
-            Vec::new()
+    let mut all_ids = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+
+    for tag in tags {
+        match gamma
+            .get_events(&EventQuery {
+                active: Some(true),
+                closed: Some(false),
+                order: Some("volume".into()),
+                ascending: Some(false),
+                limit: Some(limit),
+                tag_slug: if tag.is_empty() { None } else { Some(tag.clone()) },
+                ..Default::default()
+            })
+            .await
+        {
+            Ok(events) => {
+                for id in events
+                    .iter()
+                    .flat_map(|e| &e.markets)
+                    .filter(|m| m.active && !m.closed && m.enable_order_book)
+                    .flat_map(|m| &m.clob_token_ids)
+                {
+                    if seen.insert(id.clone()) {
+                        all_ids.push(id.clone());
+                    }
+                }
+            }
+            Err(e) => {
+                tracing::warn!(tag, err = %e, "failed to fetch markets for tag");
+            }
         }
     }
+
+    tracing::info!(count = all_ids.len(), "fetched markets from Gamma API");
+    all_ids
 }

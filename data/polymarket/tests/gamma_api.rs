@@ -35,3 +35,26 @@ async fn test_fetch_active_events_from_gamma_api() {
     eprintln!("Token IDs: {:?}", market.clob_token_ids);
     eprintln!("enableOrderBook: {}", market.enable_order_book);
 }
+
+#[tokio::test]
+async fn test_fetch_crypto_events_by_tag() {
+    let gamma = GammaClient::new();
+    let events = gamma
+        .get_events(&EventQuery {
+            active: Some(true),
+            closed: Some(false),
+            order: Some("volume".into()),
+            ascending: Some(false),
+            limit: Some(5),
+            tag_slug: Some("crypto".into()),
+            ..Default::default()
+        })
+        .await
+        .expect("failed to fetch crypto events");
+
+    assert!(!events.is_empty(), "should return crypto events");
+
+    for event in &events {
+        eprintln!("Crypto event: {}", event.title);
+    }
+}

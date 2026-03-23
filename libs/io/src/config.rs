@@ -90,6 +90,8 @@ pub struct PolymarketConfig {
     pub asset_ids: Vec<String>,
     #[serde(default = "default_auto_fetch_limit")]
     pub auto_fetch_limit: u32,
+    #[serde(default = "default_tags")]
+    pub tags: Vec<String>,
 }
 
 impl Default for PolymarketConfig {
@@ -98,8 +100,13 @@ impl Default for PolymarketConfig {
             enabled: true,
             asset_ids: Vec::new(),
             auto_fetch_limit: 10,
+            tags: default_tags(),
         }
     }
+}
+
+fn default_tags() -> Vec<String> {
+    vec!["crypto".into(), "5m".into(), "15m".into(), "1h".into(), "daily".into()]
 }
 
 fn default_true() -> bool {

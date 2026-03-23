@@ -200,8 +200,113 @@ pub struct EventQuery {
     pub closed: Option<bool>,
     pub slug: Option<String>,
     pub tag_id: Option<String>,
+    pub tag_slug: Option<String>,
     pub order: Option<String>,
     pub ascending: Option<bool>,
     pub limit: Option<u32>,
     pub offset: Option<u32>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_gamma_market_with_stringified_arrays() {
+        let json = r#"{
+            "id": "559657",
+            "question": "Will BTC hit $100k?",
+            "conditionId": "0xabc",
+            "slug": "btc-100k",
+            "active": true,
+            "closed": false,
+            "clobTokenIds": "[\"token_yes\", \"token_no\"]",
+            "outcomes": "[\"Yes\", \"No\"]",
+            "enableOrderBook": true,
+            "negRisk": false
+        }"#;
+
+        let market: GammaMarket = serde_json::from_str(json).unwrap();
+        assert_eq!(market.id, "559657");
+        assert_eq!(market.question, "Will BTC hit $100k?");
+        assert_eq!(market.clob_token_ids, vec!["token_yes", "token_no"]);
+        assert_eq!(market.outcomes, vec!["Yes", "No"]);
+        assert!(market.enable_order_book);
+    }
+
+    #[test]
+    fn test_gamma_market_with_real_arrays() {
+        let json = r#"{
+            "id": "123",
+            "question": "Test?",
+            "clobTokenIds": ["a", "b"],
+            "outcomes": ["Yes", "No"],
+            "enableOrderBook": true
+        }"#;
+
+        let market: GammaMarket = serde_json::from_str(json).unwrap();
+        assert_eq!(market.clob_token_ids, vec!["a", "b"]);
+        assert_eq!(market.outcomes, vec!["Yes", "No"]);
+    }
+
+    #[test]
+    fn test_gamma_market_with_numeric_id() {
+        let json = r#"{"id": 42, "question": "test"}"#;
+        let market: GammaMarket = serde_json::from_str(json).unwrap();
+        assert_eq!(market.id, "42");
+    }
+
+    #[test]
+    fn test_gamma_event_with_nested_markets() {
+        let json = r#"{
+            "id": "100",
+            "slug": "test-event",
+            "title": "Test Event",
+            "active": true,
+            "closed": false,
+            "markets": [{
+                "id": "200",
+                "question": "Will X happen?",
+                "clobTokenIds": "[\"tok1\", \"tok2\"]",
+                "outcomes": "[\"Yes\", \"No\"]",
+                "enableOrderBook": true
+            }]
+        }"#;
+
+        let event: GammaEvent = serde_json::from_str(json).unwrap();
+        assert_eq!(event.title, "Test Event");
+        assert_eq!(event.markets.len(), 1);
+        assert_eq!(event.markets[0].clob_token_ids.len(), 2);
+    }
+
+    #[test]
+    fn test_gamma_event_ignores_unknown_fields() {
+        let json = r#"{
+            "id": "1",
+            "title": "Test",
+            "volume": 12345.67,
+            "volume24hr": 100.0,
+            "liquidityClob": 500.0,
+            "negRiskMarketID": "0xfoo",
+            "commentCount": 42,
+            "markets": []
+        }"#;
+
+        let event: GammaEvent = serde_json::from_str(json).unwrap();
+        assert_eq!(event.title, "Test");
+    }
+
+    #[test]
+    fn test_orderbook_snapshot_deserialization() {
+        let json = r#"{
+            "bids": [{"price": "0.48", "size": "100"}],
+            "asks": [{"price": "0.52", "size": "200"}]
+        }"#;
+
+        let book: OrderbookSnapshot = serde_json::from_str(json).unwrap();
+        assert_eq!(book.bids.len(), 1);
+        assert_eq!(book.asks.len(), 1);
+        assert_eq!(book.bids[0].price, "0.48");
+        assert_eq!(book.asks[0].size, "200");
+    }
 }
