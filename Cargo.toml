@@ -15,6 +15,7 @@ members = [
     "risk",
     "visualization",
     "strategies/_template",
+    "strategies/contrarian-close",
 ]
 
 [workspace.dependencies]

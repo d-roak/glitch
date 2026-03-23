@@ -16,8 +16,8 @@ pub struct HeartbeatHandle {
 }
 
 impl HeartbeatHandle {
-    pub fn spawn(host: String, creds: ApiCredentials) -> Self {
-        let task = tokio::spawn(heartbeat_loop(host, creds));
+    pub fn spawn(host: String, funder: String, creds: ApiCredentials) -> Self {
+        let task = tokio::spawn(heartbeat_loop(host, funder, creds));
         Self { task }
     }
 
@@ -26,7 +26,7 @@ impl HeartbeatHandle {
     }
 }
 
-async fn heartbeat_loop(host: String, creds: ApiCredentials) {
+async fn heartbeat_loop(host: String, funder: String, creds: ApiCredentials) {
     let http = Client::new();
     let heartbeat_id = Arc::new(Mutex::new(String::new()));
     let mut interval = tokio::time::interval(HEARTBEAT_INTERVAL);
@@ -45,7 +45,7 @@ async fn heartbeat_loop(host: String, creds: ApiCredentials) {
 
         let result = http
             .post(format!("{host}{path}"))
-            .header("POLY_ADDRESS", &creds.api_key) // funder address needed here
+            .header("POLY_ADDRESS", &funder)
             .header("POLY_API_KEY", &headers.api_key)
             .header("POLY_SIGNATURE", &headers.signature)
             .header("POLY_TIMESTAMP", &headers.timestamp)

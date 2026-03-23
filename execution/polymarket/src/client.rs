@@ -32,6 +32,7 @@ impl PolymarketBroker {
         }
         let handle = HeartbeatHandle::spawn(
             self.config.host.clone(),
+            self.config.funder.clone(),
             self.config.credentials.clone(),
         );
         self.heartbeat = Some(handle);

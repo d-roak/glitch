@@ -58,6 +58,8 @@ pub struct AppConfig {
     #[serde(default)]
     pub data: DataConfig,
     #[serde(default)]
+    pub execution: ExecutionConfig,
+    #[serde(default)]
     pub visualization: VisualizationConfig,
 }
 
@@ -163,4 +165,52 @@ fn default_prometheus_port() -> u16 {
 
 fn default_output_dir() -> String {
     "data_output".into()
+}
+
+// ── Execution config ────────────────────────────────────────
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ExecutionConfig {
+    #[serde(default)]
+    pub polymarket: PolymarketExecConfig,
+}
+
+/// Polymarket execution config.
+/// Credentials (private_key, api_key, api_secret, api_passphrase) are loaded
+/// from environment variables — never stored in config files.
+///
+/// Required env vars:
+///   POLY_PRIVATE_KEY — Ethereum private key for EIP-712 signing
+///   POLY_API_KEY — CLOB API key
+///   POLY_API_SECRET — CLOB API secret (base64)
+///   POLY_API_PASSPHRASE — CLOB API passphrase
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PolymarketExecConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default = "default_poly_host")]
+    pub host: String,
+    #[serde(default)]
+    pub funder: String,
+    #[serde(default = "default_signature_type")]
+    pub signature_type: u8,
+}
+
+impl Default for PolymarketExecConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            host: default_poly_host(),
+            funder: String::new(),
+            signature_type: 2,
+        }
+    }
+}
+
+fn default_poly_host() -> String {
+    "https://clob.polymarket.com".into()
+}
+
+fn default_signature_type() -> u8 {
+    2 // GnosisSafe
 }

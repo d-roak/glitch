@@ -35,6 +35,12 @@ token1_address = "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2"
 token1_decimals = 18
 token1_symbol = "WETH"
 
+[execution.polymarket]
+enabled = false
+host = "https://clob.polymarket.com"
+funder = ""          # proxy wallet address (from polymarket.com/settings)
+signature_type = 2   # 0=EOA, 1=POLY_PROXY, 2=GNOSIS_SAFE
+
 [logging]
 level = "info"
 
