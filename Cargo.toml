@@ -11,6 +11,7 @@ members = [
     "data/uniswap",
     "data",
     "execution",
+    "execution/polymarket",
     "risk",
     "visualization",
     "strategies/_template",
@@ -27,6 +28,7 @@ glitch-data-binance = { path = "data/binance" }
 glitch-data-polymarket = { path = "data/polymarket" }
 glitch-data-uniswap = { path = "data/uniswap" }
 glitch-execution = { path = "execution" }
+glitch-execution-polymarket = { path = "execution/polymarket" }
 glitch-risk = { path = "risk" }
 
 tokio = { version = "1", features = ["full"] }

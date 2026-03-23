@@ -4,6 +4,11 @@ level = "info"
 [data.binance]
 symbols = ["btcusdt", "ethusdt"]
 
+[data.polymarket]
+enabled = true
+asset_ids = []
+auto_fetch_limit = 10
+
 [data.uniswap]
 enabled = false
 chain = "ethereum"

@@ -68,6 +68,14 @@ glitch/
 - **Obsidian for knowledge**: interconnected notes with graph view, not flat docs
 - **Data pipeline**: ingestion → normalization → storage → feature computation → signal → execution
 
+### Visualization Stack
+
+Three tiers, each purpose-built for a different workflow:
+
+- **Jupyter** (`research/`) — exploratory analysis, backtesting, signal research. Python notebooks with numpy/pandas/matplotlib. Output stays in research submodule.
+- **Grafana** — live monitoring of production feeds. Reads from Prometheus metrics exported by `glitch-viz::metrics` (`:9000/metrics`). Dashboards for quote spreads, trade volumes, latency, system health.
+- **TUI** (`visualization/tui/`) — real-time execution monitoring. Rust `ratatui` terminal UI for watching active orders, fills, P&L, heartbeat status, and position state during live trading. This is the operator console — not for research, not for historical analysis.
+
 ## Best Practices
 
 - Write clear, concise commit messages without mentioning Claude

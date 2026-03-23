@@ -45,13 +45,17 @@ ci: fmt-check lint test
 
 # ── Data Feeds ─────────────────────────────────────────────────
 
-# Run the live data feed (Binance + optional Uniswap V3)
+# Run the Polymarket feed (stdout, config-driven)
 feed:
     cargo run --example feed -p glitch-data
 
-# Run the live data feed with Uniswap V3 (requires ETH_WS_URL)
-feed-uni ws_url:
-    ETH_WS_URL={{ws_url}} cargo run --example feed -p glitch-data
+# Run the Polymarket TUI (market selector → execution monitor)
+tui:
+    cargo run --example tui -p glitch-data
+
+# Run TUI with specific asset IDs (skips selector)
+tui-poly ids:
+    POLYMARKET_ASSET_IDS={{ids}} cargo run --example tui -p glitch-data
 
 # ── Visualization ──────────────────────────────────────────────
 

@@ -71,6 +71,8 @@ pub struct DataConfig {
     #[serde(default)]
     pub binance: BinanceConfig,
     #[serde(default)]
+    pub polymarket: PolymarketConfig,
+    #[serde(default)]
     pub uniswap: UniswapConfig,
 }
 
@@ -78,6 +80,34 @@ pub struct DataConfig {
 pub struct BinanceConfig {
     #[serde(default)]
     pub symbols: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PolymarketConfig {
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub asset_ids: Vec<String>,
+    #[serde(default = "default_auto_fetch_limit")]
+    pub auto_fetch_limit: u32,
+}
+
+impl Default for PolymarketConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            asset_ids: Vec::new(),
+            auto_fetch_limit: 10,
+        }
+    }
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_auto_fetch_limit() -> u32 {
+    10
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

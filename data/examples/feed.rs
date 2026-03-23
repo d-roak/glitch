@@ -1,34 +1,49 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use glitch_core::{Chain, MarketEvent};
-use glitch_data::{Binance, ConnectorConfig, DexConfig, DexConnector, Exchange, PoolConfig, TokenInfo, UniswapV3};
+use glitch_core::MarketEvent;
+use glitch_data::{ConnectorConfig, Exchange, Polymarket};
+use glitch_data_polymarket::rest::{ClobReader, GammaClient};
+use glitch_data_polymarket::types::EventQuery;
+use glitch_io::config::{load_config, AppConfig};
 use metrics_exporter_prometheus::PrometheusBuilder;
 use tokio::sync::broadcast;
 use tracing_subscriber::EnvFilter;
 
 #[tokio::main]
 async fn main() {
+    let config: AppConfig = load_config(Path::new("config")).expect("failed to load config");
+
+    let filter = format!("glitch={}", config.logging.level);
     tracing_subscriber::fmt()
-        .with_env_filter(EnvFilter::from_default_env().add_directive("glitch=info".parse().unwrap()))
+        .with_env_filter(EnvFilter::from_default_env().add_directive(filter.parse().unwrap()))
         .init();
 
-    // Prometheus exporter on :9000/metrics
+    tracing::info!("loaded config");
+
+    let port = config.visualization.prometheus_port;
     PrometheusBuilder::new()
-        .with_http_listener(([0, 0, 0, 0], 9000))
+        .with_http_listener(([0, 0, 0, 0], port))
         .install()
         .expect("failed to start Prometheus exporter");
+    tracing::info!(port, "Prometheus metrics started");
 
-    tracing::info!("Prometheus metrics at http://localhost:9000/metrics");
+    if !config.data.polymarket.enabled {
+        tracing::info!("Polymarket disabled in config");
+        return;
+    }
 
     let (tx, _) = broadcast::channel::<MarketEvent>(4096);
 
-    // Start JSONL sink
+    // JSONL sink
     let rx_sink = tx.subscribe();
-    let sink_handle = glitch_viz::sink::start_jsonl_sink(rx_sink, PathBuf::from("data_output"));
+    let _sink_handle = glitch_viz::sink::start_jsonl_sink(
+        rx_sink,
+        PathBuf::from(&config.visualization.output_dir),
+    );
 
-    // Start metrics recorder
+    // Metrics recorder
     let mut rx_metrics = tx.subscribe();
-    let metrics_handle = tokio::spawn(async move {
+    let _metrics_handle = tokio::spawn(async move {
         loop {
             match rx_metrics.recv().await {
                 Ok(event) => glitch_viz::metrics::record_event(&event),
@@ -40,47 +55,35 @@ async fn main() {
         }
     });
 
-    // Start Binance connector for BTC/USDT
-    let binance = Binance;
-    let _binance_handle = binance.start(
-        ConnectorConfig {
-            symbols: vec!["btcusdt".into()],
-        },
-        tx.clone(),
-    );
-
-    // Start Uniswap V3 connector for USDC/WETH pool (if ETH_WS_URL is set)
-    if let Ok(ws_url) = std::env::var("ETH_WS_URL") {
-        let uniswap = UniswapV3;
-        let _uniswap_handle = uniswap.start(
-            DexConfig {
-                ws_url,
-                chain: Chain::Ethereum,
-                pools: vec![PoolConfig {
-                    pool_address: "0x88e6A0c2dDD26FEEb64F039a2c41296FcB3f5640".into(),
-                    token0: TokenInfo {
-                        address: "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48".into(),
-                        symbol: "USDC".into(),
-                        decimals: 6,
-                    },
-                    token1: TokenInfo {
-                        address: "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2".into(),
-                        symbol: "WETH".into(),
-                        decimals: 18,
-                    },
-                    invert_price: true,
-                }],
-            },
-            tx.clone(),
-        );
-        tracing::info!("listening for WETH/USDC swaps on Uniswap V3...");
-    } else {
-        tracing::info!("ETH_WS_URL not set, skipping Uniswap V3 connector");
+    // Resolve asset IDs: env var > config > auto-fetch
+    let asset_ids = resolve_asset_ids(&config).await;
+    if asset_ids.is_empty() {
+        tracing::error!("no asset IDs to subscribe to");
+        return;
     }
+
+    for id in &asset_ids {
+        tracing::info!(token_id = %id, "subscribing");
+    }
+
+    // Print orderbook snapshot for first asset
+    let clob = ClobReader::new();
+    if let Ok(book) = clob.get_orderbook(&asset_ids[0]).await {
+        tracing::info!(
+            token_id = %asset_ids[0],
+            bids = book.bids.len(),
+            asks = book.asks.len(),
+            "orderbook snapshot"
+        );
+    }
+
+    // Start Polymarket WebSocket feed
+    let polymarket = Polymarket;
+    let _handle = polymarket.start(ConnectorConfig { symbols: asset_ids }, tx.clone());
 
     // Print events to stdout
     let mut rx_print = tx.subscribe();
-    tracing::info!("listening for events...");
+    tracing::info!("listening for Polymarket events...");
     loop {
         match rx_print.recv().await {
             Ok(event) => match &event {
@@ -103,7 +106,54 @@ async fn main() {
             Err(broadcast::error::RecvError::Closed) => break,
         }
     }
+}
 
-    let _ = sink_handle.await;
-    let _ = metrics_handle.await;
+async fn resolve_asset_ids(config: &AppConfig) -> Vec<String> {
+    // 1. Env var override
+    if let Ok(ids) = std::env::var("POLYMARKET_ASSET_IDS") {
+        let ids: Vec<String> = ids.split(',').map(|s| s.trim().into()).filter(|s: &String| !s.is_empty()).collect();
+        if !ids.is_empty() {
+            tracing::info!("using asset IDs from POLYMARKET_ASSET_IDS env var");
+            return ids;
+        }
+    }
+
+    // 2. Config file
+    if !config.data.polymarket.asset_ids.is_empty() {
+        tracing::info!("using asset IDs from config");
+        return config.data.polymarket.asset_ids.clone();
+    }
+
+    // 3. Auto-fetch top markets
+    let limit = config.data.polymarket.auto_fetch_limit;
+    tracing::info!(limit, "no asset IDs configured, fetching top markets...");
+
+    let gamma = GammaClient::new();
+    match gamma
+        .get_events(&EventQuery {
+            active: Some(true),
+            closed: Some(false),
+            order: Some("volume".into()),
+            ascending: Some(false),
+            limit: Some(limit),
+            ..Default::default()
+        })
+        .await
+    {
+        Ok(events) => {
+            let ids: Vec<String> = events
+                .iter()
+                .flat_map(|e| &e.markets)
+                .filter(|m| m.active && !m.closed && m.enable_order_book)
+                .flat_map(|m| &m.clob_token_ids)
+                .cloned()
+                .collect();
+            tracing::info!(count = ids.len(), "fetched markets from Gamma API");
+            ids
+        }
+        Err(e) => {
+            tracing::error!(err = %e, "failed to fetch markets from Gamma API");
+            Vec::new()
+        }
+    }
 }
