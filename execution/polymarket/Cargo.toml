@@ -19,3 +19,6 @@ async-trait = "0.1"
 hmac = "0.12"
 sha2 = "0.10"
 base64 = "0.22"
+alloy = { workspace = true, features = ["sol-types", "signers", "signer-local"] }
+rand = { workspace = true }
+hex = "0.4"

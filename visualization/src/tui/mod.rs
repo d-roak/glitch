@@ -2,7 +2,8 @@ mod render;
 mod state;
 
 pub use state::{
-    ExecEvent, LogLevel, OutcomeToken, SelectableEvent, SelectableQuestion, TuiAction, TuiState,
+    ExecEvent, LogLevel, OrderForm, OutcomeToken, SelectableEvent, SelectableQuestion, TuiAction,
+    TuiState,
 };
 
 use std::io;
@@ -78,13 +79,76 @@ pub async fn run(
 }
 
 fn handle_key(state: &mut TuiState, code: KeyCode) -> Option<TuiAction> {
+    // Order form overlay (highest priority)
+    if state.order_form.is_some() {
+        match code {
+            KeyCode::Esc => state.close_order_form(),
+            KeyCode::Tab => {
+                if let Some(ref mut form) = state.order_form {
+                    form.active_field = form.active_field.next();
+                }
+            }
+            KeyCode::BackTab => {
+                if let Some(ref mut form) = state.order_form {
+                    form.active_field = form.active_field.prev();
+                }
+            }
+            KeyCode::Char(' ') => {
+                if let Some(ref mut form) = state.order_form {
+                    if form.active_field == state::OrderFormField::Side {
+                        form.toggle_side();
+                    }
+                }
+            }
+            KeyCode::Char(c) => {
+                if let Some(ref mut form) = state.order_form {
+                    form.type_char(c);
+                }
+            }
+            KeyCode::Backspace => {
+                if let Some(ref mut form) = state.order_form {
+                    form.backspace();
+                }
+            }
+            KeyCode::Enter => {
+                let result = state.order_form.as_ref().and_then(|form| {
+                    match form.validate() {
+                        Ok((price, size)) => Some(TuiAction::PlaceOrder {
+                            token_id: form.token_id.clone(),
+                            side: form.side,
+                            price,
+                            size,
+                        }),
+                        Err(_) => None,
+                    }
+                });
+                if let Some(ref mut form) = state.order_form {
+                    match form.validate() {
+                        Ok(_) => {
+                            state.order_form = None;
+                            return result;
+                        }
+                        Err(e) => form.error = Some(e),
+                    }
+                }
+            }
+            _ => {}
+        }
+        return None;
+    }
+
     // Market selector sub-screen
     if state.active_tab == Tab::Config && state.config_view == ConfigView::MarketSelect {
         match code {
             KeyCode::Esc | KeyCode::Backspace => state.select_back(),
             KeyCode::Up | KeyCode::Char('k') => state.select_move_up(),
             KeyCode::Down | KeyCode::Char('j') => state.select_move_down(),
-            KeyCode::Char(' ') => state.select_toggle(),
+            KeyCode::Char(' ') => {
+                let new_ids = state.select_toggle();
+                if !new_ids.is_empty() {
+                    return Some(TuiAction::SubscribeMarkets(new_ids));
+                }
+            }
             KeyCode::Char('a') => state.select_all(),
             KeyCode::Enter if state.select_dirty => {
                 let ids = state.select_selected_ids();
@@ -103,6 +167,20 @@ fn handle_key(state: &mut TuiState, code: KeyCode) -> Option<TuiAction> {
             KeyCode::Up | KeyCode::Char('k') => state.config_overview_up(),
             KeyCode::Down | KeyCode::Char('j') => state.config_overview_down(),
             KeyCode::Enter => state.config_overview_enter(),
+            KeyCode::Tab => state.next_tab(),
+            KeyCode::BackTab => state.prev_tab(),
+            _ => {}
+        }
+        return None;
+    }
+
+    // Markets tab with cursor navigation
+    if state.active_tab == Tab::Markets {
+        match code {
+            KeyCode::Char('q') => return None, // handled by caller
+            KeyCode::Up | KeyCode::Char('k') => state.market_move_up(),
+            KeyCode::Down | KeyCode::Char('j') => state.market_move_down(),
+            KeyCode::Char('o') | KeyCode::Enter => state.open_order_form(),
             KeyCode::Tab => state.next_tab(),
             KeyCode::BackTab => state.prev_tab(),
             _ => {}

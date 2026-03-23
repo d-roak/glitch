@@ -56,6 +56,17 @@ async fn main() -> io::Result<()> {
         let (_exec_tx, exec_rx) = tui::dummy_exec_channel();
 
         match tui::run(&mut terminal, &mut state, market_rx, exec_rx).await? {
+            Some(TuiAction::PlaceOrder { .. }) => {
+                state.push_log(glitch_viz::tui::LogLevel::Warn, "execution not available in TUI mode — use `just bot`".into());
+            }
+            Some(TuiAction::SubscribeMarkets(new_ids)) => {
+                // Start tracking new markets immediately
+                let polymarket = Polymarket;
+                let _h = polymarket.start(
+                    ConnectorConfig { symbols: new_ids },
+                    tx.clone(),
+                );
+            }
             Some(TuiAction::ConfigSaved(new_ids)) => {
                 save_asset_ids_to_config(CONFIG_PATH, &new_ids);
                 state.push_log(

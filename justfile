@@ -57,6 +57,10 @@ tui:
 tui-poly ids:
     POLYMARKET_ASSET_IDS={{ids}} cargo run --example tui -p glitch-data
 
+# Run the trading bot (data + execution + strategy + TUI)
+bot:
+    cargo run --example bot -p glitch-data
+
 # ── Visualization ──────────────────────────────────────────────
 
 # Start Prometheus metrics endpoint (runs feed with metrics on :9000)

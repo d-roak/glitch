@@ -26,6 +26,11 @@ pub fn render(f: &mut Frame, state: &mut TuiState) {
     }
 
     render_status(f, chunks[2], state);
+
+    // Order form overlay
+    if let Some(ref form) = state.order_form {
+        render_order_form(f, f.area(), form);
+    }
 }
 
 fn render_tabs(f: &mut Frame, area: Rect, state: &TuiState) {
@@ -160,32 +165,40 @@ fn render_market_select(f: &mut Frame, area: Rect, state: &mut TuiState) {
 // ── Markets tab ─────────────────────────────────────────────
 
 fn render_markets(f: &mut Frame, area: Rect, state: &TuiState) {
-    let mut rows: Vec<(&String, &MarketState)> = state.markets.iter().collect();
-    rows.sort_by(|a, b| a.1.symbol.cmp(&b.1.symbol));
+    let keys = state.sorted_market_keys();
 
-    let header = Row::new(vec!["Market", "Outcome", "Bid", "Ask", "Spread", "Last", "Trades"])
+    let header = Row::new(vec!["", "Market", "Outcome", "Bid", "Ask", "Spread", "Last", "Trades"])
         .style(Style::default().bold()).bottom_margin(1);
 
-    let table_rows: Vec<Row> = rows.iter().map(|(token_id, m)| {
+    let table_rows: Vec<Row> = keys.iter().enumerate().map(|(i, token_id)| {
+        let m = &state.markets[token_id];
         let spread = m.ask - m.bid;
         let sc = if spread > Decimal::new(10, 2) { Color::Red }
                  else if spread > Decimal::new(5, 2) { Color::Yellow }
                  else { Color::Green };
+        let cursor = if i == state.market_cursor { "▸" } else { " " };
+        let row_style = if i == state.market_cursor {
+            Style::default().fg(Color::Cyan)
+        } else {
+            Style::default()
+        };
         Row::new(vec![
-            Cell::from(truncate(&state.registry.short_name(token_id), 30)),
+            Cell::from(cursor),
+            Cell::from(truncate(&state.registry.short_name(token_id), 28)),
             Cell::from(state.registry.outcome(token_id)),
             Cell::from(fmt_price(m.bid)),
             Cell::from(fmt_price(m.ask)),
             Cell::from(fmt_price(spread)).style(Style::default().fg(sc)),
             Cell::from(fmt_price(m.last_price)),
             Cell::from(m.trade_count.to_string()),
-        ])
+        ]).style(row_style)
     }).collect();
 
     let table = Table::new(table_rows, [
-        Constraint::Length(32), Constraint::Length(6), Constraint::Length(8),
-        Constraint::Length(8), Constraint::Length(8), Constraint::Length(8), Constraint::Length(7),
-    ]).header(header).block(Block::default().borders(Borders::ALL).title(" Markets "));
+        Constraint::Length(2), Constraint::Length(30), Constraint::Length(6),
+        Constraint::Length(8), Constraint::Length(8), Constraint::Length(8),
+        Constraint::Length(8), Constraint::Length(7),
+    ]).header(header).block(Block::default().borders(Borders::ALL).title(" Markets (o: order) "));
     f.render_widget(table, area);
 }
 
@@ -259,10 +272,15 @@ fn render_status(f: &mut Frame, area: Rect, state: &TuiState) {
     };
     let active = state.orders.iter().filter(|o| o.status == "LIVE").count();
 
-    let help = match (state.active_tab, state.config_view) {
-        (Tab::Config, ConfigView::MarketSelect) => "↑↓:nav Space:toggle a:all Enter:save Esc:back",
-        (Tab::Config, ConfigView::Overview) => "↑↓:nav Enter:open q:quit Tab:switch",
-        _ => "q:quit Tab:switch",
+    let help = if state.order_form.is_some() {
+        "Tab:field Space:side ←:erase Enter:submit Esc:cancel"
+    } else {
+        match (state.active_tab, state.config_view) {
+            (Tab::Config, ConfigView::MarketSelect) => "↑↓:nav Space:toggle a:all Enter:save Esc:back",
+            (Tab::Config, ConfigView::Overview) => "↑↓:nav Enter:open q:quit Tab:switch",
+            (Tab::Markets, _) => "↑↓:nav o:order q:quit Tab:switch",
+            _ => "q:quit Tab:switch",
+        }
     };
 
     let line = Line::from(vec![
@@ -273,6 +291,89 @@ fn render_status(f: &mut Frame, area: Rect, state: &TuiState) {
         ), Style::default().fg(Color::DarkGray)),
     ]);
     f.render_widget(Paragraph::new(line), area);
+}
+
+fn render_order_form(f: &mut Frame, area: Rect, form: &OrderForm) {
+    // Center a popup
+    let w = 50.min(area.width.saturating_sub(4));
+    let h = 12.min(area.height.saturating_sub(4));
+    let x = (area.width - w) / 2 + area.x;
+    let y = (area.height - h) / 2 + area.y;
+    let popup = Rect::new(x, y, w, h);
+
+    f.render_widget(Clear, popup);
+
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_style(Style::default().fg(Color::Cyan))
+        .title(format!(" Order: {} ({}) ", truncate(&form.market_name, 20), form.outcome));
+
+    let inner = block.inner(popup);
+    f.render_widget(block, popup);
+
+    let rows = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([
+            Constraint::Length(1), // side
+            Constraint::Length(1), // spacer
+            Constraint::Length(1), // price
+            Constraint::Length(1), // spacer
+            Constraint::Length(1), // size
+            Constraint::Length(1), // spacer
+            Constraint::Length(1), // error or submit hint
+        ])
+        .split(inner);
+
+    let side_style = if form.active_field == OrderFormField::Side {
+        Style::default().fg(Color::Cyan).bold()
+    } else {
+        Style::default()
+    };
+    let (buy_style, sell_style) = match form.side {
+        Side::Buy => (Style::default().fg(Color::Green).bold(), Style::default().fg(Color::DarkGray)),
+        Side::Sell => (Style::default().fg(Color::DarkGray), Style::default().fg(Color::Red).bold()),
+    };
+    let side_line = Line::from(vec![
+        Span::styled("  Side:  ", side_style),
+        Span::styled("BUY", buy_style),
+        Span::raw("  ◀▶  "),
+        Span::styled("SELL", sell_style),
+    ]);
+    f.render_widget(Paragraph::new(side_line), rows[0]);
+
+    let price_style = if form.active_field == OrderFormField::Price {
+        Style::default().fg(Color::Cyan).bold()
+    } else {
+        Style::default()
+    };
+    let cursor = if form.active_field == OrderFormField::Price { "▏" } else { "" };
+    f.render_widget(
+        Paragraph::new(format!("  Price: {}{cursor}", form.price_input)).style(price_style),
+        rows[2],
+    );
+
+    let size_style = if form.active_field == OrderFormField::Size {
+        Style::default().fg(Color::Cyan).bold()
+    } else {
+        Style::default()
+    };
+    let cursor = if form.active_field == OrderFormField::Size { "▏" } else { "" };
+    f.render_widget(
+        Paragraph::new(format!("  Size:  {}{cursor}", form.size_input)).style(size_style),
+        rows[4],
+    );
+
+    if let Some(ref err) = form.error {
+        f.render_widget(
+            Paragraph::new(format!("  {err}")).style(Style::default().fg(Color::Red)),
+            rows[6],
+        );
+    } else {
+        f.render_widget(
+            Paragraph::new("  Enter to submit, Esc to cancel").style(Style::default().fg(Color::DarkGray)),
+            rows[6],
+        );
+    }
 }
 
 fn truncate(s: &str, max: usize) -> String {

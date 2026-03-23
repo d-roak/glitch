@@ -135,6 +135,17 @@ fn truncate_id(s: &str) -> String {
     if s.len() <= 12 { s.to_string() } else { format!("{}…", &s[..11]) }
 }
 
+fn is_short_term_title(title: &str) -> bool {
+    let t = title.to_lowercase();
+    t.contains("up or down")
+        || t.contains("5m")
+        || t.contains("15m")
+        || t.contains("5 min")
+        || t.contains("15 min")
+        || t.contains("1 hour")
+        || t.contains("1h")
+}
+
 // ── Main state ──────────────────────────────────────────────
 
 pub struct TuiState {
@@ -154,6 +165,10 @@ pub struct TuiState {
     pub select_loading: bool,
     pub select_error: Option<String>,
     pub select_dirty: bool,
+
+    // Markets tab
+    pub market_cursor: usize,
+    pub order_form: Option<OrderForm>,
 
     // Running state
     pub markets: HashMap<String, MarketState>,
@@ -236,6 +251,119 @@ pub enum ExecEvent {
 #[derive(Debug)]
 pub enum TuiAction {
     ConfigSaved(Vec<String>),
+    PlaceOrder {
+        token_id: String,
+        side: Side,
+        price: Decimal,
+        size: Decimal,
+    },
+    /// New markets were selected — caller should subscribe to these token IDs immediately.
+    SubscribeMarkets(Vec<String>),
+}
+
+// ── Order form ──────────────────────────────────────────────
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OrderFormField {
+    Side,
+    Price,
+    Size,
+}
+
+impl OrderFormField {
+    pub const ALL: [OrderFormField; 3] = [
+        OrderFormField::Side,
+        OrderFormField::Price,
+        OrderFormField::Size,
+    ];
+
+    pub fn next(self) -> Self {
+        match self {
+            Self::Side => Self::Price,
+            Self::Price => Self::Size,
+            Self::Size => Self::Side,
+        }
+    }
+
+    pub fn prev(self) -> Self {
+        match self {
+            Self::Side => Self::Size,
+            Self::Price => Self::Side,
+            Self::Size => Self::Price,
+        }
+    }
+}
+
+pub struct OrderForm {
+    pub token_id: String,
+    pub market_name: String,
+    pub outcome: String,
+    pub active_field: OrderFormField,
+    pub side: Side,
+    pub price_input: String,
+    pub size_input: String,
+    pub error: Option<String>,
+}
+
+impl OrderForm {
+    pub fn new(token_id: String, market_name: String, outcome: String, current_ask: Decimal) -> Self {
+        Self {
+            token_id,
+            market_name,
+            outcome,
+            active_field: OrderFormField::Price,
+            side: Side::Buy,
+            price_input: if current_ask.is_zero() { String::new() } else { current_ask.to_string() },
+            size_input: "10".into(),
+            error: None,
+        }
+    }
+
+    pub fn toggle_side(&mut self) {
+        self.side = match self.side {
+            Side::Buy => Side::Sell,
+            Side::Sell => Side::Buy,
+        };
+    }
+
+    pub fn type_char(&mut self, c: char) {
+        match self.active_field {
+            OrderFormField::Side => {} // toggle only
+            OrderFormField::Price => {
+                if c.is_ascii_digit() || c == '.' {
+                    self.price_input.push(c);
+                }
+            }
+            OrderFormField::Size => {
+                if c.is_ascii_digit() || c == '.' {
+                    self.size_input.push(c);
+                }
+            }
+        }
+    }
+
+    pub fn backspace(&mut self) {
+        match self.active_field {
+            OrderFormField::Side => {}
+            OrderFormField::Price => { self.price_input.pop(); }
+            OrderFormField::Size => { self.size_input.pop(); }
+        }
+    }
+
+    pub fn validate(&self) -> Result<(Decimal, Decimal), String> {
+        let price: Decimal = self.price_input.parse()
+            .map_err(|_| format!("invalid price: '{}'", self.price_input))?;
+        let size: Decimal = self.size_input.parse()
+            .map_err(|_| format!("invalid size: '{}'", self.size_input))?;
+
+        if price <= Decimal::ZERO || price >= Decimal::ONE {
+            return Err("price must be between 0 and 1".into());
+        }
+        if size <= Decimal::ZERO {
+            return Err("size must be positive".into());
+        }
+        Ok((price, size))
+    }
 }
 
 impl TuiState {
@@ -260,6 +388,8 @@ impl TuiState {
             select_loading: false,
             select_error: None,
             select_dirty: false,
+            market_cursor: 0,
+            order_form: None,
             markets: HashMap::new(),
             orders: Vec::new(),
             fills: VecDeque::new(),
@@ -293,6 +423,37 @@ impl TuiState {
         self.active_tab = Tab::ALL[(idx + Tab::ALL.len() - 1) % Tab::ALL.len()];
     }
 
+    // ── Markets tab ──────────────────────────────────────────
+
+    pub fn sorted_market_keys(&self) -> Vec<String> {
+        let mut keys: Vec<String> = self.markets.keys().cloned().collect();
+        keys.sort();
+        keys
+    }
+
+    pub fn market_move_up(&mut self) {
+        if self.market_cursor > 0 { self.market_cursor -= 1; }
+    }
+
+    pub fn market_move_down(&mut self) {
+        let max = self.markets.len();
+        if max > 0 && self.market_cursor < max - 1 { self.market_cursor += 1; }
+    }
+
+    pub fn open_order_form(&mut self) {
+        let keys = self.sorted_market_keys();
+        if let Some(token_id) = keys.get(self.market_cursor) {
+            let name = self.registry.short_name(token_id);
+            let outcome = self.registry.outcome(token_id);
+            let ask = self.markets.get(token_id).map(|m| m.ask).unwrap_or(Decimal::ZERO);
+            self.order_form = Some(OrderForm::new(token_id.clone(), name, outcome, ask));
+        }
+    }
+
+    pub fn close_order_form(&mut self) {
+        self.order_form = None;
+    }
+
     // ── Config overview ─────────────────────────────────────
 
     pub fn config_overview_up(&mut self) {
@@ -323,16 +484,44 @@ impl TuiState {
         }
 
         self.select_events = events;
+
+        // Mark currently selected
         for event in &mut self.select_events {
             for q in &mut event.questions {
                 q.selected = q.outcomes.iter().any(|o| current.contains(o.token_id.as_str()));
             }
         }
+
+        self.sort_select_events();
         self.config_values.selected_market_count = self.select_selected_count();
         self.select_loading = false;
         self.select_cursor = 0;
         self.select_scroll = 0;
         self.select_dirty = false;
+    }
+
+    /// Sort events: selected first, then short-term (5m/15m/1h), then rest.
+    fn sort_select_events(&mut self) {
+        self.select_events.sort_by(|a, b| {
+            let a_selected = a.questions.iter().any(|q| q.selected);
+            let b_selected = b.questions.iter().any(|q| q.selected);
+            let a_short = is_short_term_title(&a.title);
+            let b_short = is_short_term_title(&b.title);
+
+            // Selected first
+            match (a_selected, b_selected) {
+                (true, false) => return std::cmp::Ordering::Less,
+                (false, true) => return std::cmp::Ordering::Greater,
+                _ => {}
+            }
+            // Then short-term
+            match (a_short, b_short) {
+                (true, false) => return std::cmp::Ordering::Less,
+                (false, true) => return std::cmp::Ordering::Greater,
+                _ => {}
+            }
+            a.title.cmp(&b.title)
+        });
     }
 
     pub fn set_select_error(&mut self, err: String) {
@@ -375,7 +564,8 @@ impl TuiState {
         }
     }
 
-    pub fn select_toggle(&mut self) {
+    /// Toggle selection. Returns newly selected token IDs (empty if deselected or expanded).
+    pub fn select_toggle(&mut self) -> Vec<String> {
         let rows = self.select_visible_rows();
         if let Some(row) = rows.get(self.select_cursor) {
             match row {
@@ -385,13 +575,19 @@ impl TuiState {
                     }
                 }
                 SelectRow::Question(ei, qi) => {
-                    if let Some(q) = self.select_events.get_mut(*ei).and_then(|e| e.questions.get_mut(*qi)) {
+                    let ei = *ei;
+                    let qi = *qi;
+                    if let Some(q) = self.select_events.get_mut(ei).and_then(|e| e.questions.get_mut(qi)) {
                         q.selected = !q.selected;
                         self.select_dirty = true;
+                        if q.selected {
+                            return q.outcomes.iter().map(|o| o.token_id.clone()).collect();
+                        }
                     }
                 }
             }
         }
+        vec![]
     }
 
     pub fn select_all(&mut self) {

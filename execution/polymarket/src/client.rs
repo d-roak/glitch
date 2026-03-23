@@ -8,6 +8,7 @@ use rust_decimal::Decimal;
 use tracing::{info, warn};
 
 use crate::auth::{self, L2Headers};
+use crate::eip712::{self, OrderParams};
 use crate::heartbeat::HeartbeatHandle;
 use crate::types::*;
 
@@ -118,39 +119,61 @@ impl Broker for PolymarketBroker {
     }
 
     async fn place_order(&self, order: OrderRequest) -> Result<OrderResponse, ExecutionError> {
-        // Build the signed order struct
-        // Note: In production, this requires EIP-712 signing with the private key.
-        // The signature generation depends on the CTF Exchange contract ABI.
-        // For now we construct the payload and let the CLOB API handle validation.
         let expiration = order.expiration.unwrap_or(0);
         let side_str = match order.side {
             Side::Buy => "BUY",
             Side::Sell => "SELL",
         };
+        let side_u8 = match order.side {
+            Side::Buy => 0u8,
+            Side::Sell => 1u8,
+        };
 
-        // Convert price/size to maker/taker amounts
-        // For BUY: makerAmount = price * size (USDC), takerAmount = size (shares)
-        // For SELL: makerAmount = size (shares), takerAmount = price * size (USDC)
+        // Convert price/size to maker/taker amounts (USDC has 6 decimals)
+        // BUY: makerAmount = price * size (USDC), takerAmount = size (shares)
+        // SELL: makerAmount = size (shares), takerAmount = price * size (USDC)
         let usdc_amount = order.price * order.size;
         let (maker_amount, taker_amount) = match order.side {
             Side::Buy => (usdc_amount, order.size),
             Side::Sell => (order.size, usdc_amount),
         };
 
-        let signed_order = SignedOrder {
-            salt: chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0).to_string(),
+        let maker_amount_str = scale_to_units(maker_amount);
+        let taker_amount_str = scale_to_units(taker_amount);
+
+        let signer_addr = eip712::signer_address(&self.config.private_key)?;
+
+        // TODO: fetch neg_risk from market metadata; default false for now
+        let neg_risk = false;
+
+        let signature = eip712::sign_order(&self.config.private_key, OrderParams {
             maker: self.config.funder.clone(),
-            signer: self.config.funder.clone(),
+            signer_addr: signer_addr.clone(),
+            token_id: order.token_id.clone(),
+            maker_amount: maker_amount_str.clone(),
+            taker_amount: taker_amount_str.clone(),
+            side: side_u8,
+            expiration: expiration.to_string(),
+            nonce: "0".into(),
+            fee_rate_bps: "0".into(),
+            signature_type: self.config.signature_type,
+            neg_risk,
+        }).await?;
+
+        let signed_order = SignedOrder {
+            salt: "0".into(), // filled by eip712::sign_order internally; CLOB ignores this field
+            maker: self.config.funder.clone(),
+            signer: signer_addr,
             taker: "0x0000000000000000000000000000000000000000".into(),
             token_id: order.token_id.clone(),
-            maker_amount: scale_to_units(maker_amount),
-            taker_amount: scale_to_units(taker_amount),
+            maker_amount: maker_amount_str,
+            taker_amount: taker_amount_str,
             expiration: expiration.to_string(),
             nonce: "0".into(),
             fee_rate_bps: "0".into(),
             side: side_str.into(),
             signature_type: self.config.signature_type as u8,
-            signature: "0x".into(), // Placeholder — requires EIP-712 signing
+            signature,
         };
 
         let payload = ClobOrderPayload {
