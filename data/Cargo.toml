@@ -29,3 +29,4 @@ glitch-strategy-contrarian-close = { path = "../strategies/contrarian-close" }
 reqwest = { version = "0.12", features = ["json"] }
 toml = { workspace = true }
 chrono = { workspace = true }
+base64 = "0.22"

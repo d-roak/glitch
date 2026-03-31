@@ -66,20 +66,20 @@ impl PolymarketBroker {
         method: &str,
         path: &str,
         body: &str,
-    ) -> reqwest::RequestBuilder {
+    ) -> Result<reqwest::RequestBuilder, ExecutionError> {
         let L2Headers {
             api_key,
             signature,
             timestamp,
             passphrase,
-        } = auth::build_l2_headers(&self.config.credentials, method, path, body);
+        } = auth::build_l2_headers(&self.config.credentials, method, path, body)?;
 
-        builder
+        Ok(builder
             .header("POLY_ADDRESS", &self.config.funder)
             .header("POLY_API_KEY", api_key)
             .header("POLY_SIGNATURE", signature)
             .header("POLY_TIMESTAMP", timestamp)
-            .header("POLY_PASSPHRASE", passphrase)
+            .header("POLY_PASSPHRASE", passphrase))
     }
 
     pub async fn cancel_market_orders(
@@ -95,7 +95,7 @@ impl PolymarketBroker {
         let path = "/v1/trade/cancel-market-orders";
 
         let req = self.http.delete(format!("{}{path}", self.config.host)).json(&body);
-        let req = self.apply_l2_headers(req, "DELETE", path, &body_str);
+        let req = self.apply_l2_headers(req, "DELETE", path, &body_str)?;
 
         let resp = req.send().await?.error_for_status()?;
         let _text = resp.text().await?;
@@ -109,7 +109,7 @@ impl PolymarketBroker {
         let path = "/v1/trade/cancel-orders";
 
         let req = self.http.delete(format!("{}{path}", self.config.host)).json(&body);
-        let req = self.apply_l2_headers(req, "DELETE", path, &body_str);
+        let req = self.apply_l2_headers(req, "DELETE", path, &body_str)?;
 
         let resp = req.send().await?.error_for_status()?;
         let _text = resp.text().await?;
@@ -199,7 +199,7 @@ impl PolymarketBroker {
             .http
             .post(format!("{}{path}", self.config.host))
             .json(&payload);
-        let req = self.apply_l2_headers(req, "POST", path, &body_str);
+        let req = self.apply_l2_headers(req, "POST", path, &body_str)?;
 
         let resp: ClobOrderResponse = req
             .send()
@@ -355,7 +355,7 @@ impl Broker for PolymarketBroker {
         let path = "/v1/trade/cancel";
 
         let req = self.http.delete(format!("{}{path}", self.config.host)).json(&body);
-        let req = self.apply_l2_headers(req, "DELETE", path, &body_str);
+        let req = self.apply_l2_headers(req, "DELETE", path, &body_str)?;
 
         req.send().await?.error_for_status()?;
         info!(order_id, "cancelled order");
@@ -365,7 +365,7 @@ impl Broker for PolymarketBroker {
     async fn cancel_all(&self) -> Result<(), ExecutionError> {
         let path = "/v1/trade/cancel-all";
         let req = self.http.delete(format!("{}{path}", self.config.host));
-        let req = self.apply_l2_headers(req, "DELETE", path, "");
+        let req = self.apply_l2_headers(req, "DELETE", path, "")?;
 
         req.send().await?.error_for_status()?;
         info!("cancelled all orders");
@@ -375,7 +375,7 @@ impl Broker for PolymarketBroker {
     async fn get_open_orders(&self) -> Result<Vec<OpenOrder>, ExecutionError> {
         let path = "/v1/trade/orders";
         let req = self.http.get(format!("{}{path}", self.config.host));
-        let req = self.apply_l2_headers(req, "GET", path, "");
+        let req = self.apply_l2_headers(req, "GET", path, "")?;
 
         let orders: Vec<ClobOpenOrder> = req
             .send()

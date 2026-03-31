@@ -3,6 +3,8 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use hmac::{Hmac, Mac};
 use sha2::Sha256;
 
+use glitch_execution::error::ExecutionError;
+
 use crate::types::ApiCredentials;
 
 type HmacSha256 = Hmac<Sha256>;
@@ -19,21 +21,24 @@ pub fn build_l2_headers(
     method: &str,
     path: &str,
     body: &str,
-) -> L2Headers {
+) -> Result<L2Headers, ExecutionError> {
     let timestamp = chrono::Utc::now().timestamp().to_string();
     let message = format!("{timestamp}{method}{path}{body}");
 
-    let secret_bytes = BASE64.decode(&creds.secret).expect("invalid base64 secret");
-    let mut mac = HmacSha256::new_from_slice(&secret_bytes).expect("HMAC key error");
+    let secret_bytes = BASE64
+        .decode(&creds.secret)
+        .map_err(|_| ExecutionError::Auth("invalid base64 API secret".into()))?;
+    let mut mac = HmacSha256::new_from_slice(&secret_bytes)
+        .map_err(|_| ExecutionError::Auth("HMAC init failed: empty secret".into()))?;
     mac.update(message.as_bytes());
     let signature = BASE64.encode(mac.finalize().into_bytes());
 
-    L2Headers {
+    Ok(L2Headers {
         api_key: creds.api_key.clone(),
         signature,
         timestamp,
         passphrase: creds.passphrase.clone(),
-    }
+    })
 }
 
 #[cfg(test)]
@@ -48,7 +53,7 @@ mod tests {
             passphrase: "test-pass".into(),
         };
 
-        let headers = build_l2_headers(&creds, "GET", "/orders", "");
+        let headers = build_l2_headers(&creds, "GET", "/orders", "").unwrap();
         assert_eq!(headers.api_key, "test-key");
         assert_eq!(headers.passphrase, "test-pass");
         assert!(!headers.signature.is_empty());
@@ -66,11 +71,37 @@ mod tests {
             passphrase: "p".into(),
         };
 
-        let h1 = build_l2_headers(&creds, "POST", "/order", r#"{"a":1}"#);
-        let h2 = build_l2_headers(&creds, "POST", "/order", r#"{"b":2}"#);
+        let h1 = build_l2_headers(&creds, "POST", "/order", r#"{"a":1}"#).unwrap();
+        let h2 = build_l2_headers(&creds, "POST", "/order", r#"{"b":2}"#).unwrap();
         // Signatures differ because body differs (timestamps may also differ but that's fine)
         // This test validates the function runs without panic for different inputs
         assert!(!h1.signature.is_empty());
         assert!(!h2.signature.is_empty());
+    }
+
+    #[test]
+    fn test_invalid_base64_secret_returns_error() {
+        let creds = ApiCredentials {
+            api_key: "k".into(),
+            secret: "not-valid-base64!!!".into(),
+            passphrase: "p".into(),
+        };
+        let result = build_l2_headers(&creds, "GET", "/orders", "");
+        assert!(result.is_err());
+        let err = result.unwrap_err().to_string();
+        assert!(err.contains("invalid base64 API secret"));
+    }
+
+    #[test]
+    fn test_empty_secret_returns_error() {
+        let creds = ApiCredentials {
+            api_key: "k".into(),
+            secret: String::new(),
+            passphrase: "p".into(),
+        };
+        let result = build_l2_headers(&creds, "GET", "/orders", "");
+        assert!(result.is_err());
+        let err = result.unwrap_err().to_string();
+        assert!(err.contains("HMAC init failed: empty secret"));
     }
 }
