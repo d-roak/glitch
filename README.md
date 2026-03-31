@@ -1,5 +1,7 @@
 # Glitch
 
+[![CI](https://github.com/d-roak/glitch/actions/workflows/ci.yml/badge.svg)](https://github.com/d-roak/glitch/actions/workflows/ci.yml)
+
 Quantitative trading infrastructure — market data, execution, and risk across CEXs, DEXs, and prediction markets.
 
 ## Structure
