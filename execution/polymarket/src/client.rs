@@ -1,10 +1,14 @@
+use std::sync::Arc;
+
 use async_trait::async_trait;
 use chrono::Utc;
-use glitch_core::{Side, Venue};
+use glitch_core::{Order, OrderType, Side, Trade, Venue};
 use glitch_execution::error::ExecutionError;
 use glitch_execution::{Broker, ExecOrderType, OpenOrder, OrderRequest, OrderResponse};
+use glitch_risk::{LimitChecker, PositionMonitor};
 use reqwest::Client;
 use rust_decimal::Decimal;
+use tokio::sync::Mutex;
 use tracing::{info, warn};
 
 use crate::auth::{self, L2Headers};
@@ -16,6 +20,8 @@ pub struct PolymarketBroker {
     config: PolymarketConfig,
     http: Client,
     heartbeat: Option<HeartbeatHandle>,
+    risk: LimitChecker,
+    monitor: Arc<Mutex<PositionMonitor>>,
 }
 
 impl PolymarketBroker {
@@ -24,7 +30,14 @@ impl PolymarketBroker {
             config,
             http: Client::new(),
             heartbeat: None,
+            risk: LimitChecker::default(),
+            monitor: Arc::new(Mutex::new(PositionMonitor::default())),
         }
+    }
+
+    /// Returns a shared handle to the position monitor for external observation.
+    pub fn monitor(&self) -> Arc<Mutex<PositionMonitor>> {
+        Arc::clone(&self.monitor)
     }
 
     pub fn start_heartbeat(&mut self) {
@@ -119,6 +132,24 @@ impl Broker for PolymarketBroker {
     }
 
     async fn place_order(&self, order: OrderRequest) -> Result<OrderResponse, ExecutionError> {
+        // Pre-trade risk check.
+        let risk_order = Order {
+            id: format!("{}:{}", order.token_id, Utc::now().timestamp_millis()),
+            symbol: order.token_id.clone(),
+            side: order.side,
+            order_type: OrderType::Limit,
+            quantity: order.size,
+            price: Some(order.price),
+            timestamp: Utc::now(),
+        };
+        {
+            let monitor = self.monitor.lock().await;
+            self.risk.check(&risk_order, &monitor).map_err(|e| {
+                warn!(token_id = %order.token_id, err = %e, "pre-trade risk check failed");
+                ExecutionError::RiskViolated(e.to_string())
+            })?;
+        }
+
         let expiration = order.expiration.unwrap_or(0);
         let side_str = match order.side {
             Side::Buy => "BUY",
@@ -209,6 +240,21 @@ impl Broker for PolymarketBroker {
                 resp.error_msg.as_deref().unwrap_or("unknown")
             )));
         }
+
+        // Record the fill so the position monitor and daily P&L stay current.
+        // For GTC orders this is an optimistic estimate; a full fill feed via
+        // websocket would supersede this once implemented.
+        let fill = Trade {
+            id: resp.order_id.clone(),
+            order_id: resp.order_id.clone(),
+            symbol: order.token_id.clone(),
+            side: order.side,
+            quantity: order.size,
+            price: order.price,
+            fee: Decimal::ZERO,
+            timestamp: Utc::now(),
+        };
+        self.monitor.lock().await.record_fill(&fill);
 
         Ok(OrderResponse {
             order_id: resp.order_id,
