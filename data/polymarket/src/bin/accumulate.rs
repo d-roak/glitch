@@ -5,6 +5,8 @@
 //!   2. For each market, finds the latest candle already stored on disk.
 //!   3. Fetches candles from (last_ts + 1 day) through yesterday.
 //!   4. Appends new candles to the JSONL file, deduplicating by timestamp.
+//!   5. Runs data quality checks and writes a daily quality report JSON.
+//!      Exits with status 1 if any critical quality issues are found.
 //!
 //! Usage:
 //!   accumulate [--output <dir>] [--fidelity <minutes>] [--lookback-days <n>]
@@ -20,9 +22,10 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 
 use chrono::{DateTime, Datelike, Duration, TimeZone, Utc};
-use tracing::{info, warn};
+use tracing::{error, info, warn};
 
 use glitch_data_polymarket::history::{Candle, HistoryClient};
+use glitch_data_polymarket::quality::{self, MarketReport, QualityReport};
 
 #[tokio::main]
 async fn main() {
@@ -107,6 +110,53 @@ async fn main() {
         total_skipped,
         "accumulation complete"
     );
+
+    // ── Data quality pass ────────────────────────────────────────────────────
+    info!("running data quality checks");
+
+    let mut market_reports: Vec<MarketReport> = Vec::new();
+
+    for market in &active {
+        let condition_id = &market.condition_id;
+        let path = opts.output_dir.join(format!("{}_candles.jsonl", sanitize(condition_id)));
+        let candles = read_all_candles(&path);
+        let report = quality::check_market(condition_id, &candles, opts.fidelity_minutes, now);
+        market_reports.push(report);
+    }
+
+    let date_str = end.format("%Y-%m-%d").to_string();
+    let report = QualityReport::build(market_reports, &date_str);
+
+    let report_path = opts
+        .output_dir
+        .join(format!("quality_report_{}.json", date_str));
+
+    match serde_json::to_string_pretty(&report) {
+        Ok(json) => {
+            if let Err(e) = fs::write(&report_path, json) {
+                error!(path = %report_path.display(), error = %e, "failed to write quality report");
+            } else {
+                info!(path = %report_path.display(), "quality report written");
+            }
+        }
+        Err(e) => error!(error = %e, "failed to serialize quality report"),
+    }
+
+    info!(
+        markets_checked = report.markets_checked,
+        markets_ok = report.markets_ok,
+        markets_with_issues = report.markets_with_issues,
+        critical_issues = report.critical_issues_total,
+        "quality check complete"
+    );
+
+    if report.has_critical() {
+        error!(
+            critical_issues = report.critical_issues_total,
+            "CRITICAL data quality issues found — inspect quality report"
+        );
+        std::process::exit(1);
+    }
 }
 
 /// Read existing candles from a JSONL file.
@@ -139,6 +189,31 @@ fn read_existing_candles(path: &PathBuf) -> (HashSet<i64>, Option<DateTime<Utc>>
 
     let latest_dt = latest.map(|ts| Utc.timestamp_opt(ts, 0).unwrap());
     (timestamps, latest_dt)
+}
+
+/// Read all candles from a JSONL file for quality checking.
+fn read_all_candles(path: &PathBuf) -> Vec<Candle> {
+    let mut candles = Vec::new();
+
+    if !path.exists() {
+        return candles;
+    }
+
+    let file = match fs::File::open(path) {
+        Ok(f) => f,
+        Err(e) => {
+            warn!(path = %path.display(), error = %e, "could not open file for quality check");
+            return candles;
+        }
+    };
+
+    for line in BufReader::new(file).lines() {
+        let Ok(line) = line else { continue };
+        let Ok(candle) = serde_json::from_str::<Candle>(&line) else { continue };
+        candles.push(candle);
+    }
+
+    candles
 }
 
 /// Append candles not already present (by timestamp) to the JSONL file.
