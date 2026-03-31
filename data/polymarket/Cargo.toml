@@ -15,3 +15,8 @@ tracing = { workspace = true }
 tokio-tungstenite = { workspace = true }
 futures-util = { workspace = true }
 reqwest = { version = "0.12", features = ["json"] }
+tracing-subscriber = { workspace = true }
+
+[[bin]]
+name = "fetch_history"
+path = "src/bin/fetch_history.rs"
