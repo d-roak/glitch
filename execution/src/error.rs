@@ -26,6 +26,9 @@ pub enum ExecutionError {
     #[error("heartbeat failed: {0}")]
     HeartbeatFailed(String),
 
+    #[error("risk check failed: {0}")]
+    RiskViolated(String),
+
     #[error("{0}")]
     Other(String),
 }
