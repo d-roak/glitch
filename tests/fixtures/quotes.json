@@ -1,0 +1,23 @@
+[
+  {
+    "symbol": "TRUMP-YES",
+    "bid": "0.35",
+    "ask": "0.37",
+    "timestamp": "2026-01-15T12:00:00Z",
+    "note": "ask below buy threshold (0.40) → triggers BUY signal"
+  },
+  {
+    "symbol": "TRUMP-YES",
+    "bid": "0.65",
+    "ask": "0.67",
+    "timestamp": "2026-01-15T12:01:00Z",
+    "note": "bid above sell threshold (0.60) → triggers SELL signal"
+  },
+  {
+    "symbol": "TRUMP-YES",
+    "bid": "0.45",
+    "ask": "0.55",
+    "timestamp": "2026-01-15T12:02:00Z",
+    "note": "prices within band → no signal"
+  }
+]

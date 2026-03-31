@@ -41,7 +41,13 @@ async fn heartbeat_loop(host: String, funder: String, creds: ApiCredentials) {
         let body_str = serde_json::to_string(&body).unwrap_or_default();
         let path = "/v1/trade/heartbeat";
 
-        let headers = auth::build_l2_headers(&creds, "POST", path, &body_str);
+        let headers = match auth::build_l2_headers(&creds, "POST", path, &body_str) {
+            Ok(h) => h,
+            Err(e) => {
+                error!(err = %e, "failed to build L2 headers for heartbeat");
+                continue;
+            }
+        };
 
         let result = http
             .post(format!("{host}{path}"))

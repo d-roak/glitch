@@ -2,6 +2,8 @@ use std::collections::HashSet;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD as BASE64;
 use chrono::{DateTime, Utc};
 use glitch_core::MarketEvent;
 use glitch_data::{ConnectorConfig, Exchange, Polymarket};
@@ -20,6 +22,24 @@ use tokio::sync::{broadcast, mpsc};
 
 const CONFIG_PATH: &str = "config";
 
+fn load_credentials() -> Result<(String, ApiCredentials), String> {
+    let private_key = std::env::var("POLY_PRIVATE_KEY")
+        .map_err(|_| "POLY_PRIVATE_KEY is not set")?;
+    if private_key.trim_start_matches("0x").len() < 64 {
+        return Err("POLY_PRIVATE_KEY is too short — expected 32-byte hex key".into());
+    }
+    let api_key = std::env::var("POLY_API_KEY")
+        .map_err(|_| "POLY_API_KEY is not set")?;
+    let api_secret = std::env::var("POLY_API_SECRET")
+        .map_err(|_| "POLY_API_SECRET is not set")?;
+    BASE64
+        .decode(&api_secret)
+        .map_err(|_| "POLY_API_SECRET is not valid base64")?;
+    let api_passphrase = std::env::var("POLY_API_PASSPHRASE")
+        .map_err(|_| "POLY_API_PASSPHRASE is not set")?;
+    Ok((private_key, ApiCredentials { api_key, secret: api_secret, passphrase: api_passphrase }))
+}
+
 #[tokio::main]
 async fn main() -> io::Result<()> {
     let config: AppConfig = load_config(Path::new(CONFIG_PATH)).expect("failed to load config");
@@ -32,16 +52,20 @@ async fn main() -> io::Result<()> {
 
     let exec_config = &config.execution.polymarket;
 
-    // Load credentials from env vars
-    let private_key = std::env::var("POLY_PRIVATE_KEY").unwrap_or_default();
-    let api_key = std::env::var("POLY_API_KEY").unwrap_or_default();
-    let api_secret = std::env::var("POLY_API_SECRET").unwrap_or_default();
-    let api_passphrase = std::env::var("POLY_API_PASSPHRASE").unwrap_or_default();
-
-    let exec_enabled = exec_config.enabled
-        && !private_key.is_empty()
-        && !api_key.is_empty()
-        && !exec_config.funder.is_empty();
+    // Load and validate credentials at startup — fail fast if execution is enabled
+    // but credentials are missing or malformed.
+    let (exec_enabled, private_key, exec_credentials) =
+        if exec_config.enabled && !exec_config.funder.is_empty() {
+            match load_credentials() {
+                Ok((pk, creds)) => (true, pk, Some(creds)),
+                Err(e) => {
+                    eprintln!("fatal: execution is enabled but credentials are invalid: {e}");
+                    std::process::exit(1);
+                }
+            }
+        } else {
+            (false, String::new(), None)
+        };
 
     // Init TUI
     let (mut terminal, mut state) = tui::init()?;
@@ -98,11 +122,7 @@ async fn main() -> io::Result<()> {
     let mut strategy = ContrarianClose::new(Decimal::new(10, 0)); // $10 per trade
 
     if exec_enabled {
-        let creds = ApiCredentials {
-            api_key: api_key.clone(),
-            secret: api_secret.clone(),
-            passphrase: api_passphrase.clone(),
-        };
+        let creds = exec_credentials.expect("credentials present when exec_enabled");
 
         let poly_config = PolymarketConfig {
             host: exec_config.host.clone(),

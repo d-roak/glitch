@@ -1,13 +1,25 @@
+use std::fmt;
+
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct ApiCredentials {
     pub api_key: String,
     pub secret: String,
     pub passphrase: String,
 }
 
-#[derive(Debug, Clone)]
+impl fmt::Debug for ApiCredentials {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ApiCredentials")
+            .field("api_key", &"[REDACTED]")
+            .field("secret", &"[REDACTED]")
+            .field("passphrase", &"[REDACTED]")
+            .finish()
+    }
+}
+
+#[derive(Clone)]
 pub struct PolymarketConfig {
     pub host: String,
     pub chain_id: u64,
@@ -15,6 +27,19 @@ pub struct PolymarketConfig {
     pub credentials: ApiCredentials,
     pub funder: String,
     pub signature_type: SignatureType,
+}
+
+impl fmt::Debug for PolymarketConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PolymarketConfig")
+            .field("host", &self.host)
+            .field("chain_id", &self.chain_id)
+            .field("private_key", &"[REDACTED]")
+            .field("credentials", &self.credentials)
+            .field("funder", &self.funder)
+            .field("signature_type", &self.signature_type)
+            .finish()
+    }
 }
 
 impl PolymarketConfig {
@@ -148,4 +173,45 @@ pub struct UserOrderEvent {
 pub enum UserEvent {
     Trade(UserTradeEvent),
     Order(UserOrderEvent),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn make_creds() -> ApiCredentials {
+        ApiCredentials {
+            api_key: "real-api-key".into(),
+            secret: "real-secret".into(),
+            passphrase: "real-passphrase".into(),
+        }
+    }
+
+    #[test]
+    fn api_credentials_debug_redacts_all_fields() {
+        let creds = make_creds();
+        let output = format!("{:?}", creds);
+        assert!(!output.contains("real-api-key"), "api_key must be redacted");
+        assert!(!output.contains("real-secret"), "secret must be redacted");
+        assert!(!output.contains("real-passphrase"), "passphrase must be redacted");
+        assert!(output.contains("[REDACTED]"));
+    }
+
+    #[test]
+    fn polymarket_config_debug_redacts_secrets() {
+        let config = PolymarketConfig::polygon(
+            "real-private-key".into(),
+            make_creds(),
+            "0xfunder".into(),
+        );
+        let output = format!("{:?}", config);
+        assert!(!output.contains("real-private-key"), "private_key must be redacted");
+        assert!(!output.contains("real-api-key"), "credentials.api_key must be redacted");
+        assert!(!output.contains("real-secret"), "credentials.secret must be redacted");
+        assert!(!output.contains("real-passphrase"), "credentials.passphrase must be redacted");
+        assert!(output.contains("[REDACTED]"));
+        // non-secret fields should still be visible
+        assert!(output.contains("0xfunder"));
+        assert!(output.contains("clob.polymarket.com"));
+    }
 }
