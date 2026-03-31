@@ -30,7 +30,22 @@ jobs:
             ${{ runner.os }}-cargo-
 
       - name: Run workspace tests
-        run: cargo test --workspace
+        # Exclude strategy crates (private submodule, not available in CI)
+        run: |
+          cargo test \
+            --package glitch-core \
+            --package glitch-utils \
+            --package glitch-math \
+            --package glitch-io \
+            --package glitch-data-core \
+            --package glitch-data-binance \
+            --package glitch-data-polymarket \
+            --package glitch-data-uniswap \
+            --package glitch-data \
+            --package glitch-execution \
+            --package glitch-execution-polymarket \
+            --package glitch-risk \
+            --package glitch-viz
 
   python-integration:
     name: Python integration tests
