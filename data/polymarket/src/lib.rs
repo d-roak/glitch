@@ -1,3 +1,4 @@
+pub mod cron_metrics;
 pub mod history;
 pub mod quality;
 pub mod rest;

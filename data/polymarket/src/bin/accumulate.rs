@@ -20,17 +20,20 @@ use std::collections::HashSet;
 use std::fs::{self, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
+use std::time::Instant;
 
 use chrono::{DateTime, Datelike, Duration, TimeZone, Utc};
 use tracing::{error, info, warn};
 
+use glitch_data_polymarket::cron_metrics::{CronRunStats, emit as emit_metrics};
 use glitch_data_polymarket::history::{Candle, HistoryClient};
-use glitch_data_polymarket::quality::{self, MarketReport, QualityReport};
+use glitch_data_polymarket::quality::{self, IssueKind, MarketReport, QualityReport};
 
 #[tokio::main]
 async fn main() {
     tracing_subscriber::fmt().with_target(false).init();
 
+    let run_start = Instant::now();
     let args: Vec<String> = std::env::args().collect();
     let opts = parse_args(&args);
 
@@ -149,6 +152,25 @@ async fn main() {
         critical_issues = report.critical_issues_total,
         "quality check complete"
     );
+
+    // ── Emit Prometheus metrics ──────────────────────────────────────────────
+    let markets_with_gaps = report
+        .markets
+        .iter()
+        .filter(|r| r.issues.iter().any(|i| matches!(i.kind, IssueKind::Gap)))
+        .count();
+
+    let stats = CronRunStats {
+        run_timestamp: Utc::now().timestamp(),
+        candles_fetched: total_appended,
+        markets_with_gaps,
+        run_duration_secs: run_start.elapsed().as_secs_f64(),
+    };
+
+    let pushgateway_url = std::env::var("PROMETHEUS_PUSHGATEWAY_URL").ok();
+    if let Err(e) = emit_metrics(&stats, pushgateway_url.as_deref()).await {
+        warn!(error = %e, "failed to push metrics to pushgateway (non-fatal)");
+    }
 
     if report.has_critical() {
         error!(
