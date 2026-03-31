@@ -3,3 +3,17 @@ level = "debug"
 
 [data.binance]
 symbols = ["btcusdt"]
+
+[risk]
+# Paper trading bankroll — $1 000 USD.
+bankroll_usd = 1000
+# Trip circuit breaker after 10% daily drawdown ($100 on $1 000 bankroll).
+drawdown_pct = 10
+# Trip circuit breaker if any single position exceeds 25% of bankroll ($250).
+concentration_pct = 25
+# Hard pre-trade limit: max notional value of a single position.
+max_position_usd = 50
+# Hard pre-trade limit: max simultaneously open positions.
+max_open_positions = 5
+# Hard pre-trade limit: max daily realized loss before blocking all orders.
+max_daily_loss_usd = 100

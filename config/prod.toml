@@ -3,3 +3,19 @@ level = "warn"
 
 [data.binance]
 symbols = ["btcusdt", "ethusdt", "solusdt"]
+
+[risk]
+# Live trading bankroll — $1 000 USD (initial deployment; update when capital changes).
+bankroll_usd = 1000
+# Trip circuit breaker after 5% daily drawdown ($50 on $1 000 bankroll).
+# Tighter than dev to protect real capital; update only with CTO sign-off.
+drawdown_pct = 5
+# Trip circuit breaker if any single position exceeds 15% of bankroll ($150).
+# Prediction markets are illiquid — keep concentration tight.
+concentration_pct = 15
+# Hard pre-trade limit: max notional value of a single position.
+max_position_usd = 50
+# Hard pre-trade limit: max simultaneously open positions.
+max_open_positions = 3
+# Hard pre-trade limit: max daily realized loss before blocking all orders.
+max_daily_loss_usd = 50
