@@ -39,6 +39,9 @@ data/raw/
 # Claude
 .claude
 
+# Generated reports (runtime output)
+reports/
+
 # Secrets
 credentials/
 *.pem
