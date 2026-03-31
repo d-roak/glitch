@@ -1,3 +1,4 @@
+pub mod history;
 pub mod rest;
 pub mod types;
 
