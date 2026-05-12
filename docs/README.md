@@ -22,7 +22,9 @@ Source-of-truth documents for the platform. Implementation should match these; i
 - [execution/](execution/) — broker adapters, order semantics, simulators.
 - [visualization/](visualization/) — TUI, Grafana, JSONL/Prometheus.
 - [api/](api/) — generated OpenAPI for `glitch-api` (emitted at build, see Phase 4 in the roadmap).
-- [runbooks/](runbooks/) — operational procedures.
+- [runbooks/](runbooks/) — operational procedures. Highlights: [risk-circuit-breaker.md](runbooks/risk-circuit-breaker.md), [just.md](runbooks/just.md).
+- [security/audit-order-execution.md](security/audit-order-execution.md) — order-execution security audit notes.
+- [grafana-polymarket-cron.md](grafana-polymarket-cron.md) — Grafana dashboard for the Polymarket accumulate cron.
 
 ## Conventions
 

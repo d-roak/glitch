@@ -22,7 +22,7 @@ glitch/
 ├── execution/
 │   ├── src/lib.rs    glitch-execution         Broker trait, OrderRequest/Response/OpenOrder
 │   └── polymarket/   glitch-execution-polymarket Polymarket CLOB broker (HMAC L2 + EIP-712)
-├── risk/             glitch-risk      module skeleton (limits / monitors / reports — unimplemented)
+├── risk/             glitch-risk      limits, monitors, circuit breaker (Rust) + Python PnL tracker
 ├── visualization/    glitch-viz       metrics, JSONL sink, TUI
 ├── strategies/       (private submodule)  strategies/_template + concrete strategies
 ├── research/         (private submodule)  notebooks
@@ -38,6 +38,11 @@ glitch/
 - **Observability:** Prometheus metrics on `:9000/metrics`, JSONL sink under `data_output/`, ratatui TUI with markets/orders/fills/log/config tabs.
 - **Strategy template:** `Strategy` and `OrderStrategy` traits with `Signal` / `OrderSignal` types in `strategies/_template`.
 - **Integration bot:** `data/examples/bot.rs` wires data + execution + strategy + TUI for live Polymarket runs.
+- **Paper trading:** in-process paper broker for live signal validation without real orders. Outputs in `data/paper_trades/`.
+- **Risk (first pass):** `glitch-risk` has `Limits` + `LimitChecker` (pre-trade caps on notional, open positions, daily loss), `PositionMonitor`, and `CircuitBreaker` (`BreakerTrip` with emergency-close generation, env-configurable). Python `pnl_tracker.py` for the integration harness. See [../runbooks/risk-circuit-breaker.md](../runbooks/risk-circuit-breaker.md).
+- **Polymarket cron:** scheduled `accumulate` and `fetch_history` binaries with Prometheus metrics; systemd units in `infra/systemd/`. See [../grafana-polymarket-cron.md](../grafana-polymarket-cron.md).
+- **Integration test harness:** Python pytest pipeline (`tests/integration/`) wires `MockDataSource → SignalEngine → PaperBroker → (LimitChecker + PnLTracker)`. Network-free.
+- **CI:** GitHub Actions at `.github/workflows/ci.yml`.
 - **Config:** TOML-driven (`config/base.toml`); credentials via env vars.
 - **Public API scaffold** (`glitch-api`, `api/`) — axum + utoipa. Stub endpoints for strategies, portfolio (REST + WS), venues, health. In-memory state. OpenAPI emitted to `docs/api/openapi.yaml` via `just openapi`.
 - **Webapp scaffold** (`webapp/`) — Next.js 15 (App Router) + Tailwind v4 + Phosphor. Landing page, dashboard reading strategies/portfolio/venues from the API, live portfolio WebSocket. Typed client generated from the OpenAPI spec.
@@ -45,7 +50,7 @@ glitch/
 ### Not implemented (the gaps)
 
 - **Aggregator layer** (`glitch-aggregator`) — user-facing asset names, venue selection, order routing. See [aggregators.md](aggregators.md).
-- **Risk crate** (`glitch-risk`) — modules exist but are empty. Needs pre-trade checks, position tracking, post-trade monitors, kill switches.
+- **Risk: remaining work** — leverage caps, per-strategy notional caps, order-rate limits, async monitors emitting `RiskAction`, `glitch-risk::reports`, and a unified `RiskService::check(OrderIntent, AccountState)` that `glitch-api` can call. Today's surface fits the bot but isn't yet shaped for the IR engine.
 - **Strategy engine** (`glitch-strategy-engine`) — IR types, validator, planner, interpreter, Python bridge. See [strategy-ir.md](strategy-ir.md).
 - **`glitch-api`: real engine bindings.** Today's API is stubs over in-memory state. Once the engine + aggregator + risk land, swap the in-memory store for engine/aggregator/risk handles.
 - **Webapp: authoring surfaces.** Landing + dashboard exist; the blocks editor, Python authoring, run UI, auth, and venue-connect flows are not built. See [webapp.md](webapp.md).

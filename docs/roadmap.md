@@ -13,6 +13,11 @@ Already underway. Tracked in `.claude/tasks/todo.md` for the Polymarket bot end-
 - Polymarket execution (EIP-712, HMAC, heartbeat, user WS) ✓
 - TUI execution console ✓
 - Integration bot (`data/examples/bot.rs`) ✓
+- Paper-trading broker for live signal validation ✓
+- First-pass risk: `LimitChecker`, `PositionMonitor`, `CircuitBreaker` in `glitch-risk` ✓ (see Phase 1 for what's still open)
+- Polymarket cron (`accumulate`, `fetch_history`) + Prometheus metrics + systemd units ✓
+- Python pytest integration harness (`tests/integration/`) ✓
+- CI pipeline (`.github/workflows/ci.yml`) ✓
 - `glitch-api` scaffold (axum + utoipa, stub endpoints, OpenAPI emit) ✓
 - Webapp scaffold (Next.js 15, Tailwind v4, Phosphor, typed client) ✓ — landing + dashboard wired end-to-end over `/api/glitch/*` proxy
 
@@ -20,27 +25,38 @@ Already underway. Tracked in `.claude/tasks/todo.md` for the Polymarket bot end-
 - `just ci` green
 - Manual end-to-end live order placed and filled on Polymarket
 - `just api` + `just webapp` boot; webapp dashboard renders seeded strategies + portfolio from the API
+- `pytest tests/integration/` green
 
 ---
 
 ## Phase 1 — Risk crate
 
-The risk crate currently is an empty skeleton. The strategy engine and aggregator depend on it.
+**Status:** first pass shipped in Phase 0 (`Limits`, `LimitChecker`, `PositionMonitor`, `CircuitBreaker`, Python `pnl_tracker`). This phase closes the remaining gaps so `glitch-api` and the future IR engine can call into a single `RiskService`.
 
-**Deliverables**
-- `glitch-risk::limits` — position limits, leverage caps, per-strategy notional caps, order-rate limits.
-- `glitch-risk::pretrade` — `check(intent: &OrderIntent, state: &AccountState) -> Result<(), RiskViolation>`.
-- `glitch-risk::monitors` — background tasks that watch live positions for stop-loss / take-profit / drawdown breaches and emit `RiskAction` (close, reduce, halt).
-- `glitch-risk::reports` — snapshot + time-series of risk consumption per strategy and per account.
-- Persistence-free first pass: keep state in-memory, exposed via a `RiskService` handle. Persistence comes later in Phase 6.
+**Already done**
+- `Limits` (max notional, max open positions, max daily loss) ✓
+- `LimitChecker` pre-trade rejection ✓
+- `PositionMonitor` (realized P&L per symbol, signed net qty) ✓
+- `CircuitBreaker` with `BreakerTrip` + emergency-close generation ✓
+- Python pytest harness exercises the limit/PnL pipeline end-to-end ✓
+- Runbook: [architecture/../runbooks/risk-circuit-breaker.md](runbooks/risk-circuit-breaker.md)
+
+**Still to do**
+- Leverage caps and per-strategy notional caps (today's `Limits` is account-wide).
+- Order-rate limit (per strategy and per account).
+- Async monitor tasks that emit `RiskAction` (close / reduce / halt) instead of returning a `BreakerTrip` only on poll.
+- `glitch-risk::reports` — snapshot + time-series of risk consumption per strategy.
+- A unified `RiskService` handle with `check(intent: &OrderIntent, state: &AccountState) -> Result<(), RiskViolation>` shape that the IR engine and `glitch-api` can share. The bot wires the new entry point.
+- `RiskEnvelope` and `OrderIntent` types — pull the shape from [architecture/strategy-ir.md](architecture/strategy-ir.md) so the IR's risk envelope round-trips.
 
 **Acceptance**
-- Unit tests for every limit kind.
+- Unit tests for each new limit kind.
 - Integration test: an `OrderIntent` exceeding configured leverage is rejected; one below is accepted.
-- Live: hook into `bot.rs` so all current orders pass through `RiskService::check`.
+- `bot.rs` routes all orders through `RiskService::check`.
+- `POST /v1/strategies` validates the IR's embedded `RiskEnvelope` via `RiskService` before accepting.
 
 **Sub-agent prompt**
-> Implement `glitch-risk` per `docs/architecture/strategy-ir.md` (risk envelope fields) and `docs/architecture/internal-platform.md`. Add modules `limits`, `pretrade`, `monitors`, `reports`. Define `RiskEnvelope`, `OrderIntent`, `AccountState`, `RiskViolation`. Implement an in-memory `RiskService`. Unit-test each limit. Wire it into `data/examples/bot.rs` between strategy signals and broker calls. Update `docs/architecture/internal-platform.md` to mark risk as implemented and add a `docs/risk/overview.md`.
+> Extend `glitch-risk` per `docs/architecture/strategy-ir.md` (risk envelope fields) and `docs/architecture/internal-platform.md`. Existing modules: `limits`, `monitors`, `circuit_breaker`. Add (or extend) modules for `pretrade` and `reports`. Define `RiskEnvelope`, `OrderIntent`, `AccountState`, and a unified `RiskViolation` enum that subsumes today's per-module errors. Implement an in-memory `RiskService` that wraps the existing checkers. Unit-test each new limit. Wire `RiskService::check` into `data/examples/bot.rs` between strategy signals and broker calls. Have `glitch-api`'s `POST /v1/strategies` invoke `RiskService` to validate the IR's envelope. Update `docs/architecture/internal-platform.md` and this section to reflect completion, and add `docs/risk/overview.md`.
 
 ---
 

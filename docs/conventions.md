@@ -23,8 +23,9 @@ Webapp stack: Next.js (App Router) + React 19 + Tailwind v4 + Phosphor icons.
 ## Testing
 
 - Unit tests next to source (`#[cfg(test)]` in Rust, `test_*.py` for Python).
-- Integration and cross-system tests in `tests/`.
-- Pre-merge: `just ci` green (fmt-check + clippy `-D warnings` + tests).
+- Cross-system integration tests in `tests/` — Python pipeline lives under `tests/integration/`, runs via `pytest` (config in `pytest.ini`). Network-free; fixtures in `tests/fixtures/`.
+- Pre-merge: `just ci` green (fmt-check + clippy `-D warnings` + Rust tests) and `pytest tests/integration/` green.
+- CI: `.github/workflows/ci.yml` runs the same on PR.
 
 ## Secrets
 
