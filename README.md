@@ -2,22 +2,35 @@
 
 [![CI](https://github.com/d-roak/glitch/actions/workflows/ci.yml/badge.svg)](https://github.com/d-roak/glitch/actions/workflows/ci.yml)
 
-Quantitative trading infrastructure — market data, execution, and risk across CEXs, DEXs, and prediction markets.
+Quant trading platform with two surfaces sharing one backend:
+
+1. **Internal quant platform** — Rust monorepo for market data, execution, risk, and operator tooling across CEXs, DEXs, and prediction markets.
+2. **Public webapp** — TypeScript app where external users author strategies via no-code visual blocks or Python; both compile to the same canonical strategy IR and run on the same engine.
+
+See [docs/vision.md](docs/vision.md) for the long version and [docs/roadmap.md](docs/roadmap.md) for the phased plan.
 
 ## Structure
 
 ```
 glitch/
-├── knowledge/          Obsidian vault — learning resources, papers, books, concept notes
-├── execution/          Order routing, broker adapters, execution engines
-├── risk/               Risk control, position limits, monitoring
-├── data/               Scrapers, pipelines, schemas, vendor adapters
-├── visualization/      Dashboards, plots, reports
-├── libs/               Shared internal libraries (core types, utils, math, I/O)
-├── infra/              Docker, CI/CD, deployment scripts
-├── docs/               Architecture docs, runbooks, API docs
-├── tests/              Cross-cutting integration tests
+├── knowledge/          Obsidian vault — papers, books, concept notes, MOCs
+├── strategies/         Private submodule — Rust strategy crates
+├── research/           Private submodule — exploratory notebooks
+├── data/               Per-venue connector crates (Binance, Polymarket, Uniswap V3, …)
+├── execution/          Broker adapters, execution engines, simulators
+├── risk/               Limits, monitors, reports (skeleton — see roadmap Phase 1)
+├── visualization/      TUI, Prometheus exporter, JSONL sink, dashboards
+├── libs/               Shared libraries (core types, math, I/O)
+├── infra/              Docker, CI/CD, migrations
+├── docs/               Vision, architecture, roadmap, runbooks, API
+├── tests/              Cross-system integration tests
 └── config/             Environment and deployment configuration
+
+# Coming per docs/roadmap.md:
+#   glitch-aggregator        Venue normalization + order routing
+#   glitch-strategy-engine   IR interpreter + Python sandbox bridge
+#   glitch-api               REST + WebSocket gateway for the webapp
+#   webapp/                  Next.js + React Flow + Monaco
 ```
 
 ## Quick Start
@@ -84,8 +97,14 @@ The tests wire together a deterministic, network-free simulation of the full str
 
 No live API calls are made. Fixture data is in `tests/fixtures/`.
 
+## Documentation
+
+- [docs/](docs/README.md) — full index
+- [docs/vision.md](docs/vision.md) — product mission and principles
+- [docs/architecture/overview.md](docs/architecture/overview.md) — system diagram and layers
+- [docs/architecture/strategy-ir.md](docs/architecture/strategy-ir.md) — canonical strategy IR
+- [docs/roadmap.md](docs/roadmap.md) — phased build plan
+
 ## Knowledge Base
 
-The `knowledge/` directory is an [Obsidian](https://obsidian.md) vault. Open it as a vault in Obsidian to navigate the interconnected notes, graph view, and Maps of Content.
-
-Start at `knowledge/Home.md` for the complete learning roadmap.
+The `knowledge/` directory is an [Obsidian](https://obsidian.md) vault. Open it as a vault in Obsidian for the graph view and Maps of Content. Start at `knowledge/Home.md` for the learning roadmap.

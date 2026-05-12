@@ -1,0 +1,87 @@
+# Internal Platform
+
+The Rust monorepo that the internal quant team uses directly, and that the public webapp sits on top of. This document describes the current state and the gaps to close.
+
+## Current state
+
+### Workspace layout
+
+```
+glitch/
+├── libs/
+│   ├── core/         glitch-core      shared types (Side, Venue, Symbol, MarketEvent, …)
+│   ├── utils/        glitch-utils     misc helpers
+│   ├── math/         glitch-math      math helpers
+│   └── io/           glitch-io        config loading (TOML), env helpers
+├── data/
+│   ├── core/         glitch-data-core      Exchange / DexConnector traits, retry utils
+│   ├── binance/      glitch-data-binance   combined WS stream
+│   ├── polymarket/   glitch-data-polymarket WS + Gamma + CLOB reader
+│   ├── uniswap/      glitch-data-uniswap   V3 swap subscription via alloy
+│   └── src/lib.rs    glitch-data            umbrella re-exports
+├── execution/
+│   ├── src/lib.rs    glitch-execution         Broker trait, OrderRequest/Response/OpenOrder
+│   └── polymarket/   glitch-execution-polymarket Polymarket CLOB broker (HMAC L2 + EIP-712)
+├── risk/             glitch-risk      module skeleton (limits / monitors / reports — unimplemented)
+├── visualization/    glitch-viz       metrics, JSONL sink, TUI
+├── strategies/       (private submodule)  strategies/_template + concrete strategies
+├── research/         (private submodule)  notebooks
+├── config/           base / dev / prod TOML
+├── infra/            Docker, scripts
+└── docs/
+```
+
+### Implemented
+
+- **Data feeds:** Binance, Polymarket, Uniswap V3 — each as an independent crate with retry/backoff, emitting a unified `MarketEvent` over a broadcast channel.
+- **Polymarket execution:** EIP-712 order signing, L2 HMAC auth, heartbeat loop, authenticated user WebSocket. End-to-end order placement, fills, cancels.
+- **Observability:** Prometheus metrics on `:9000/metrics`, JSONL sink under `data_output/`, ratatui TUI with markets/orders/fills/log/config tabs.
+- **Strategy template:** `Strategy` and `OrderStrategy` traits with `Signal` / `OrderSignal` types in `strategies/_template`.
+- **Integration bot:** `data/examples/bot.rs` wires data + execution + strategy + TUI for live Polymarket runs.
+- **Config:** TOML-driven (`config/base.toml`); credentials via env vars.
+
+### Not implemented (the gaps)
+
+- **Aggregator layer** (`glitch-aggregator`) — user-facing asset names, venue selection, order routing. See [aggregators.md](aggregators.md).
+- **Risk crate** (`glitch-risk`) — modules exist but are empty. Needs pre-trade checks, position tracking, post-trade monitors, kill switches.
+- **Strategy engine** (`glitch-strategy-engine`) — IR types, validator, planner, interpreter, Python bridge. See [strategy-ir.md](strategy-ir.md).
+- **Public API** (`glitch-api`) — REST + WebSocket gateway.
+- **Webapp** (`webapp/`) — TypeScript app. See [webapp.md](webapp.md).
+- **Additional venues** — at minimum: a CEX perp connector (Binance USDM futures or Hyperliquid) for the leveraged-trading use cases.
+- **Backtesting harness** — historical replay over the same interpreter used live.
+- **Persistence** — strategies, runs, fills, and audit logs need a durable store (Postgres).
+
+## Engine-host process
+
+The target deployment shape is a single `engine-host` Rust binary that runs:
+
+- All connector crates that the active strategies need (lazily started).
+- The aggregator.
+- The strategy engine + Python worker pool.
+- The risk service.
+- The observability exporters.
+
+`engine-host` is the only process with venue credentials and direct venue connectivity. `glitch-api` and Python sandboxes talk to it over local IPC (gRPC over Unix socket is the current best guess). See [overview.md](overview.md#process-topology-target).
+
+Internally, `engine-host` is also used directly from the integration bot and TUI — those bind in-process rather than over IPC.
+
+## Internal vs. public strategies
+
+- **Internal Rust strategies** live in `strategies/` (private submodule). They implement the `Strategy` / `OrderStrategy` traits and run in-process. This path stays for advanced research and latency-sensitive logic that doesn't fit the IR.
+- **Public IR strategies** run through the engine's IR interpreter and risk envelope, regardless of which surface (no-code, Python SDK, procedural Python) authored them.
+
+The aggregator and risk crates are shared between the two paths.
+
+## Operational expectations
+
+- Pre-merge: `just ci` (fmt-check + clippy `-D warnings` + tests) green.
+- Live runs: heartbeat green, Prometheus reachable, JSONL sink writing, no risk-violation events in the last hour.
+- Secrets: never committed. `.env.example` enumerates required vars; production uses a vault.
+
+## Where to read next
+
+- [overview.md](overview.md) — system-level architecture.
+- [strategy-ir.md](strategy-ir.md) — the IR the new strategy engine consumes.
+- [aggregators.md](aggregators.md) — venue normalization.
+- [webapp.md](webapp.md) — public surface.
+- [../roadmap.md](../roadmap.md) — phased plan.
