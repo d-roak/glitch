@@ -19,8 +19,9 @@ pub struct Strategy {
     pub name: String,
     pub description: String,
     pub status: StrategyStatus,
+    /// Serialized strategy graph (see `docs/architecture/strategy-graph.md`).
     #[schema(value_type = Object)]
-    pub ir: serde_json::Value,
+    pub graph: serde_json::Value,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -30,8 +31,9 @@ pub struct CreateStrategy {
     pub name: String,
     #[serde(default)]
     pub description: String,
+    /// Serialized strategy graph (see `docs/architecture/strategy-graph.md`).
     #[schema(value_type = Object)]
-    pub ir: serde_json::Value,
+    pub graph: serde_json::Value,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, ToSchema, PartialEq, Eq)]

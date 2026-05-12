@@ -35,7 +35,7 @@ fn seed_strategies() -> Vec<Strategy> {
             name: "BTC drawdown buy".into(),
             description: "Buy BTC perp 10x when spot drops 10% from 1h high.".into(),
             status: StrategyStatus::Draft,
-            ir: serde_json::json!({
+            graph: serde_json::json!({
                 "version": "0.1",
                 "name": "BTC drawdown buy",
                 "nodes": []
@@ -48,7 +48,7 @@ fn seed_strategies() -> Vec<Strategy> {
             name: "Polymarket BTC under 80k".into(),
             description: "Buy NO on the matching 10m Polymarket market when BTC < $80k.".into(),
             status: StrategyStatus::Backtesting,
-            ir: serde_json::json!({
+            graph: serde_json::json!({
                 "version": "0.1",
                 "name": "Polymarket BTC under 80k",
                 "nodes": []

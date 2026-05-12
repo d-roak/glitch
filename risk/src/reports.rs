@@ -43,11 +43,7 @@ impl RiskSnapshot {
             .iter()
             .map(|(id, s)| {
                 let cutoff = now - chrono::Duration::seconds(60);
-                let count = s
-                    .order_timestamps
-                    .iter()
-                    .filter(|t| **t >= cutoff)
-                    .count() as u32;
+                let count = s.order_timestamps.iter().filter(|t| **t >= cutoff).count() as u32;
                 StrategyRiskSnapshot {
                     strategy_id: id.clone(),
                     envelope: s.envelope.clone(),

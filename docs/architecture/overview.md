@@ -1,6 +1,6 @@
 # Architecture Overview
 
-Glitch is a Rust backend (the *engine*) plus a TypeScript public webapp (the *console*). The internal quant team and external webapp users both submit strategies to the same engine, expressed in the same canonical strategy IR.
+Glitch is a Rust backend (the *engine*) plus a TypeScript public webapp (the *console*). The internal quant team and external webapp users both submit strategies to the same engine, expressed in the same canonical strategy graph.
 
 ```
 ┌────────────────────────────┐     ┌────────────────────────────┐
@@ -10,10 +10,10 @@ Glitch is a Rust backend (the *engine*) plus a TypeScript public webapp (the *co
 │  • Private strategy crates │     │                            │
 └─────────────┬──────────────┘     └─────────────┬──────────────┘
               │                                  │
-              │            Strategy IR (JSON)    │
+              │            Strategy Strategy graph (JSON)    │
               │  ┌────────────────────────────┐  │
               └─►│   Strategy Engine (Rust)   │◄─┘
-                 │  • IR interpreter          │
+                 │  • strategy-graph interpreter          │
                  │  • Python sandbox bridge   │
                  │  • Risk pre-trade checks   │
                  │  • Order router            │
@@ -41,7 +41,7 @@ Glitch is a Rust backend (the *engine*) plus a TypeScript public webapp (the *co
 |---|---|---|
 | Connectors | `glitch-data-binance`, `glitch-data-polymarket`, `glitch-data-uniswap`, `glitch-execution-polymarket`, … | Venue-specific data + execution. Independent crates. |
 | Aggregator | `glitch-aggregator` (new) | Unifies venues into "asset universes" and routes orders. See [aggregators.md](aggregators.md). |
-| Strategy engine | `glitch-strategy-engine` (new), `strategies/_template` | IR types, interpreter, Python bridge, scheduler. See [strategy-ir.md](strategy-ir.md). |
+| Strategy engine | `glitch-strategy-engine` (new), `strategies/_template` | strategy-graph types, interpreter, Python bridge, scheduler. See [strategy-graph.md](strategy-graph.md). |
 | Risk | `glitch-risk` | Pre-trade checks and post-trade monitoring. |
 | Observability | `glitch-viz` | Prometheus metrics, JSONL sink, TUI. |
 | Public API | `glitch-api` (new) | REST + WebSocket gateway used by the webapp. |
@@ -55,18 +55,18 @@ Same engine, different entry points.
 
 ### Internal
 
-- Strategies live in the private `strategies/` submodule as Rust crates. They implement `Strategy` or `OrderStrategy` and run directly in the engine without going through the IR. This stays for advanced research and latency-sensitive logic.
-- Internal users may *also* submit IR strategies (no-code or Python) for experimentation.
+- Strategies live in the private `strategies/` submodule as Rust crates. They implement `Strategy` or `OrderStrategy` and run directly in the engine without going through the strategy graph. This stays for advanced research and latency-sensitive logic.
+- Internal users may *also* submit graph-based strategies (no-code or Python) for experimentation.
 
 ### Public
 
-- All public strategies are IR strategies. There is no path for an external user to ship Rust into the engine.
-- The webapp talks to `glitch-api`. The API authenticates the user, validates the IR (including risk constraints), and submits it to the engine.
+- All public strategies are graph-based strategies. There is no path for an external user to ship Rust into the engine.
+- The webapp talks to `glitch-api`. The API authenticates the user, validates the strategy graph (including risk constraints), and submits it to the engine.
 
 ## Invariants
 
-- **Engine never trusts user input.** Every IR submission is validated against a schema and a static risk-budget check before any data feed is wired up.
-- **Sandboxed Python.** Free-form Python runs in an isolated worker process (no filesystem, no network beyond the engine bridge). The bridge speaks a narrow protocol whose surface area equals the IR.
+- **Engine never trusts user input.** Every graph submission is validated against a schema and a static risk-budget check before any data feed is wired up.
+- **Sandboxed Python.** Free-form Python runs in an isolated worker process (no filesystem, no network beyond the engine bridge). The bridge speaks a narrow protocol whose surface area equals the strategy graph.
 - **Bounded resources per strategy.** CPU time, memory, event-queue depth, and order rate are capped. Violations stop the strategy and notify the user.
 - **Risk-first execution.** No order leaves the engine without passing pre-trade checks. Position limits and circuit breakers are enforced by `glitch-risk`, not by the strategy.
 
@@ -85,7 +85,7 @@ Same engine, different entry points.
 ┌────────┴───────────┐    ┌────────────────────────┐
 │ python-worker pool │    │ glitch-api (HTTP/WS)   │
 │  • PyO3 or subproc │    │  • auth                │
-│  • per-strategy    │    │  • IR submission       │
+│  • per-strategy    │    │  • graph submission       │
 └────────────────────┘    │  • live state stream   │
                           └────────────┬───────────┘
                                        │
@@ -99,7 +99,7 @@ Same engine, different entry points.
 
 ## Where to read next
 
-- [strategy-ir.md](strategy-ir.md) — the canonical strategy graph.
+- [strategy-graph.md](strategy-graph.md) — the canonical strategy graph.
 - [aggregators.md](aggregators.md) — venue normalization and order routing.
 - [webapp.md](webapp.md) — public webapp design.
 - [internal-platform.md](internal-platform.md) — current internal stack and gaps.

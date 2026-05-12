@@ -5,8 +5,10 @@ use std::path::{Path, PathBuf};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use chrono::{DateTime, Utc};
+use glitch_aggregator::{Aggregator, BrokerMap, RoutingPolicy, SymbolMap, static_ref_prices};
 use glitch_core::MarketEvent;
-use glitch_data::{ConnectorConfig, Exchange, Polymarket};
+use glitch_data::{Binance, ConnectorConfig, Exchange, Polymarket};
+use std::collections::HashMap;
 use glitch_data_polymarket::rest::GammaClient;
 use glitch_data_polymarket::types::{EventQuery, GammaEvent};
 use glitch_execution::Broker;
@@ -116,6 +118,55 @@ async fn main() -> io::Result<()> {
     if !asset_ids.is_empty() {
         let polymarket = Polymarket;
         let _feed = polymarket.start(ConnectorConfig { symbols: asset_ids.clone() }, tx.clone());
+    }
+
+    // Aggregator (Phase 2 demo): build a symbol-map-backed aggregator with the
+    // Binance connector registered and subscribe to "BTC" so events flow under
+    // the user-facing asset name. The receiver is held by a background task
+    // that logs each event via tracing (visible at RUST_LOG=glitch_aggregator=debug).
+    // Engine consumers in Phase 3 will replace this demo subscriber.
+    match SymbolMap::load(Path::new(CONFIG_PATH).join("symbols.toml").as_path()) {
+        Ok(map) => {
+            let mut connectors: HashMap<glitch_core::Venue, Arc<dyn Exchange>> = HashMap::new();
+            connectors.insert(glitch_core::Venue::Binance, Arc::new(Binance));
+            let agg = Aggregator::new(
+                map,
+                RoutingPolicy::default(),
+                BrokerMap::new(),
+                static_ref_prices(HashMap::new()),
+                connectors,
+            );
+            match agg.subscribe("BTC").await {
+                Ok(mut rx) => {
+                    state.push_log(
+                        LogLevel::Info,
+                        "aggregator: subscribed to BTC via Binance".into(),
+                    );
+                    tokio::spawn(async move {
+                        loop {
+                            match rx.recv().await {
+                                Ok(event) => {
+                                    tracing::debug!(
+                                        asset = %event.asset,
+                                        venue = %event.venue_used,
+                                        ts = %event.inner.timestamp(),
+                                        "aggregator event under user-facing asset name",
+                                    );
+                                }
+                                Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                                Err(broadcast::error::RecvError::Closed) => break,
+                            }
+                        }
+                    });
+                }
+                Err(e) => {
+                    state.push_log(LogLevel::Warn, format!("aggregator subscribe failed: {e}"));
+                }
+            }
+        }
+        Err(e) => {
+            state.push_log(LogLevel::Warn, format!("aggregator disabled: {e}"));
+        }
     }
 
     // Execution events channel

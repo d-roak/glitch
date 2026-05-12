@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 
 use glitch_core::{Side, Venue};
 
-/// Strategy identifier. A string for now (TUI uses `"tui"`; the IR engine
+/// Strategy identifier. A string for now (TUI uses `"tui"`; the strategy engine
 /// will supply a Uuid-as-string).
 pub type StrategyId = String;
 

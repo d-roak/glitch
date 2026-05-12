@@ -26,6 +26,7 @@ glitch-viz = { path = "../visualization" }
 glitch-execution = { path = "../execution" }
 glitch-execution-polymarket = { path = "../execution/polymarket" }
 glitch-risk = { workspace = true }
+glitch-aggregator = { workspace = true }
 glitch-strategy-contrarian-close = { path = "../strategies/contrarian-close" }
 reqwest = { version = "0.12", features = ["json"] }
 toml = { workspace = true }

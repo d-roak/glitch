@@ -122,10 +122,8 @@ impl LimitChecker {
         }
 
         // 2. Position size limit — uses the order price as a proxy for fair value.
-        let price = order.price.ok_or_else(|| {
-            RiskViolation::MissingPrice {
-                symbol: order.symbol.clone(),
-            }
+        let price = order.price.ok_or_else(|| RiskViolation::MissingPrice {
+            symbol: order.symbol.clone(),
         })?;
 
         let current_qty = monitor.net_qty(&order.symbol);
@@ -258,7 +256,12 @@ mod tests {
         let checker = LimitChecker::default();
         let mut monitor = crate::monitors::PositionMonitor::new();
         // Buy 0.004 BTC @ $40,000 = $160 cost, sell @ $0 = $160 loss.
-        monitor.record_fill(&fill("BTC/USD", Side::Buy, d("0.004"), Decimal::from(40000u32)));
+        monitor.record_fill(&fill(
+            "BTC/USD",
+            Side::Buy,
+            d("0.004"),
+            Decimal::from(40000u32),
+        ));
         monitor.record_fill(&fill("BTC/USD", Side::Sell, d("0.004"), Decimal::ZERO));
         let o = order("ETH/USD", Side::Buy, d("0.01"), Decimal::from(2000u32));
         assert!(matches!(

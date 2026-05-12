@@ -9,7 +9,7 @@ use crate::envelope::RiskEnvelope;
 use crate::intent::{OrderIntent, SizeSpec};
 use crate::limits::{LimitChecker, Limits, RiskViolation};
 
-/// Unified pre-trade risk handle shared by the IR engine, the integration
+/// Unified pre-trade risk handle shared by the strategy engine, the integration
 /// bot, and `glitch-api`. Wraps the account-wide `LimitChecker` + the
 /// `CircuitBreaker` and enforces per-strategy envelopes on top.
 pub struct RiskService {
@@ -30,7 +30,7 @@ impl RiskService {
     }
 
     /// Static envelope bounds check. Used by `POST /v1/strategies` before
-    /// persisting a strategy IR.
+    /// persisting a strategy graph.
     pub fn validate_envelope(env: &RiskEnvelope) -> Result<(), RiskViolation> {
         env.validate().map_err(RiskViolation::from)
     }
@@ -91,12 +91,11 @@ impl RiskService {
         };
 
         let mut strategies = state.strategies.lock().await;
-        let strategy_state =
-            strategies
-                .get_mut(&intent.strategy_id)
-                .ok_or_else(|| RiskViolation::MissingStrategyState {
-                    strategy_id: intent.strategy_id.clone(),
-                })?;
+        let strategy_state = strategies.get_mut(&intent.strategy_id).ok_or_else(|| {
+            RiskViolation::MissingStrategyState {
+                strategy_id: intent.strategy_id.clone(),
+            }
+        })?;
 
         // Snapshot the envelope so we can release the immutable borrow
         // before mutating order_timestamps / last_action_at below.
@@ -281,7 +280,12 @@ mod tests {
     async fn missing_strategy_state_rejects() {
         let svc = permissive_service();
         let state = permissive_account();
-        let intent = intent_with("ghost", SizeSpec::BaseQty { value: d("0.001") }, None, Some(d("40000")));
+        let intent = intent_with(
+            "ghost",
+            SizeSpec::BaseQty { value: d("0.001") },
+            None,
+            Some(d("40000")),
+        );
         let err = svc.check(&intent, &state).await.unwrap_err();
         assert!(matches!(err, RiskViolation::MissingStrategyState { .. }));
     }
@@ -299,9 +303,20 @@ mod tests {
                 },
             )
             .await;
-        let intent = intent_with("s1", SizeSpec::BaseQty { value: d("0.001") }, Some(20), Some(d("40000")));
+        let intent = intent_with(
+            "s1",
+            SizeSpec::BaseQty { value: d("0.001") },
+            Some(20),
+            Some(d("40000")),
+        );
         let err = svc.check(&intent, &state).await.unwrap_err();
-        assert!(matches!(err, RiskViolation::LeverageExceeded { requested: 20, max: 5 }));
+        assert!(matches!(
+            err,
+            RiskViolation::LeverageExceeded {
+                requested: 20,
+                max: 5
+            }
+        ));
     }
 
     #[tokio::test]
@@ -318,9 +333,17 @@ mod tests {
             )
             .await;
         // 1 BTC @ $40,000 = $40,000 notional / $1,000 equity = 40x (>1%)
-        let intent = intent_with("s1", SizeSpec::BaseQty { value: d("1") }, None, Some(d("40000")));
+        let intent = intent_with(
+            "s1",
+            SizeSpec::BaseQty { value: d("1") },
+            None,
+            Some(d("40000")),
+        );
         let err = svc.check(&intent, &state).await.unwrap_err();
-        assert!(matches!(err, RiskViolation::PerStrategyNotionalExceeded { .. }));
+        assert!(matches!(
+            err,
+            RiskViolation::PerStrategyNotionalExceeded { .. }
+        ));
     }
 
     #[tokio::test]
@@ -336,7 +359,12 @@ mod tests {
                 },
             )
             .await;
-        let intent = intent_with("s1", SizeSpec::BaseQty { value: d("0.0001") }, None, Some(d("40000")));
+        let intent = intent_with(
+            "s1",
+            SizeSpec::BaseQty { value: d("0.0001") },
+            None,
+            Some(d("40000")),
+        );
         assert!(svc.check(&intent, &state).await.is_ok());
         assert!(svc.check(&intent, &state).await.is_ok());
         let err = svc.check(&intent, &state).await.unwrap_err();
@@ -356,7 +384,12 @@ mod tests {
                 },
             )
             .await;
-        let intent = intent_with("s1", SizeSpec::BaseQty { value: d("0.0001") }, None, Some(d("40000")));
+        let intent = intent_with(
+            "s1",
+            SizeSpec::BaseQty { value: d("0.0001") },
+            None,
+            Some(d("40000")),
+        );
         assert!(svc.check(&intent, &state).await.is_ok());
         let err = svc.check(&intent, &state).await.unwrap_err();
         assert!(matches!(err, RiskViolation::CooldownActive { .. }));
@@ -376,9 +409,17 @@ mod tests {
             )
             .await;
         // 10% of portfolio > 5% cap → reject
-        let intent = intent_with("s1", SizeSpec::PctPortfolio { value: d("0.10") }, None, Some(d("40000")));
+        let intent = intent_with(
+            "s1",
+            SizeSpec::PctPortfolio { value: d("0.10") },
+            None,
+            Some(d("40000")),
+        );
         let err = svc.check(&intent, &state).await.unwrap_err();
-        assert!(matches!(err, RiskViolation::PerStrategyNotionalExceeded { .. }));
+        assert!(matches!(
+            err,
+            RiskViolation::PerStrategyNotionalExceeded { .. }
+        ));
     }
 
     #[tokio::test]
@@ -394,7 +435,12 @@ mod tests {
                 },
             )
             .await;
-        let intent = intent_with("s1", SizeSpec::BaseQty { value: d("0.0001") }, None, Some(d("40000")));
+        let intent = intent_with(
+            "s1",
+            SizeSpec::BaseQty { value: d("0.0001") },
+            None,
+            Some(d("40000")),
+        );
         assert!(svc.check(&intent, &state).await.is_ok());
 
         let strategies = state.strategies.lock().await;

@@ -42,8 +42,7 @@ impl Position {
                     self.avg_cost = Decimal::ZERO;
                 } else {
                     // Weighted-average cost basis.
-                    self.avg_cost =
-                        (self.avg_cost * self.net_qty + price * qty) / new_qty;
+                    self.avg_cost = (self.avg_cost * self.net_qty + price * qty) / new_qty;
                 }
                 self.net_qty = new_qty;
             }
@@ -147,16 +146,26 @@ impl Default for PositionMonitor {
     }
 }
 
-/// Action emitted by the async risk monitor. Subscribers (the bot, the IR
-/// engine) consume these to drive close / reduce / halt behaviour.
+/// Action emitted by the async risk monitor. Subscribers (the bot, the
+/// strategy engine) consume these to drive close / reduce / halt
+/// behaviour.
 ///
 /// `Reduce` is reserved for future per-position drawdown detection — the
 /// current implementation only emits `Halt` on a circuit-breaker trip.
 #[derive(Debug, Clone)]
 pub enum RiskAction {
-    Close { symbol: String, reason: String },
-    Reduce { symbol: String, pct: Decimal, reason: String },
-    Halt { reason: String },
+    Close {
+        symbol: String,
+        reason: String,
+    },
+    Reduce {
+        symbol: String,
+        pct: Decimal,
+        reason: String,
+    },
+    Halt {
+        reason: String,
+    },
 }
 
 /// Spawn a background task that polls the circuit breaker at `interval`
@@ -193,10 +202,11 @@ pub fn spawn_risk_monitor(
 
 fn reason_short(trip: &BreakerTrip) -> String {
     match trip {
-        BreakerTrip::DrawdownExceeded { drawdown_pct, threshold_pct, .. } => format!(
-            "drawdown {:.2}% >= {:.2}%",
-            drawdown_pct, threshold_pct
-        ),
+        BreakerTrip::DrawdownExceeded {
+            drawdown_pct,
+            threshold_pct,
+            ..
+        } => format!("drawdown {:.2}% >= {:.2}%", drawdown_pct, threshold_pct),
         BreakerTrip::ConcentrationExceeded {
             symbol,
             concentration_pct,
@@ -230,8 +240,18 @@ mod tests {
     #[test]
     fn buy_then_sell_realizes_pnl() {
         let mut m = PositionMonitor::new();
-        m.record_fill(&trade("BTC/USD", Side::Buy, Decimal::ONE, Decimal::from(40000u32)));
-        m.record_fill(&trade("BTC/USD", Side::Sell, Decimal::ONE, Decimal::from(41000u32)));
+        m.record_fill(&trade(
+            "BTC/USD",
+            Side::Buy,
+            Decimal::ONE,
+            Decimal::from(40000u32),
+        ));
+        m.record_fill(&trade(
+            "BTC/USD",
+            Side::Sell,
+            Decimal::ONE,
+            Decimal::from(41000u32),
+        ));
         assert_eq!(m.net_qty("BTC/USD"), Decimal::ZERO);
         assert_eq!(m.daily_pnl(), Decimal::from(1000u32));
     }
@@ -239,8 +259,18 @@ mod tests {
     #[test]
     fn open_position_count() {
         let mut m = PositionMonitor::new();
-        m.record_fill(&trade("BTC/USD", Side::Buy, Decimal::ONE, Decimal::from(40000u32)));
-        m.record_fill(&trade("ETH/USD", Side::Buy, Decimal::from(5u32), Decimal::from(2000u32)));
+        m.record_fill(&trade(
+            "BTC/USD",
+            Side::Buy,
+            Decimal::ONE,
+            Decimal::from(40000u32),
+        ));
+        m.record_fill(&trade(
+            "ETH/USD",
+            Side::Buy,
+            Decimal::from(5u32),
+            Decimal::from(2000u32),
+        ));
         assert_eq!(m.open_position_count(), 2);
     }
 }

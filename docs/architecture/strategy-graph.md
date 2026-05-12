@@ -1,13 +1,13 @@
-# Strategy IR
+# Strategy graph
 
-The strategy IR is the canonical, serializable description of a trading strategy. Every strategy authored in the webapp — no-code or Python — compiles to the same IR. The engine only knows how to run IR.
+The strategy graph is the canonical, serializable description of a trading strategy. Every strategy authored in the webapp — no-code or Python — compiles to the same graph. The engine only knows how to run graphs.
 
 ## Goals
 
 - **One representation** for all user-authored strategies, regardless of authoring surface.
 - **Statically inspectable** — we can render the graph, lint it, estimate risk, and reject obviously broken strategies before any data flows.
-- **Deterministic replay** — given the same data and seed, the IR interpreter produces the same orders. Backtests and live runs share an interpreter.
-- **Versioned** — IR documents include a schema version so we can evolve safely.
+- **Deterministic replay** — given the same data and seed, the interpreter produces the same orders. Backtests and live runs share an interpreter.
+- **Versioned** — strategy-graph documents include a schema version so we can evolve safely.
 
 ## Shape
 
@@ -15,7 +15,7 @@ A strategy is a directed acyclic graph of typed nodes plus a risk envelope and a
 
 ```jsonc
 {
-  "ir_version": "1.0.0",
+  "schema_version": "1.0.0",
   "name": "btc-drawdown-buy",
   "schedule": { "type": "on_event" },
   "risk": {
@@ -92,14 +92,14 @@ For prediction markets, sources address a market by slug + outcome:
 The webapp editor is a typed graph editor. Blocks correspond 1:1 with node kinds. The editor:
 
 - Validates types at edit time (you can't wire a `source` price into a `condition`'s boolean input).
-- Renders the IR JSON as you build.
-- Round-trips: load any IR, edit it, export it.
+- Renders the strategy-graph JSON as you build.
+- Round-trips: load any strategy graph, edit it, export it.
 
-The frontend serializes directly to the IR JSON above and `POST /strategies` to the API.
+The frontend serializes directly to the strategy-graph JSON above and `POST /strategies` to the API.
 
 ### Python (declarative SDK)
 
-A Python SDK whose functions emit IR nodes — same idea as building a Keras graph.
+A Python SDK whose functions emit strategy-graph nodes — same idea as building a Keras graph.
 
 ```python
 from glitch_sdk import Strategy, sources, indicators as ind, actions as act
@@ -116,14 +116,14 @@ s.when(drop < -0.10).do(
                       size_pct_portfolio=0.05, leverage=10)
 )
 
-s.publish()  # serializes to IR and POSTs to /strategies
+s.publish()  # serializes to the strategy graph and POSTs to /strategies
 ```
 
 Operator overloads on SDK return-types produce `condition` nodes. The SDK never executes user code at runtime — only at strategy-definition time, to build the graph.
 
 ### Python (procedural sandbox)
 
-For users who want loops, helpers, or imported libraries, we provide a sandbox runtime. User code runs in an isolated process and calls into the engine through a narrow bridge whose surface is exactly the IR action set:
+For users who want loops, helpers, or imported libraries, we provide a sandbox runtime. User code runs in an isolated process and calls into the engine through a narrow bridge whose surface is exactly the strategy-graph action set:
 
 ```python
 # user-uploaded code
@@ -139,16 +139,16 @@ while True:
 The bridge:
 - Runs in a child process or Wasm sandbox; no filesystem or network.
 - Enforces CPU and memory caps.
-- Translates every call into the same primitives the IR interpreter uses.
-- Records executed primitives as an "effective IR trace" so we can show users what actually ran.
+- Translates every call into the same primitives the interpreter uses.
+- Records executed primitives as an "effective graph trace" so we can show users what actually ran.
 
 Strategies built this way are still subject to the same risk envelope, declared via a top-of-file decorator or a `glitch.toml` sidecar.
 
 ## Engine internals
 
 ```
-IR JSON ─► validator ─► planner ─► interpreter ─┬─► aggregator (data + orders)
-                                                 └─► risk (pre-trade)
+strategy graph JSON ─► validator ─► planner ─► interpreter ─┬─► aggregator (data + orders)
+                                                             └─► risk (pre-trade)
 ```
 
 - **Validator** — schema check, type check, cycle check, risk-envelope check.
@@ -160,8 +160,8 @@ The interpreter is identical for backtests and live runs. Only the data source d
 
 ## Versioning
 
-- `ir_version` in every document.
-- Engine accepts a range of versions, migrates older docs on read.
+- `schema_version` in every document.
+- Engine accepts a range of versions, migrates older documents on read.
 - Breaking changes require a new major version and an explicit migration step exposed to the webapp.
 
 ## Open questions (track in roadmap)

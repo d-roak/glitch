@@ -118,8 +118,7 @@ impl CircuitBreaker {
         let daily_pnl = monitor.daily_pnl();
         if daily_pnl < Decimal::ZERO && self.config.bankroll_usd > Decimal::ZERO {
             let loss = -daily_pnl;
-            let drawdown_pct =
-                (loss / self.config.bankroll_usd) * Decimal::from(100u32);
+            let drawdown_pct = (loss / self.config.bankroll_usd) * Decimal::from(100u32);
             if drawdown_pct >= self.config.drawdown_pct {
                 self.tripped.store(true, Ordering::SeqCst);
                 let trip = BreakerTrip::DrawdownExceeded {
@@ -140,8 +139,7 @@ impl CircuitBreaker {
                     continue;
                 }
                 let value = pos.net_qty.abs() * pos.avg_cost;
-                let concentration_pct =
-                    (value / self.config.bankroll_usd) * Decimal::from(100u32);
+                let concentration_pct = (value / self.config.bankroll_usd) * Decimal::from(100u32);
                 if concentration_pct >= self.config.concentration_pct {
                     self.tripped.store(true, Ordering::SeqCst);
                     let trip = BreakerTrip::ConcentrationExceeded {

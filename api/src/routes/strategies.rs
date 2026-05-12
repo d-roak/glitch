@@ -43,13 +43,12 @@ pub async fn create_strategy(
         return Err(ApiError::BadRequest("name is required".into()));
     }
 
-    let risk_value = body.ir.get("risk").ok_or_else(|| {
-        ApiError::BadRequest("strategy IR must declare a risk envelope".into())
+    let risk_value = body.graph.get("risk").ok_or_else(|| {
+        ApiError::BadRequest("strategy graph must declare a risk envelope".into())
     })?;
     let envelope: RiskEnvelope = serde_json::from_value(risk_value.clone())
         .map_err(|e| ApiError::BadRequest(format!("invalid risk envelope: {e}")))?;
-    RiskService::validate_envelope(&envelope)
-        .map_err(|e| ApiError::BadRequest(e.to_string()))?;
+    RiskService::validate_envelope(&envelope).map_err(|e| ApiError::BadRequest(e.to_string()))?;
 
     let now = Utc::now();
     let strategy = Strategy {
@@ -57,7 +56,7 @@ pub async fn create_strategy(
         name: body.name,
         description: body.description,
         status: StrategyStatus::Draft,
-        ir: body.ir,
+        graph: body.graph,
         created_at: now,
         updated_at: now,
     };
@@ -95,11 +94,11 @@ mod tests {
     use super::*;
     use crate::state::AppState;
 
-    fn body(ir: serde_json::Value) -> CreateStrategy {
+    fn body(graph: serde_json::Value) -> CreateStrategy {
         CreateStrategy {
             name: "test".into(),
             description: String::new(),
-            ir,
+            graph,
         }
     }
 

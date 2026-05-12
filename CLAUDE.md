@@ -3,7 +3,7 @@
 Quant trading platform — two surfaces, one engine:
 
 - **Internal platform** — Rust monorepo (data, execution, risk, viz).
-- **Public webapp** — TypeScript (Next.js) where users author strategies via no-code blocks or Python; both compile to the same canonical strategy IR.
+- **Public webapp** — TypeScript (Next.js) where users author strategies via no-code blocks or Python; both compile to the same canonical strategy graph.
 
 Start here: [docs/README.md](docs/README.md) (vision, architecture, roadmap, conventions).
 

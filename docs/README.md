@@ -11,7 +11,7 @@ Source-of-truth documents for the platform. Implementation should match these; i
 ## Architecture
 
 - [architecture/overview.md](architecture/overview.md) — system diagram, layers, surfaces, process topology.
-- [architecture/strategy-ir.md](architecture/strategy-ir.md) — canonical strategy IR shared by no-code and Python.
+- [architecture/strategy-graph.md](architecture/strategy-graph.md) — canonical strategy graph shared by no-code and Python.
 - [architecture/aggregators.md](architecture/aggregators.md) — venue normalization and order routing.
 - [architecture/webapp.md](architecture/webapp.md) — public TypeScript webapp.
 - [architecture/internal-platform.md](architecture/internal-platform.md) — current Rust stack and gaps.

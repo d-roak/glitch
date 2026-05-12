@@ -44,11 +44,11 @@ Example strategies a user should be able to express in either mode:
 - "If BTC drops under $80k, place a $200 buy on the NO side of the matching Polymarket 10-minute market."
 - "Every 15m, rebalance toward an equal-weighted basket of {BTC, ETH, SOL}; max drawdown 8%."
 
-See [architecture/webapp.md](architecture/webapp.md) and [architecture/strategy-ir.md](architecture/strategy-ir.md).
+See [architecture/webapp.md](architecture/webapp.md) and [architecture/strategy-graph.md](architecture/strategy-graph.md).
 
 ## Principles
 
-- **One IR, two surfaces.** No-code and Python must be lossless round-trips through the canonical strategy graph.
+- **One graph, two surfaces.** No-code and Python must be lossless round-trips through the canonical strategy graph.
 - **Aggregated venues, not exchange-specific UX.** Users say "buy BTC 10×"; the aggregator picks the venue.
 - **Risk is not optional.** Every strategy carries machine-checked risk constraints. The engine refuses orders that violate them.
 - **Public webapp can never crash the engine.** User code runs in a sandbox; the engine talks to it through bounded channels.

@@ -90,7 +90,8 @@ export interface components {
     schemas: {
         CreateStrategy: {
             description?: string;
-            ir: Record<string, never>;
+            /** @description Serialized strategy graph (see `docs/architecture/strategy-graph.md`). */
+            graph: Record<string, never>;
             name: string;
         };
         Health: {
@@ -117,9 +118,10 @@ export interface components {
             /** Format: date-time */
             created_at: string;
             description: string;
+            /** @description Serialized strategy graph (see `docs/architecture/strategy-graph.md`). */
+            graph: Record<string, never>;
             /** Format: uuid */
             id: string;
-            ir: Record<string, never>;
             name: string;
             status: components["schemas"]["StrategyStatus"];
             /** Format: date-time */

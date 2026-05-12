@@ -1,0 +1,52 @@
+{
+  "schema_version": "1.0.0",
+  "name": "btc-drawdown-buy",
+  "schedule": { "type": "on_event" },
+  "risk": {
+    "max_notional_pct_portfolio": "0.05",
+    "max_leverage": 10,
+    "max_concurrent_positions": 1,
+    "stop_loss_pct": "0.08",
+    "take_profit_pct": "0.15"
+  },
+  "nodes": [
+    {
+      "id": "p_btc",
+      "kind": "source",
+      "venue": "auto",
+      "asset": "BTC",
+      "field": "price"
+    },
+    {
+      "id": "high1h",
+      "kind": "indicator",
+      "fn": "rolling_max",
+      "input": "p_btc",
+      "window": "1h"
+    },
+    {
+      "id": "drop",
+      "kind": "indicator",
+      "fn": "pct_change_from",
+      "input": "p_btc",
+      "ref": "high1h"
+    },
+    {
+      "id": "trig",
+      "kind": "condition",
+      "op": "lt",
+      "input": "drop",
+      "value": "-0.10"
+    },
+    {
+      "id": "buy",
+      "kind": "action",
+      "trigger": "trig",
+      "action": "open_position",
+      "side": "buy",
+      "asset": "BTC",
+      "size": { "pct_portfolio": "0.05" },
+      "leverage": 10
+    }
+  ]
+}

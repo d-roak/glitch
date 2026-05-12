@@ -50,7 +50,7 @@ glitch/
 ### Not implemented (the gaps)
 
 - **Aggregator layer** (`glitch-aggregator`) — user-facing asset names, venue selection, order routing. See [aggregators.md](aggregators.md).
-- **Strategy engine** (`glitch-strategy-engine`) — IR types, validator, planner, interpreter, Python bridge. See [strategy-ir.md](strategy-ir.md).
+- **Strategy engine** (`glitch-strategy-engine`) — strategy-graph types, validator, planner, interpreter, Python bridge. See [strategy-graph.md](strategy-graph.md).
 - **Risk follow-ons** — per-position drawdown emitting `RiskAction::Reduce`/`Close` (today only `Halt` is emitted), persistence of `RiskSnapshot`, and a `GET /v1/risk/snapshot` endpoint to surface it.
 - **`glitch-api`: real engine bindings.** Today's API is stubs over in-memory state. Once the engine + aggregator + risk land, swap the in-memory store for engine/aggregator/risk handles.
 - **Webapp: authoring surfaces.** Landing + dashboard exist; the blocks editor, Python authoring, run UI, auth, and venue-connect flows are not built. See [webapp.md](webapp.md).
@@ -74,8 +74,8 @@ Internally, `engine-host` is also used directly from the integration bot and TUI
 
 ## Internal vs. public strategies
 
-- **Internal Rust strategies** live in `strategies/` (private submodule). They implement the `Strategy` / `OrderStrategy` traits and run in-process. This path stays for advanced research and latency-sensitive logic that doesn't fit the IR.
-- **Public IR strategies** run through the engine's IR interpreter and risk envelope, regardless of which surface (no-code, Python SDK, procedural Python) authored them.
+- **Internal Rust strategies** live in `strategies/` (private submodule). They implement the `Strategy` / `OrderStrategy` traits and run in-process. This path stays for advanced research and latency-sensitive logic that doesn't fit the strategy graph.
+- **Public graph-based strategies** run through the engine's strategy-graph interpreter and risk envelope, regardless of which surface (no-code, Python SDK, procedural Python) authored them.
 
 The aggregator and risk crates are shared between the two paths.
 
@@ -88,7 +88,7 @@ The aggregator and risk crates are shared between the two paths.
 ## Where to read next
 
 - [overview.md](overview.md) — system-level architecture.
-- [strategy-ir.md](strategy-ir.md) — the IR the new strategy engine consumes.
+- [strategy-graph.md](strategy-graph.md) — the strategy graph the new strategy engine consumes.
 - [aggregators.md](aggregators.md) — venue normalization.
 - [webapp.md](webapp.md) — public surface.
 - [../roadmap.md](../roadmap.md) — phased plan.

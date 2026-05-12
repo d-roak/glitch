@@ -2,9 +2,9 @@ use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-/// Per-strategy risk envelope, embedded in every strategy IR document.
+/// Per-strategy risk envelope, embedded in every strategy-graph document.
 ///
-/// Field semantics follow `docs/architecture/strategy-ir.md`. All fields are
+/// Field semantics follow `docs/architecture/strategy-graph.md`. All fields are
 /// optional — a missing field means the limit is not enforced for that
 /// strategy (account-wide limits still apply).
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -123,7 +123,10 @@ mod tests {
             max_notional_pct_portfolio: Some(d("1.5")),
             ..Default::default()
         };
-        assert!(matches!(env.validate(), Err(EnvelopeError::NotionalPctOutOfRange(_))));
+        assert!(matches!(
+            env.validate(),
+            Err(EnvelopeError::NotionalPctOutOfRange(_))
+        ));
     }
 
     #[test]
@@ -132,7 +135,10 @@ mod tests {
             max_leverage: Some(200),
             ..Default::default()
         };
-        assert!(matches!(env.validate(), Err(EnvelopeError::LeverageOutOfRange(_))));
+        assert!(matches!(
+            env.validate(),
+            Err(EnvelopeError::LeverageOutOfRange(_))
+        ));
     }
 
     #[test]
@@ -141,7 +147,10 @@ mod tests {
             max_concurrent_positions: Some(0),
             ..Default::default()
         };
-        assert!(matches!(env.validate(), Err(EnvelopeError::ConcurrentPositionsZero)));
+        assert!(matches!(
+            env.validate(),
+            Err(EnvelopeError::ConcurrentPositionsZero)
+        ));
     }
 
     #[test]

@@ -31,11 +31,11 @@ Already underway. Tracked in `.claude/tasks/todo.md` for the Polymarket bot end-
 
 ## Phase 1 — Risk crate ✓ done
 
-**Status:** complete. `glitch-risk` now exposes a unified `RiskService` shared by the bot and `glitch-api`; the future IR engine will hit the same entry point. See [risk/overview.md](risk/overview.md).
+**Status:** complete. `glitch-risk` now exposes a unified `RiskService` shared by the bot and `glitch-api`; the future strategy engine will hit the same entry point. See [risk/overview.md](risk/overview.md).
 
 **Shipped**
 - `Limits`, `LimitChecker`, `PositionMonitor`, `CircuitBreaker` (Phase 0).
-- `RiskEnvelope` + `EnvelopeError` (bounds-checked, serde, round-trips with strategy IR `risk` field).
+- `RiskEnvelope` + `EnvelopeError` (bounds-checked, serde, round-trips with strategy-graph `risk` field).
 - `OrderIntent` / `SizeSpec` / `IntentKind` / `Tif` per [architecture/aggregators.md](architecture/aggregators.md) §"Order path".
 - `AccountState` + `StrategyRiskState` (rate window, cooldown bookkeeping).
 - `RiskService::check(&OrderIntent, &AccountState) -> Result<(), RiskViolation>`. Order: circuit breaker → account caps → per-strategy envelope (leverage, notional %, concurrent, rate, cooldown).
@@ -44,7 +44,7 @@ Already underway. Tracked in `.claude/tasks/todo.md` for the Polymarket bot end-
 - `RiskAction` + `spawn_risk_monitor(monitor, breaker, interval)` async task that broadcasts `RiskAction::Halt` on breaker trip.
 - `RiskSnapshot::capture(&AccountState)` snapshot type for future `GET /v1/risk/snapshot`.
 - `data/examples/bot.rs` routes TUI `PlaceOrder` actions through `RiskService::check` before reaching the broker.
-- `POST /v1/strategies` validates the IR's `risk` field; missing/bad envelope → 400.
+- `POST /v1/strategies` validates the strategy graph's `risk` field; missing/bad envelope → 400.
 - Unit tests in `risk/src/{envelope,intent,pretrade,reports}.rs` + API tests in `api/src/routes/strategies.rs`.
 - Runbook: [runbooks/risk-circuit-breaker.md](runbooks/risk-circuit-breaker.md). Overview: [risk/overview.md](risk/overview.md).
 
@@ -77,27 +77,27 @@ Introduce the `glitch-aggregator` crate per [architecture/aggregators.md](archit
 
 ---
 
-## Phase 3 — Strategy IR + engine (Rust)
+## Phase 3 — Strategy graph + engine (Rust)
 
 The engine. This is the largest phase; consider splitting across sessions.
 
 **Deliverables**
 - New crate `glitch-strategy-engine`.
-- IR types (`IrDocument`, `Node`, `NodeKind`, `RiskEnvelope`, `Schedule`) with `serde` and a JSON schema.
+- strategy-graph types (`StrategyGraph`, `Node`, `NodeKind`, `RiskEnvelope`, `Schedule`) with `serde` and a JSON schema.
 - Validator: schema check, type check, cycle check, risk-envelope check.
 - Planner: topological sort, source subscription set, indicator state allocation.
-- Interpreter: event-driven, deterministic given inputs. Implements every node kind enumerated in `docs/architecture/strategy-ir.md`.
+- Interpreter: event-driven, deterministic given inputs. Implements every node kind enumerated in `docs/architecture/strategy-graph.md`.
 - Indicator library (curated): `sma`, `ema`, `rolling_max`, `rolling_min`, `pct_change`, `pct_change_from`, `zscore`, `crossover`, `crosses_above`, `crosses_below`.
 - Action set: `open_position`, `close_position`, `place_order`, `cancel_all`, `set_stop`, `set_take_profit`.
 - Hooks into `glitch-aggregator` for data + routing, `glitch-risk` for pre-trade checks.
 
 **Acceptance**
-- IR JSON for the "BTC -10% from 1h high → buy 5%, 10×" example round-trips and runs in a fixtures-driven test.
-- Live run: same IR runs in `bot.rs` against real Polymarket / Binance data with risk and aggregator wired in.
+- strategy-graph JSON for the "BTC -10% from 1h high → buy 5%, 10×" example round-trips and runs in a fixtures-driven test.
+- Live run: same strategy graph runs in `bot.rs` against real Polymarket / Binance data with risk and aggregator wired in.
 - Backtest harness: stub for now — a `replay()` API that feeds historical JSONL through the interpreter. Real historical pipeline is Phase 5.
 
 **Sub-agent prompt**
-> Implement `glitch-strategy-engine` per `docs/architecture/strategy-ir.md`. Add the crate to the workspace. Define the IR types with `serde`, generate a JSON schema. Implement validator, planner, and event-driven interpreter. Build the curated indicator library. Wire data subscriptions through `glitch-aggregator` and order intents through `glitch-risk` → `glitch-aggregator::route`. Add a fixtures test that loads `tests/fixtures/btc_drawdown.json` and produces the expected action trace on a recorded `MarketEvent` stream. Update `docs/architecture/strategy-ir.md` with any IR changes you make.
+> Implement `glitch-strategy-engine` per `docs/architecture/strategy-graph.md`. Add the crate to the workspace. Define the strategy-graph types with `serde`, generate a JSON schema. Implement validator, planner, and event-driven interpreter. Build the curated indicator library. Wire data subscriptions through `glitch-aggregator` and order intents through `glitch-risk` → `glitch-aggregator::route`. Add a fixtures test that loads `tests/fixtures/btc_drawdown.json` and produces the expected action trace on a recorded `MarketEvent` stream. Update `docs/architecture/strategy-graph.md` with any strategy-graph changes you make.
 
 ---
 
@@ -112,16 +112,16 @@ REST + WebSocket gateway that the webapp talks to. Same process as `engine-host`
 - Endpoints per [architecture/webapp.md](architecture/webapp.md#api-contract). (partial: strategies CRUD-lite, portfolio + WS, venues, health)
 - OpenAPI spec emitted at build time; checked into `docs/api/openapi.yaml`. ✓
 - Auth: session cookie + bearer-token middleware (placeholder provider; real OAuth in Phase 7).
-- Engine handle injected so the API can submit IR strategies and stream live state.
+- Engine handle injected so the API can submit graph-based strategies and stream live state.
 - WebSocket streams for runs and portfolio. (portfolio WS shipped; runs stream pending engine)
 
 **Acceptance**
-- `curl -X POST /v1/strategies` with the BTC drawdown IR returns 200 and the strategy id.
+- `curl -X POST /v1/strategies` with the BTC drawdown strategy graph returns 200 and the strategy id.
 - `wscat -c /v1/streams/runs/{id}` streams trade events end-to-end.
 - OpenAPI lints clean.
 
 **Sub-agent prompt**
-> Implement `glitch-api` per `docs/architecture/webapp.md` API contract. Use `axum`. Inject `EngineHandle`, `AggregatorHandle`, `RiskHandle`. Emit `docs/api/openapi.yaml` at build (use `utoipa` or `aide`). Implement all v1 endpoints with stubbed-but-correct response shapes; live state streaming via WebSocket. Add an integration test that submits the BTC drawdown IR and asserts a strategy id is returned. Auth is a placeholder header for now — leave a clear TODO for Phase 7.
+> Implement `glitch-api` per `docs/architecture/webapp.md` API contract. Use `axum`. Inject `EngineHandle`, `AggregatorHandle`, `RiskHandle`. Emit `docs/api/openapi.yaml` at build (use `utoipa` or `aide`). Implement all v1 endpoints with stubbed-but-correct response shapes; live state streaming via WebSocket. Add an integration test that submits the BTC drawdown strategy graph and asserts a strategy id is returned. Auth is a placeholder header for now — leave a clear TODO for Phase 7.
 
 ---
 
@@ -136,11 +136,11 @@ Replay historical data through the interpreter so backtests share code with live
 - Backtest results persisted under `data_output/backtests/{run_id}/`.
 
 **Acceptance**
-- Run a backtest of the BTC drawdown IR over 30 days of recorded Binance data; results are deterministic across runs.
+- Run a backtest of the BTC drawdown strategy graph over 30 days of recorded Binance data; results are deterministic across runs.
 - The simulator produces realistic-looking trades (no time-travel fills).
 
 **Sub-agent prompt**
-> Implement the backtest harness in `glitch-strategy-engine`. Add a historical-stream interface and a parquet loader. Implement a basic fill simulator in `execution/simulators/`. Persist run artifacts to `data_output/backtests/{run_id}/`. Add an integration test that backtests the BTC drawdown IR against a small fixture parquet file and asserts a stable equity curve hash. Document data layout in `docs/data/historical.md`.
+> Implement the backtest harness in `glitch-strategy-engine`. Add a historical-stream interface and a parquet loader. Implement a basic fill simulator in `execution/simulators/`. Persist run artifacts to `data_output/backtests/{run_id}/`. Add an integration test that backtests the BTC drawdown strategy graph against a small fixture parquet file and asserts a stable equity curve hash. Document data layout in `docs/data/historical.md`.
 
 ---
 
@@ -189,18 +189,18 @@ Set up the webapp shell and ship the static surfaces (landing, dashboard, settin
 The no-code authoring surface.
 
 **Deliverables**
-- React Flow canvas with typed nodes matching the IR.
+- React Flow canvas with typed nodes matching the strategy graph.
 - Palette + inspector panels.
-- Live IR JSON preview + IR import.
-- Local schema validation against the IR JSON schema.
+- Live strategy-graph JSON preview + graph import.
+- Local schema validation against the strategy-graph JSON schema.
 - "Publish" flow that POSTs to `glitch-api`.
 
 **Acceptance**
 - A user can build the BTC drawdown strategy entirely in the editor and publish it.
-- Loading the published IR back into the editor reproduces the canvas exactly.
+- Loading the published graph back into the editor reproduces the canvas exactly.
 
 **Sub-agent prompt**
-> Implement the blocks editor in `webapp/` per `docs/architecture/webapp.md`. Use React Flow. Render every IR node kind defined in `docs/architecture/strategy-ir.md` with a custom node component and an inspector form. Validate edges by type. Show a live IR JSON pane. Allow IR import. Publish via `POST /v1/strategies`. Add a Playwright test that builds the BTC drawdown strategy by simulating clicks and asserts the published IR matches the canonical fixture.
+> Implement the blocks editor in `webapp/` per `docs/architecture/webapp.md`. Use React Flow. Render every node kind defined in `docs/architecture/strategy-graph.md` with a custom node component and an inspector form. Validate edges by type. Show a live strategy-graph JSON pane. Allow graph import. Publish via `POST /v1/strategies`. Add a Playwright test that builds the BTC drawdown strategy by simulating clicks and asserts the published graph matches the canonical fixture.
 
 ---
 
@@ -211,16 +211,16 @@ Both SDK mode (in-browser via Pyodide) and procedural sandbox (engine-side).
 **Deliverables**
 - `glitch_sdk` Python package (declarative). Built and published to PyPI (or hosted internally for now).
 - Monaco editor in the webapp with Glitch SDK typings.
-- In-browser Pyodide runner that executes the script and serializes the IR.
-- Engine-side sandbox: process-isolated Python worker, narrow bridge protocol mirroring the IR action set.
+- In-browser Pyodide runner that executes the script and serializes the strategy graph.
+- Engine-side sandbox: process-isolated Python worker, narrow bridge protocol mirroring the strategy-graph action set.
 - Resource caps (CPU, memory, queue depth).
 
 **Acceptance**
-- SDK mode: a user pastes the BTC drawdown script, publishes, and gets the same IR as the blocks editor produced.
+- SDK mode: a user pastes the BTC drawdown script, publishes, and gets the same strategy graph as the blocks editor produced.
 - Procedural mode: a procedural variant runs in the sandbox; CPU cap kills a malicious infinite loop within 1s.
 
 **Sub-agent prompt**
-> Implement Python authoring per `docs/architecture/strategy-ir.md#authoring-surfaces` and `docs/architecture/webapp.md#authoring-modes`. Build the `glitch_sdk` Python package (declarative; emits IR; round-trip-tested against the BTC drawdown fixture). Add a Pyodide-based editor view in the webapp. Add an engine-side sandbox worker in `glitch-strategy-engine/python` with a process-isolated worker, bridge protocol, and resource caps. Add tests for the bridge and a sandbox-escape resistance test.
+> Implement Python authoring per `docs/architecture/strategy-graph.md#authoring-surfaces` and `docs/architecture/webapp.md#authoring-modes`. Build the `glitch_sdk` Python package (declarative; emits a strategy graph; round-trip-tested against the BTC drawdown fixture). Add a Pyodide-based editor view in the webapp. Add an engine-side sandbox worker in `glitch-strategy-engine/python` with a process-isolated worker, bridge protocol, and resource caps. Add tests for the bridge and a sandbox-escape resistance test.
 
 ---
 
@@ -229,7 +229,7 @@ Both SDK mode (in-browser via Pyodide) and procedural sandbox (engine-side).
 Wire the run experience end-to-end in the webapp.
 
 **Deliverables**
-- Run detail page with equity curve, trade table, IR hot-spot overlay.
+- Run detail page with equity curve, trade table, graph hot-spot overlay.
 - Live run page with positions, orders, fills, risk gauges, log, kill switch.
 - Backtest launcher.
 
@@ -238,7 +238,7 @@ Wire the run experience end-to-end in the webapp.
 - A user can deploy live, watch a fill come in, and stop the strategy.
 
 **Sub-agent prompt**
-> Implement the run UI in `webapp/`. Render equity curves with `lightweight-charts` or `recharts`. Stream live state over WebSocket. Show the IR with hot-spot highlighting (which conditions fired, frequency). Implement the kill-switch flow. Add Playwright tests for the backtest launch flow and the live-run kill switch.
+> Implement the run UI in `webapp/`. Render equity curves with `lightweight-charts` or `recharts`. Stream live state over WebSocket. Show the strategy graph with hot-spot highlighting (which conditions fired, frequency). Implement the kill-switch flow. Add Playwright tests for the backtest launch flow and the live-run kill switch.
 
 ---
 

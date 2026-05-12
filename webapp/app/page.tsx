@@ -29,7 +29,7 @@ export default function Landing() {
           Quant infra for everyone
         </span>
         <h1 className="text-5xl md:text-6xl font-semibold tracking-tight mb-4">
-          One strategy IR.<br />Every venue.
+          One strategy graph.<br />Every venue.
         </h1>
         <p className="max-w-2xl text-lg leading-relaxed mb-10" style={{ color: "var(--color-muted)" }}>
           Build strategies with no-code blocks or Python. They run on the same engine, the same risk checks,
@@ -56,7 +56,7 @@ export default function Landing() {
       <section className="grid md:grid-cols-3 gap-6 px-8 pb-20 max-w-6xl mx-auto w-full">
         <Feature
           icon={<Cube size={22} />}
-          title="One IR, two surfaces"
+          title="One graph, two surfaces"
           body="No-code blocks and Python both compile to the same canonical strategy graph. Switch authoring modes without losing fidelity."
         />
         <Feature

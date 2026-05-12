@@ -48,7 +48,7 @@ The engine subscribes per-asset, not per-venue. The aggregator translates `"BTC"
 ## Order path
 
 ```
-Strategy IR action  ──► OrderIntent ──► Aggregator route ──► Broker.place_order()
+Strategy-graph action  ──► OrderIntent ──► Aggregator route ──► Broker.place_order()
                             │                  │
                             │                  ├── chooses venue (asset + policy)
                             │                  ├── computes size in venue units (decimals, tick size, lot)
@@ -58,12 +58,12 @@ Strategy IR action  ──► OrderIntent ──► Aggregator route ──► B
                             └─ pre-trade-check by glitch-risk
 ```
 
-`OrderIntent` is engine-internal:
+`OrderIntent` is engine-internal and lives in `glitch-risk` (re-exported from `glitch-aggregator`):
 
 ```rust
 pub struct OrderIntent {
     pub strategy_id: StrategyId,
-    pub asset: AssetRef,        // user-facing
+    pub asset: String,          // user-facing name; aggregator pairs it with Universe via the symbol map
     pub side: Side,
     pub size: SizeSpec,         // NotionalUsd, BaseQty, PctPortfolio
     pub leverage: Option<u32>,
@@ -74,7 +74,15 @@ pub struct OrderIntent {
 }
 ```
 
-The aggregator turns it into a venue-specific `OrderRequest` (see `execution/src/lib.rs`).
+`AssetRef { name, universe }` is the typed wrapper exported by `glitch-aggregator`; today the `OrderIntent.asset` field is still a `String` keyed into the symbol map. The aggregator turns the intent into a venue-specific `OrderRequest` (see `execution/src/lib.rs`).
+
+### Implementation note — Phase 2
+
+- Symbol map loaded from `config/symbols.toml`.
+- One routing policy ("prefer configured venue, fall back through list"); `OrderIntent.venue_hint` always wins.
+- Size conversion: `BaseQty` passes through; `NotionalUsd` divides by a caller-supplied `RefPriceFn`; `PctPortfolio` is rejected at the aggregator and must be resolved upstream.
+- `Tif::Ioc` is mapped to `ExecOrderType::Fak` since the execution layer does not yet model IOC.
+- `tick_size` / `lot_size` / `min_qty` are loaded but **not yet applied** in routing — venue rounding lands with Phase 3.
 
 ## Asset universes
 
@@ -105,7 +113,7 @@ max_slippage_bps = 50
 preferred_venues = ["polymarket"]
 ```
 
-Internal users can override per-strategy in the IR via `venue_hint`.
+Internal users can override per-strategy in the strategy graph via `venue_hint`.
 
 ## Adding a venue
 

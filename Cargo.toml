@@ -13,6 +13,8 @@ members = [
     "execution",
     "execution/polymarket",
     "risk",
+    "aggregator",
+    "engine",
     "visualization",
     "api",
     "strategies/_template",
@@ -32,6 +34,8 @@ glitch-data-uniswap = { path = "data/uniswap" }
 glitch-execution = { path = "execution" }
 glitch-execution-polymarket = { path = "execution/polymarket" }
 glitch-risk = { path = "risk" }
+glitch-aggregator = { path = "aggregator" }
+glitch-strategy-engine = { path = "engine" }
 glitch-api = { path = "api" }
 
 tokio = { version = "1", features = ["full"] }

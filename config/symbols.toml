@@ -1,0 +1,63 @@
+# Symbol map for `glitch-aggregator`.
+#
+# Each `[[asset]]` block names a user-facing asset and lists one or more
+# venue-specific routings. The first routing entry is the default; the
+# `RoutingPolicy.preferred_venues` list or an `OrderIntent.venue_hint`
+# can override that order.
+#
+# Fields per routing:
+#   venue       — `binance` | `polymarket` | `uniswap`
+#   symbol      — venue-native identifier (passed to the data connector
+#                 and used as `OrderRequest::token_id`).
+#   match_base  — what the connector emits as `Symbol.base` on its
+#                 normalised `MarketEvent`. Defaults to `symbol`. Binance
+#                 normalises `"btcusdt"` to `Symbol { base: "BTC" }`, so we
+#                 set `match_base = "BTC"`. Polymarket keeps the asset_id
+#                 as the base, so we leave it unset.
+#   tick_size / lot_size / min_qty — venue micro-structure (declarative
+#                 only for now; routing applies them in a later phase).
+
+[[asset]]
+name = "BTC"
+universe = "spot"
+
+[[asset.routing]]
+venue = "binance"
+symbol = "btcusdt"
+match_base = "BTC"
+tick_size = "0.01"
+lot_size = "0.00001"
+min_qty = "0.00001"
+
+[[asset]]
+name = "ETH"
+universe = "spot"
+
+[[asset.routing]]
+venue = "binance"
+symbol = "ethusdt"
+match_base = "ETH"
+tick_size = "0.01"
+lot_size = "0.0001"
+min_qty = "0.0001"
+
+[[asset]]
+name = "SOL"
+universe = "spot"
+
+[[asset.routing]]
+venue = "binance"
+symbol = "solusdt"
+match_base = "SOL"
+tick_size = "0.001"
+lot_size = "0.001"
+min_qty = "0.01"
+
+# Sample Polymarket prediction-market asset. Symbol is the CLOB token id.
+[[asset]]
+name = "POLY-BTC-DAILY-UP"
+universe = "prediction_market"
+
+[[asset.routing]]
+venue = "polymarket"
+symbol = "106321015771996003843951031116798387360396092381038356576150508114564342386617"

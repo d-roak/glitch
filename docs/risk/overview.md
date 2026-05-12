@@ -1,12 +1,12 @@
 # Risk overview
 
-`glitch-risk` is the single gate every order passes through before it reaches a venue. The bot, the future IR engine, and `glitch-api` all use the same service so a violation has one definition.
+`glitch-risk` is the single gate every order passes through before it reaches a venue. The bot, the future strategy engine, and `glitch-api` all use the same service so a violation has one definition.
 
 ## Types
 
 | Type | Lives in | Used by |
 |---|---|---|
-| `RiskEnvelope` | `risk/src/envelope.rs` | Embedded in every strategy IR; round-trips through serde. |
+| `RiskEnvelope` | `risk/src/envelope.rs` | Embedded in every strategy graph; round-trips through serde. |
 | `OrderIntent` | `risk/src/intent.rs` | Engine-internal order shape (asset-named). Translated by an aggregator into a venue `OrderRequest`. |
 | `SizeSpec`, `IntentKind`, `Tif` | `risk/src/intent.rs` | Subtypes of `OrderIntent`. |
 | `AccountState`, `StrategyRiskState` | `risk/src/account.rs` | Shared account-level state read by `RiskService::check`. |

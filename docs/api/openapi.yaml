@@ -103,12 +103,13 @@ components:
       type: object
       required:
       - name
-      - ir
+      - graph
       properties:
         description:
           type: string
-        ir:
+        graph:
           type: object
+          description: Serialized strategy graph (see `docs/architecture/strategy-graph.md`).
         name:
           type: string
     Health:
@@ -172,7 +173,7 @@ components:
       - name
       - description
       - status
-      - ir
+      - graph
       - created_at
       - updated_at
       properties:
@@ -181,11 +182,12 @@ components:
           format: date-time
         description:
           type: string
+        graph:
+          type: object
+          description: Serialized strategy graph (see `docs/architecture/strategy-graph.md`).
         id:
           type: string
           format: uuid
-        ir:
-          type: object
         name:
           type: string
         status:
@@ -227,7 +229,7 @@ tags:
 - name: system
   description: Health and metadata
 - name: strategies
-  description: Strategy IR submission and inspection
+  description: Strategy-graph submission and inspection
 - name: portfolio
   description: Aggregated portfolio state
 - name: venues

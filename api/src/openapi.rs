@@ -9,7 +9,7 @@ use utoipa::OpenApi;
     ),
     tags(
         (name = "system", description = "Health and metadata"),
-        (name = "strategies", description = "Strategy IR submission and inspection"),
+        (name = "strategies", description = "Strategy-graph submission and inspection"),
         (name = "portfolio", description = "Aggregated portfolio state"),
         (name = "venues", description = "Connected venue accounts")
     )

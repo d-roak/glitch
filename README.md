@@ -5,7 +5,7 @@
 Quant trading platform with two surfaces sharing one backend:
 
 1. **Internal quant platform** — Rust monorepo for market data, execution, risk, and operator tooling across CEXs, DEXs, and prediction markets.
-2. **Public webapp** — TypeScript app where external users author strategies via no-code visual blocks or Python; both compile to the same canonical strategy IR and run on the same engine.
+2. **Public webapp** — TypeScript app where external users author strategies via no-code visual blocks or Python; both compile to the same canonical strategy graph and run on the same engine.
 
 See [docs/vision.md](docs/vision.md) for the long version and [docs/roadmap.md](docs/roadmap.md) for the phased plan.
 
@@ -28,7 +28,7 @@ glitch/
 
 # Coming per docs/roadmap.md:
 #   glitch-aggregator        Venue normalization + order routing
-#   glitch-strategy-engine   IR interpreter + Python sandbox bridge
+#   glitch-strategy-engine   strategy-graph interpreter + Python sandbox bridge
 #   glitch-api               REST + WebSocket gateway for the webapp
 #   webapp/                  Next.js + React Flow + Monaco
 ```
@@ -117,7 +117,7 @@ No live API calls are made. Fixture data is in `tests/fixtures/`.
 - [docs/](docs/README.md) — full index
 - [docs/vision.md](docs/vision.md) — product mission and principles
 - [docs/architecture/overview.md](docs/architecture/overview.md) — system diagram and layers
-- [docs/architecture/strategy-ir.md](docs/architecture/strategy-ir.md) — canonical strategy IR
+- [docs/architecture/strategy-graph.md](docs/architecture/strategy-graph.md) — canonical strategy graph
 - [docs/roadmap.md](docs/roadmap.md) — phased build plan
 
 ## Knowledge Base
