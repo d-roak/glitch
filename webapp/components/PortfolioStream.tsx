@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Broadcast } from "@phosphor-icons/react";
+import { BroadcastIcon } from "@phosphor-icons/react";
 
 import type { Portfolio } from "@/lib/api";
 
@@ -41,7 +41,7 @@ export function PortfolioStream({ initial }: { initial: Portfolio | null }) {
         className="inline-flex items-center gap-2 text-xs"
         style={{ color: connected ? "var(--color-success)" : "var(--color-muted)" }}
       >
-        <Broadcast size={12} weight={connected ? "fill" : "regular"} />
+        <BroadcastIcon size={12} weight={connected ? "fill" : "regular"} />
         {connected ? "Streaming" : "Disconnected"}
       </span>
     </div>

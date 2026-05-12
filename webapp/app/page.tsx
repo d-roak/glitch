@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { ChartLineUp, Cube, ShieldCheck, ArrowRight } from "@phosphor-icons/react/dist/ssr";
+import { ChartLineUpIcon, CubeIcon, ShieldCheckIcon, ArrowRightIcon } from "@phosphor-icons/react/dist/ssr";
 
 export default function Landing() {
   return (
@@ -41,7 +41,7 @@ export default function Landing() {
             className="inline-flex items-center gap-2 px-5 py-3 rounded-md text-white font-medium"
             style={{ background: "var(--color-accent)" }}
           >
-            Open dashboard <ArrowRight size={16} weight="bold" />
+            Open dashboard <ArrowRightIcon size={16} weight="bold" />
           </Link>
           <a
             href="https://github.com"
@@ -55,17 +55,17 @@ export default function Landing() {
 
       <section className="grid md:grid-cols-3 gap-6 px-8 pb-20 max-w-6xl mx-auto w-full">
         <Feature
-          icon={<Cube size={22} />}
+          icon={<CubeIcon size={22} />}
           title="One graph, two surfaces"
           body="No-code blocks and Python both compile to the same canonical strategy graph. Switch authoring modes without losing fidelity."
         />
         <Feature
-          icon={<ChartLineUp size={22} />}
+          icon={<ChartLineUpIcon size={22} />}
           title="Aggregated venues"
           body="Say buy BTC 10× — the aggregator picks the venue and normalizes size, fees, and timing across CEXs, DEXs, and prediction markets."
         />
         <Feature
-          icon={<ShieldCheck size={22} />}
+          icon={<ShieldCheckIcon size={22} />}
           title="Risk-first execution"
           body="Every strategy carries machine-checked risk constraints. The engine refuses orders that violate them."
         />

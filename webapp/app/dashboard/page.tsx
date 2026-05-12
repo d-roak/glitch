@@ -1,11 +1,12 @@
 import Link from "next/link";
 import {
-  ArrowLeft,
-  Circle,
-  CircleNotch,
-  CurrencyCircleDollar,
-  Pulse,
-  ShieldCheck,
+  ArrowLeftIcon,
+  CircleIcon,
+  CircleNotchIcon,
+  CurrencyCircleDollarIcon,
+  PlusIcon,
+  PulseIcon,
+  ShieldCheckIcon,
 } from "@phosphor-icons/react/dist/ssr";
 
 import { api } from "@/lib/api";
@@ -30,27 +31,36 @@ export default async function Dashboard() {
             className="inline-flex items-center gap-1 text-xs mb-2"
             style={{ color: "var(--color-muted)" }}
           >
-            <ArrowLeft size={12} /> Back
+            <ArrowLeftIcon size={12} /> Back
           </Link>
           <h1 className="text-2xl font-semibold tracking-tight">Dashboard</h1>
         </div>
-        <ConnectionPill connected={portfolio !== null} />
+        <div className="flex items-center gap-3">
+          <ConnectionPill connected={portfolio !== null} />
+          <Link
+            href="/strategies/new"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-sm font-medium text-white"
+            style={{ background: "var(--color-accent)" }}
+          >
+            <PlusIcon size={14} weight="bold" /> New strategy
+          </Link>
+        </div>
       </header>
 
       <section className="grid md:grid-cols-3 gap-4 mb-8">
         <Stat
-          icon={<CurrencyCircleDollar size={18} />}
+          icon={<CurrencyCircleDollarIcon size={18} />}
           label="Equity"
           value={portfolio ? formatUsd(portfolio.equity_usd) : "—"}
         />
         <Stat
-          icon={<Pulse size={18} />}
+          icon={<PulseIcon size={18} />}
           label="Unrealized P&L"
           value={portfolio ? formatUsd(portfolio.unrealized_pnl_usd) : "—"}
           accent={portfolio ? signColor(portfolio.unrealized_pnl_usd) : undefined}
         />
         <Stat
-          icon={<ShieldCheck size={18} />}
+          icon={<ShieldCheckIcon size={18} />}
           label="Venues connected"
           value={`${venues.filter((v) => v.connected).length} / ${venues.length}`}
         />
@@ -215,9 +225,9 @@ function ConnectionPill({ connected }: { connected: boolean }) {
       style={{ borderColor: "var(--color-border)", color: "var(--color-muted)" }}
     >
       {connected ? (
-        <Circle size={10} weight="fill" color="var(--color-success)" />
+        <CircleIcon size={10} weight="fill" color="var(--color-success)" />
       ) : (
-        <CircleNotch size={10} className="animate-spin" />
+        <CircleNotchIcon size={10} className="animate-spin" />
       )}
       {connected ? "API connected" : "API unreachable"}
     </span>
