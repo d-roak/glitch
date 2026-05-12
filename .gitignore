@@ -39,10 +39,19 @@ data/raw/
 # Claude
 .claude
 
+<<<<<<< HEAD
 # Generated reports (runtime output)
 reports/
+=======
+# Node / webapp
+node_modules/
+.next/
+.turbo/
+.pnpm-store/
+>>>>>>> 700b9ba (feat: scaffold glitch-api gateway and Next.js webapp)
 
 # Secrets
 credentials/
 *.pem
 *.key
+*.tsbuildinfo

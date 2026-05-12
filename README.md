@@ -60,6 +60,21 @@ just strategy my-strat
 just strategy my-strat prod    # with prod config
 ```
 
+### Webapp + API
+
+```bash
+# Public API gateway on :8080
+just api
+
+# Webapp dev server on :3000 (proxies /api/glitch/* → API)
+just webapp
+
+# Re-emit OpenAPI spec + regenerate the typed webapp client
+just webapp-gen-api
+```
+
+Then open <http://localhost:3000>. The dashboard reads strategies, portfolio, and venues from the running API.
+
 ### Observe
 
 ```bash

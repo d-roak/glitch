@@ -1,0 +1,234 @@
+openapi: 3.1.0
+info:
+  title: Glitch API
+  description: Public gateway for Glitch — strategy submission, portfolio, venues.
+  license:
+    name: ''
+  version: 0.1.0
+paths:
+  /health:
+    get:
+      tags:
+      - system
+      operationId: get_health
+      responses:
+        '200':
+          description: Service is healthy
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+  /v1/portfolio:
+    get:
+      tags:
+      - portfolio
+      operationId: get_portfolio
+      responses:
+        '200':
+          description: Aggregated portfolio
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Portfolio'
+  /v1/strategies:
+    get:
+      tags:
+      - strategies
+      operationId: list_strategies
+      responses:
+        '200':
+          description: List strategies
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Strategy'
+    post:
+      tags:
+      - strategies
+      operationId: create_strategy
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateStrategy'
+        required: true
+      responses:
+        '201':
+          description: Strategy created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Strategy'
+  /v1/strategies/{id}:
+    get:
+      tags:
+      - strategies
+      operationId: get_strategy
+      parameters:
+      - name: id
+        in: path
+        description: Strategy id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '200':
+          description: Strategy
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Strategy'
+        '404':
+          description: Not found
+  /v1/venues:
+    get:
+      tags:
+      - venues
+      operationId: list_venues
+      responses:
+        '200':
+          description: Connected venue accounts
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Venue'
+components:
+  schemas:
+    CreateStrategy:
+      type: object
+      required:
+      - name
+      - ir
+      properties:
+        description:
+          type: string
+        ir:
+          type: object
+        name:
+          type: string
+    Health:
+      type: object
+      required:
+      - status
+      - version
+      properties:
+        status:
+          type: string
+        version:
+          type: string
+    Portfolio:
+      type: object
+      required:
+      - as_of
+      - equity_usd
+      - cash_usd
+      - unrealized_pnl_usd
+      - positions
+      properties:
+        as_of:
+          type: string
+          format: date-time
+        cash_usd:
+          type: string
+        equity_usd:
+          type: string
+        positions:
+          type: array
+          items:
+            $ref: '#/components/schemas/Position'
+        unrealized_pnl_usd:
+          type: string
+    Position:
+      type: object
+      required:
+      - asset
+      - venue
+      - size
+      - notional_usd
+      - avg_entry_usd
+      - mark_usd
+      properties:
+        asset:
+          type: string
+        avg_entry_usd:
+          type: string
+        mark_usd:
+          type: string
+        notional_usd:
+          type: string
+        size:
+          type: string
+        venue:
+          $ref: '#/components/schemas/VenueKind'
+    Strategy:
+      type: object
+      required:
+      - id
+      - name
+      - description
+      - status
+      - ir
+      - created_at
+      - updated_at
+      properties:
+        created_at:
+          type: string
+          format: date-time
+        description:
+          type: string
+        id:
+          type: string
+          format: uuid
+        ir:
+          type: object
+        name:
+          type: string
+        status:
+          $ref: '#/components/schemas/StrategyStatus'
+        updated_at:
+          type: string
+          format: date-time
+    StrategyStatus:
+      type: string
+      enum:
+      - draft
+      - backtesting
+      - live
+      - stopped
+    Venue:
+      type: object
+      required:
+      - id
+      - kind
+      - label
+      - connected
+      properties:
+        connected:
+          type: boolean
+        id:
+          type: string
+          format: uuid
+        kind:
+          $ref: '#/components/schemas/VenueKind'
+        label:
+          type: string
+    VenueKind:
+      type: string
+      enum:
+      - binance
+      - polymarket
+      - uniswap
+tags:
+- name: system
+  description: Health and metadata
+- name: strategies
+  description: Strategy IR submission and inspection
+- name: portfolio
+  description: Aggregated portfolio state
+- name: venues
+  description: Connected venue accounts

@@ -14,6 +14,7 @@ members = [
     "execution/polymarket",
     "risk",
     "visualization",
+    "api",
     "strategies/_template",
     "strategies/contrarian-close",
 ]
@@ -31,6 +32,7 @@ glitch-data-uniswap = { path = "data/uniswap" }
 glitch-execution = { path = "execution" }
 glitch-execution-polymarket = { path = "execution/polymarket" }
 glitch-risk = { path = "risk" }
+glitch-api = { path = "api" }
 
 tokio = { version = "1", features = ["full"] }
 reqwest = { version = "0.12", features = ["json"] }

@@ -1,0 +1,81 @@
+use std::sync::Arc;
+
+use axum::extract::{Path, State};
+use axum::Json;
+use chrono::Utc;
+use utoipa_axum::router::OpenApiRouter;
+use utoipa_axum::routes;
+use uuid::Uuid;
+
+use crate::error::{ApiError, ApiResult};
+use crate::types::{CreateStrategy, Strategy, StrategyStatus};
+use crate::AppState;
+
+pub fn router() -> OpenApiRouter<Arc<AppState>> {
+    OpenApiRouter::new()
+        .routes(routes!(list_strategies, create_strategy))
+        .routes(routes!(get_strategy))
+}
+
+#[utoipa::path(
+    get,
+    path = "/strategies",
+    tag = "strategies",
+    responses((status = 200, description = "List strategies", body = [Strategy]))
+)]
+pub async fn list_strategies(State(state): State<Arc<AppState>>) -> Json<Vec<Strategy>> {
+    Json(state.strategies.read().unwrap().clone())
+}
+
+#[utoipa::path(
+    post,
+    path = "/strategies",
+    tag = "strategies",
+    request_body = CreateStrategy,
+    responses((status = 201, description = "Strategy created", body = Strategy))
+)]
+pub async fn create_strategy(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<CreateStrategy>,
+) -> ApiResult<Json<Strategy>> {
+    if body.name.trim().is_empty() {
+        return Err(ApiError::BadRequest("name is required".into()));
+    }
+    let now = Utc::now();
+    let strategy = Strategy {
+        id: Uuid::new_v4(),
+        name: body.name,
+        description: body.description,
+        status: StrategyStatus::Draft,
+        ir: body.ir,
+        created_at: now,
+        updated_at: now,
+    };
+    state.strategies.write().unwrap().push(strategy.clone());
+    Ok(Json(strategy))
+}
+
+#[utoipa::path(
+    get,
+    path = "/strategies/{id}",
+    tag = "strategies",
+    params(("id" = Uuid, Path, description = "Strategy id")),
+    responses(
+        (status = 200, description = "Strategy", body = Strategy),
+        (status = 404, description = "Not found")
+    )
+)]
+pub async fn get_strategy(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<Uuid>,
+) -> ApiResult<Json<Strategy>> {
+    state
+        .strategies
+        .read()
+        .unwrap()
+        .iter()
+        .find(|s| s.id == id)
+        .cloned()
+        .map(Json)
+        .ok_or(ApiError::NotFound)
+}

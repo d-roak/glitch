@@ -1,0 +1,31 @@
+[package]
+name = "glitch-api"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "glitch-api"
+path = "src/main.rs"
+
+[dependencies]
+glitch-core = { workspace = true }
+
+tokio = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+chrono = { workspace = true }
+rust_decimal = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+
+axum = { version = "0.7", features = ["ws", "macros"] }
+tower = "0.5"
+tower-http = { version = "0.6", features = ["cors", "trace"] }
+utoipa = { version = "5", features = ["axum_extras", "chrono", "decimal", "uuid"] }
+utoipa-axum = "0.1"
+uuid = { version = "1", features = ["v4", "serde"] }
+clap = { version = "4", features = ["derive", "env"] }
+serde_yaml = "0.9"
+futures-util = { workspace = true }
+anyhow = "1"

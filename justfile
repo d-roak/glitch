@@ -84,6 +84,28 @@ sink-ls:
 sink-last venue n="5":
     tail -n {{n}} data_output/{{venue}}.jsonl | python3 -m json.tool --no-ensure-ascii
 
+# ── Webapp + API ──────────────────────────────────────────────
+
+# Run the public API gateway on :8080
+api:
+    cargo run -p glitch-api -- serve --addr 127.0.0.1:8080
+
+# Run the webapp dev server on :3000 (proxies /api/glitch/* → API)
+webapp:
+    pnpm --dir webapp dev
+
+# Build the webapp for production
+webapp-build:
+    pnpm --dir webapp build
+
+# Emit the OpenAPI spec to docs/api/openapi.yaml
+openapi:
+    cargo run -p glitch-api -- emit-openapi docs/api/openapi.yaml
+
+# Regenerate the webapp's typed API client from the OpenAPI spec
+webapp-gen-api: openapi
+    pnpm --dir webapp gen:api
+
 # ── Strategies ────────────────────────────────────────────────
 
 # Run a strategy by crate name (e.g. just strategy my-strat)
