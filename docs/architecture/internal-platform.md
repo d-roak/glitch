@@ -39,7 +39,7 @@ glitch/
 - **Strategy template:** `Strategy` and `OrderStrategy` traits with `Signal` / `OrderSignal` types in `strategies/_template`.
 - **Integration bot:** `data/examples/bot.rs` wires data + execution + strategy + TUI for live Polymarket runs.
 - **Paper trading:** in-process paper broker for live signal validation without real orders. Outputs in `data/paper_trades/`.
-- **Risk (first pass):** `glitch-risk` has `Limits` + `LimitChecker` (pre-trade caps on notional, open positions, daily loss), `PositionMonitor`, and `CircuitBreaker` (`BreakerTrip` with emergency-close generation, env-configurable). Python `pnl_tracker.py` for the integration harness. See [../runbooks/risk-circuit-breaker.md](../runbooks/risk-circuit-breaker.md).
+- **Risk:** `glitch-risk` exposes the unified `RiskService::check(&OrderIntent, &AccountState)` shared by the bot and `glitch-api`. Covers account-wide caps (notional, open positions, daily loss via `LimitChecker`), per-strategy envelope (leverage, notional %, concurrent, order-rate, cooldown via `RiskEnvelope`), and circuit-breaker state. `spawn_risk_monitor` broadcasts `RiskAction` events; `RiskSnapshot::capture` is the snapshot type the API will serve. Python `pnl_tracker.py` covers the integration harness. See [../risk/overview.md](../risk/overview.md) and [../runbooks/risk-circuit-breaker.md](../runbooks/risk-circuit-breaker.md).
 - **Polymarket cron:** scheduled `accumulate` and `fetch_history` binaries with Prometheus metrics; systemd units in `infra/systemd/`. See [../grafana-polymarket-cron.md](../grafana-polymarket-cron.md).
 - **Integration test harness:** Python pytest pipeline (`tests/integration/`) wires `MockDataSource → SignalEngine → PaperBroker → (LimitChecker + PnLTracker)`. Network-free.
 - **CI:** GitHub Actions at `.github/workflows/ci.yml`.
@@ -50,8 +50,8 @@ glitch/
 ### Not implemented (the gaps)
 
 - **Aggregator layer** (`glitch-aggregator`) — user-facing asset names, venue selection, order routing. See [aggregators.md](aggregators.md).
-- **Risk: remaining work** — leverage caps, per-strategy notional caps, order-rate limits, async monitors emitting `RiskAction`, `glitch-risk::reports`, and a unified `RiskService::check(OrderIntent, AccountState)` that `glitch-api` can call. Today's surface fits the bot but isn't yet shaped for the IR engine.
 - **Strategy engine** (`glitch-strategy-engine`) — IR types, validator, planner, interpreter, Python bridge. See [strategy-ir.md](strategy-ir.md).
+- **Risk follow-ons** — per-position drawdown emitting `RiskAction::Reduce`/`Close` (today only `Halt` is emitted), persistence of `RiskSnapshot`, and a `GET /v1/risk/snapshot` endpoint to surface it.
 - **`glitch-api`: real engine bindings.** Today's API is stubs over in-memory state. Once the engine + aggregator + risk land, swap the in-memory store for engine/aggregator/risk handles.
 - **Webapp: authoring surfaces.** Landing + dashboard exist; the blocks editor, Python authoring, run UI, auth, and venue-connect flows are not built. See [webapp.md](webapp.md).
 - **Additional venues** — at minimum: a CEX perp connector (Binance USDM futures or Hyperliquid) for the leveraged-trading use cases.

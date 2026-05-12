@@ -9,6 +9,7 @@ use crate::types::ApiCredentials;
 
 type HmacSha256 = Hmac<Sha256>;
 
+#[derive(Debug)]
 pub struct L2Headers {
     pub api_key: String,
     pub signature: String,
@@ -28,6 +29,9 @@ pub fn build_l2_headers(
     let secret_bytes = BASE64
         .decode(&creds.secret)
         .map_err(|_| ExecutionError::Auth("invalid base64 API secret".into()))?;
+    if secret_bytes.is_empty() {
+        return Err(ExecutionError::Auth("HMAC init failed: empty secret".into()));
+    }
     let mut mac = HmacSha256::new_from_slice(&secret_bytes)
         .map_err(|_| ExecutionError::Auth("HMAC init failed: empty secret".into()))?;
     mac.update(message.as_bytes());

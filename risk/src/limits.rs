@@ -3,6 +3,9 @@ use thiserror::Error;
 
 use glitch_core::{Order, Side};
 
+use crate::circuit_breaker::BreakerTrip;
+use crate::envelope::EnvelopeError;
+use crate::intent::StrategyId;
 use crate::monitors::PositionMonitor;
 
 /// Hard risk limits (all values in USD).
@@ -25,9 +28,12 @@ impl Default for Limits {
     }
 }
 
-/// Emitted when a pre-trade risk check fails.
+/// Unified pre-trade risk violation. Used by both the legacy `LimitChecker`
+/// (account-wide caps) and the new `RiskService` (per-strategy envelope
+/// checks) so callers see one error type.
 #[derive(Debug, Error)]
 pub enum RiskViolation {
+    // ── Account-wide caps (from `LimitChecker`) ────────────────────────
     #[error("position size limit exceeded: projected notional ${projected:.2} > max ${limit:.2} for {symbol}")]
     PositionSizeExceeded {
         symbol: String,
@@ -40,6 +46,47 @@ pub enum RiskViolation {
     DailyLossLimitExceeded { loss: Decimal, limit: Decimal },
     #[error("order price required for market-value limit check on {symbol}")]
     MissingPrice { symbol: String },
+
+    // ── Per-strategy envelope (from `RiskService`) ─────────────────────
+    #[error("leverage limit exceeded: requested {requested}x > max {max}x")]
+    LeverageExceeded { requested: u32, max: u32 },
+    #[error(
+        "per-strategy notional cap exceeded for {strategy_id}: projected {projected_pct:.4} of portfolio > limit {limit_pct:.4}"
+    )]
+    PerStrategyNotionalExceeded {
+        strategy_id: StrategyId,
+        projected_pct: Decimal,
+        limit_pct: Decimal,
+    },
+    #[error(
+        "per-strategy concurrent positions exceeded for {strategy_id}: {current} open >= max {limit}"
+    )]
+    PerStrategyConcurrentExceeded {
+        strategy_id: StrategyId,
+        current: usize,
+        limit: usize,
+    },
+    #[error(
+        "order rate exceeded for {strategy_id}: {window_count} orders in last 60s >= max {limit_per_min}/min"
+    )]
+    OrderRateExceeded {
+        strategy_id: StrategyId,
+        window_count: u32,
+        limit_per_min: u32,
+    },
+    #[error("cooldown active for {strategy_id}: {remaining_secs}s remaining")]
+    CooldownActive {
+        strategy_id: StrategyId,
+        remaining_secs: u64,
+    },
+    #[error("circuit breaker tripped: {0}")]
+    CircuitBreakerTripped(#[from] BreakerTrip),
+    #[error("invalid risk envelope: {0}")]
+    InvalidEnvelope(#[from] EnvelopeError),
+    #[error("no risk state registered for strategy {strategy_id}")]
+    MissingStrategyState { strategy_id: StrategyId },
+    #[error("order intent missing limit price required for notional projection")]
+    MissingLimitPrice,
 }
 
 /// Pre-trade risk gate.  Call [`LimitChecker::check`] before submitting any order.

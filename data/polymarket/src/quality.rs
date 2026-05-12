@@ -7,7 +7,7 @@
 
 use std::collections::HashSet;
 
-use chrono::{DateTime, Duration, TimeZone, Utc};
+use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 use tracing::{error, warn};
 
@@ -144,7 +144,7 @@ pub fn check_stale(condition_id: &str, candles: &[Candle], now: DateTime<Utc>) -
         }
     };
 
-    let last_dt = Utc.timestamp_opt(last_ts, 0).unwrap_or_else(|| Utc.timestamp_opt(0, 0).unwrap());
+    let last_dt = DateTime::<Utc>::from_timestamp(last_ts, 0).unwrap_or(DateTime::<Utc>::UNIX_EPOCH);
     let age = now - last_dt;
 
     if age > Duration::hours(25) {

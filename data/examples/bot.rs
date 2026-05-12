@@ -14,10 +14,14 @@ use glitch_execution_polymarket::client::PolymarketBroker;
 use glitch_execution_polymarket::types::{ApiCredentials, PolymarketConfig};
 use glitch_execution_polymarket::ws::UserWsHandle;
 use glitch_io::config::{load_config, AppConfig};
+use glitch_risk::{
+    AccountState, IntentKind, OrderIntent, RiskEnvelope, RiskService, SizeSpec, Tif,
+};
 use glitch_strategy_contrarian_close::{ContrarianClose, MarketPair, TokenSide};
 use glitch_viz::tui::{self, ExecEvent, LogLevel, TuiAction};
 use metrics_exporter_prometheus::PrometheusBuilder;
 use rust_decimal::Decimal;
+use std::sync::Arc;
 use tokio::sync::{broadcast, mpsc};
 
 const CONFIG_PATH: &str = "config";
@@ -119,6 +123,8 @@ async fn main() -> io::Result<()> {
 
     // Setup broker + strategy if execution is enabled
     let mut broker: Option<PolymarketBroker> = None;
+    let mut risk_service: Option<Arc<RiskService>> = None;
+    let mut account_state: Option<Arc<AccountState>> = None;
     let mut strategy = ContrarianClose::new(Decimal::new(10, 0)); // $10 per trade
 
     if exec_enabled {
@@ -139,6 +145,28 @@ async fn main() -> io::Result<()> {
 
         let mut b = PolymarketBroker::new(poly_config);
         b.start_heartbeat();
+
+        // Build the per-account RiskService + AccountState. The service
+        // shares the broker's PositionMonitor so risk and execution see the
+        // same fills. Register a permissive envelope for the synthetic
+        // "tui" strategy that owns TUI-originated orders.
+        let svc = Arc::new(RiskService::from_defaults());
+        let state = Arc::new(AccountState::new(
+            Decimal::from(1000u32),
+            b.monitor(),
+        ));
+        state
+            .register_strategy(
+                "tui".into(),
+                RiskEnvelope {
+                    max_orders_per_minute: Some(30),
+                    cooldown_seconds: Some(1),
+                    ..Default::default()
+                },
+            )
+            .await;
+        risk_service = Some(svc);
+        account_state = Some(state);
 
         // Start user WebSocket for order/trade updates
         let exec_tx_ws = exec_tx.clone();
@@ -255,6 +283,30 @@ async fn main() -> io::Result<()> {
                 let name = state.registry.short_name(&token_id);
                 let outcome = state.registry.outcome(&token_id);
                 if let Some(ref b) = broker {
+                    let intent = OrderIntent {
+                        strategy_id: "tui".into(),
+                        asset: name.clone(),
+                        side,
+                        size: SizeSpec::BaseQty { value: size },
+                        leverage: None,
+                        kind: IntentKind::LimitOrder,
+                        venue_hint: Some(glitch_core::Venue::Polymarket),
+                        limit: Some(price),
+                        time_in_force: Tif::Gtc,
+                    };
+                    let risk_ok = match (&risk_service, &account_state) {
+                        (Some(svc), Some(acct)) => match svc.check(&intent, acct).await {
+                            Ok(()) => true,
+                            Err(e) => {
+                                state.push_log(LogLevel::Warn, format!("risk rejected: {e}"));
+                                false
+                            }
+                        },
+                        _ => true,
+                    };
+                    if !risk_ok {
+                        continue;
+                    }
                     let order = glitch_execution::OrderRequest {
                         token_id: token_id.clone(),
                         side,

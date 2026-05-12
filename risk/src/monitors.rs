@@ -1,9 +1,15 @@
 use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::Duration;
 
 use chrono::{DateTime, NaiveDate, Utc};
 use rust_decimal::Decimal;
+use tokio::sync::{broadcast, Mutex};
+use tokio::task::JoinHandle;
 
 use glitch_core::{Side, Trade};
+
+use crate::circuit_breaker::{BreakerTrip, CircuitBreaker};
 
 /// Snapshot of a single open position.
 #[derive(Debug, Clone)]
@@ -138,6 +144,68 @@ impl PositionMonitor {
 impl Default for PositionMonitor {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+/// Action emitted by the async risk monitor. Subscribers (the bot, the IR
+/// engine) consume these to drive close / reduce / halt behaviour.
+///
+/// `Reduce` is reserved for future per-position drawdown detection — the
+/// current implementation only emits `Halt` on a circuit-breaker trip.
+#[derive(Debug, Clone)]
+pub enum RiskAction {
+    Close { symbol: String, reason: String },
+    Reduce { symbol: String, pct: Decimal, reason: String },
+    Halt { reason: String },
+}
+
+/// Spawn a background task that polls the circuit breaker at `interval`
+/// and broadcasts a `RiskAction::Halt` whenever the breaker trips. The
+/// task exits when the receiver is dropped.
+pub fn spawn_risk_monitor(
+    monitor: Arc<Mutex<PositionMonitor>>,
+    breaker: Arc<CircuitBreaker>,
+    interval: Duration,
+) -> (JoinHandle<()>, broadcast::Receiver<RiskAction>) {
+    let (tx, rx) = broadcast::channel::<RiskAction>(16);
+    let handle = tokio::spawn(async move {
+        let mut ticker = tokio::time::interval(interval);
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            ticker.tick().await;
+            if tx.receiver_count() == 0 {
+                break;
+            }
+            let trip = {
+                let m = monitor.lock().await;
+                breaker.evaluate(&m)
+            };
+            if let Some(reason) = trip {
+                let action = RiskAction::Halt {
+                    reason: format!("{}", reason_short(&reason)),
+                };
+                let _ = tx.send(action);
+            }
+        }
+    });
+    (handle, rx)
+}
+
+fn reason_short(trip: &BreakerTrip) -> String {
+    match trip {
+        BreakerTrip::DrawdownExceeded { drawdown_pct, threshold_pct, .. } => format!(
+            "drawdown {:.2}% >= {:.2}%",
+            drawdown_pct, threshold_pct
+        ),
+        BreakerTrip::ConcentrationExceeded {
+            symbol,
+            concentration_pct,
+            threshold_pct,
+            ..
+        } => format!(
+            "concentration {:.2}% >= {:.2}% on {}",
+            concentration_pct, threshold_pct, symbol
+        ),
     }
 }
 
