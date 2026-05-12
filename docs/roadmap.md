@@ -13,10 +13,13 @@ Already underway. Tracked in `.claude/tasks/todo.md` for the Polymarket bot end-
 - Polymarket execution (EIP-712, HMAC, heartbeat, user WS) ✓
 - TUI execution console ✓
 - Integration bot (`data/examples/bot.rs`) ✓
+- `glitch-api` scaffold (axum + utoipa, stub endpoints, OpenAPI emit) ✓
+- Webapp scaffold (Next.js 15, Tailwind v4, Phosphor, typed client) ✓ — landing + dashboard wired end-to-end over `/api/glitch/*` proxy
 
 **Acceptance**
 - `just ci` green
 - Manual end-to-end live order placed and filled on Polymarket
+- `just api` + `just webapp` boot; webapp dashboard renders seeded strategies + portfolio from the API
 
 ---
 
@@ -91,13 +94,15 @@ The engine. This is the largest phase; consider splitting across sessions.
 
 REST + WebSocket gateway that the webapp talks to. Same process as `engine-host` initially.
 
+**Status:** scaffold landed in Phase 0 (axum + utoipa, stub endpoints, OpenAPI emit, in-memory state). Remaining work in this phase is real engine bindings and the rest of the v1 surface.
+
 **Deliverables**
-- New crate `glitch-api` using `axum`.
-- Endpoints per [architecture/webapp.md](architecture/webapp.md#api-contract).
-- OpenAPI spec emitted at build time; checked into `docs/api/openapi.yaml`.
+- New crate `glitch-api` using `axum`. ✓
+- Endpoints per [architecture/webapp.md](architecture/webapp.md#api-contract). (partial: strategies CRUD-lite, portfolio + WS, venues, health)
+- OpenAPI spec emitted at build time; checked into `docs/api/openapi.yaml`. ✓
 - Auth: session cookie + bearer-token middleware (placeholder provider; real OAuth in Phase 7).
 - Engine handle injected so the API can submit IR strategies and stream live state.
-- WebSocket streams for runs and portfolio.
+- WebSocket streams for runs and portfolio. (portfolio WS shipped; runs stream pending engine)
 
 **Acceptance**
 - `curl -X POST /v1/strategies` with the BTC drawdown IR returns 200 and the strategy id.
@@ -151,12 +156,14 @@ In-memory state moves to Postgres. Required before public users hit the API.
 
 Set up the webapp shell and ship the static surfaces (landing, dashboard, settings) plus venue connection flows.
 
+**Status:** scaffold landed in Phase 0 (Next.js 15, Tailwind v4, Phosphor, generated typed client, landing + dashboard, live portfolio WS). Remaining work is auth, settings, the venue-connect flow, and an e2e test.
+
 **Deliverables**
-- `webapp/` Next.js workspace (TS, Tailwind, Phosphor).
+- `webapp/` Next.js workspace (TS, Tailwind, Phosphor). ✓
 - Auth (NextAuth or our own) wired against `glitch-api`.
-- Pages: landing, dashboard, settings, venues. Strategy authoring is a stub.
-- OpenAPI client generated from `docs/api/openapi.yaml`.
-- Realtime portfolio stream rendered on the dashboard.
+- Pages: landing ✓, dashboard ✓, settings, venues. Strategy authoring is a stub.
+- OpenAPI client generated from `docs/api/openapi.yaml`. ✓
+- Realtime portfolio stream rendered on the dashboard. ✓
 
 **Acceptance**
 - A user can sign in, connect a venue (API key form for CEX, wallet-connect placeholder for DEX), and see their portfolio.

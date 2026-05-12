@@ -6,6 +6,7 @@ Source-of-truth documents for the platform. Implementation should match these; i
 
 - [vision.md](vision.md) — mission, two product surfaces (internal platform + public webapp), principles.
 - [roadmap.md](roadmap.md) — phased implementation plan with per-phase sub-agent prompts.
+- [conventions.md](conventions.md) — workflow, code, and operational rules (git, languages, secrets, submodules, what not to do).
 
 ## Architecture
 

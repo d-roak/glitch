@@ -39,14 +39,16 @@ glitch/
 - **Strategy template:** `Strategy` and `OrderStrategy` traits with `Signal` / `OrderSignal` types in `strategies/_template`.
 - **Integration bot:** `data/examples/bot.rs` wires data + execution + strategy + TUI for live Polymarket runs.
 - **Config:** TOML-driven (`config/base.toml`); credentials via env vars.
+- **Public API scaffold** (`glitch-api`, `api/`) — axum + utoipa. Stub endpoints for strategies, portfolio (REST + WS), venues, health. In-memory state. OpenAPI emitted to `docs/api/openapi.yaml` via `just openapi`.
+- **Webapp scaffold** (`webapp/`) — Next.js 15 (App Router) + Tailwind v4 + Phosphor. Landing page, dashboard reading strategies/portfolio/venues from the API, live portfolio WebSocket. Typed client generated from the OpenAPI spec.
 
 ### Not implemented (the gaps)
 
 - **Aggregator layer** (`glitch-aggregator`) — user-facing asset names, venue selection, order routing. See [aggregators.md](aggregators.md).
 - **Risk crate** (`glitch-risk`) — modules exist but are empty. Needs pre-trade checks, position tracking, post-trade monitors, kill switches.
 - **Strategy engine** (`glitch-strategy-engine`) — IR types, validator, planner, interpreter, Python bridge. See [strategy-ir.md](strategy-ir.md).
-- **Public API** (`glitch-api`) — REST + WebSocket gateway.
-- **Webapp** (`webapp/`) — TypeScript app. See [webapp.md](webapp.md).
+- **`glitch-api`: real engine bindings.** Today's API is stubs over in-memory state. Once the engine + aggregator + risk land, swap the in-memory store for engine/aggregator/risk handles.
+- **Webapp: authoring surfaces.** Landing + dashboard exist; the blocks editor, Python authoring, run UI, auth, and venue-connect flows are not built. See [webapp.md](webapp.md).
 - **Additional venues** — at minimum: a CEX perp connector (Binance USDM futures or Hyperliquid) for the leveraged-trading use cases.
 - **Backtesting harness** — historical replay over the same interpreter used live.
 - **Persistence** — strategies, runs, fills, and audit logs need a durable store (Postgres).
