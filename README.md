@@ -75,6 +75,19 @@ just webapp-gen-api
 
 Then open <http://localhost:3000>. The dashboard reads strategies, portfolio, and venues from the running API.
 
+#### Waitlist (getwaitlist.com)
+
+`POST /v1/waitlist` proxies signups to [getwaitlist.com](https://getwaitlist.com). The
+Glitch waitlist id (`32819`) is hardcoded as the default, so `just api` works zero-config.
+Override it for a different waitlist:
+
+```bash
+GLITCH_WAITLIST_ID=<your_id> just api
+```
+
+`GLITCH_WAITLIST_BASE_URL` overrides the upstream URL (used by the wiremock-backed tests
+and useful for staging).
+
 ### Observe
 
 ```bash

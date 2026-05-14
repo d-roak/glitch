@@ -11,7 +11,8 @@ use utoipa::OpenApi;
         (name = "system", description = "Health and metadata"),
         (name = "strategies", description = "Strategy-graph submission and inspection"),
         (name = "portfolio", description = "Aggregated portfolio state"),
-        (name = "venues", description = "Connected venue accounts")
+        (name = "venues", description = "Connected venue accounts"),
+        (name = "waitlist", description = "Early-access waitlist proxy (getwaitlist.com)")
     )
 )]
 pub struct ApiDoc;

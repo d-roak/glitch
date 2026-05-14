@@ -97,6 +97,42 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/Venue'
+  /v1/waitlist:
+    post:
+      tags:
+      - waitlist
+      operationId: submit_waitlist
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WaitlistSubmission'
+        required: true
+      responses:
+        '200':
+          description: Email queued at getwaitlist.com
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WaitlistAck'
+        '400':
+          description: Invalid email
+        '503':
+          description: Waitlist upstream temporarily unavailable
+  /v1/waitlist/leaderboard:
+    get:
+      tags:
+      - waitlist
+      operationId: get_waitlist_leaderboard
+      responses:
+        '200':
+          description: Leaderboard from getwaitlist.com
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WaitlistLeaderboard'
+        '503':
+          description: Waitlist upstream temporarily unavailable
 components:
   schemas:
     CreateStrategy:
@@ -225,6 +261,90 @@ components:
       - binance
       - polymarket
       - uniswap
+    WaitlistAck:
+      type: object
+      required:
+      - status
+      properties:
+        amount_referred:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: |-
+            How many people the user has already referred — non-zero if the
+            email was already on the list. The webapp shows this in their
+            row on the leaderboard.
+          minimum: 0
+        priority:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: Position in the queue, when getwaitlist.com returns one.
+          minimum: 0
+        referral_link:
+          type:
+          - string
+          - 'null'
+          description: Referral link issued by getwaitlist.com, when present.
+        status:
+          type: string
+    WaitlistLeaderboard:
+      type: object
+      required:
+      - status
+      - entries
+      properties:
+        entries:
+          type: array
+          items:
+            $ref: '#/components/schemas/WaitlistLeaderboardEntry'
+        status:
+          type: string
+          description: |-
+            `"active"` when getwaitlist.com returns rows; `"inactive"` when
+            the waitlist owner hasn't enabled the leaderboard feature in
+            their dashboard. The webapp renders a placeholder in that case.
+    WaitlistLeaderboardEntry:
+      type: object
+      required:
+      - amount_referred
+      properties:
+        amount_referred:
+          type: integer
+          format: int64
+          minimum: 0
+        email:
+          type:
+          - string
+          - 'null'
+          description: Email as reported by the upstream — usually masked.
+        priority:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: Position on the waitlist as reported by getwaitlist.com.
+          minimum: 0
+        referral_link:
+          type:
+          - string
+          - 'null'
+    WaitlistSubmission:
+      type: object
+      required:
+      - email
+      properties:
+        email:
+          type: string
+        source:
+          type:
+          - string
+          - 'null'
+          description: |-
+            Free-form tag (e.g. `"landing"`) forwarded to getwaitlist.com as
+            metadata so we can attribute signups later.
 tags:
 - name: system
   description: Health and metadata
@@ -234,3 +354,5 @@ tags:
   description: Aggregated portfolio state
 - name: venues
   description: Connected venue accounts
+- name: waitlist
+  description: Early-access waitlist proxy (getwaitlist.com)

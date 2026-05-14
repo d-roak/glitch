@@ -84,6 +84,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/waitlist": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["submit_waitlist"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/waitlist/leaderboard": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_waitlist_leaderboard"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -138,6 +170,52 @@ export interface components {
         };
         /** @enum {string} */
         VenueKind: "binance" | "polymarket" | "uniswap";
+        WaitlistAck: {
+            /**
+             * Format: int64
+             * @description How many people the user has already referred — non-zero if the
+             *     email was already on the list. The webapp shows this in their
+             *     row on the leaderboard.
+             */
+            amount_referred?: number | null;
+            /**
+             * Format: int64
+             * @description Position in the queue, when getwaitlist.com returns one.
+             */
+            priority?: number | null;
+            /** @description Referral link issued by getwaitlist.com, when present. */
+            referral_link?: string | null;
+            status: string;
+        };
+        WaitlistLeaderboard: {
+            entries: components["schemas"]["WaitlistLeaderboardEntry"][];
+            /**
+             * @description `"active"` when getwaitlist.com returns rows; `"inactive"` when
+             *     the waitlist owner hasn't enabled the leaderboard feature in
+             *     their dashboard. The webapp renders a placeholder in that case.
+             */
+            status: string;
+        };
+        WaitlistLeaderboardEntry: {
+            /** Format: int64 */
+            amount_referred: number;
+            /** @description Email as reported by the upstream — usually masked. */
+            email?: string | null;
+            /**
+             * Format: int64
+             * @description Position on the waitlist as reported by getwaitlist.com.
+             */
+            priority?: number | null;
+            referral_link?: string | null;
+        };
+        WaitlistSubmission: {
+            email: string;
+            /**
+             * @description Free-form tag (e.g. `"landing"`) forwarded to getwaitlist.com as
+             *     metadata so we can attribute signups later.
+             */
+            source?: string | null;
+        };
     };
     responses: never;
     parameters: never;
@@ -278,6 +356,71 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["Venue"][];
                 };
+            };
+        };
+    };
+    submit_waitlist: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WaitlistSubmission"];
+            };
+        };
+        responses: {
+            /** @description Email queued at getwaitlist.com */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WaitlistAck"];
+                };
+            };
+            /** @description Invalid email */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Waitlist upstream temporarily unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_waitlist_leaderboard: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Leaderboard from getwaitlist.com */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WaitlistLeaderboard"];
+                };
+            };
+            /** @description Waitlist upstream temporarily unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

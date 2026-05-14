@@ -202,10 +202,10 @@ function Stat({
 
 function StatusBadge({ status }: { status: Strategy["status"] }) {
   const palette: Record<Strategy["status"], { bg: string; fg: string; label: string }> = {
-    draft: { bg: "#1c2030", fg: "#9aa3b8", label: "draft" },
-    backtesting: { bg: "#2a2350", fg: "#a89cff", label: "backtest" },
-    live: { bg: "#173726", fg: "#4ade80", label: "live" },
-    stopped: { bg: "#3a1f1f", fg: "#f87171", label: "stopped" },
+    draft: { bg: "#14141a", fg: "#9aa3b8", label: "draft" },
+    backtesting: { bg: "#0a2a30", fg: "var(--color-cyan)", label: "backtest" },
+    live: { bg: "var(--color-accent-soft)", fg: "var(--color-accent)", label: "live" },
+    stopped: { bg: "#2a0e12", fg: "var(--color-danger)", label: "stopped" },
   };
   const p = palette[status];
   return (

@@ -83,3 +83,50 @@ pub struct Health {
     pub status: &'static str,
     pub version: &'static str,
 }
+
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct WaitlistSubmission {
+    pub email: String,
+    /// Free-form tag (e.g. `"landing"`) forwarded to getwaitlist.com as
+    /// metadata so we can attribute signups later.
+    #[serde(default)]
+    pub source: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct WaitlistAck {
+    pub status: &'static str,
+    /// Position in the queue, when getwaitlist.com returns one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub priority: Option<u64>,
+    /// Referral link issued by getwaitlist.com, when present.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub referral_link: Option<String>,
+    /// How many people the user has already referred — non-zero if the
+    /// email was already on the list. The webapp shows this in their
+    /// row on the leaderboard.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub amount_referred: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct WaitlistLeaderboardEntry {
+    /// Position on the waitlist as reported by getwaitlist.com.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub priority: Option<u64>,
+    /// Email as reported by the upstream — usually masked.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub email: Option<String>,
+    pub amount_referred: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub referral_link: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct WaitlistLeaderboard {
+    /// `"active"` when getwaitlist.com returns rows; `"inactive"` when
+    /// the waitlist owner hasn't enabled the leaderboard feature in
+    /// their dashboard. The webapp renders a placeholder in that case.
+    pub status: &'static str,
+    pub entries: Vec<WaitlistLeaderboardEntry>,
+}

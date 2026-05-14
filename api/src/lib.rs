@@ -3,6 +3,7 @@ pub mod openapi;
 pub mod routes;
 pub mod state;
 pub mod types;
+pub mod waitlist;
 
 use std::sync::Arc;
 

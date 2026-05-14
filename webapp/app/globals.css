@@ -1,16 +1,20 @@
 @import "tailwindcss";
 
 @theme {
-  --color-bg: #0b0d12;
-  --color-surface: #11141b;
-  --color-surface-2: #161a23;
-  --color-border: #232838;
-  --color-text: #e8ecf3;
-  --color-muted: #8b93a7;
-  --color-accent: #7c5cff;
-  --color-accent-soft: #2a2350;
-  --color-success: #4ade80;
-  --color-danger: #f87171;
+  --color-bg: #000000;
+  --color-surface: #0a0a0c;
+  --color-surface-2: #14141a;
+  --color-border: #1f2030;
+  --color-text: #ffffff;
+  --color-muted: #6b7280;
+  --color-accent: #22c55e;
+  --color-accent-soft: #052e16;
+  --color-cyan: #22d3ee;
+  --color-magenta: #ec4899;
+  --color-blue: #3b82f6;
+  --color-success: #22c55e;
+  --color-danger: #ef4444;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
 }
 
 html, body {
@@ -22,4 +26,60 @@ html, body {
 
 * {
   border-color: var(--color-border);
+}
+
+/* Faint grid backdrop — mirrors the logo's grid. */
+.grid-bg {
+  background-color: var(--color-bg);
+  background-image:
+    linear-gradient(to right, rgba(255, 255, 255, 0.025) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.025) 1px, transparent 1px);
+  background-size: 40px 40px;
+}
+
+/* Chromatic-aberration glitch effect on the wordmark. */
+.glitch {
+  position: relative;
+  color: var(--color-text);
+  text-shadow:
+    -2px 0 var(--color-danger),
+    2px 0 var(--color-cyan);
+  animation: glitch-jitter 4s steps(1) infinite;
+}
+
+@keyframes glitch-jitter {
+  0%, 92%, 100% {
+    text-shadow:
+      -2px 0 var(--color-danger),
+      2px 0 var(--color-cyan);
+    transform: translate(0, 0);
+  }
+  93% {
+    text-shadow:
+      -3px 0 var(--color-danger),
+      3px 0 var(--color-cyan),
+      0 1px var(--color-magenta);
+    transform: translate(1px, -1px);
+  }
+  95% {
+    text-shadow:
+      4px 0 var(--color-magenta),
+      -3px 0 var(--color-cyan);
+    transform: translate(-1px, 1px);
+  }
+  97% {
+    text-shadow:
+      -2px 0 var(--color-danger),
+      2px 0 var(--color-cyan);
+    transform: translate(2px, 0);
+  }
+}
+
+/* Corner accent bars — echo the colored rectangles in the logo. */
+.bar-accent {
+  height: 6px;
+  display: block;
+}
+.bar-accent-stack > .bar-accent + .bar-accent {
+  margin-top: 4px;
 }

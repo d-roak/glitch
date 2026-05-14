@@ -1,103 +1,169 @@
-import Link from "next/link";
-import { ChartLineUpIcon, CubeIcon, ShieldCheckIcon, ArrowRightIcon } from "@phosphor-icons/react/dist/ssr";
+import { StrategyPreview } from "@/components/landing/StrategyPreview";
+import { WaitlistFlow } from "@/components/landing/WaitlistFlow";
 
 export default function Landing() {
-  return (
-    <main className="min-h-screen flex flex-col">
-      <header className="flex items-center justify-between px-8 py-6 border-b" style={{ borderColor: "var(--color-border)" }}>
-        <Link href="/" className="text-lg font-semibold tracking-tight">
-          Glitch
-        </Link>
-        <nav className="flex items-center gap-6 text-sm" style={{ color: "var(--color-muted)" }}>
-          <a href="https://github.com" className="hover:text-white">Docs</a>
-          <Link href="/dashboard" className="hover:text-white">Dashboard</Link>
-          <Link
-            href="/dashboard"
-            className="px-3 py-1.5 rounded-md text-white text-sm font-medium"
-            style={{ background: "var(--color-accent)" }}
-          >
-            Sign in
-          </Link>
-        </nav>
-      </header>
+	return (
+		<main className="min-h-screen flex flex-col grid-bg font-mono">
+			<header className="flex items-center justify-between px-8 py-5">
+				<span className="flex items-center gap-2 text-sm tracking-wider">
+					<span className="glitch text-base font-medium" data-text="glitch">
+						glitch
+					</span>
+					<span style={{ color: "var(--color-muted)" }}>·</span>
+					<span
+						className="text-xs uppercase"
+						style={{ color: "var(--color-muted)" }}
+					>
+						v0.1.0
+					</span>
+				</span>
+				<span
+					className="text-[10px] uppercase tracking-wider"
+					style={{ color: "var(--color-muted)" }}
+				>
+					early access
+				</span>
+			</header>
 
-      <section className="flex-1 flex flex-col items-center justify-center px-8 text-center max-w-4xl mx-auto">
-        <span
-          className="text-xs uppercase tracking-[0.2em] px-3 py-1 rounded-full mb-6"
-          style={{ background: "var(--color-accent-soft)", color: "var(--color-accent)" }}
-        >
-          Quant infra for everyone
-        </span>
-        <h1 className="text-5xl md:text-6xl font-semibold tracking-tight mb-4">
-          One strategy graph.<br />Every venue.
-        </h1>
-        <p className="max-w-2xl text-lg leading-relaxed mb-10" style={{ color: "var(--color-muted)" }}>
-          Build strategies with no-code blocks or Python. They run on the same engine, the same risk checks,
-          and the same data feeds we use ourselves — across CEXs, DEXs, and prediction markets.
-        </p>
-        <div className="flex items-center gap-3">
-          <Link
-            href="/dashboard"
-            className="inline-flex items-center gap-2 px-5 py-3 rounded-md text-white font-medium"
-            style={{ background: "var(--color-accent)" }}
-          >
-            Open dashboard <ArrowRightIcon size={16} weight="bold" />
-          </Link>
-          <a
-            href="https://github.com"
-            className="inline-flex items-center gap-2 px-5 py-3 rounded-md font-medium border"
-            style={{ borderColor: "var(--color-border)", color: "var(--color-text)" }}
-          >
-            Read the docs
-          </a>
-        </div>
-      </section>
+			<section className="flex-1 flex flex-col items-center justify-center px-8 text-center relative pt-12 pb-16">
+				<div className="absolute top-0 left-8 bar-accent-stack" aria-hidden>
+					<span
+						className="bar-accent"
+						style={{ background: "var(--color-blue)", width: 96 }}
+					/>
+					<span
+						className="bar-accent"
+						style={{ background: "var(--color-blue)", width: 64, opacity: 0.6 }}
+					/>
+				</div>
+				<div className="absolute top-0 right-8 bar-accent-stack" aria-hidden>
+					<span
+						className="bar-accent"
+						style={{ background: "var(--color-magenta)", width: 64 }}
+					/>
+					<span
+						className="bar-accent"
+						style={{
+							background: "var(--color-magenta)",
+							width: 96,
+							opacity: 0.6,
+						}}
+					/>
+				</div>
 
-      <section className="grid md:grid-cols-3 gap-6 px-8 pb-20 max-w-6xl mx-auto w-full">
-        <Feature
-          icon={<CubeIcon size={22} />}
-          title="One graph, two surfaces"
-          body="No-code blocks and Python both compile to the same canonical strategy graph. Switch authoring modes without losing fidelity."
-        />
-        <Feature
-          icon={<ChartLineUpIcon size={22} />}
-          title="Aggregated venues"
-          body="Say buy BTC 10× — the aggregator picks the venue and normalizes size, fees, and timing across CEXs, DEXs, and prediction markets."
-        />
-        <Feature
-          icon={<ShieldCheckIcon size={22} />}
-          title="Risk-first execution"
-          body="Every strategy carries machine-checked risk constraints. The engine refuses orders that violate them."
-        />
-      </section>
+				<h1
+					className="glitch text-7xl md:text-9xl tracking-tighter lowercase font-medium select-none"
+					data-text="glitch"
+				>
+					glitch
+				</h1>
+				<div
+					className="h-[3px] mt-3 mb-6"
+					style={{
+						background: "var(--color-accent)",
+						width: "min(420px, 60vw)",
+					}}
+				/>
+				<p
+					className="text-xs uppercase tracking-[0.3em] mb-10"
+					style={{ color: "var(--color-danger)" }}
+				>
+					0x00ff · quant infra for everyone
+				</p>
 
-      <footer
-        className="px-8 py-6 text-xs flex items-center justify-between border-t"
-        style={{ borderColor: "var(--color-border)", color: "var(--color-muted)" }}
-      >
-        <span>© Glitch</span>
-        <span>v0.1.0 — early access</span>
-      </footer>
-    </main>
-  );
+				<p
+					className="max-w-xl text-sm leading-relaxed mb-8"
+					style={{ color: "var(--color-muted)" }}
+				>
+					Build trading strategies with code or no-code blocks. One canonical
+					strategy graph, one engine. Across CEXs, DEXs, and prediction markets.
+				</p>
+
+				<div className="w-full flex justify-center">
+					<WaitlistFlow />
+				</div>
+
+				<div className="absolute bottom-0 right-8" aria-hidden>
+					<span
+						className="bar-accent block"
+						style={{ background: "var(--color-magenta)", width: 120 }}
+					/>
+				</div>
+			</section>
+
+			<section className="px-8 pb-12 max-w-6xl mx-auto w-full">
+				<div className="flex items-center justify-between mb-3">
+					<span
+						className="text-[10px] uppercase tracking-[0.3em]"
+						style={{ color: "var(--color-muted)" }}
+					>
+						one strategy graph · two surfaces
+					</span>
+					<span
+						className="text-[10px] uppercase tracking-wider"
+						style={{ color: "var(--color-muted)" }}
+					>
+						preview
+					</span>
+				</div>
+				<StrategyPreview />
+			</section>
+
+			<footer
+				className="px-8 py-5 text-[10px] uppercase tracking-wider flex items-center justify-between"
+				style={{ color: "var(--color-muted)" }}
+			>
+				<span>© glitch</span>
+				<span>early access · 0x00ff</span>
+			</footer>
+		</main>
+	);
 }
 
-function Feature({ icon, title, body }: { icon: React.ReactNode; title: string; body: string }) {
-  return (
-    <div
-      className="rounded-xl p-6 border"
-      style={{ background: "var(--color-surface)", borderColor: "var(--color-border)" }}
-    >
-      <div
-        className="w-9 h-9 rounded-md flex items-center justify-center mb-4"
-        style={{ background: "var(--color-accent-soft)", color: "var(--color-accent)" }}
-      >
-        {icon}
-      </div>
-      <h3 className="font-medium mb-2">{title}</h3>
-      <p className="text-sm leading-relaxed" style={{ color: "var(--color-muted)" }}>
-        {body}
-      </p>
-    </div>
-  );
+function Line({
+	prompt,
+	cmd,
+	cursor,
+}: {
+	prompt: string;
+	cmd: string;
+	cursor?: boolean;
+}) {
+	return (
+		<div className="flex items-center gap-2 mb-1">
+			<span style={{ color: "var(--color-accent)" }}>{prompt}</span>
+			<span style={{ color: "var(--color-text)" }}>{cmd}</span>
+			{cursor && (
+				<span
+					className="inline-block w-1.5 h-3 align-middle"
+					style={{
+						background: "var(--color-text)",
+						animation: "glitch-jitter 1.2s steps(1) infinite",
+					}}
+				/>
+			)}
+		</div>
+	);
+}
+
+function Capability({
+	accent,
+	keyName,
+	body,
+}: {
+	accent: string;
+	keyName: string;
+	body: string;
+}) {
+	return (
+		<div className="flex items-start gap-4 py-1">
+			<span
+				className="w-24 shrink-0 uppercase tracking-wider"
+				style={{ color: accent }}
+			>
+				{keyName}
+			</span>
+			<span style={{ color: "var(--color-muted)" }}>{body}</span>
+		</div>
+	);
 }

@@ -10,13 +10,11 @@ import {
   ReactFlow,
   ReactFlowProvider,
   addEdge,
-  applyEdgeChanges,
-  applyNodeChanges,
+  useEdgesState,
+  useNodesState,
   type Connection,
   type Edge,
-  type EdgeChange,
   type Node,
-  type NodeChange,
 } from "@xyflow/react";
 
 import { BlockNode } from "@/components/builder/nodes/BlockNode";
@@ -29,13 +27,15 @@ import {
   newId,
   toStrategyGraph,
   type AnyNodeData,
-  type BuilderEdge,
-  type BuilderNode,
   type BuilderState,
   type PaletteEntry,
+  type RiskEnvelope,
+  type Schedule,
 } from "@/lib/strategy-graph";
 
 const NODE_TYPES = { block: BlockNode };
+
+type BlockNodeShape = Node<{ payload: AnyNodeData }>;
 
 export default function EditStrategy() {
   return (
@@ -46,117 +46,79 @@ export default function EditStrategy() {
 }
 
 function Editor() {
-  const [state, setState] = useState<BuilderState>(() => emptyState());
+  const seed = useMemo(() => emptyState(), []);
+  const [name, setName] = useState(seed.name);
+  const [schedule, setSchedule] = useState<Schedule>(seed.schedule);
+  const [risk, setRisk] = useState<RiskEnvelope>(seed.risk);
+  const [nodes, setNodes, onNodesChange] = useNodesState<BlockNodeShape>([]);
+  const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
   const [tab, setTab] = useState<"inspector" | "json">("inspector");
-  const [selected, setSelected] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
   const [saveState, setSaveState] = useState<SaveState>({ status: "idle" });
 
-  const flowNodes: Node[] = useMemo(
-    () =>
-      state.nodes.map((n) => ({
-        id: n.id,
-        type: "block",
-        position: n.position,
-        data: n.data,
-        selected: n.id === selected,
-      })),
-    [state.nodes, selected]
+  const onConnect = useCallback(
+    (connection: Connection) => setEdges((eds) => addEdge(connection, eds)),
+    [setEdges]
   );
 
-  const flowEdges: Edge[] = useMemo(
-    () =>
-      state.edges.map((e) => ({
-        id: e.id,
-        source: e.source,
-        sourceHandle: "out",
-        target: e.target,
-        targetHandle: e.targetHandle,
-      })),
-    [state.edges]
+  const onAdd = useCallback(
+    (entry: PaletteEntry) => {
+      setNodes((prev) => {
+        const offset = prev.length;
+        const node: BlockNodeShape = {
+          id: newId(entry.kind),
+          type: "block",
+          position: {
+            x: 160 + ((offset * 60) % 360),
+            y: 100 + ((offset * 40) % 240),
+          },
+          data: { payload: entry.defaultData },
+        };
+        return [...prev, node];
+      });
+    },
+    [setNodes]
   );
 
-  const onNodesChange = useCallback((changes: NodeChange[]) => {
-    setState((prev) => {
-      const next = applyNodeChanges(changes, prev.nodes as unknown as Node[]);
-      return {
-        ...prev,
-        nodes: next.map((n) => ({
-          id: n.id,
-          position: n.position,
-          data: n.data as unknown as AnyNodeData,
-        })),
-      };
-    });
-    for (const ch of changes) {
-      if (ch.type === "select" && ch.selected) setSelected(ch.id);
-    }
-  }, []);
-
-  const onEdgesChange = useCallback((changes: EdgeChange[]) => {
-    setState((prev) => {
-      const next = applyEdgeChanges(changes, prev.edges as unknown as Edge[]);
-      return {
-        ...prev,
-        edges: next.map((e) => ({
-          id: e.id,
-          source: e.source,
-          target: e.target,
-          targetHandle: (e.targetHandle as string) ?? "input",
-        })),
-      };
-    });
-  }, []);
-
-  const onConnect = useCallback((connection: Connection) => {
-    setState((prev) => {
-      const next = addEdge(connection, prev.edges as unknown as Edge[]);
-      return {
-        ...prev,
-        edges: next.map((e) => ({
-          id: e.id,
-          source: e.source,
-          target: e.target,
-          targetHandle: (e.targetHandle as string) ?? "input",
-        })),
-      };
-    });
-  }, []);
-
-  const onAdd = useCallback((entry: PaletteEntry) => {
-    setState((prev) => {
-      const node: BuilderNode = {
-        id: newId(entry.kind),
-        position: { x: 120 + (prev.nodes.length * 40) % 400, y: 80 + ((prev.nodes.length * 60) % 320) },
-        data: entry.defaultData,
-      };
-      return { ...prev, nodes: [...prev.nodes, node] };
-    });
-  }, []);
-
-  const onChangeNodeData = useCallback((id: string, data: AnyNodeData) => {
-    setState((prev) => ({
-      ...prev,
-      nodes: prev.nodes.map((n) => (n.id === id ? { ...n, data } : n)),
-    }));
-  }, []);
+  const onChangeNodeData = useCallback(
+    (id: string, data: AnyNodeData) => {
+      setNodes((prev) =>
+        prev.map((n) => (n.id === id ? { ...n, data: { payload: data } } : n))
+      );
+    },
+    [setNodes]
+  );
 
   const onDeleteNode = useCallback(
     (id: string) => {
-      setState((prev) => ({
-        ...prev,
-        nodes: prev.nodes.filter((n) => n.id !== id),
-        edges: prev.edges.filter((e) => e.source !== id && e.target !== id),
-      }));
-      if (selected === id) setSelected(null);
+      setNodes((prev) => prev.filter((n) => n.id !== id));
+      setEdges((prev) => prev.filter((e) => e.source !== id && e.target !== id));
+      if (selectedId === id) setSelectedId(null);
     },
-    [selected]
+    [setNodes, setEdges, selectedId]
   );
 
-  const onPatchState = useCallback((patch: Partial<BuilderState>) => {
-    setState((prev) => ({ ...prev, ...patch }));
-  }, []);
+  const builderState: BuilderState = useMemo(
+    () => ({
+      name,
+      schedule,
+      risk,
+      nodes: nodes.map((n) => ({
+        id: n.id,
+        position: n.position,
+        data: n.data.payload,
+      })),
+      edges: edges.map((e) => ({
+        id: e.id,
+        source: e.source,
+        target: e.target,
+        targetHandle: (e.targetHandle as string) ?? "input",
+      })),
+    }),
+    [name, schedule, risk, nodes, edges]
+  );
 
-  const graph = useMemo(() => toStrategyGraph(state), [state]);
+  const graph = useMemo(() => toStrategyGraph(builderState), [builderState]);
 
   const onSave = useCallback(async () => {
     setSaveState({ status: "saving" });
@@ -164,7 +126,7 @@ function Editor() {
       const res = await fetch("/api/glitch/v1/strategies", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ name: state.name, description: "", graph }),
+        body: JSON.stringify({ name, description: "", graph }),
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       setSaveState({ status: "saved" });
@@ -172,40 +134,47 @@ function Editor() {
     } catch (err) {
       setSaveState({ status: "error", message: err instanceof Error ? err.message : "unknown" });
     }
-  }, [graph, state.name]);
+  }, [graph, name]);
 
-  const selectedNode = state.nodes.find((n) => n.id === selected) ?? null;
+  const onPatchState = useCallback((patch: Partial<BuilderState>) => {
+    if (patch.name !== undefined) setName(patch.name);
+    if (patch.schedule !== undefined) setSchedule(patch.schedule);
+    if (patch.risk !== undefined) setRisk(patch.risk);
+  }, []);
+
+  const selected = nodes.find((n) => n.id === selectedId);
+  const selectedBuilderNode = selected
+    ? { id: selected.id, position: selected.position, data: selected.data.payload }
+    : null;
 
   return (
-    <div className="min-h-screen flex flex-col h-screen" style={{ background: "var(--color-bg)" }}>
-      <TopBar state={state} onChange={onPatchState} onSave={onSave} saveState={saveState} />
+    <div className="flex flex-col h-screen" style={{ background: "var(--color-bg)" }}>
+      <TopBar
+        state={{ name, schedule, risk, nodes: [], edges: [] }}
+        onChange={onPatchState}
+        onSave={onSave}
+        saveState={saveState}
+      />
 
       <div className="flex-1 flex overflow-hidden">
         <NodePalette onAdd={onAdd} />
 
         <div className="flex-1 relative" style={{ background: "var(--color-bg)" }}>
           <ReactFlow
-            nodes={flowNodes}
-            edges={flowEdges}
+            nodes={nodes}
+            edges={edges}
             nodeTypes={NODE_TYPES}
             onNodesChange={onNodesChange}
             onEdgesChange={onEdgesChange}
             onConnect={onConnect}
-            onPaneClick={() => setSelected(null)}
-            fitView
+            onNodeClick={(_, n) => setSelectedId(n.id)}
+            onPaneClick={() => setSelectedId(null)}
+            defaultViewport={{ x: 0, y: 0, zoom: 1 }}
             proOptions={{ hideAttribution: true }}
           >
             <Background color="#232838" gap={20} />
-            <Controls
-              showInteractive={false}
-              style={{ background: "var(--color-surface)", borderColor: "var(--color-border)" }}
-            />
-            <MiniMap
-              pannable
-              zoomable
-              maskColor="rgba(11, 13, 18, 0.7)"
-              style={{ background: "var(--color-surface)" }}
-            />
+            <Controls showInteractive={false} />
+            <MiniMap pannable zoomable maskColor="rgba(11, 13, 18, 0.7)" />
           </ReactFlow>
         </div>
 
@@ -223,7 +192,11 @@ function Editor() {
           </div>
           {tab === "inspector" ? (
             <div className="flex-1 overflow-y-auto">
-              <Inspector node={selectedNode} onChange={onChangeNodeData} onDelete={onDeleteNode} />
+              <Inspector
+                node={selectedBuilderNode}
+                onChange={onChangeNodeData}
+                onDelete={onDeleteNode}
+              />
             </div>
           ) : (
             <JsonPreview graph={graph} />

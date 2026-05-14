@@ -5,19 +5,44 @@ use rust_decimal::Decimal;
 use uuid::Uuid;
 
 use crate::types::{Portfolio, Position, Strategy, StrategyStatus, Venue, VenueKind};
+use crate::waitlist::{WaitlistClient, WaitlistConfig};
 
 pub struct AppState {
     pub strategies: RwLock<Vec<Strategy>>,
     pub venues: RwLock<Vec<Venue>>,
     pub portfolio: RwLock<Portfolio>,
+    pub waitlist: WaitlistClient,
 }
 
 impl AppState {
     pub fn new() -> Self {
+        let config = WaitlistConfig::from_env();
+        tracing::info!(
+            waitlist_id = config.waitlist_id,
+            base_url = %config.base_url,
+            "waitlist client configured"
+        );
         Self {
             strategies: RwLock::new(seed_strategies()),
             venues: RwLock::new(seed_venues()),
             portfolio: RwLock::new(seed_portfolio()),
+            waitlist: WaitlistClient::new(config),
+        }
+    }
+
+    /// Constructor for unit tests that pins the waitlist client at an
+    /// unreachable URL so tests can't accidentally talk to the real
+    /// getwaitlist.com.
+    #[cfg(test)]
+    pub fn new_for_tests() -> Self {
+        Self {
+            strategies: RwLock::new(seed_strategies()),
+            venues: RwLock::new(seed_venues()),
+            portfolio: RwLock::new(seed_portfolio()),
+            waitlist: WaitlistClient::new(WaitlistConfig {
+                waitlist_id: WaitlistConfig::default().waitlist_id,
+                base_url: "http://127.0.0.1:1".into(),
+            }),
         }
     }
 }

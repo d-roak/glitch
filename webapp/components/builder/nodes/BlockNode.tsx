@@ -13,15 +13,20 @@ const KIND_COLORS: Record<AnyNodeData["kind"], { bg: string; fg: string }> = {
   var: { bg: "#2a1f3a", fg: "#d8b4fe" },
 };
 
+const HEADER_HEIGHT = 24;
+const SLOT_STRIDE = 18;
+const BODY_TOP_PADDING = 8;
+
 export function BlockNode({ data, selected }: NodeProps) {
-  const d = data as unknown as AnyNodeData;
+  const d = (data as { payload: AnyNodeData }).payload;
   const palette = KIND_COLORS[d.kind];
   const slots = inputSlots(d);
   const summary = describe(d);
+  const hasOutput = producesNumeric(d) || isTriggerable(d);
 
   return (
     <div
-      className="rounded-lg border text-xs"
+      className="rounded-lg border text-xs relative"
       style={{
         background: "var(--color-surface)",
         borderColor: selected ? "var(--color-accent)" : "var(--color-border)",
@@ -30,7 +35,7 @@ export function BlockNode({ data, selected }: NodeProps) {
     >
       <div
         className="px-3 py-1.5 rounded-t-lg flex items-center justify-between text-[10px] uppercase tracking-wider font-medium"
-        style={{ background: palette.bg, color: palette.fg }}
+        style={{ background: palette.bg, color: palette.fg, height: HEADER_HEIGHT }}
       >
         <span>{d.kind}</span>
         <span style={{ color: palette.fg, opacity: 0.7 }}>{kindBadge(d)}</span>
@@ -38,6 +43,19 @@ export function BlockNode({ data, selected }: NodeProps) {
 
       <div className="px-3 py-2" style={{ color: "var(--color-text)" }}>
         {summary}
+        {slots.map((slot, idx) => (
+          <div
+            key={`${slot}-label`}
+            className="absolute text-[9px] pointer-events-none"
+            style={{
+              left: 10,
+              top: HEADER_HEIGHT + BODY_TOP_PADDING + idx * SLOT_STRIDE,
+              color: "var(--color-muted)",
+            }}
+          >
+            {slot}
+          </div>
+        ))}
       </div>
 
       {slots.map((slot, idx) => (
@@ -46,18 +64,14 @@ export function BlockNode({ data, selected }: NodeProps) {
           id={slot}
           type="target"
           position={Position.Left}
-          style={{ top: 36 + idx * 18, background: "var(--color-accent)" }}
-        >
-          <span
-            className="absolute text-[9px] pointer-events-none"
-            style={{ left: 10, top: -6, color: "var(--color-muted)" }}
-          >
-            {slot}
-          </span>
-        </Handle>
+          style={{
+            top: HEADER_HEIGHT + BODY_TOP_PADDING + idx * SLOT_STRIDE + 4,
+            background: "var(--color-accent)",
+          }}
+        />
       ))}
 
-      {(producesNumeric(d) || isTriggerable(d)) && (
+      {hasOutput && (
         <Handle
           id="out"
           type="source"
