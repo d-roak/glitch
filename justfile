@@ -108,12 +108,16 @@ webapp-gen-api: openapi
 
 # ── Deploy (docker, prod only) ───────────────────────────────
 
+# Bootstrap infra/docker/.env from the example (no-op if it exists).
+deploy-env:
+    ./infra/docker/init-env.sh
+
 # Build both production images locally (api + webapp).
-deploy-build:
+deploy-build: deploy-env
     docker compose -f infra/docker/docker-compose.yml build
 
-# Bring the stack up in the background (requires infra/docker/.env).
-deploy-up:
+# Bring the stack up in the background.
+deploy-up: deploy-env
     docker compose -f infra/docker/docker-compose.yml up -d --build
 
 # Tail logs from all services.

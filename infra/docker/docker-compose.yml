@@ -63,7 +63,8 @@ services:
     image: caddy:2-alpine
     restart: unless-stopped
     environment:
-      GLITCH_DOMAIN: ${GLITCH_DOMAIN:?set GLITCH_DOMAIN in .env}
+      # Default to the public Glitch domain. Override per VPS in .env.
+      GLITCH_DOMAIN: ${GLITCH_DOMAIN:-glitch.trading}
       GLITCH_ACME_EMAIL: ${GLITCH_ACME_EMAIL:-}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro

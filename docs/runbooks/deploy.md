@@ -47,14 +47,25 @@ context via `.dockerignore`.
 
 ```bash
 git clone --filter=blob:none https://github.com/<owner>/glitch.git
-cd glitch/infra/docker
-cp .env.example .env
-$EDITOR .env                 # set GLITCH_DOMAIN at minimum
+cd glitch
+just deploy-up                # bootstraps .env + builds + starts everything
 ```
 
-Build the images and start everything:
+`just deploy-up` calls `infra/docker/init-env.sh` first, which copies
+`.env.example` to `.env` if it doesn't exist yet. **Every key is already
+defaulted inside `docker-compose.yml`**, so the stack runs out of the box
+with `GLITCH_DOMAIN=glitch.trading`. To override anything per-VPS, edit
+`infra/docker/.env` (mostly: a different domain, or your ACME email):
 
 ```bash
+$EDITOR infra/docker/.env
+just deploy-up                # re-build + restart with the new values
+```
+
+Plain `docker compose` works too:
+
+```bash
+cd infra/docker
 docker compose up -d --build
 ```
 
