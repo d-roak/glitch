@@ -163,13 +163,17 @@ impl WaitlistClient {
         &self,
         raw_email: &str,
         source: Option<&str>,
+        referral_link: Option<&str>,
     ) -> Result<UpstreamSignup, WaitlistError> {
         let email = normalize_email(raw_email)?;
         let metadata = source.map(|s| serde_json::json!({ "source": s }));
+        let referral_link = referral_link
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
         let body = SignupBody {
             email: &email,
             waitlist_id: self.config.waitlist_id,
-            referral_link: None,
+            referral_link,
             metadata,
         };
         let url = format!("{}/api/v1/signup", self.config.base_url.trim_end_matches('/'));
@@ -352,7 +356,7 @@ mod tests {
             base_url: mock.uri(),
         });
         let ack = client
-            .signup("Alice@Example.com", Some("landing"))
+            .signup("Alice@Example.com", Some("landing"), None)
             .await
             .unwrap();
         assert_eq!(ack.id, Some(42));
@@ -367,6 +371,33 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn signup_forwards_referral_link() {
+        let mock = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/api/v1/signup"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({})))
+            .mount(&mock)
+            .await;
+
+        let client = WaitlistClient::new(WaitlistConfig {
+            waitlist_id: 12345,
+            base_url: mock.uri(),
+        });
+        client
+            .signup(
+                "carol@example.com",
+                None,
+                Some("https://glitch.trading?ref_id=ABC"),
+            )
+            .await
+            .unwrap();
+
+        let req: &Request = &mock.received_requests().await.unwrap()[0];
+        let body: serde_json::Value = serde_json::from_slice(&req.body).unwrap();
+        assert_eq!(body["referral_link"], "https://glitch.trading?ref_id=ABC");
+    }
+
+    #[tokio::test]
     async fn rejects_invalid_email_before_calling_upstream() {
         // No mock — the test fails with a connection error if the client
         // actually reaches out.
@@ -375,11 +406,11 @@ mod tests {
             base_url: "http://127.0.0.1:1".into(),
         });
         assert!(matches!(
-            client.signup("", None).await,
+            client.signup("", None, None).await,
             Err(WaitlistError::Empty)
         ));
         assert!(matches!(
-            client.signup("not-an-email", None).await,
+            client.signup("not-an-email", None, None).await,
             Err(WaitlistError::Invalid)
         ));
     }
@@ -474,7 +505,7 @@ mod tests {
             base_url: mock.uri(),
         });
         let err = client
-            .signup("alice@example.com", None)
+            .signup("alice@example.com", None, None)
             .await
             .expect_err("expected upstream rejection");
         assert!(matches!(err, WaitlistError::Rejected(_)));

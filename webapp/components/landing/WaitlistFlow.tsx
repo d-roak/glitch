@@ -13,10 +13,21 @@ import {
 import type { WaitlistAck, WaitlistVerification } from "@/lib/api";
 import { Leaderboard } from "./Leaderboard";
 
-type Status = "idle" | "submitting" | "pending-verification" | "verified" | "error";
+type Status =
+  | "idle"
+  | "submitting"
+  | "pending-verification"
+  | "verified"
+  | "verified-from-signup"
+  | "error";
 
 const SIGNUP_ENDPOINT = "/api/glitch/v1/waitlist";
 const VERIFY_ENDPOINT = "/api/glitch/v1/waitlist/verify";
+// Persisted across the signup → verification round-trip so the
+// verification landing (which only carries `?waiter_uuid=…`) can still
+// match the user's row in the leaderboard. Survives a browser restart;
+// only useful when the user verifies on the same device they signed up on.
+const EMAIL_STORAGE_KEY = "glitch:waitlist:email";
 
 export type WaitlistUser = {
   email: string;
@@ -30,6 +41,7 @@ export function WaitlistFlow() {
   const [status, setStatus] = useState<Status>("idle");
   const [ack, setAck] = useState<WaitlistAck | null>(null);
   const [verification, setVerification] = useState<WaitlistVerification | null>(null);
+  const [verifiedEmail, setVerifiedEmail] = useState("");
   const [error, setError] = useState("");
 
   // Verification email link from getwaitlist comes back as
@@ -40,6 +52,12 @@ export function WaitlistFlow() {
     const params = new URLSearchParams(window.location.search);
     const uuid = params.get("waiter_uuid");
     if (!uuid) return;
+
+    // Recover the email stashed at signup time so the leaderboard can
+    // highlight their row. Falls back to "" if they're verifying on a
+    // different device — the panel still works, just without the row match.
+    const remembered = window.localStorage.getItem(EMAIL_STORAGE_KEY) ?? "";
+    setVerifiedEmail(remembered);
 
     let cancelled = false;
     (async () => {
@@ -76,11 +94,25 @@ export function WaitlistFlow() {
     setStatus("submitting");
     setError("");
 
+    // Pass through the referral URL the visitor arrived on so the
+    // referrer's `amount_referred` ticks up upstream. We send the full
+    // current URL — getwaitlist matches against it.
+    const params = new URLSearchParams(window.location.search);
+    const refId = params.get("ref_id");
+    const referralLink = refId
+      ? `${window.location.origin}${window.location.pathname}?ref_id=${refId}`
+      : null;
+
     try {
+      window.localStorage.setItem(EMAIL_STORAGE_KEY, email);
       const res = await fetch(SIGNUP_ENDPOINT, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ email, source: "landing" }),
+        body: JSON.stringify({
+          email,
+          source: "landing",
+          ...(referralLink ? { referral_link: referralLink } : {}),
+        }),
       });
 
       if (!res.ok) {
@@ -93,16 +125,42 @@ export function WaitlistFlow() {
 
       const data = (await res.json()) as WaitlistAck;
       setAck(data);
-      setStatus("pending-verification");
+      // Already-verified email re-submitted: skip the "check your email"
+      // nag and drop straight into the personalized panel.
+      setStatus(data.verified ? "verified-from-signup" : "pending-verification");
     } catch (err) {
       setStatus("error");
       setError(err instanceof Error ? err.message : "network error");
     }
   }
 
+  if (status === "verified-from-signup" && ack) {
+    const user: WaitlistUser = {
+      email,
+      priority: ack.priority ?? undefined,
+      amount_referred: ack.amount_referred ?? 0,
+      referral_link: ack.referral_link ?? undefined,
+    };
+    const verificationView: WaitlistVerification = {
+      verified: true,
+      priority: ack.priority,
+      referral_link: ack.referral_link,
+      amount_referred: ack.amount_referred ?? 0,
+    };
+    return (
+      <div className="w-full flex flex-col items-center gap-8">
+        <div className="w-full max-w-3xl">
+          <LeaderboardHeader />
+          <Leaderboard user={user} />
+        </div>
+        <VerifiedPanel verification={verificationView} />
+      </div>
+    );
+  }
+
   if (status === "verified" && verification) {
     const user: WaitlistUser = {
-      email: "",
+      email: verifiedEmail,
       priority: verification.priority ?? undefined,
       amount_referred: verification.amount_referred,
       referral_link: verification.referral_link ?? undefined,

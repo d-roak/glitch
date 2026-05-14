@@ -202,6 +202,12 @@ export interface components {
             /** @description Referral link issued by getwaitlist.com, when present. */
             referral_link?: string | null;
             status: string;
+            /**
+             * @description True when the signup was already verified upstream (re-submission
+             *     of an already-confirmed email). Lets the webapp jump straight to
+             *     the "you're on the list" panel instead of nagging for verification.
+             */
+            verified: boolean;
         };
         WaitlistLeaderboard: {
             entries: components["schemas"]["WaitlistLeaderboardEntry"][];
@@ -226,6 +232,12 @@ export interface components {
         };
         WaitlistSubmission: {
             email: string;
+            /**
+             * @description Full referral URL the visitor arrived on (e.g.
+             *     `https://glitch.trading?ref_id=ABC`). Forwarded to getwaitlist.com
+             *     so the referrer's `amount_referred` is incremented.
+             */
+            referral_link?: string | null;
             /**
              * @description Free-form tag (e.g. `"landing"`) forwarded to getwaitlist.com as
              *     metadata so we can attribute signups later.

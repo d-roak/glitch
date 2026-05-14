@@ -39,7 +39,11 @@ pub async fn submit_waitlist(
 ) -> ApiResult<Json<WaitlistAck>> {
     match state
         .waitlist
-        .signup(&body.email, body.source.as_deref())
+        .signup(
+            &body.email,
+            body.source.as_deref(),
+            body.referral_link.as_deref(),
+        )
         .await
     {
         Ok(signup) => Ok(Json(WaitlistAck {
@@ -47,6 +51,7 @@ pub async fn submit_waitlist(
             priority: signup.priority,
             referral_link: signup.referral_link,
             amount_referred: signup.amount_referred,
+            verified: signup.verified,
         })),
         Err(WaitlistError::Empty | WaitlistError::Invalid) => {
             Err(ApiError::BadRequest("a valid email is required".into()))
@@ -166,6 +171,7 @@ mod tests {
             Json(WaitlistSubmission {
                 email: "not-an-email".into(),
                 source: None,
+                referral_link: None,
             }),
         )
         .await;

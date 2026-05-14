@@ -91,6 +91,11 @@ pub struct WaitlistSubmission {
     /// metadata so we can attribute signups later.
     #[serde(default)]
     pub source: Option<String>,
+    /// Full referral URL the visitor arrived on (e.g.
+    /// `https://glitch.trading?ref_id=ABC`). Forwarded to getwaitlist.com
+    /// so the referrer's `amount_referred` is incremented.
+    #[serde(default)]
+    pub referral_link: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, ToSchema)]
@@ -107,6 +112,10 @@ pub struct WaitlistAck {
     /// row on the leaderboard.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub amount_referred: Option<u64>,
+    /// True when the signup was already verified upstream (re-submission
+    /// of an already-confirmed email). Lets the webapp jump straight to
+    /// the "you're on the list" panel instead of nagging for verification.
+    pub verified: bool,
 }
 
 /// Returned by `GET /v1/waitlist/verify?uuid=…`, called when the user
