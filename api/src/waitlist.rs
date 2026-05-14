@@ -166,6 +166,18 @@ impl WaitlistClient {
         referral_link: Option<&str>,
     ) -> Result<UpstreamSignup, WaitlistError> {
         let email = normalize_email(raw_email)?;
+
+        // Check the canonical state first: getwaitlist's POST endpoint
+        // always returns `verified: false` (it represents a fresh signup
+        // claim, not a state read), so re-POSTing for an already-verified
+        // email would otherwise show the "check your email" panel
+        // forever. The GET endpoint reflects actual verification status.
+        if let Ok(existing) = self.lookup_by_email(&email).await {
+            if existing.verified {
+                return Ok(existing);
+            }
+        }
+
         let metadata = source.map(|s| serde_json::json!({ "source": s }));
         let referral_link = referral_link
             .map(str::trim)
@@ -181,6 +193,47 @@ impl WaitlistClient {
             .http
             .post(&url)
             .json(&body)
+            .send()
+            .await
+            .map_err(|err| WaitlistError::Upstream(err.to_string()))?;
+
+        let status = response.status();
+        if status.is_client_error() {
+            let text = response.text().await.unwrap_or_default();
+            return Err(WaitlistError::Rejected(text));
+        }
+        if !status.is_success() {
+            let text = response.text().await.unwrap_or_default();
+            return Err(WaitlistError::Upstream(format!(
+                "status={status} body={text}"
+            )));
+        }
+        response
+            .json::<UpstreamSignup>()
+            .await
+            .map_err(|err| WaitlistError::Upstream(err.to_string()))
+    }
+
+    /// Look up a signup by email (the unauthenticated
+    /// `GET /api/v1/signup` endpoint with `email=…&waitlist_id=…`).
+    /// Returns [`WaitlistError::Rejected`] when the email isn't on the
+    /// waitlist (upstream `NO_SIGNUP_FOUND`).
+    pub async fn lookup_by_email(&self, email: &str) -> Result<UpstreamSignup, WaitlistError> {
+        let trimmed = email.trim();
+        if trimmed.is_empty() {
+            return Err(WaitlistError::Empty);
+        }
+        let url = format!(
+            "{}/api/v1/signup",
+            self.config.base_url.trim_end_matches('/')
+        );
+        let response = self
+            .http
+            .get(&url)
+            .query(&[
+                ("email", trimmed.to_string()),
+                ("waitlist_id", self.config.waitlist_id.to_string()),
+            ])
             .send()
             .await
             .map_err(|err| WaitlistError::Upstream(err.to_string()))?;
@@ -338,9 +391,32 @@ mod tests {
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
+    /// Mock the lookup-by-email pre-check that `signup()` does before
+    /// POSTing — return the upstream's `NO_SIGNUP_FOUND` 400 so the test
+    /// proceeds to the POST path. Tests that want to exercise the
+    /// "already verified, skip POST" branch should instead mount their
+    /// own GET responder.
+    async fn mock_email_lookup_not_found(mock: &MockServer) {
+        Mock::given(method("GET"))
+            .and(path("/api/v1/signup"))
+            .respond_with(ResponseTemplate::new(400).set_body_json(serde_json::json!({
+                "error_code": "NO_SIGNUP_FOUND",
+                "status_code": 400
+            })))
+            .mount(mock)
+            .await;
+    }
+
+    fn first_post(reqs: &[Request]) -> &Request {
+        reqs.iter()
+            .find(|r| r.method.as_str() == "POST")
+            .expect("expected at least one POST request")
+    }
+
     #[tokio::test]
     async fn forwards_signup_with_metadata() {
         let mock = MockServer::start().await;
+        mock_email_lookup_not_found(&mock).await;
         Mock::given(method("POST"))
             .and(path("/api/v1/signup"))
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
@@ -362,8 +438,9 @@ mod tests {
         assert_eq!(ack.id, Some(42));
         assert_eq!(ack.priority, Some(7));
 
-        // Verify the upstream payload shape.
-        let req: &Request = &mock.received_requests().await.unwrap()[0];
+        // Verify the upstream POST payload shape.
+        let reqs = mock.received_requests().await.unwrap();
+        let req = first_post(&reqs);
         let body: serde_json::Value = serde_json::from_slice(&req.body).unwrap();
         assert_eq!(body["email"], "alice@example.com");
         assert_eq!(body["waitlist_id"], 12345);
@@ -373,6 +450,7 @@ mod tests {
     #[tokio::test]
     async fn signup_forwards_referral_link() {
         let mock = MockServer::start().await;
+        mock_email_lookup_not_found(&mock).await;
         Mock::given(method("POST"))
             .and(path("/api/v1/signup"))
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({})))
@@ -392,9 +470,40 @@ mod tests {
             .await
             .unwrap();
 
-        let req: &Request = &mock.received_requests().await.unwrap()[0];
+        let reqs = mock.received_requests().await.unwrap();
+        let req = first_post(&reqs);
         let body: serde_json::Value = serde_json::from_slice(&req.body).unwrap();
         assert_eq!(body["referral_link"], "https://glitch.trading?ref_id=ABC");
+    }
+
+    #[tokio::test]
+    async fn signup_short_circuits_when_already_verified_upstream() {
+        let mock = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/v1/signup"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "uuid": "abc",
+                "verified": true,
+                "priority": 4,
+                "amount_referred": 1
+            })))
+            .mount(&mock)
+            .await;
+        // No POST mock — if signup() POSTs, the call hangs/fails.
+
+        let client = WaitlistClient::new(WaitlistConfig {
+            waitlist_id: 12345,
+            base_url: mock.uri(),
+        });
+        let ack = client
+            .signup("dana@example.com", None, None)
+            .await
+            .unwrap();
+        assert!(ack.verified);
+        assert_eq!(ack.priority, Some(4));
+
+        let reqs = mock.received_requests().await.unwrap();
+        assert!(reqs.iter().all(|r| r.method.as_str() == "GET"), "expected no POST");
     }
 
     #[tokio::test]
