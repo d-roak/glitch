@@ -83,3 +83,63 @@ html, body {
 .bar-accent-stack > .bar-accent + .bar-accent {
   margin-top: 4px;
 }
+
+/* Reveal a panel with the glitch wordmark's chromatic aberration. Used
+   when the leaderboard pops in after a waitlist signup. */
+@keyframes glitch-reveal {
+  0% {
+    opacity: 0;
+    transform: translateY(-10px);
+    filter: blur(0.5px);
+    box-shadow:
+      -3px 0 0 var(--color-danger),
+      3px 0 0 var(--color-cyan);
+  }
+  35% {
+    opacity: 1;
+    transform: translateY(0);
+    box-shadow:
+      -2px 0 0 var(--color-danger),
+      2px 0 0 var(--color-cyan);
+  }
+  60% {
+    box-shadow:
+      2px 0 0 var(--color-magenta),
+      -2px 0 0 var(--color-cyan);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+    filter: none;
+    box-shadow: none;
+  }
+}
+.glitch-reveal {
+  animation: glitch-reveal 600ms steps(8) both;
+}
+
+/* Per-row stagger inside a glitch-reveal panel. Inline style sets
+   `--row-delay` so each tbody row pops in one after another. */
+@keyframes glitch-row {
+  0% {
+    opacity: 0;
+    transform: translateX(-6px);
+    text-shadow:
+      -1px 0 var(--color-danger),
+      1px 0 var(--color-cyan);
+  }
+  60% {
+    opacity: 1;
+    transform: translateX(0);
+  }
+  100% {
+    opacity: 1;
+    transform: translateX(0);
+    text-shadow: none;
+  }
+}
+.glitch-row {
+  opacity: 0;
+  animation: glitch-row 360ms steps(6) forwards;
+  animation-delay: var(--row-delay, 0ms);
+}

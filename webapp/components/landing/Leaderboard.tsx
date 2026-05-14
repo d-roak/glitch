@@ -46,7 +46,7 @@ export function Leaderboard({ user }: { user?: WaitlistUser }) {
 
   return (
     <div
-      className="rounded-md border overflow-hidden"
+      className="rounded-md border overflow-hidden glitch-reveal"
       style={{ background: "var(--color-surface)", borderColor: "var(--color-border)" }}
     >
       <div
@@ -91,7 +91,7 @@ function Body({ state, user }: { state: State; user?: WaitlistUser }) {
       </thead>
       <tbody>
         {rows.map((row, idx) => (
-          <Row key={`${row.kind}-${idx}`} row={row} />
+          <Row key={`${row.kind}-${idx}`} row={row} index={idx} />
         ))}
       </tbody>
     </table>
@@ -103,10 +103,51 @@ type Row =
   | { kind: "spacer" }
   | { kind: "user"; priority?: number; email: string; amount_referred: number };
 
+/** True when `entry` is the row that represents `user`. */
+function matchesUser(entry: WaitlistLeaderboardEntry, user: WaitlistUser): boolean {
+  // 1. Strongest signal: same referral link (immutable per user).
+  if (user.referral_link && entry.referral_link) {
+    if (entry.referral_link.toLowerCase() === user.referral_link.toLowerCase()) {
+      return true;
+    }
+  }
+  // 2. Email — exact (upstream returned unmasked) or pattern match against
+  //    a masked email like `al***@example.com`.
+  if (entry.email && emailMatches(user.email, entry.email)) {
+    return true;
+  }
+  // 3. Last-resort: queue position. Some getwaitlist deployments expose
+  //    `priority` consistently, others use it for rank-by-referrals only,
+  //    so this is a fallback rather than a primary key.
+  if (
+    user.priority != null &&
+    entry.priority != null &&
+    entry.priority === user.priority
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function emailMatches(userEmail: string, candidate: string): boolean {
+  const a = userEmail.trim().toLowerCase();
+  const b = candidate.trim().toLowerCase();
+  if (a === b) return true;
+  if (!b.includes("*")) return false;
+  // Convert a masked email (e.g. `al***@example.com`) into a regex.
+  const escaped = b.replace(/[.+?^${}()|[\]\\]/g, "\\$&");
+  const pattern = "^" + escaped.replace(/\*+/g, ".*") + "$";
+  try {
+    return new RegExp(pattern).test(a);
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Compose the rows to render:
  *  1. Top 10 by referrals (descending), with the user's email substituted in
- *     wherever they appear (matched on priority).
+ *     wherever they appear (matched via referral_link / masked email / priority).
  *  2. If the user signed up and isn't in the top 10, a separator + a pinned
  *     row with their unmasked email, priority, and referrals.
  */
@@ -114,12 +155,10 @@ function buildRows(entries: WaitlistLeaderboardEntry[], user?: WaitlistUser): Ro
   const sorted = [...entries].sort((a, b) => b.amount_referred - a.amount_referred);
   const top = sorted.slice(0, TOP_N);
 
-  const userInTop =
-    user && top.some((e) => e.priority != null && e.priority === user.priority);
+  const userInTop = user != null && top.some((e) => matchesUser(e, user));
 
   const topRows: Row[] = top.map((entry, idx) => {
-    const isUser =
-      user != null && entry.priority != null && entry.priority === user.priority;
+    const isUser = user != null && matchesUser(entry, user);
     return {
       kind: "entry" as const,
       rank: idx + 1,
@@ -144,10 +183,12 @@ function buildRows(entries: WaitlistLeaderboardEntry[], user?: WaitlistUser): Ro
   ];
 }
 
-function Row({ row }: { row: Row }) {
+function Row({ row, index }: { row: Row; index: number }) {
+  const delay = { "--row-delay": `${280 + index * 55}ms` } as React.CSSProperties;
+
   if (row.kind === "spacer") {
     return (
-      <tr>
+      <tr className="glitch-row" style={delay}>
         <td colSpan={3} className="px-4 py-1 text-center text-[10px]" style={{ color: "var(--color-muted)" }}>
           ···
         </td>
@@ -158,7 +199,9 @@ function Row({ row }: { row: Row }) {
   if (row.kind === "user") {
     return (
       <tr
+        className="glitch-row"
         style={{
+          ...delay,
           borderTop: "1px solid var(--color-accent)",
           background: "var(--color-accent-soft)",
         }}
@@ -198,7 +241,10 @@ function Row({ row }: { row: Row }) {
   const bg = row.isUser ? "var(--color-accent-soft)" : "transparent";
 
   return (
-    <tr className="border-t" style={{ borderColor: "var(--color-border)", background: bg }}>
+    <tr
+      className="border-t glitch-row"
+      style={{ ...delay, borderColor: "var(--color-border)", background: bg }}
+    >
       <Td className="text-left tabular-nums" style={{ color: rankColor }}>
         <span className="inline-flex items-center gap-1">
           {row.rank === 1 && <CrownIcon size={11} weight="fill" />}#{row.rank}

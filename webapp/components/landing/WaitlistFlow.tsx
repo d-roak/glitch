@@ -20,6 +20,7 @@ export type WaitlistUser = {
   email: string;
   priority?: number;
   amount_referred: number;
+  referral_link?: string;
 };
 
 export function WaitlistFlow() {
@@ -63,10 +64,10 @@ export function WaitlistFlow() {
       email,
       priority: ack.priority ?? undefined,
       amount_referred: ack.amount_referred ?? 0,
+      referral_link: ack.referral_link ?? undefined,
     };
     return (
       <div className="w-full flex flex-col items-center gap-8">
-        <SuccessPanel ack={ack} />
         <div className="w-full max-w-3xl">
           <div className="flex items-center justify-between mb-3">
             <span
@@ -84,6 +85,7 @@ export function WaitlistFlow() {
           </div>
           <Leaderboard user={user} />
         </div>
+        <SuccessPanel ack={ack} />
       </div>
     );
   }
