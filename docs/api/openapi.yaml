@@ -133,6 +133,28 @@ paths:
                 $ref: '#/components/schemas/WaitlistLeaderboard'
         '503':
           description: Waitlist upstream temporarily unavailable
+  /v1/waitlist/verify:
+    get:
+      tags:
+      - waitlist
+      operationId: get_waitlist_verification
+      parameters:
+      - name: uuid
+        in: query
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Signup status for the given waiter uuid
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WaitlistVerification'
+        '400':
+          description: Missing or unknown uuid
+        '503':
+          description: Waitlist upstream temporarily unavailable
 components:
   schemas:
     CreateStrategy:
@@ -345,6 +367,36 @@ components:
           description: |-
             Free-form tag (e.g. `"landing"`) forwarded to getwaitlist.com as
             metadata so we can attribute signups later.
+    WaitlistVerification:
+      type: object
+      description: |-
+        Returned by `GET /v1/waitlist/verify?uuid=…`, called when the user
+        lands on the site via the verification link in their email. The
+        upstream signup lookup doesn't return the email (PII), so we surface
+        just the bookkeeping needed to render the personalized panel.
+      required:
+      - verified
+      - amount_referred
+      properties:
+        amount_referred:
+          type: integer
+          format: int64
+          minimum: 0
+        priority:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          minimum: 0
+        referral_link:
+          type:
+          - string
+          - 'null'
+        verified:
+          type: boolean
+          description: |-
+            True once the upstream marks the signup `verified=true`. When
+            false, the email link click hasn't been processed yet (rare).
 tags:
 - name: system
   description: Health and metadata

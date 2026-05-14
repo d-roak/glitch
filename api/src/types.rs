@@ -109,6 +109,22 @@ pub struct WaitlistAck {
     pub amount_referred: Option<u64>,
 }
 
+/// Returned by `GET /v1/waitlist/verify?uuid=…`, called when the user
+/// lands on the site via the verification link in their email. The
+/// upstream signup lookup doesn't return the email (PII), so we surface
+/// just the bookkeeping needed to render the personalized panel.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct WaitlistVerification {
+    /// True once the upstream marks the signup `verified=true`. When
+    /// false, the email link click hasn't been processed yet (rare).
+    pub verified: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub priority: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub referral_link: Option<String>,
+    pub amount_referred: u64,
+}
+
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct WaitlistLeaderboardEntry {
     /// Position on the waitlist as reported by getwaitlist.com.

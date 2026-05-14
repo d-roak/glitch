@@ -116,6 +116,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/waitlist/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_waitlist_verification"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -215,6 +231,24 @@ export interface components {
              *     metadata so we can attribute signups later.
              */
             source?: string | null;
+        };
+        /**
+         * @description Returned by `GET /v1/waitlist/verify?uuid=…`, called when the user
+         *     lands on the site via the verification link in their email. The
+         *     upstream signup lookup doesn't return the email (PII), so we surface
+         *     just the bookkeeping needed to render the personalized panel.
+         */
+        WaitlistVerification: {
+            /** Format: int64 */
+            amount_referred: number;
+            /** Format: int64 */
+            priority?: number | null;
+            referral_link?: string | null;
+            /**
+             * @description True once the upstream marks the signup `verified=true`. When
+             *     false, the email link click hasn't been processed yet (rare).
+             */
+            verified: boolean;
         };
     };
     responses: never;
@@ -414,6 +448,42 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["WaitlistLeaderboard"];
                 };
+            };
+            /** @description Waitlist upstream temporarily unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_waitlist_verification: {
+        parameters: {
+            query: {
+                uuid: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Signup status for the given waiter uuid */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WaitlistVerification"];
+                };
+            };
+            /** @description Missing or unknown uuid */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Waitlist upstream temporarily unavailable */
             503: {

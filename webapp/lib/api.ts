@@ -7,6 +7,7 @@ export type Venue = components["schemas"]["Venue"];
 export type Health = components["schemas"]["Health"];
 export type WaitlistSubmission = components["schemas"]["WaitlistSubmission"];
 export type WaitlistAck = components["schemas"]["WaitlistAck"];
+export type WaitlistVerification = components["schemas"]["WaitlistVerification"];
 export type WaitlistLeaderboard = components["schemas"]["WaitlistLeaderboard"];
 export type WaitlistLeaderboardEntry = components["schemas"]["WaitlistLeaderboardEntry"];
 

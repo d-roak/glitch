@@ -1,20 +1,22 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import {
   ArrowRightIcon,
   CheckCircleIcon,
   CheckIcon,
   CopyIcon,
+  EnvelopeSimpleIcon,
   LinkSimpleIcon,
 } from "@phosphor-icons/react";
 
-import type { WaitlistAck } from "@/lib/api";
+import type { WaitlistAck, WaitlistVerification } from "@/lib/api";
 import { Leaderboard } from "./Leaderboard";
 
-type Status = "idle" | "submitting" | "done" | "error";
+type Status = "idle" | "submitting" | "pending-verification" | "verified" | "error";
 
-const ENDPOINT = "/api/glitch/v1/waitlist";
+const SIGNUP_ENDPOINT = "/api/glitch/v1/waitlist";
+const VERIFY_ENDPOINT = "/api/glitch/v1/waitlist/verify";
 
 export type WaitlistUser = {
   email: string;
@@ -27,7 +29,46 @@ export function WaitlistFlow() {
   const [email, setEmail] = useState("");
   const [status, setStatus] = useState<Status>("idle");
   const [ack, setAck] = useState<WaitlistAck | null>(null);
+  const [verification, setVerification] = useState<WaitlistVerification | null>(null);
   const [error, setError] = useState("");
+
+  // Verification email link from getwaitlist comes back as
+  // `https://glitch.trading/?waiter_uuid=<uuid>`. Look up the signup
+  // server-side so we can render the personalized "you're on the list"
+  // panel without the user re-entering their email.
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const uuid = params.get("waiter_uuid");
+    if (!uuid) return;
+
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch(`${VERIFY_ENDPOINT}?uuid=${encodeURIComponent(uuid)}`, {
+          headers: { accept: "application/json" },
+        });
+        if (!res.ok) {
+          if (!cancelled) {
+            setStatus("error");
+            setError(`couldn't verify (${res.status})`);
+          }
+          return;
+        }
+        const data = (await res.json()) as WaitlistVerification;
+        if (cancelled) return;
+        setVerification(data);
+        setStatus("verified");
+      } catch (err) {
+        if (cancelled) return;
+        setStatus("error");
+        setError(err instanceof Error ? err.message : "network error");
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   async function onSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -36,7 +77,7 @@ export function WaitlistFlow() {
     setError("");
 
     try {
-      const res = await fetch(ENDPOINT, {
+      const res = await fetch(SIGNUP_ENDPOINT, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ email, source: "landing" }),
@@ -52,14 +93,32 @@ export function WaitlistFlow() {
 
       const data = (await res.json()) as WaitlistAck;
       setAck(data);
-      setStatus("done");
+      setStatus("pending-verification");
     } catch (err) {
       setStatus("error");
       setError(err instanceof Error ? err.message : "network error");
     }
   }
 
-  if (status === "done" && ack) {
+  if (status === "verified" && verification) {
+    const user: WaitlistUser = {
+      email: "",
+      priority: verification.priority ?? undefined,
+      amount_referred: verification.amount_referred,
+      referral_link: verification.referral_link ?? undefined,
+    };
+    return (
+      <div className="w-full flex flex-col items-center gap-8">
+        <div className="w-full max-w-3xl">
+          <LeaderboardHeader />
+          <Leaderboard user={user} />
+        </div>
+        <VerifiedPanel verification={verification} />
+      </div>
+    );
+  }
+
+  if (status === "pending-verification" && ack) {
     const user: WaitlistUser = {
       email,
       priority: ack.priority ?? undefined,
@@ -69,23 +128,10 @@ export function WaitlistFlow() {
     return (
       <div className="w-full flex flex-col items-center gap-8">
         <div className="w-full max-w-3xl">
-          <div className="flex items-center justify-between mb-3">
-            <span
-              className="text-[10px] uppercase tracking-[0.3em]"
-              style={{ color: "var(--color-muted)" }}
-            >
-              refer · climb · win
-            </span>
-            <span
-              className="text-[10px] uppercase tracking-wider"
-              style={{ color: "var(--color-muted)" }}
-            >
-              live
-            </span>
-          </div>
+          <LeaderboardHeader />
           <Leaderboard user={user} />
         </div>
-        <SuccessPanel ack={ack} />
+        <PendingVerificationPanel email={email} />
       </div>
     );
   }
@@ -129,7 +175,52 @@ export function WaitlistFlow() {
   );
 }
 
-function SuccessPanel({ ack }: { ack: WaitlistAck }) {
+function LeaderboardHeader() {
+  return (
+    <div className="flex items-center justify-between mb-3">
+      <span
+        className="text-[10px] uppercase tracking-[0.3em]"
+        style={{ color: "var(--color-muted)" }}
+      >
+        refer · climb · win
+      </span>
+      <span
+        className="text-[10px] uppercase tracking-wider"
+        style={{ color: "var(--color-muted)" }}
+      >
+        live
+      </span>
+    </div>
+  );
+}
+
+function PendingVerificationPanel({ email }: { email: string }) {
+  return (
+    <div
+      className="w-full max-w-md rounded-md border p-5 flex flex-col items-stretch gap-3"
+      style={{
+        borderColor: "var(--color-border)",
+        background: "var(--color-surface)",
+      }}
+    >
+      <div className="flex items-center gap-2" style={{ color: "var(--color-text)" }}>
+        <EnvelopeSimpleIcon size={18} weight="duotone" />
+        <span className="text-sm uppercase tracking-wider font-medium">
+          check your email
+        </span>
+      </div>
+      <p className="text-xs leading-relaxed" style={{ color: "var(--color-muted)" }}>
+        We sent a verification link to{" "}
+        <span className="font-mono" style={{ color: "var(--color-text)" }}>
+          {email}
+        </span>
+        . Click it to confirm your spot and unlock your referral link.
+      </p>
+    </div>
+  );
+}
+
+function VerifiedPanel({ verification }: { verification: WaitlistVerification }) {
   return (
     <div
       className="w-full max-w-md rounded-md border p-5 flex flex-col items-stretch gap-4"
@@ -145,18 +236,18 @@ function SuccessPanel({ ack }: { ack: WaitlistAck }) {
         </span>
       </div>
 
-      {ack.priority != null && (
+      {verification.priority != null && (
         <div className="flex items-center justify-between text-xs">
           <span className="uppercase tracking-wider" style={{ color: "var(--color-muted)" }}>
             position
           </span>
           <span className="tabular-nums font-mono" style={{ color: "var(--color-text)" }}>
-            #{ack.priority.toLocaleString()}
+            #{verification.priority.toLocaleString()}
           </span>
         </div>
       )}
 
-      {ack.referral_link && (
+      {verification.referral_link && (
         <div className="flex flex-col gap-1">
           <div
             className="flex items-center gap-1 text-[10px] uppercase tracking-wider"
@@ -164,7 +255,7 @@ function SuccessPanel({ ack }: { ack: WaitlistAck }) {
           >
             <LinkSimpleIcon size={10} /> your referral link
           </div>
-          <ReferralBox link={ack.referral_link} />
+          <ReferralBox link={verification.referral_link} />
           <p className="text-[10px]" style={{ color: "var(--color-muted)" }}>
             share to climb the leaderboard.
           </p>

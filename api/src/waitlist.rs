@@ -111,6 +111,11 @@ pub struct UpstreamSignup {
     pub amount_referred: Option<u64>,
     #[serde(default)]
     pub email: Option<String>,
+    /// Whether the user has clicked the link in the verification email.
+    /// Defaults to false for fresh signups; flipped to true by upstream
+    /// after the user verifies.
+    #[serde(default)]
+    pub verified: bool,
 }
 
 /// Subset of getwaitlist.com's leaderboard entry we care about.
@@ -172,6 +177,49 @@ impl WaitlistClient {
             .http
             .post(&url)
             .json(&body)
+            .send()
+            .await
+            .map_err(|err| WaitlistError::Upstream(err.to_string()))?;
+
+        let status = response.status();
+        if status.is_client_error() {
+            let text = response.text().await.unwrap_or_default();
+            return Err(WaitlistError::Rejected(text));
+        }
+        if !status.is_success() {
+            let text = response.text().await.unwrap_or_default();
+            return Err(WaitlistError::Upstream(format!(
+                "status={status} body={text}"
+            )));
+        }
+        response
+            .json::<UpstreamSignup>()
+            .await
+            .map_err(|err| WaitlistError::Upstream(err.to_string()))
+    }
+
+    /// Look up a signup by its waiter uuid (the unauthenticated
+    /// `GET /api/v1/signup` endpoint with `uuid=…&waitlist_id=…`). Used
+    /// by the email-verification landing flow: the link in the
+    /// verification email points back to our domain with `?waiter_uuid=`,
+    /// the upstream has already flipped `verified=true` server-side, and
+    /// we read it back to render the personalized panel.
+    pub async fn lookup_by_uuid(&self, uuid: &str) -> Result<UpstreamSignup, WaitlistError> {
+        let trimmed = uuid.trim();
+        if trimmed.is_empty() {
+            return Err(WaitlistError::Empty);
+        }
+        let url = format!(
+            "{}/api/v1/signup",
+            self.config.base_url.trim_end_matches('/')
+        );
+        let response = self
+            .http
+            .get(&url)
+            .query(&[
+                ("uuid", trimmed.to_string()),
+                ("waitlist_id", self.config.waitlist_id.to_string()),
+            ])
             .send()
             .await
             .map_err(|err| WaitlistError::Upstream(err.to_string()))?;
@@ -380,6 +428,36 @@ mod tests {
         assert_eq!(entries.len(), 2);
         assert_eq!(entries[0].amount_referred, Some(7));
         assert_eq!(entries[1].priority, Some(2));
+    }
+
+    #[tokio::test]
+    async fn lookup_by_uuid_returns_verified_state() {
+        let mock = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/v1/signup"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "uuid": "abc",
+                "priority": 7,
+                "amount_referred": 2,
+                "referral_link": "https://example/?ref_id=foo",
+                "verified": true
+            })))
+            .mount(&mock)
+            .await;
+
+        let client = WaitlistClient::new(WaitlistConfig {
+            waitlist_id: 12345,
+            base_url: mock.uri(),
+        });
+        let signup = client.lookup_by_uuid("abc").await.unwrap();
+        assert!(signup.verified);
+        assert_eq!(signup.priority, Some(7));
+        assert_eq!(signup.amount_referred, Some(2));
+
+        let req: &Request = &mock.received_requests().await.unwrap()[0];
+        let url = req.url.to_string();
+        assert!(url.contains("uuid=abc"), "url: {url}");
+        assert!(url.contains("waitlist_id=12345"), "url: {url}");
     }
 
     #[tokio::test]

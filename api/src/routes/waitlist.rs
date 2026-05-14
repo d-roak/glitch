@@ -1,12 +1,17 @@
 use std::sync::Arc;
 
-use axum::extract::State;
+use axum::extract::{Query, State};
 use axum::Json;
+use serde::Deserialize;
+use utoipa::IntoParams;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 use crate::error::{ApiError, ApiResult};
-use crate::types::{WaitlistAck, WaitlistLeaderboard, WaitlistLeaderboardEntry, WaitlistSubmission};
+use crate::types::{
+    WaitlistAck, WaitlistLeaderboard, WaitlistLeaderboardEntry, WaitlistSubmission,
+    WaitlistVerification,
+};
 use crate::waitlist::{LeaderboardResult, WaitlistError};
 use crate::AppState;
 
@@ -14,6 +19,7 @@ pub fn router() -> OpenApiRouter<Arc<AppState>> {
     OpenApiRouter::new()
         .routes(routes!(submit_waitlist))
         .routes(routes!(get_waitlist_leaderboard))
+        .routes(routes!(get_waitlist_verification))
 }
 
 #[utoipa::path(
@@ -93,6 +99,53 @@ pub async fn get_waitlist_leaderboard(
         }
         Err(err) => {
             tracing::error!(%err, "waitlist leaderboard failure");
+            Err(ApiError::ServiceUnavailable(
+                "waitlist upstream temporarily unavailable".into(),
+            ))
+        }
+    }
+}
+
+/// Query for the verification landing endpoint. The webapp reads
+/// `?waiter_uuid=…` off the URL when getwaitlist redirects the user
+/// back after they click the verification link, then calls this with
+/// the same value.
+#[derive(Debug, Deserialize, IntoParams)]
+pub struct VerificationQuery {
+    pub uuid: String,
+}
+
+#[utoipa::path(
+    get,
+    path = "/waitlist/verify",
+    tag = "waitlist",
+    params(VerificationQuery),
+    responses(
+        (status = 200, description = "Signup status for the given waiter uuid", body = WaitlistVerification),
+        (status = 400, description = "Missing or unknown uuid"),
+        (status = 503, description = "Waitlist upstream temporarily unavailable")
+    )
+)]
+pub async fn get_waitlist_verification(
+    State(state): State<Arc<AppState>>,
+    Query(q): Query<VerificationQuery>,
+) -> ApiResult<Json<WaitlistVerification>> {
+    match state.waitlist.lookup_by_uuid(&q.uuid).await {
+        Ok(signup) => Ok(Json(WaitlistVerification {
+            verified: signup.verified,
+            priority: signup.priority,
+            referral_link: signup.referral_link,
+            amount_referred: signup.amount_referred.unwrap_or(0),
+        })),
+        Err(WaitlistError::Empty | WaitlistError::Invalid) => {
+            Err(ApiError::BadRequest("a waiter uuid is required".into()))
+        }
+        Err(WaitlistError::Rejected(msg)) => {
+            tracing::warn!(%msg, "upstream rejected verification lookup");
+            Err(ApiError::BadRequest(format!("upstream rejected: {msg}")))
+        }
+        Err(WaitlistError::Upstream(msg)) => {
+            tracing::error!(%msg, "waitlist verification upstream failure");
             Err(ApiError::ServiceUnavailable(
                 "waitlist upstream temporarily unavailable".into(),
             ))
