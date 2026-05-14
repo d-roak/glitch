@@ -1,0 +1,57 @@
+# Build context exclusions for both Dockerfiles (build context = repo root).
+
+# Rust build artifacts (only the source matters; we rebuild inside the image)
+target/
+**/target/
+
+# Webapp build artifacts
+webapp/.next/
+webapp/node_modules/
+webapp/tsconfig.tsbuildinfo
+
+# Node modules anywhere
+node_modules/
+**/node_modules/
+
+# Git internals
+.git/
+.gitignore
+.gitmodules
+.gitattributes
+
+# IDE / OS noise
+.idea/
+.vscode/
+*.swp
+.DS_Store
+
+# Documentation we don't need at build time (deploy runbook is the
+# exception — keep `docs/api/` since the webapp build reads
+# `docs/api/openapi.yaml`).
+docs/architecture/
+docs/runbooks/
+docs/risk/
+docs/visualization/
+docs/data/
+docs/execution/
+docs/security/
+docs/api/*.md
+docs/*.md
+knowledge/
+
+# Other infra noise
+infra/systemd/
+infra/scripts/
+infra/ci/
+
+# Tests / fixtures aren't needed at runtime
+tests/
+
+# Local-only configs
+**/.env
+**/.env.local
+**/*.local
+
+# Private submodules
+strategies/
+research/

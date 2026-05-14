@@ -1,0 +1,87 @@
+# Production compose file for a single-VPS Glitch deploy.
+#
+# Three services on a private network:
+#   - api      Rust gateway (glitch-api)
+#   - webapp   Next.js standalone server (public site + dashboard)
+#   - caddy    TLS-terminating reverse proxy with auto Let's Encrypt
+#
+# Bring up:
+#   cd infra/docker
+#   cp .env.example .env  &&  edit .env
+#   docker compose up -d --build
+#
+# Update:
+#   git pull && docker compose up -d --build
+#
+# See docs/runbooks/deploy.md for the full walkthrough.
+
+name: glitch
+
+services:
+  api:
+    build:
+      context: ../..
+      dockerfile: infra/docker/api.Dockerfile
+    image: glitch-api:local
+    restart: unless-stopped
+    environment:
+      GLITCH_API_ADDR: 0.0.0.0:8080
+      RUST_LOG: ${RUST_LOG:-info}
+      # Defaults to waitlist id 32819 in code; override per deploy here.
+      GLITCH_WAITLIST_ID: ${GLITCH_WAITLIST_ID:-32819}
+      GLITCH_WAITLIST_BASE_URL: ${GLITCH_WAITLIST_BASE_URL:-https://api.getwaitlist.com}
+    networks: [glitch]
+    expose:
+      - "8080"
+    healthcheck:
+      # Use BusyBox wget — the slim runtime image doesn't ship curl.
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/health || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  webapp:
+    build:
+      context: ../..
+      dockerfile: infra/docker/webapp.Dockerfile
+    image: glitch-webapp:local
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      # The webapp's server-side fetches go through this URL when SSR-ing;
+      # browser requests still flow through Caddy.
+      GLITCH_API_URL: http://api:8080
+    networks: [glitch]
+    expose:
+      - "3000"
+    depends_on:
+      api:
+        condition: service_healthy
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      GLITCH_DOMAIN: ${GLITCH_DOMAIN:?set GLITCH_DOMAIN in .env}
+      GLITCH_ACME_EMAIL: ${GLITCH_ACME_EMAIL:-}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks: [glitch]
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    depends_on:
+      - webapp
+      - api
+
+networks:
+  glitch:
+    driver: bridge
+
+volumes:
+  caddy_data:
+  caddy_config:

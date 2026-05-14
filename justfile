@@ -106,6 +106,24 @@ openapi:
 webapp-gen-api: openapi
     pnpm --dir webapp gen:api
 
+# ── Deploy (docker, prod only) ───────────────────────────────
+
+# Build both production images locally (api + webapp).
+deploy-build:
+    docker compose -f infra/docker/docker-compose.yml build
+
+# Bring the stack up in the background (requires infra/docker/.env).
+deploy-up:
+    docker compose -f infra/docker/docker-compose.yml up -d --build
+
+# Tail logs from all services.
+deploy-logs:
+    docker compose -f infra/docker/docker-compose.yml logs -f
+
+# Stop and remove containers (keeps volumes).
+deploy-down:
+    docker compose -f infra/docker/docker-compose.yml down
+
 # ── Strategies ────────────────────────────────────────────────
 
 # Run a strategy by crate name (e.g. just strategy my-strat)

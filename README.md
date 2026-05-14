@@ -88,6 +88,22 @@ GLITCH_WAITLIST_ID=<your_id> just api
 `GLITCH_WAITLIST_BASE_URL` overrides the upstream URL (used by the wiremock-backed tests
 and useful for staging).
 
+### Production deploy (Docker on a VPS)
+
+Docker is only used in production. The full walkthrough is at
+[docs/runbooks/deploy.md](docs/runbooks/deploy.md); the short version is:
+
+```bash
+ssh you@vps
+git clone https://github.com/<owner>/glitch.git && cd glitch/infra/docker
+cp .env.example .env && $EDITOR .env       # set GLITCH_DOMAIN
+docker compose up -d --build
+```
+
+The stack is three containers (Rust API + Next.js webapp + Caddy reverse proxy with
+auto Let's Encrypt). `just deploy-up`, `just deploy-logs`, and `just deploy-down`
+wrap the compose commands.
+
 ### Observe
 
 ```bash
