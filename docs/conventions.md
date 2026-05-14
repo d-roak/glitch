@@ -62,6 +62,22 @@ Webapp stack: Next.js (App Router) + React 19 + Tailwind v4 + Phosphor icons.
 - Default to no comments. Only comment on non-obvious WHY (hidden constraint, workaround, surprising behavior).
 - Documentation lives in `knowledge/` and `docs/`, not in code comments.
 
+## Toolchains
+
+Every toolchain has a single source of truth checked into the repo root. Local dev, CI, and Docker builds all read from it — never duplicate the version in multiple places.
+
+- **Rust**: `rust-toolchain.toml` (`channel = "1.93"`). `rustup` honors it automatically. The Docker base image (`rust:X-bookworm`) is just a bootstrap and must be ≥ the pinned channel.
+- **Node + pnpm**: root `package.json` `packageManager` field (`pnpm@10.12.3`). `corepack` honors it automatically. Docker `node:X-alpine` base must be ≥ the Node version that pnpm version requires.
+- **Third-party CLI tools** installed in Docker (`cargo install`, `npm install -g`, etc.): always pin with `--version` / `--locked`. Unpinned `cargo install <tool>` re-resolves to whatever's latest at build time and silently breaks when transitive deps bump their MSRV.
+
+When a toolchain version bumps, update the source-of-truth file; the Dockerfile base image only needs to change if the new version exceeds it.
+
+## Fixes
+
+- **Always do the durable fix, never the local workaround.** If a build is breaking because a tool is unpinned, pin it at the source — don't just bump the Dockerfile. If a test is flaky because of a race, fix the race — don't add a retry. If a dep is broken on one machine, find the version skew — don't add a per-machine override.
+- Fix the root cause, not the symptom. The symptom recurring elsewhere is a sign you patched the wrong layer.
+- If you're tempted to leave a `TODO`, a `// HACK`, or "we should clean this up later" — stop and do it now or explicitly file it. Later never comes.
+
 ## What not to do
 
 - Don't add features beyond what's requested.

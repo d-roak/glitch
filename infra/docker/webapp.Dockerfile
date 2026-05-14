@@ -8,7 +8,10 @@
 # Build from the **repo root**:
 #   docker build -f infra/docker/webapp.Dockerfile -t glitch-webapp .
 
-ARG NODE_VERSION=20-alpine
+# Node base image must satisfy the pnpm version pinned in the root
+# package.json (`packageManager` field) — corepack reads that pin and
+# refuses to run on an older Node.
+ARG NODE_VERSION=22-alpine
 
 # ── Stage 1: install deps with pnpm using the repo's lockfile ─────────────
 FROM node:${NODE_VERSION} AS deps
@@ -17,7 +20,8 @@ WORKDIR /repo
 
 # Copy only what's needed to resolve dependencies first — this layer is
 # cached as long as the lockfile and package manifests don't change.
-COPY pnpm-workspace.yaml pnpm-lock.yaml ./
+# The root package.json provides corepack with the pinned pnpm version.
+COPY package.json pnpm-workspace.yaml pnpm-lock.yaml ./
 COPY webapp/package.json webapp/package.json
 RUN --mount=type=cache,id=pnpm-store,target=/root/.local/share/pnpm/store \
     pnpm install --frozen-lockfile --filter ./webapp...
@@ -28,7 +32,7 @@ RUN corepack enable
 WORKDIR /repo
 COPY --from=deps /repo/node_modules ./node_modules
 COPY --from=deps /repo/webapp/node_modules ./webapp/node_modules
-COPY pnpm-workspace.yaml pnpm-lock.yaml ./
+COPY package.json pnpm-workspace.yaml pnpm-lock.yaml ./
 COPY webapp ./webapp
 # The webapp regenerates its typed API client from the spec at build time.
 # Copy the spec so `gen:api` (if invoked) and direct imports both work.

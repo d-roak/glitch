@@ -2,36 +2,55 @@
 #
 # Multi-stage build for the Rust API gateway (`glitch-api`).
 #
-# Stage 1 (chef + planner) caches workspace dependency graph via
-# cargo-chef so source-only changes don't trigger a full rebuild.
+# Scope: this image builds ONLY `glitch-api` and its two workspace
+# deps (`glitch-core`, `glitch-risk`). The repo's full workspace
+# references private submodules that aren't in the build context, so
+# we override `Cargo.toml` with `infra/docker/Cargo.api.toml` — a
+# minimal workspace listing only what the API needs.
 #
-# Stage 2 (builder) cooks deps from the recipe, then compiles the API
-# binary in release mode.
-#
-# Stage 3 (runtime) is a slim Debian image with just `ca-certificates`
-# and `libssl3` so `reqwest`'s native-tls works against
-# api.getwaitlist.com out of the box.
+# Stages:
+#   chef    → installs the rust toolchain + cargo-chef
+#   planner → computes the dependency recipe
+#   builder → cooks deps from the recipe, then compiles the binary
+#   runtime → minimal Debian + ca-certificates/libssl3 for `reqwest`
 #
 # Build from the **repo root**:
 #   docker build -f infra/docker/api.Dockerfile -t glitch-api .
 
-ARG RUST_VERSION=1.85
+# Base Rust image only provides the rustup bootstrap — the actual
+# compiler channel is driven by /app/rust-toolchain.toml at the repo
+# root, so this version just needs to be ≥ the pinned channel.
+ARG RUST_VERSION=1.93
 ARG DEBIAN_VERSION=bookworm
+ARG CARGO_CHEF_VERSION=0.1.77
 
 FROM rust:${RUST_VERSION}-${DEBIAN_VERSION} AS chef
-RUN cargo install cargo-chef --locked
+ARG CARGO_CHEF_VERSION
+RUN cargo install cargo-chef --version ${CARGO_CHEF_VERSION} --locked
 WORKDIR /app
+# Pre-install the channel pinned in rust-toolchain.toml so the cook +
+# build steps don't pay the rustup install cost on every cache miss.
+COPY rust-toolchain.toml ./
+RUN rustup show
 
 FROM chef AS planner
-COPY . .
+# Override the workspace manifest with the API-only one, then copy
+# only the three crates the API actually compiles.
+COPY infra/docker/Cargo.api.toml Cargo.toml
+COPY libs/core ./libs/core
+COPY risk      ./risk
+COPY api       ./api
 RUN cargo chef prepare --recipe-path recipe.json
 
 FROM chef AS builder
 COPY --from=planner /app/recipe.json recipe.json
-# Cook dependencies (compiled into ~/.cargo and target/) without the real
-# sources, so this layer is cached across source-only edits.
+COPY infra/docker/Cargo.api.toml Cargo.toml
+# Cook dependencies (compiled into ~/.cargo and target/) without the
+# real sources, so this layer is cached across source-only edits.
 RUN cargo chef cook --release --recipe-path recipe.json --bin glitch-api
-COPY . .
+COPY libs/core ./libs/core
+COPY risk      ./risk
+COPY api       ./api
 RUN cargo build --release --bin glitch-api \
  && strip target/release/glitch-api
 
