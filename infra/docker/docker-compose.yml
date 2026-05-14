@@ -34,8 +34,8 @@ services:
     expose:
       - "8080"
     healthcheck:
-      # Use BusyBox wget — the slim runtime image doesn't ship curl.
-      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/health || exit 1"]
+      # The binary owns its own probe — debian-slim ships no curl/wget.
+      test: ["CMD", "/usr/local/bin/glitch-api", "health"]
       interval: 30s
       timeout: 5s
       retries: 3

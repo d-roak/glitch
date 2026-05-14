@@ -25,6 +25,13 @@ enum Command {
         #[arg(default_value = "docs/api/openapi.yaml")]
         path: PathBuf,
     },
+    /// Probe the local /health endpoint; exits 0 if healthy, 1 otherwise.
+    /// Used as the docker healthcheck so the runtime image needs no
+    /// external HTTP client (curl/wget aren't in debian-slim).
+    Health {
+        #[arg(long, default_value = "http://127.0.0.1:8080/health")]
+        url: String,
+    },
 }
 
 #[tokio::main]
@@ -37,6 +44,7 @@ async fn main() -> anyhow::Result<()> {
     }) {
         Command::Serve { addr } => serve(addr).await,
         Command::EmitOpenapi { path } => emit_openapi(path),
+        Command::Health { url } => health(url).await,
     }
 }
 
@@ -62,6 +70,18 @@ fn emit_openapi(path: PathBuf) -> anyhow::Result<()> {
     std::fs::write(&path, yaml)?;
     tracing::info!(path = %path.display(), "wrote OpenAPI spec");
     Ok(())
+}
+
+async fn health(url: String) -> anyhow::Result<()> {
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(3))
+        .build()?;
+    let status = client.get(&url).send().await?.status();
+    if status.is_success() {
+        Ok(())
+    } else {
+        std::process::exit(1);
+    }
 }
 
 fn init_tracing() {
