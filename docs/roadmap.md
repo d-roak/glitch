@@ -79,25 +79,31 @@ Introduce the `glitch-aggregator` crate per [architecture/aggregators.md](archit
 
 ## Phase 3 — Strategy graph + engine (Rust)
 
-The engine. This is the largest phase; consider splitting across sessions.
+The engine. Sliced across two sessions; **Slices A + B complete**, async live driver remaining.
 
-**Deliverables**
-- New crate `glitch-strategy-engine`.
-- strategy-graph types (`StrategyGraph`, `Node`, `NodeKind`, `RiskEnvelope`, `Schedule`) with `serde` and a JSON schema.
-- Validator: schema check, type check, cycle check, risk-envelope check.
-- Planner: topological sort, source subscription set, indicator state allocation.
-- Interpreter: event-driven, deterministic given inputs. Implements every node kind enumerated in `docs/architecture/strategy-graph.md`.
-- Indicator library (curated): `sma`, `ema`, `rolling_max`, `rolling_min`, `pct_change`, `pct_change_from`, `zscore`, `crossover`, `crosses_above`, `crosses_below`.
-- Action set: `open_position`, `close_position`, `place_order`, `cancel_all`, `set_stop`, `set_take_profit`.
-- Hooks into `glitch-aggregator` for data + routing, `glitch-risk` for pre-trade checks.
+**Slice A — graph layer ✓ done**
+- `glitch-strategy-engine` crate.
+- Strategy-graph types (`StrategyGraph`, `Node`, `NodeKind`, `Schedule`, `SizeLiteral`, `DurationLiteral`) with `serde` round-trip against the canonical example fixture.
+- `validator::validate` — schema-version range, embedded `RiskEnvelope`, unique ids, reference resolution, type compatibility, at-least-one-action.
+- `planner::Plan` — topological sort, cycle detection, deduped `SourceKey` set for aggregator subscription.
+- `Engine::load(StrategyGraph)` → validated `StrategyHandle { graph, plan }`.
 
-**Acceptance**
-- strategy-graph JSON for the "BTC -10% from 1h high → buy 5%, 10×" example round-trips and runs in a fixtures-driven test.
-- Live run: same strategy graph runs in `bot.rs` against real Polymarket / Binance data with risk and aggregator wired in.
-- Backtest harness: stub for now — a `replay()` API that feeds historical JSONL through the interpreter. Real historical pipeline is Phase 5.
+**Slice B — runtime layer ✓ done**
+- `indicators::IndicatorEvaluator` — curated library (`sma`, `ema`, `rolling_max`, `rolling_min`, `pct_change`, `pct_change_from`, `zscore`). Time-windowed indicators evict lazily; EMA uses time-decay `alpha = 1 - exp(-dt/tau)`.
+- `conditions::ConditionEvaluator` — `lt`, `gt`, `between`, `crosses_above`, `crosses_below`, `crossover`, `and`, `or`, `not`; crossing variants carry per-condition previous-tick memory.
+- `runtime::Interpreter::on_event(&AggregatedEvent)` — synchronous, deterministic graph evaluation. Returns `FiredAction { node_id, action, intent }` for every action whose trigger transitions `Some(false) → Some(true)` on the tick.
+- Action translation: `open_position` and `place_order` produce complete `OrderIntent`s (size literal → `SizeSpec`, last-known price stamped as `intent.limit`). The remaining action variants emit `FiredAction { intent: None }` pending a position store (tracked as a follow-on).
+- Fixtures-driven integration test: `engine/tests/btc_drawdown_run.rs` drives a synthetic price tape through `tests/fixtures/btc_drawdown.json` and asserts the action trace fires once at the breach, re-arms after recovery, and ignores unrelated assets.
 
-**Sub-agent prompt**
-> Implement `glitch-strategy-engine` per `docs/architecture/strategy-graph.md`. Add the crate to the workspace. Define the strategy-graph types with `serde`, generate a JSON schema. Implement validator, planner, and event-driven interpreter. Build the curated indicator library. Wire data subscriptions through `glitch-aggregator` and order intents through `glitch-risk` → `glitch-aggregator::route`. Add a fixtures test that loads `tests/fixtures/btc_drawdown.json` and produces the expected action trace on a recorded `MarketEvent` stream. Update `docs/architecture/strategy-graph.md` with any strategy-graph changes you make.
+**Acceptance — Slices A + B**
+- ✓ `tests/fixtures/btc_drawdown.json` round-trips through the engine and produces the expected action trace.
+- ✓ `cargo test -p glitch-strategy-engine` — 43 unit + 6 integration tests green.
+- ✓ `just test` — 229 / 229 workspace tests green.
+
+**Remaining in Phase 3 (follow-on session)**
+- Async live driver: subscribe via `Aggregator::subscribe`, multiplex per-asset receivers, call `Interpreter::on_event` per event, run `RiskService::check` + `Aggregator::route` on each emitted intent, resolve `SizeSpec::PctPortfolio` → `BaseQty` before routing. Wire into `data/examples/bot.rs`.
+- Translate `close_position`, `cancel_all`, `set_stop`, `set_take_profit` once a position store exists (likely with Phase 6).
+- Backtest `replay()` harness is intentionally deferred — Phase 5.
 
 ---
 
