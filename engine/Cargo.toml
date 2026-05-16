@@ -8,6 +8,7 @@ glitch-core = { workspace = true }
 glitch-risk = { workspace = true }
 glitch-aggregator = { workspace = true }
 rust_decimal = { workspace = true }
+chrono = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
