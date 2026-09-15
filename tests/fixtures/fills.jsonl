@@ -1,2 +1,0 @@
-{"id": "t1", "order_id": "o1", "symbol": "TRUMP-YES", "side": "buy", "quantity": "100", "price": "0.50", "fee": "0.00", "timestamp": "2026-01-15T10:00:00Z"}
-{"id": "t2", "order_id": "o2", "symbol": "TRUMP-YES", "side": "sell", "quantity": "100", "price": "0.40", "fee": "0.00", "timestamp": "2026-01-15T10:01:00Z"}

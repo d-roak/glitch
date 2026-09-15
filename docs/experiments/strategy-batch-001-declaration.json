@@ -1,0 +1,125 @@
+{
+  "schema_version": 1,
+  "classification": "exploratory_reused_history",
+  "candidates": [
+    "trend_8_32",
+    "trend_16_64",
+    "trend_24_96",
+    "reversion_24_1pct",
+    "reversion_48_2pct",
+    "breakout_24_12",
+    "breakout_72_24",
+    "breakout_168_48",
+    "trend_filter_24_96",
+    "momentum_24_1pct",
+    "momentum_72_2pct",
+    "zscore_48_2",
+    "zscore_168_2",
+    "funding_carry_24"
+  ],
+  "inputs": [
+    {
+      "coin": "BTC",
+      "asset_class": "crypto",
+      "dataset_file": "datasets/btc-initial-4800h.json",
+      "sz_decimals": 5,
+      "sha256": "9cc267de5f5aa7a60a890e167ac33c342646326467cecc891f4b768d2bc89594"
+    },
+    {
+      "coin": "ETH",
+      "asset_class": "crypto",
+      "dataset_file": "datasets/eth-initial-4800h.json",
+      "sz_decimals": 4,
+      "sha256": "b04d21d7736dda20ff6e9af6e4de5da1af49c8dee07f005d5927f64efae1b449"
+    },
+    {
+      "coin": "SOL",
+      "asset_class": "crypto",
+      "dataset_file": "datasets/sol-initial-4800h.json",
+      "sz_decimals": 2,
+      "sha256": "f402569c9ac329adb696592e4cf85ca0ac18cd0ddf80b12bb05ae075ce695030"
+    },
+    {
+      "coin": "xyz:GOLD",
+      "asset_class": "commodity",
+      "dataset_file": "reports/rwa-initial/xyz-GOLD-dataset.json",
+      "sz_decimals": 4,
+      "sha256": "20abdd3802aa3154f9d1dbe8f4fa85f12d0d88245662cbc8341110122019abd1"
+    },
+    {
+      "coin": "xyz:SILVER",
+      "asset_class": "commodity",
+      "dataset_file": "reports/rwa-initial/xyz-SILVER-dataset.json",
+      "sz_decimals": 2,
+      "sha256": "b8d531dbf260cc7df31c4cc0595f8eed90301fe3646069a5bfb8bda9282f41d4"
+    },
+    {
+      "coin": "xyz:CL",
+      "asset_class": "commodity",
+      "dataset_file": "reports/rwa-initial/xyz-CL-dataset.json",
+      "sz_decimals": 3,
+      "sha256": "39efb0c8c08b15ca5c1c82ac6b8ca94d8b249cdca3da43f52e4f001b7bf15384"
+    },
+    {
+      "coin": "xyz:COPPER",
+      "asset_class": "commodity",
+      "dataset_file": "reports/rwa-initial/xyz-COPPER-dataset.json",
+      "sz_decimals": 2,
+      "sha256": "b03e4ad7b083d72dd2b74f26d77a9ce006fc3628e92c4750011d3bde2dc35c89"
+    },
+    {
+      "coin": "xyz:SP500",
+      "asset_class": "index",
+      "dataset_file": "reports/rwa-initial/xyz-SP500-dataset.json",
+      "sz_decimals": 3,
+      "sha256": null
+    },
+    {
+      "coin": "xyz:XYZ100",
+      "asset_class": "index",
+      "dataset_file": "reports/rwa-initial/xyz-XYZ100-dataset.json",
+      "sz_decimals": 4,
+      "sha256": "8c60aeeedb291fd0ad7fb5b53d867ff64d2dff4c3d8ced3195efc4a480bf2eae"
+    },
+    {
+      "coin": "xyz:NVDA",
+      "asset_class": "stock",
+      "dataset_file": "reports/rwa-initial/xyz-NVDA-dataset.json",
+      "sz_decimals": 3,
+      "sha256": "47786683aca1c845a581a843785dda04196e3fb6ebe5785ea3d1896b31566833"
+    },
+    {
+      "coin": "xyz:TSLA",
+      "asset_class": "stock",
+      "dataset_file": "reports/rwa-initial/xyz-TSLA-dataset.json",
+      "sz_decimals": 3,
+      "sha256": "9f0a43a32f873cbd86b14c534ae23bcc79323f527d3755e4df90d2b88755da34"
+    }
+  ],
+  "initial_usdc_per_market": "100",
+  "entry_exposure_fraction": "0.25",
+  "blocks": 5,
+  "base_fees_bps_native_rwa": [
+    "4.5",
+    "9"
+  ],
+  "base_slippage_bps": "2",
+  "stress_fees_bps_native_rwa": [
+    "9",
+    "27"
+  ],
+  "stress_slippage_bps": "10",
+  "stress_funding_receipts": false,
+  "market_gate": "4/5 positive blocks in each case; both full returns positive; both drawdowns >= -5%; >=30 trades; PF>=1.2",
+  "cross_market_gate": "At least 60% of 11 intended markets and at least 2 asset classes",
+  "code_sha256": {
+    "batch.py": "2498cb9c1ae891c4887694769f0b707bbc4391f4aa41a29d48a55bc74a6279d7",
+    "candidates.py": "dbce03b7c283ad58142dabd51d874b2059dc491cec3da562c115da2886569988",
+    "paper.py": "6e174b1bba882c6876924cee29a8cd28f70dbba1ea7dc7ef119b330a3d679244",
+    "statistics.py": "fbf1bba333fad8e248a6f53517e4b1bbfaa03c1fa28c481cbb80d4e7d6a09ce6",
+    "experiment.py": "9489a72e29a4f4c879ecf3f76f81abe092abcf4ac14aa53982f6af6c9435cf0c",
+    "strategy.py": "e52c794fd43dfb68196eb6dfbf3be090481630ed35e53a6eb146453daf9f8380",
+    "data.py": "c32f7e9a7a9fe3660b62c9f02e7b5f12ac7325e5cdeb5d0bf373c7e16cc18768"
+  },
+  "live_eligible": false
+}

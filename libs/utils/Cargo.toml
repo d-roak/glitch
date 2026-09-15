@@ -1,9 +1,0 @@
-[package]
-name = "glitch-utils"
-version = "0.1.0"
-edition = "2021"
-
-[dependencies]
-glitch-core = { workspace = true }
-rust_decimal = { workspace = true }
-chrono = { workspace = true }

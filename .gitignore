@@ -1,57 +1,18 @@
-# Environment
 .env
 .env.*
 !.env.example
-
-# Rust
-target/
-Cargo.lock
-
-# Python (research only)
+.venv/
 __pycache__/
 *.py[cod]
-*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+dist/
 *.egg-info/
-.venv/
-venv/
-
-# Jupyter
-.ipynb_checkpoints/
-
-# OS
-.DS_Store
-Thumbs.db
-
-# IDE
-.idea/
-.vscode/
-*.swp
-*.swo
-
-# Data (large files, fetch don't track)
-data/raw/
-*.parquet
-*.h5
-*.hdf5
-*.csv
-!tests/fixtures/*.csv
-
-# Claude
-.claude
-
-<<<<<<< HEAD
-# Generated reports (runtime output)
+datasets/
 reports/
-=======
-# Node / webapp
-node_modules/
-.next/
-.turbo/
-.pnpm-store/
->>>>>>> 700b9ba (feat: scaffold glitch-api gateway and Next.js webapp)
-
-# Secrets
-credentials/
+state/
+*.sqlite3*
 *.pem
 *.key
-*.tsbuildinfo
+.DS_Store

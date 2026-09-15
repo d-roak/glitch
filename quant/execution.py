@@ -1,0 +1,494 @@
+"""Controlled SDK boundary. This module does not provide an autonomous trading runner."""
+
+from __future__ import annotations
+
+import fcntl
+import json
+import math
+import os
+import re
+import sqlite3
+import uuid
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal, InvalidOperation
+from pathlib import Path
+from typing import Literal, Protocol, cast
+
+from hyperliquid.utils.signing import OrderRequest, OrderType, order_request_to_order_wire
+from hyperliquid.utils.types import Cloid
+
+from quant.risk import Account, Instrument, Order, Quote, RiskLimits, check_order
+
+TimeInForce = Literal["Ioc", "Gtc"]
+
+
+class Exchange(Protocol):
+    network: str
+    account_address: str
+
+    def order(
+        self,
+        name: str,
+        is_buy: bool,
+        sz: float,
+        limit_px: float,
+        order_type: OrderType,
+        reduce_only: bool,
+        cloid: Cloid,
+    ) -> object: ...
+
+    def schedule_cancel(self, time: int | None) -> object: ...
+
+
+class OrderInfo(Protocol):
+    base_url: str
+
+    def query_order_by_cloid(self, user: str, cloid: Cloid) -> object: ...
+
+
+@dataclass(frozen=True)
+class Submission:
+    client_id: str
+    submitted_at: datetime
+    response: dict[str, object]
+    outcome: Literal["resting", "filled"]
+
+
+class SubmissionError(RuntimeError):
+    """An execution precondition failed or the outcome requires reconciliation."""
+
+
+class OrderRejected(SubmissionError):
+    """The exchange explicitly rejected the order."""
+
+
+@dataclass(frozen=True)
+class RiskContext:
+    instrument: Instrument
+    quote: Quote
+    account: Account
+    limits: RiskLimits
+
+
+def _binding(network: str, account_address: str) -> str:
+    if network not in {"testnet", "mainnet"}:
+        raise ValueError("network must be testnet or mainnet")
+    if re.fullmatch(r"0x[0-9a-fA-F]{40}", account_address) is None:
+        raise ValueError("account_address must be a 42-character hexadecimal address")
+    return account_address.lower()
+
+
+def _aware(now: datetime) -> None:
+    if now.tzinfo is None or now.utcoffset() is None:
+        raise ValueError("now must be timezone-aware")
+
+
+def _object(value: object, name: str, keys: set[str]) -> dict[str, object]:
+    if not isinstance(value, dict) or set(value) != keys:
+        raise SubmissionError(f"Malformed {name}: expected fields {', '.join(sorted(keys))}")
+    return cast(dict[str, object], value)
+
+
+def _positive_text(value: object, name: str) -> None:
+    if not isinstance(value, str):
+        raise SubmissionError(f"Malformed {name}: expected positive decimal string")
+    try:
+        parsed = Decimal(value)
+    except InvalidOperation:
+        raise SubmissionError(f"Malformed {name}: expected positive decimal string") from None
+    if not parsed.is_finite() or parsed <= 0:
+        raise SubmissionError(f"Malformed {name}: expected positive decimal string")
+
+
+def _order_response(response: object, order: Order) -> tuple[Literal["resting", "filled"], dict[str, object]]:
+    root = _object(response, "exchange response", {"status", "response"})
+    if root["status"] == "err" and isinstance(root["response"], str):
+        raise OrderRejected("Exchange rejected the request")
+    if root["status"] != "ok":
+        raise SubmissionError("Malformed exchange status")
+    envelope = _object(root["response"], "order response", {"type", "data"})
+    if envelope["type"] != "order":
+        raise SubmissionError("Malformed response type: expected order")
+    data = _object(envelope["data"], "order response data", {"statuses"})
+    statuses = data["statuses"]
+    if not isinstance(statuses, list) or len(statuses) != 1:
+        raise SubmissionError("Malformed statuses: expected exactly one order result")
+    result = statuses[0]
+    if isinstance(result, dict) and set(result) == {"error"} and isinstance(result["error"], str):
+        raise OrderRejected("Exchange rejected the order")
+    if isinstance(result, dict) and set(result) == {"resting"}:
+        resting = result["resting"]
+        if isinstance(resting, dict) and set(resting) in ({"oid"}, {"oid", "cloid"}):
+            detail = cast(dict[str, object], resting)
+            outcome: Literal["resting", "filled"] = "resting"
+        else:
+            raise SubmissionError("Malformed resting order")
+    elif isinstance(result, dict) and set(result) == {"filled"}:
+        filled = result["filled"]
+        if not isinstance(filled, dict) or set(filled) not in (
+            {"oid", "totalSz", "avgPx"},
+            {"oid", "totalSz", "avgPx", "cloid"},
+        ):
+            raise SubmissionError("Malformed filled order")
+        detail = cast(dict[str, object], filled)
+        _positive_text(detail["totalSz"], "filled size")
+        _positive_text(detail["avgPx"], "fill price")
+        if Decimal(str(detail["totalSz"])) > order.quantity:
+            raise SubmissionError("Filled quantity exceeds requested quantity")
+        fill_price = Decimal(str(detail["avgPx"]))
+        if (order.side == "buy" and fill_price > order.limit_price) or (
+            order.side == "sell" and fill_price < order.limit_price
+        ):
+            raise SubmissionError("Fill price violates requested limit")
+        outcome = "filled"
+    else:
+        raise SubmissionError("Malformed per-order result")
+    if type(detail["oid"]) is not int or detail["oid"] < 0:
+        raise SubmissionError("Malformed order id")
+    if "cloid" in detail and detail["cloid"] != order.client_id.lower():
+        raise SubmissionError("Returned client order ID does not match intent")
+    return outcome, root
+
+
+def _sdk_decimal(value: Decimal, name: str) -> float:
+    converted = float(value)
+    if not math.isfinite(converted) or converted <= 0 or Decimal(str(converted)) != value:
+        raise SubmissionError(f"{name} cannot be represented exactly by the Hyperliquid SDK")
+    return converted
+
+
+@dataclass(repr=False)
+class _ExchangeClient:
+    network: str
+    account_address: str
+    _sdk: Exchange = field(repr=False)
+
+    def __repr__(self) -> str:
+        return f"ExchangeClient(network={self.network!r})"
+
+    def order(
+        self,
+        name: str,
+        is_buy: bool,
+        sz: float,
+        limit_px: float,
+        order_type: OrderType,
+        reduce_only: bool,
+        cloid: Cloid,
+    ) -> object:
+        return self._sdk.order(name, is_buy, sz, limit_px, order_type, reduce_only, cloid)
+
+    def schedule_cancel(self, time: int | None) -> object:
+        return self._sdk.schedule_cancel(time)
+
+
+def create_exchange(*, network: str, account_address: str, timeout_seconds: float = 10) -> Exchange:
+    """Read the API-wallet key from the environment; never include it in repr or error text."""
+    address = _binding(network, account_address)
+    if isinstance(timeout_seconds, bool) or not math.isfinite(timeout_seconds) or not 0 < timeout_seconds <= 30:
+        raise ValueError("timeout_seconds must be finite, positive and at most 30")
+    key = os.environ.get("HYPERLIQUID_PRIVATE_KEY")
+    if not key:
+        raise SubmissionError("HYPERLIQUID_PRIVATE_KEY is required for an execution client")
+    from eth_account import Account as EthereumAccount
+    from hyperliquid.exchange import Exchange as SdkExchange
+    from hyperliquid.utils import constants
+
+    # The SDK's default _post_action logs the entire signed payload at root DEBUG.
+    # Keep its signing/serialization and replace only that logging transport shim.
+    class QuietExchange(SdkExchange):  # type: ignore[misc]
+        def _post_action(self, action: object, signature: object, nonce: int) -> object:
+            return self.post(
+                "/exchange",
+                {
+                    "action": action,
+                    "nonce": nonce,
+                    "signature": signature,
+                    "vaultAddress": self.vault_address,
+                    "expiresAfter": self.expires_after,
+                },
+            )
+
+    try:
+        wallet = EthereumAccount.from_key(key)
+    except (ValueError, TypeError):
+        raise SubmissionError("HYPERLIQUID_PRIVATE_KEY is invalid") from None
+    base_url = constants.TESTNET_API_URL if network == "testnet" else constants.MAINNET_API_URL
+    try:
+        sdk = QuietExchange(wallet, base_url=base_url, account_address=address, timeout=timeout_seconds)
+    except Exception:
+        raise SubmissionError("Could not initialize exchange metadata; no order was sent") from None
+    return _ExchangeClient(network, address, cast(Exchange, sdk))
+
+
+class OrderJournal:
+    """Account-bound intent records with one owner per journal file."""
+
+    def __init__(self, path: Path, *, network: str, account_address: str) -> None:
+        self.network = network
+        self.account_address = _binding(network, account_address)
+        self._lock = path.with_suffix(path.suffix + ".lock").open("a+b")
+        try:
+            fcntl.flock(self._lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            self._lock.close()
+            raise SubmissionError("Another process owns this order journal") from None
+        try:
+            self._connection = sqlite3.connect(path, timeout=5)
+        except sqlite3.Error:
+            self._lock.close()
+            raise
+        try:
+            with self._connection:
+                legacy = self._connection.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table' AND name='orders'"
+                ).fetchone()
+                if legacy is not None:
+                    raise SubmissionError(
+                        "Legacy unbound journal requires manual reconciliation; preserve it and use a new path"
+                    )
+                self._connection.execute(
+                    "CREATE TABLE IF NOT EXISTS binding (id INTEGER PRIMARY KEY CHECK(id=1), "
+                    "network TEXT NOT NULL, account TEXT NOT NULL, reconciled_at TEXT)"
+                )
+                self._connection.execute(
+                    "INSERT OR IGNORE INTO binding(id, network, account) VALUES(1, ?, ?)",
+                    (network, self.account_address),
+                )
+                bound = self._connection.execute("SELECT network, account FROM binding WHERE id=1").fetchone()
+                if bound != (network, self.account_address):
+                    raise SubmissionError("Journal network/account binding mismatch")
+                self._connection.execute("""CREATE TABLE IF NOT EXISTS intents (
+                    client_id TEXT PRIMARY KEY, created_at TEXT NOT NULL, coin TEXT NOT NULL,
+                    request_json TEXT NOT NULL,
+                    status TEXT NOT NULL CHECK(status IN ('pending','accepted','unknown','rejected','reconciled')),
+                    response_json TEXT)""")
+        except Exception:
+            self.close()
+            raise
+
+    def assert_context(self, exchange: Exchange, account: Account, *, reduce_only: bool) -> None:
+        if (exchange.network, exchange.account_address.lower()) != (self.network, self.account_address):
+            raise SubmissionError("Exchange and journal network/account binding mismatch")
+        if reduce_only:
+            return
+        if self.unresolved():
+            raise SubmissionError("Unresolved intent: reconcile before increasing exposure")
+        row = self._connection.execute("SELECT reconciled_at FROM binding WHERE id=1").fetchone()
+        if row[0] is not None and account.observed_at <= datetime.fromisoformat(row[0]):
+            raise SubmissionError("Refresh account snapshot after reconciliation")
+
+    def record_intent(self, order: Order, now: datetime) -> None:
+        _aware(now)
+        request = json.dumps(
+            {
+                "coin": order.coin,
+                "side": order.side,
+                "quantity": str(order.quantity),
+                "limit_price": str(order.limit_price),
+                "reduce_only": order.reduce_only,
+            }
+        )
+        try:
+            with self._connection:
+                self._connection.execute(
+                    "INSERT INTO intents VALUES(?, ?, ?, ?, 'pending', NULL)",
+                    (order.client_id.lower(), now.isoformat(), order.coin, request),
+                )
+        except sqlite3.IntegrityError:
+            raise SubmissionError("Client order ID already exists") from None
+
+    def mark(self, client_id: str, status: str, response: dict[str, object] | None = None) -> None:
+        if status not in {"accepted", "unknown", "rejected", "reconciled"}:
+            raise ValueError("status must be accepted, unknown, rejected or reconciled")
+        encoded = json.dumps(response, separators=(",", ":")) if response is not None else None
+        with self._connection:
+            cursor = self._connection.execute(
+                "UPDATE intents SET status=?, response_json=? WHERE client_id=?", (status, encoded, client_id.lower())
+            )
+            if cursor.rowcount != 1:
+                raise SubmissionError("Unknown client order ID")
+
+    def unresolved(self) -> tuple[str, ...]:
+        return tuple(
+            row[0]
+            for row in self._connection.execute(
+                "SELECT client_id FROM intents WHERE status IN ('pending','accepted','unknown') ORDER BY created_at"
+            )
+        )
+
+    def reconcile(self, info: OrderInfo, client_id: str, *, now: datetime) -> str:
+        """Read official orderStatus by client ID. Missing orders remain unresolved."""
+        _aware(now)
+        endpoint = "https://api.hyperliquid.xyz" if self.network == "mainnet" else "https://api.hyperliquid-testnet.xyz"
+        if info.base_url != endpoint:
+            raise SubmissionError("Reconciliation endpoint does not match journal network")
+        row = self._connection.execute(
+            "SELECT request_json, created_at FROM intents WHERE client_id=?", (client_id.lower(),)
+        ).fetchone()
+        if row is None:
+            raise SubmissionError("Unknown client order ID")
+        if now < datetime.fromisoformat(row[1]):
+            raise SubmissionError("Reconciliation timestamp precedes submission")
+        try:
+            response = info.query_order_by_cloid(self.account_address, Cloid.from_str(client_id.lower()))
+        except Exception:
+            raise SubmissionError("Could not query order status; intent remains unresolved") from None
+        if response == {"status": "unknownOid"}:
+            raise SubmissionError("Exchange does not know client ID; intent remains unresolved, do not resend")
+        root = _object(response, "orderStatus response", {"status", "order"})
+        if root["status"] != "order":
+            raise SubmissionError("Malformed orderStatus response")
+        envelope = _object(root["order"], "order status", {"order", "status", "statusTimestamp"})
+        status = envelope["status"]
+        allowed = {
+            "open",
+            "filled",
+            "canceled",
+            "rejected",
+            "marginCanceled",
+            "vaultWithdrawalCanceled",
+            "openInterestCapCanceled",
+            "selfTradeCanceled",
+            "reduceOnlyCanceled",
+            "siblingFilledCanceled",
+            "delistedCanceled",
+            "liquidatedCanceled",
+            "scheduledCancel",
+            "tickRejected",
+            "minTradeNtlRejected",
+            "perpMarginRejected",
+            "reduceOnlyRejected",
+            "badAloPxRejected",
+            "iocCancelRejected",
+            "badTriggerPxRejected",
+            "marketOrderNoLiquidityRejected",
+            "positionIncreaseAtOpenInterestCapRejected",
+            "positionFlipAtOpenInterestCapRejected",
+            "tooAggressiveAtOpenInterestCapRejected",
+            "openInterestIncreaseRejected",
+            "insufficientSpotBalanceRejected",
+            "oracleRejected",
+            "perpMaxPositionRejected",
+        }
+        if not isinstance(status, str) or status not in allowed:
+            raise SubmissionError("Unsupported order status; intent remains unresolved")
+        timestamp = envelope["statusTimestamp"]
+        if type(timestamp) is not int or not 0 <= timestamp <= int(now.timestamp() * 1000):
+            raise SubmissionError("Malformed order status timestamp")
+        detail = envelope["order"]
+        expected = cast(dict[str, object], json.loads(row[0]))
+        if not isinstance(detail, dict):
+            raise SubmissionError("Malformed reconciled order")
+        required = {"coin", "side", "cloid", "reduceOnly", "limitPx", "origSz"}
+        optional = {
+            "sz",
+            "oid",
+            "timestamp",
+            "triggerCondition",
+            "isTrigger",
+            "triggerPx",
+            "children",
+            "isPositionTpsl",
+            "orderType",
+            "tif",
+        }
+        if not required <= set(detail) or set(detail) - required - optional:
+            raise SubmissionError("Malformed reconciled order fields")
+        if (
+            detail.get("cloid") != client_id.lower()
+            or detail.get("coin") != expected["coin"]
+            or detail.get("side") != ("B" if expected["side"] == "buy" else "A")
+            or detail.get("reduceOnly") is not expected["reduce_only"]
+        ):
+            raise SubmissionError("Reconciled order does not match persisted intent")
+        for name, saved in (("limitPx", "limit_price"), ("origSz", "quantity")):
+            _positive_text(detail.get(name), name)
+            if Decimal(detail[name]) != Decimal(str(expected[saved])):
+                raise SubmissionError("Reconciled order does not match persisted intent")
+        with self._connection:
+            self._connection.execute(
+                "UPDATE intents SET status='reconciled', response_json=? WHERE client_id=?",
+                (json.dumps(root), client_id.lower()),
+            )
+            self._connection.execute("UPDATE binding SET reconciled_at=? WHERE id=1", (now.isoformat(),))
+        return status
+
+    def close(self) -> None:
+        self._connection.close()
+        self._lock.close()
+
+
+def new_client_id() -> str:
+    return f"0x{uuid.uuid4().hex}"
+
+
+def arm_cancel_deadline(exchange: Exchange, *, now: datetime, after: timedelta) -> None:
+    _aware(now)
+    if not timedelta(seconds=5) <= after <= timedelta(minutes=5):
+        raise ValueError("Cancellation deadline must be at least 5 seconds and at most 5 minutes ahead")
+    try:
+        response = exchange.schedule_cancel(int((now + after).timestamp() * 1000))
+    except Exception:
+        raise SubmissionError("Cancellation deadline outcome unknown; no order sent") from None
+    root = _object(response, "scheduleCancel response", {"status", "response"})
+    if root != {"status": "ok", "response": {"type": "default"}}:
+        raise SubmissionError("Hyperliquid did not confirm the cancellation deadline")
+
+
+def submit_limit_order(
+    exchange: Exchange,
+    journal: OrderJournal,
+    order: Order,
+    *,
+    now: datetime,
+    live: bool,
+    risk: RiskContext,
+    time_in_force: TimeInForce = "Ioc",
+) -> Submission:
+    """IOC by default. Accepted and uncertain orders both require subsequent reconciliation."""
+    if live is not True:
+        raise SubmissionError("Live submission requires an explicit live mode")
+    _aware(now)
+    if time_in_force not in ("Ioc", "Gtc"):
+        raise ValueError("time_in_force must be Ioc or Gtc")
+    check_order(order, risk.instrument, risk.quote, risk.account, risk.limits, now=now)
+    journal.assert_context(exchange, risk.account, reduce_only=order.reduce_only)
+    cloid = Cloid.from_str(order.client_id.lower())
+    size = _sdk_decimal(order.quantity, "quantity")
+    price = _sdk_decimal(order.limit_price, "limit_price")
+    order_type: OrderType = {"limit": {"tif": time_in_force}}
+    request: OrderRequest = {
+        "coin": order.coin,
+        "is_buy": order.side == "buy",
+        "sz": size,
+        "limit_px": price,
+        "order_type": order_type,
+        "reduce_only": order.reduce_only,
+        "cloid": cloid,
+    }
+    try:
+        order_request_to_order_wire(request, 0)
+    except (ValueError, TypeError, AttributeError):
+        raise SubmissionError("SDK order serialization failed; no order sent") from None
+    if time_in_force == "Gtc":
+        arm_cancel_deadline(exchange, now=now, after=timedelta(seconds=30))
+    journal.record_intent(order, now.astimezone(UTC))
+    try:
+        response = exchange.order(order.coin, order.side == "buy", size, price, order_type, order.reduce_only, cloid)
+    except Exception:
+        journal.mark(order.client_id, "unknown")
+        raise SubmissionError(f"Submission outcome unknown for {order.client_id}; reconcile before retrying") from None
+    try:
+        outcome, root = _order_response(response, order)
+        if outcome == "resting" and time_in_force == "Ioc":
+            raise SubmissionError("Unexpected resting result for IOC; reconcile exchange state")
+    except OrderRejected:
+        journal.mark(order.client_id, "rejected")
+        raise
+    except SubmissionError:
+        journal.mark(order.client_id, "unknown")
+        raise
+    journal.mark(order.client_id, "accepted", root)
+    return Submission(order.client_id, now, root, outcome)
