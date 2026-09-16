@@ -2,4 +2,4 @@
 set -eu
 cd "$(dirname "$0")"
 uv sync --locked
-uv run glitch observe --output reports/prospective-002
+uv run glitch observe --output reports/prospective-003

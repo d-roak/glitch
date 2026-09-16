@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import sys
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -11,12 +12,83 @@ import pytest
 
 from quant import data
 from quant.batch import MARKETS
-from quant.observe import collect_observation
+from quant.observe import collect_observation, collect_series
 
 NOW = 2000 * data.HOUR_MS + 123_456
 END = NOW // data.HOUR_MS * data.HOUR_MS
 START = END - 180 * data.HOUR_MS
 Response = Callable[[str, dict[str, object]], object]
+
+
+@pytest.mark.parametrize("samples", [True, 0, -1, 2162, 1.5])
+def test_series_rejects_invalid_count_before_output(tmp_path: Path, samples: int) -> None:
+    output = tmp_path / "study"
+    with pytest.raises(ValueError, match="samples"):
+        collect_series(output, samples=samples)
+    assert not output.exists()
+
+
+def test_series_rejects_network_before_output(tmp_path: Path) -> None:
+    output = tmp_path / "study"
+    with pytest.raises(ValueError, match="network"):
+        collect_series(output, samples=1, network="invalid")
+    assert not output.exists()
+
+
+def test_series_records_partial_failure_without_claiming_completion(
+    tmp_path: Path, public_network: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail_book(network: str, payload: dict[str, object]) -> object:
+        if payload["type"] == "l2Book" and payload["coin"] == "BTC":
+            raise URLError("public request unavailable")
+        return response(network, payload)
+
+    monkeypatch.setattr(data, "_post", fail_book)
+    summary = collect_series(tmp_path, samples=1)
+    assert summary["complete"] is False and summary["failed_samples"] == 1
+    assert len(list(tmp_path.glob("snapshot-*.json"))) == 1
+
+
+@pytest.mark.parametrize("fault", ["none", "clock_jump", "late"])
+def test_series_hourly_cadence_and_fail_closed_clock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fault: str
+) -> None:
+    elapsed = [0.0]
+    wall_jump = [0]
+    waits: list[float] = []
+
+    def sleep(seconds: float) -> None:
+        waits.append(seconds)
+        elapsed[0] += seconds
+        if fault == "clock_jump":
+            wall_jump[0] = 5000
+        elif fault == "late":
+            elapsed[0] += 4000
+
+    def network(network: str, payload: dict[str, object]) -> object:
+        instant = NOW + round(elapsed[0] * 1000) + wall_jump[0]
+        end = instant // data.HOUR_MS * data.HOUR_MS
+        with monkeypatch.context() as local:
+            local.setattr(sys.modules[__name__], "NOW", instant)
+            local.setattr(sys.modules[__name__], "END", end)
+            local.setattr(sys.modules[__name__], "START", end - 180 * data.HOUR_MS)
+            return response(network, payload)
+
+    monkeypatch.setattr(time, "monotonic", lambda: elapsed[0])
+    monkeypatch.setattr(time, "time_ns", lambda: (NOW + round(elapsed[0] * 1000) + wall_jump[0]) * 1_000_000)
+    monkeypatch.setattr(time, "sleep", sleep)
+    monkeypatch.setattr(data, "_post", network)
+    if fault == "none":
+        summary = collect_series(tmp_path, samples=2)
+        starts = sorted(json.loads(path.read_text())["started_at_ms"] for path in tmp_path.glob("snapshot-*.json"))
+        assert starts == [NOW, NOW + data.HOUR_MS]
+        assert summary["completed_samples"] == 2 and summary["failed_samples"] == 0
+        assert summary["live_eligible"] is False
+    else:
+        with pytest.raises(ValueError, match="clock|deadline"):
+            collect_series(tmp_path, samples=2)
+        assert len(list(tmp_path.glob("snapshot-*.json"))) == 1
+    assert waits and max(waits) <= 30
 
 
 def response(network: str, payload: dict[str, object]) -> object:
@@ -109,6 +181,9 @@ def test_declares_full_universe_before_any_network_read(
         assert declaration["minimum_closed_positions_per_market"] == 30
         assert declaration["earliest_judgment_ms"] == NOW + 90 * 24 * data.HOUR_MS
         assert "observe.py" in declaration["code_sha256"]
+        assert "forward.py" in declaration["code_sha256"]
+        assert declaration["forward_protocol"]["entry_notional_usdc"] == "25"
+        assert set(declaration["forward_protocol"]["cost_cases"]) == {"base", "stress"}
         return response(network, payload)
 
     monkeypatch.setattr(data, "_post", declared)

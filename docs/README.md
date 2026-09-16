@@ -12,3 +12,4 @@
 - [Expanded strategy results](experiments/strategy-batch-001.md): 140 trials, candidate definitions and research remarks.
 - [Complete trial ledger](experiments/strategy-batch-001-ledger.md): every market result, time block and rejection reason.
 - [Prospective observations](observations.md): public book/oracle collection and its remaining evidence limits.
+- [Forward evaluation](forward.md): continuous-state offline replay, modeled costs and insufficient-evidence reporting.

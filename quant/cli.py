@@ -12,7 +12,8 @@ from quant.batch import run_batch
 from quant.config import load_wallet_config
 from quant.data import ENDPOINTS, INTERVAL_MS, fetch_dataset, save_dataset
 from quant.experiment import write_experiment
-from quant.observe import collect_observation
+from quant.forward import evaluate_study
+from quant.observe import collect_observation, collect_series
 from quant.screen import screen_rwa
 from quant.wallet import observed_costs, wallet_status
 
@@ -54,6 +55,15 @@ def parser() -> argparse.ArgumentParser:
     observe = commands.add_parser("observe", help="Append one public book, oracle and closed-history observation")
     observe.add_argument("--network", choices=sorted(ENDPOINTS), default="mainnet")
     observe.add_argument("--output", type=Path, required=True)
+    series = commands.add_parser("observe-series", help="Collect a bounded hourly public series in the foreground")
+    series.add_argument("--network", choices=sorted(ENDPOINTS), default="mainnet")
+    series.add_argument("--output", type=Path, required=True)
+    series.add_argument("--samples", type=int, required=True, help="Number of hourly snapshots, from 1 to 2161")
+    forward = commands.add_parser(
+        "evaluate-forward", help="Replay a predeclared study offline; never grant live eligibility"
+    )
+    forward.add_argument("--study", type=Path, required=True)
+    forward.add_argument("--output", type=Path, required=True)
     for name in ("wallet-status", "wallet-costs"):
         wallet = commands.add_parser(name, help="Read public wallet balances or observed costs")
         wallet.add_argument("--config", type=Path, default=Path("state/wallet.json"))
@@ -66,6 +76,18 @@ def parser() -> argparse.ArgumentParser:
 
 def main(arguments: Sequence[str] | None = None) -> int:
     args = parser().parse_args(arguments)
+    if args.command == "evaluate-forward":
+        if args.output.exists() or args.output.is_symlink() or not args.output.parent.is_dir():
+            raise ValueError("Evaluation output must be a new file in an existing directory")
+        report = evaluate_study(args.study)
+        with args.output.open("x", encoding="utf-8") as handle:
+            handle.write(json.dumps(report, indent=2, allow_nan=False) + "\n")
+        print(f"Saved offline forward evaluation to {args.output}; live_eligible=false")
+        return 0
+    if args.command == "observe-series":
+        series = collect_series(args.output, network=args.network, samples=args.samples)
+        print(json.dumps(series, indent=2))
+        return 0 if series["complete"] else 2
     if args.command == "observe":
         observation = collect_observation(args.output, network=args.network)
         print(json.dumps(observation, indent=2))

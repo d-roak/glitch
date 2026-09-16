@@ -16,6 +16,7 @@ from uuid import uuid4
 from quant import data
 from quant.batch import MARKETS
 from quant.candidates import signals_for
+from quant.forward import FORWARD_PROTOCOL
 
 WARMUP_HOURS = 180
 CANDIDATE = "breakout_168_48"
@@ -52,6 +53,7 @@ def _declaration(output: Path, network: str, now: int) -> tuple[dict[str, object
         "max_book_age_ms": MAX_BOOK_AGE_MS,
         "max_future_clock_skew_ms": MAX_FUTURE_SKEW_MS,
         "snapshot_atomic": False,
+        "forward_protocol": FORWARD_PROTOCOL,
         "live_eligible": False,
         "limitation": LIMITATION,
         "code_sha256": {
@@ -65,6 +67,7 @@ def _declaration(output: Path, network: str, now: int) -> tuple[dict[str, object
                 "strategy.py",
                 "paper.py",
                 "statistics.py",
+                "forward.py",
             )
         },
     }
@@ -341,6 +344,35 @@ def collect_observation(output: Path, *, network: str = "mainnet") -> dict[str, 
         "observed_markets": observed,
         "failed_markets": len(markets) - observed,
         "complete": snapshot["complete"],
+        "live_eligible": False,
+        "performance_evaluated": False,
+    }
+
+
+def collect_series(output: Path, *, samples: int, network: str = "mainnet") -> dict[str, object]:
+    """Collect a bounded hourly series in the foreground; never trade or evaluate."""
+    if type(samples) is not int or not 1 <= samples <= 2161:
+        raise ValueError("samples must be an integer from 1 to 2161 (90 days plus the first observation)")
+    if network not in data.ENDPOINTS:
+        raise ValueError("network must be mainnet or testnet")
+    wall_start, monotonic_start = _now_ms(), time.monotonic()
+    failed = 0
+    for index in range(samples):
+        deadline = monotonic_start + index * 3600
+        while (delay := deadline - time.monotonic()) > 0:
+            time.sleep(min(delay, 30))
+        elapsed = time.monotonic() - monotonic_start
+        if abs(_now_ms() - wall_start - round(elapsed * 1000)) > MAX_FUTURE_SKEW_MS:
+            raise ValueError("Wall clock changed relative to monotonic time; stop and check clock synchronization")
+        if elapsed - index * 3600 > 120:
+            raise ValueError("Observation deadline missed by over 120 seconds; no catch-up snapshots are fabricated")
+        result = collect_observation(output, network=network)
+        failed += int(result["complete"] is not True)
+        print(json.dumps({"sample": index + 1, **result}, sort_keys=True), flush=True)
+    return {
+        "completed_samples": samples,
+        "failed_samples": failed,
+        "complete": failed == 0,
         "live_eligible": False,
         "performance_evaluated": False,
     }
