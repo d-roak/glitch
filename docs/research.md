@@ -12,6 +12,14 @@ Evaluate a fixed baseline before a strategy. The included moving-average signal 
 
 Promotion requires a reproducible holdout result after conservative costs, stable behavior across adjacent windows, review of data gaps and a paper-trading observation period. It does not imply a live edge. Never claim a strategy is profitable from an in-sample backtest.
 
+## Initial-screen report versions
+
+Version 2 keeps the original 10-bps slippage stress and adds a separate higher-fee case at base 2-bps slippage. Native fees are doubled with a 9-bps floor; RWA fees are tripled with a 27-bps floor. Both cases must have positive holdout returns for forward-paper eligibility. Reports identify the version, fee budget and each case's metrics. These cases isolate the modeled fee and slippage assumptions; they do not measure actual fill costs.
+
+RWA declarations pin report version and financial assumptions before fetching data. Resume validates the saved dataset's market, network and window, then reproduces each cached report offline and compares the full report, including cost assumptions, precision, results and dataset hash. A mismatch stops the run without overwriting the cached report or summary. Historical declarations are rejected with an instruction to preserve them and use a new directory; they are never silently upgraded. Reproduction adds no independent evidence.
+
+The one-click `run.command` requires `just` and `uv` on PATH. It runs `just verify` before wallet diagnostics or public research, stops if verification fails, and uses `reports/rwa-v2` so the historical `reports/rwa-initial` artifacts remain untouched. Verification does not submit orders or load wallet credentials.
+
 ## Expanded strategy comparisons
 
 `uv run glitch research-batch --output reports/strategy-batch-001` evaluates a fixed list across the existing saved datasets. Use a new output directory; overwriting results is rejected. A declaration containing candidate names, cost assumptions and code/data hashes is written before evaluation. Every completed trial has a JSON report; `ledger.md` retains results and rejection remarks for every candidate and market.

@@ -37,3 +37,9 @@ Output creation refuses overwrites. A reproduction is an accounting check, not a
 Simulated opens do not measure queue position, partial fills, spread jumps, latency or liquidation. Funding marks use candle opens. Historical minimum notional and precision changes are not modeled. The fee report for manually initiated trades must reconcile actual fill fees, rebates and funding; slippage additionally requires a recorded arrival quote. No historical result grants permission to trade real funds.
 
 Sources: [Hyperliquid fees](https://hyperliquid.gitbook.io/hyperliquid-docs/trading/fees), [funding](https://hyperliquid.gitbook.io/hyperliquid-docs/trading/funding), [API](https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/api/info-endpoint).
+
+## Report version 2
+
+The figures above are the original version-1 experiment, whose stress case increased slippage only. Version 2 adds a separate fee-only stress case: at least 9 bps per fill for native markets (twice the supplied fee), or at least 27 bps for qualified RWA markets (three times the supplied fee), with base slippage unchanged at 2 bps. This case must also remain positive before a candidate can qualify for forward paper observation. It does not authorize live trading.
+
+Reproduction commands now write version-2 reports. Preserve the original reports rather than overwriting them or treating the new sensitivity as an untouched holdout. The original return columns have not been recalculated. RWA resume rejects historical declarations; use a new output directory for version 2.

@@ -16,6 +16,7 @@ from quant.strategy import moving_average_signals
 CANDIDATES = ("trend_8_32", "trend_16_64", "trend_24_96", "reversion_24_1pct", "reversion_48_2pct")
 D = Decimal
 BASE_FEE_BPS = D("4.5")
+REPORT_VERSION = 2
 
 
 def candidate_signals(candles: Sequence[Candle], candidate: str) -> tuple[float, ...]:
@@ -67,6 +68,9 @@ def evaluate(dataset: Dataset, *, sz_decimals: int, fee_bps: Decimal = BASE_FEE_
         raise ValueError("fee_bps must be finite and in [0, 10000)")
     if ":" in dataset.coin and fee_bps < D("9"):
         raise ValueError("RWA screen requires a conservative fee budget of at least 9 bps per fill")
+    fee_stress_bps = max(fee_bps * (3 if ":" in dataset.coin else 2), D(27 if ":" in dataset.coin else 9))
+    if fee_stress_bps + 2 >= 10000:
+        raise ValueError("Expected stressed fee plus base slippage below 10000 bps")
     if dataset.interval != "1h":
         raise ValueError("experiment currently requires 1h candles")
     bars = dataset.candles
@@ -77,7 +81,7 @@ def evaluate(dataset: Dataset, *, sz_decimals: int, fee_bps: Decimal = BASE_FEE_
     train_end, validation_end = len(bars) * 3 // 5, len(bars) * 4 // 5
     train_bars, validation_bars, holdout_bars = bars[:train_end], bars[train_end:validation_end], bars[validation_end:]
 
-    def run(part: Sequence[Candle], signals: Sequence[float], slip: str = "2") -> PaperResult:
+    def run(part: Sequence[Candle], signals: Sequence[float], slip: str = "2", fee: Decimal = fee_bps) -> PaperResult:
         return simulate(
             part,
             _funding(part, dataset.funding),
@@ -85,7 +89,7 @@ def evaluate(dataset: Dataset, *, sz_decimals: int, fee_bps: Decimal = BASE_FEE_
             initial_usdc=D("100"),
             exposure=D("0.25"),
             sz_decimals=sz_decimals,
-            fee_bps=fee_bps,
+            fee_bps=fee,
             slippage_bps=D(slip),
             min_notional=D("10"),
         )
@@ -106,6 +110,7 @@ def evaluate(dataset: Dataset, *, sz_decimals: int, fee_bps: Decimal = BASE_FEE_
     test_signals = all_signals[validation_end:]
     holdout = run(holdout_bars, test_signals)
     stressed = run(holdout_bars, test_signals, "10")
+    fee_stressed = run(holdout_bars, test_signals, fee=fee_stress_bps)
     flat = run(holdout_bars, (0.0,) * len(holdout_bars))
     buy_hold = run(holdout_bars, (1.0,) * len(holdout_bars))
     midpoint = len(holdout_bars) // 2
@@ -120,6 +125,8 @@ def evaluate(dataset: Dataset, *, sz_decimals: int, fee_bps: Decimal = BASE_FEE_
         reasons.append("Selected holdout return did not beat flat cash.")
     if stressed.total_return <= 0:
         reasons.append("Holdout did not remain positive at 10 bps slippage per fill.")
+    if fee_stressed.total_return <= 0:
+        reasons.append("Holdout did not remain positive under higher fees at base slippage.")
     if any(half.total_return <= 0 for half in halves):
         reasons.append("Both independent holdout halves were not positive.")
     if sum(trade.reduce_only for trade in holdout.trades) < 30:
@@ -127,7 +134,7 @@ def evaluate(dataset: Dataset, *, sz_decimals: int, fee_bps: Decimal = BASE_FEE_
     if holdout.max_drawdown < D("-0.05"):
         reasons.append("Holdout drawdown exceeded 5% of the simulated account.")
     return {
-        "schema_version": 1,
+        "schema_version": REPORT_VERSION,
         "coin": dataset.coin,
         "network": dataset.network,
         "interval": dataset.interval,
@@ -140,12 +147,14 @@ def evaluate(dataset: Dataset, *, sz_decimals: int, fee_bps: Decimal = BASE_FEE_
         "fee_bps_per_fill": str(fee_bps),
         "slippage_bps_per_fill": "2",
         "stress_slippage_bps_per_fill": "10",
+        "fee_stress_bps_per_fill": str(fee_stress_bps),
         "sz_decimals": sz_decimals,
         "min_entry_notional_usdc": "10",
         "selection": selection,
         "selected_candidate": selected,
         "holdout": _metrics(holdout),
         "stressed_holdout": _metrics(stressed),
+        "fee_stressed_holdout": _metrics(fee_stressed),
         "holdout_halves": [_metrics(half) for half in halves],
         "baselines": {"flat": _metrics(flat), "buy_and_hold_25pct": _metrics(buy_hold)},
         "decision": "forward_paper_candidate" if not reasons else "no_edge_demonstrated",

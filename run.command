@@ -1,10 +1,10 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")"
-uv sync --locked
+just verify
 uv run glitch wallet-status
-if [ -f reports/rwa-initial/declaration.json ]; then
-    uv run glitch screen-rwa --output reports/rwa-initial --resume
+if [ -f reports/rwa-v2/declaration.json ]; then
+    uv run glitch screen-rwa --output reports/rwa-v2 --resume
 else
-    uv run glitch screen-rwa --output reports/rwa-initial
+    uv run glitch screen-rwa --output reports/rwa-v2
 fi
