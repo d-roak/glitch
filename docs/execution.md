@@ -1,6 +1,28 @@
 # Execution
 
-The execution adapter uses Hyperliquid Python SDK 0.22.0. It has offline regression coverage, including actual SDK signing with a public test scalar and an intercepted HTTP boundary. No funded exchange submission is part of verification. The repository does not yet provide an automatic live strategy runner or an authoritative account snapshot loader.
+The execution adapter uses Hyperliquid Python SDK 0.22.0. Offline tests cover signing with a public test scalar and an intercepted HTTP boundary. Verification never submits funded orders. Read-only account loading and restart reconciliation are available as Python APIs. There is no automatic live strategy runner.
+
+## Account snapshots
+
+`load_account_snapshot(network=..., account_address=..., baseline=...)` in `quant.account` uses only public `/info` requests. Pass the actual trading account, not its API-wallet address. It queries account abstraction, native clearinghouse state, all native open orders and public midpoints. It does not read a private key.
+
+Only segregated native-perpetual accounts (`disabled` or `default` abstraction) are supported. Unified accounts, portfolio margin and DEX abstraction fail closed because their collateral accounting differs. Spot orders and conditional/TP-SL orders also fail closed; the loader never drops unsupported exposure. All native positions and open orders count, including symbols outside the strategy allowlist. HIP-3/RWA execution remains unsupported.
+
+Positions and open orders are read twice. A changed position size or order set rejects the snapshot. Position values must sum to the exchange's total notional. Remaining order size, duplicate IDs, decimal values and response shapes are validated. Exposure valuation uses the greater of the position's implied mark and its public midpoint. Order-only symbols require a public midpoint. Orders without a client ID get an exchange-ID-derived local exposure ID; that ID must never be submitted or reconciled as a real client ID.
+
+These REST requests are not an atomic exchange transaction. Equal bracketed reads reduce inconsistent-state risk but cannot prove that no intervening fill occurred. Maintain one process and API wallet per account, disable other writers, and reconcile after every action. A WebSocket state machine would be a separate implementation.
+
+### Daily-loss baseline
+
+`baseline` is a required callback receiving the exchange snapshot timestamp. It returns a `DailyBaseline` with network, trading account, UTC day, midnight opening equity, net deposits/transfers minus withdrawals, and `transfers_through` equal to that exact timestamp. Missing, wrong-day or incompletely covered accounting rejects the snapshot.
+
+The callback is an operator/ledger attestation, not exchange-verified history. Reconstruct midnight equity and complete transfers before providing it. PnL is `current_equity - opening_equity - net_transfers`, so fees, funding and unrealized changes already included in exchange equity are counted once. Do not use a new mid-day balance as opening equity, reset the baseline on restart, or subtract fees/funding again. No callback implementation or zero-PnL fallback is supplied.
+
+### Clock bounds
+
+Acquisition must finish within 5 monotonic seconds. Local wall elapsed time must agree with monotonic elapsed time within 0.5 seconds. Initial and final exchange timestamps must be ordered and within 2 seconds of the relevant local observations. Every submission checks monotonic freshness, wall-clock drift, account/network binding and the UTC daily-loss boundary. GTC orders repeat freshness and risk checks after confirming their cancellation deadline.
+
+Exchange timestamps are a bounded sanity check, not proof of NTP synchronization or negligible latency. Maintain host clock synchronization independently. Long requests, clock jumps and stale snapshots stop submission; they never trigger an automatic order retry. [Account response and collateral modes](https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/api/info-endpoint/perpetuals), [open orders and abstraction states](https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/api/info-endpoint).
 
 ## Submission contract
 
@@ -8,9 +30,9 @@ The execution adapter uses Hyperliquid Python SDK 0.22.0. It has offline regress
 
 `OrderJournal(path, network=..., account_address=...)` persists its network/account binding and takes an exclusive file lock. Use one dedicated journal path and one API wallet per trading account. Opening the file for another account/network, or opening it twice concurrently, fails. Different paths cannot coordinate the same account; the operator must enforce the single-runner rule. Legacy unbound journals are refused and must be preserved for manual reconciliation.
 
-`submit_limit_order(exchange, journal, order, now=..., live=True, risk=..., time_in_force="Ioc")` checks risk and binding, converts the ID to the SDK's `Cloid`, and exercises actual SDK wire conversion before recording an intent. Conversion errors therefore do not create ambiguous exchange outcomes. `now` and the quote/account timestamps must come from the operator's synchronized clock; a caller-supplied snapshot is not proof of exchange state.
+`submit_limit_order(exchange, journal, order, now=..., live=True, risk=..., time_in_force="Ioc")` checks risk and binding, converts the ID to the SDK's `Cloid`, and exercises actual SDK wire conversion before recording an intent. Conversion errors therefore do not create ambiguous exchange outcomes. `RiskContext.snapshot` must contain the loaded `AccountSnapshot`, and `RiskContext.account` must be that snapshot's account object. Passing a standalone caller-built `Account` is refused. Snapshot classes are in-process data contracts, not a security boundary against code that fabricates their fields.
 
-IOC is the default: any unfilled remainder cancels immediately. Explicit `Gtc` first requires the exchange to confirm a 30-second scheduled cancellation deadline. Failure to confirm prevents submission. This deadline cancels all open orders on that account, including orders from another process. It does not close filled positions. Native perpetuals are the only supported instruments.
+IOC is the default: any unfilled remainder cancels immediately. Explicit `Gtc` first requires the exchange to confirm a 30-second scheduled cancellation deadline. Confirmation must leave at least 5 seconds before that deadline, regardless of configured account/quote ages. Late or failed confirmation prevents submission. This deadline cancels all open orders on that account, including orders from another process. It does not close filled positions. Native perpetuals are the only supported instruments.
 
 The intent is committed before transmission. A valid single-order response returns `Submission.outcome` as `filled` or `resting`. The parser validates nested result shape, order ID, filled amount and price against the intent. An explicit rejection raises `OrderRejected`; malformed responses and transport failures raise `SubmissionError` and leave the intent unknown. Exchange-provided error text is not echoed. [Exchange response formats](https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/api/exchange-endpoint).
 
@@ -22,10 +44,14 @@ Pending, accepted and unknown intents block further orders that increase exposur
 
 After a recognized exchange status clears the intent, fetch a fresh account snapshot with a timestamp later than reconciliation before increasing exposure. Include all open orders and positions, fees and funding in the account state. A reconciled `open` order still exists at the exchange and must count toward exposure. [Order status API](https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/api/info-endpoint).
 
+`reconcile_restart(info, journal, baseline=...)` queries every persisted pending, accepted or unknown intent before calling the account loader. A missing ID or failed status lookup stops recovery without resubmitting anything. The snapshot request start and exchange timestamp must both be later than the last reconciliation. The operator may repeat read-only recovery when the exchange timestamp has not advanced yet. A previously reconciled journal still requires a fresh account load.
+
+`cancel_order(exchange, journal, client_id, live=True)` cancels only an order already recorded in the account-bound journal. It records unknown state before sending `cancel_by_cloid`. Confirmation does not clear uncertainty: query order status and refresh the account afterward. Rejections, malformed responses and timeouts leave the intent unresolved. Cancellation does not open or close a position and does not need a daily-loss baseline.
+
 The journal tracks submission uncertainty; it is not a position ledger. Never clear records manually to bypass a failed reconciliation. Keep the database and lock file together, and close the journal when the operator process exits.
 
 ## Remaining operating requirements
 
-Before an explicitly authorized funded test, implement and validate the exchange account snapshot loader, reconciliation on restart, clock checks and a controlled operator flow. Verify account/API-wallet approval and permissions without exposing the credential. Record fill-level fees, funding, slippage and final reconciled positions. A passing offline test suite does not establish that live trading is ready or that a strategy has positive expectancy.
+Before an explicitly authorized funded test, supply a verified daily-equity/transfer ledger and a controlled operator flow. Check account/API-wallet approval and permissions without exposing the credential. Source instrument precision and quotes from current exchange metadata/books. Record fill-level fees, funding, slippage and final reconciled positions. Passing offline tests does not establish live readiness or positive expectancy. No funded validation or strategy runner is included.
 
 Hyperliquid's `scheduleCancel` requires at least 5 seconds of lead time and allows at most 10 triggered deadlines per UTC day. Continuous GTC operation would need a monitored refresh loop, which this adapter does not provide. [Cancellation deadline](https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/api/exchange-endpoint#schedule-cancel-dead-mans-switch).

@@ -9,6 +9,7 @@ import os
 import re
 import sqlite3
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
@@ -18,6 +19,7 @@ from typing import Literal, Protocol, cast
 from hyperliquid.utils.signing import OrderRequest, OrderType, order_request_to_order_wire
 from hyperliquid.utils.types import Cloid
 
+from quant.account import AccountSnapshot, AccountSnapshotError, DailyBaseline, load_account_snapshot
 from quant.risk import Account, Instrument, Order, Quote, RiskLimits, check_order
 
 TimeInForce = Literal["Ioc", "Gtc"]
@@ -39,6 +41,8 @@ class Exchange(Protocol):
     ) -> object: ...
 
     def schedule_cancel(self, time: int | None) -> object: ...
+
+    def cancel_by_cloid(self, name: str, cloid: Cloid) -> object: ...
 
 
 class OrderInfo(Protocol):
@@ -69,6 +73,7 @@ class RiskContext:
     quote: Quote
     account: Account
     limits: RiskLimits
+    snapshot: AccountSnapshot | None = None
 
 
 def _binding(network: str, account_address: str) -> str:
@@ -181,6 +186,9 @@ class _ExchangeClient:
 
     def schedule_cancel(self, time: int | None) -> object:
         return self._sdk.schedule_cancel(time)
+
+    def cancel_by_cloid(self, name: str, cloid: Cloid) -> object:
+        return self._sdk.cancel_by_cloid(name, cloid)
 
 
 def create_exchange(*, network: str, account_address: str, timeout_seconds: float = 10) -> Exchange:
@@ -318,6 +326,19 @@ class OrderJournal:
             )
         )
 
+    def intent_coin(self, client_id: str) -> str:
+        row = self._connection.execute("SELECT coin FROM intents WHERE client_id=?", (client_id.lower(),)).fetchone()
+        if row is None:
+            raise SubmissionError("Unknown client order ID")
+        return str(row[0])
+
+    def assert_snapshot_after_reconciliation(self, snapshot: AccountSnapshot) -> None:
+        row = self._connection.execute("SELECT reconciled_at FROM binding WHERE id=1").fetchone()
+        if row[0] is not None:
+            reconciled_at = datetime.fromisoformat(row[0])
+            if snapshot.started_at <= reconciled_at or snapshot.clock.exchange_at <= reconciled_at:
+                raise SubmissionError("Refresh account snapshot after reconciliation")
+
     def reconcile(self, info: OrderInfo, client_id: str, *, now: datetime) -> str:
         """Read official orderStatus by client ID. Missing orders remain unresolved."""
         _aware(now)
@@ -424,6 +445,42 @@ def new_client_id() -> str:
     return f"0x{uuid.uuid4().hex}"
 
 
+def reconcile_restart(
+    info: OrderInfo, journal: OrderJournal, *, baseline: Callable[[datetime], DailyBaseline]
+) -> AccountSnapshot:
+    """Reconcile every unresolved intent before acquiring fresh exchange account state."""
+    for client_id in journal.unresolved():
+        journal.reconcile(info, client_id, now=datetime.now(UTC))
+    snapshot = load_account_snapshot(
+        network=journal.network, account_address=journal.account_address, baseline=baseline
+    )
+    journal.assert_snapshot_after_reconciliation(snapshot)
+    return snapshot
+
+
+def cancel_order(exchange: Exchange, journal: OrderJournal, client_id: str, *, live: bool) -> None:
+    """Cancel a persisted native order; even confirmation requires subsequent reconciliation."""
+    if live is not True:
+        raise SubmissionError("Cancellation requires an explicit live mode")
+    if (exchange.network, exchange.account_address.lower()) != (journal.network, journal.account_address):
+        raise SubmissionError("Exchange and journal network/account binding mismatch")
+    coin = journal.intent_coin(client_id)
+    cloid = Cloid.from_str(client_id.lower())
+    # A lost cancellation response is ambiguous just like a lost submission response.
+    journal.mark(client_id, "unknown")
+    try:
+        response = exchange.cancel_by_cloid(coin, cloid)
+    except Exception:
+        raise SubmissionError("Cancellation outcome unknown; reconcile before increasing exposure") from None
+    root = _object(response, "cancel response", {"status", "response"})
+    if root["status"] != "ok":
+        raise SubmissionError("Cancellation not confirmed; reconcile before increasing exposure")
+    envelope = _object(root["response"], "cancel envelope", {"type", "data"})
+    data = _object(envelope["data"], "cancel data", {"statuses"})
+    if envelope["type"] != "cancel" or data["statuses"] != ["success"]:
+        raise SubmissionError("Cancellation not confirmed; reconcile before increasing exposure")
+
+
 def arm_cancel_deadline(exchange: Exchange, *, now: datetime, after: timedelta) -> None:
     _aware(now)
     if not timedelta(seconds=5) <= after <= timedelta(minutes=5):
@@ -454,7 +511,20 @@ def submit_limit_order(
     if time_in_force not in ("Ioc", "Gtc"):
         raise ValueError("time_in_force must be Ioc or Gtc")
     check_order(order, risk.instrument, risk.quote, risk.account, risk.limits, now=now)
+    if risk.snapshot is None or risk.snapshot.account is not risk.account:
+        raise SubmissionError("Submission requires an authoritative account snapshot matching risk account")
+    try:
+        risk.snapshot.check(
+            network=journal.network,
+            address=journal.account_address,
+            now=now,
+            maximum_age=risk.limits.max_account_age_seconds,
+        )
+    except AccountSnapshotError as error:
+        raise SubmissionError(str(error)) from None
     journal.assert_context(exchange, risk.account, reduce_only=order.reduce_only)
+    if not order.reduce_only:
+        journal.assert_snapshot_after_reconciliation(risk.snapshot)
     cloid = Cloid.from_str(order.client_id.lower())
     size = _sdk_decimal(order.quantity, "quantity")
     price = _sdk_decimal(order.limit_price, "limit_price")
@@ -473,7 +543,21 @@ def submit_limit_order(
     except (ValueError, TypeError, AttributeError):
         raise SubmissionError("SDK order serialization failed; no order sent") from None
     if time_in_force == "Gtc":
+        cancel_at = now + timedelta(seconds=30)
         arm_cancel_deadline(exchange, now=now, after=timedelta(seconds=30))
+        now = datetime.now(UTC)
+        if cancel_at - now < timedelta(seconds=5):
+            raise SubmissionError("Cancellation deadline must remain at least 5 seconds ahead; no order sent")
+        try:
+            risk.snapshot.check(
+                network=journal.network,
+                address=journal.account_address,
+                now=now,
+                maximum_age=risk.limits.max_account_age_seconds,
+            )
+        except AccountSnapshotError as error:
+            raise SubmissionError(str(error)) from None
+        check_order(order, risk.instrument, risk.quote, risk.account, risk.limits, now=now)
     journal.record_intent(order, now.astimezone(UTC))
     try:
         response = exchange.order(order.coin, order.side == "buy", size, price, order_type, order.reduce_only, cloid)

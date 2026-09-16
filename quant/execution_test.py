@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import time
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -11,14 +12,19 @@ import pytest
 from hyperliquid.utils.signing import OrderRequest, OrderType, order_request_to_order_wire
 from hyperliquid.utils.types import Cloid
 
+from quant import execution as execution_module
+from quant.account import AccountSnapshot, ClockEvidence
+from quant.account_test import baseline
 from quant.execution import (
     OrderJournal,
     OrderRejected,
     RiskContext,
     SubmissionError,
     arm_cancel_deadline,
+    cancel_order,
     create_exchange,
     new_client_id,
+    reconcile_restart,
     submit_limit_order,
 )
 from quant.risk import Account, Instrument, Order, Quote, RiskError, RiskLimits
@@ -54,6 +60,9 @@ class ExchangeStub:
         self.deadline = time
         return {"status": "ok", "response": {"type": "default"}}
 
+    def cancel_by_cloid(self, name: str, cloid: Cloid) -> object:
+        return {"status": "ok", "response": {"type": "cancel", "data": {"statuses": ["success"]}}}
+
 
 def filled_response() -> dict[str, object]:
     return {
@@ -74,7 +83,7 @@ def order() -> Order:
 
 
 def risk_context(now: datetime) -> RiskContext:
-    return RiskContext(
+    context = RiskContext(
         Instrument("BTC", 2),
         Quote("BTC", Decimal("99999"), Decimal("100001"), now),
         Account(Decimal("10000"), {}, (), {}, Decimal("0"), now),
@@ -89,6 +98,12 @@ def risk_context(now: datetime) -> RiskContext:
             Decimal("0.01"),
         ),
     )
+    return replace(
+        context,
+        snapshot=AccountSnapshot(
+            "testnet", ExchangeStub.account_address, context.account, ClockEvidence(now, now, time.monotonic()), now
+        ),
+    )
 
 
 def test_submission_persists_before_exchange_call(tmp_path: Path) -> None:
@@ -99,6 +114,21 @@ def test_submission_persists_before_exchange_call(tmp_path: Path) -> None:
     assert result.outcome == "filled"
     assert exchange.orders
     assert journal.unresolved() == (result.client_id,)
+
+
+def test_submission_rejects_unverified_caller_account(tmp_path: Path) -> None:
+    now = datetime.now(UTC)
+    exchange = ExchangeStub()
+    with pytest.raises(SubmissionError, match="authoritative account snapshot"):
+        submit_limit_order(
+            exchange,
+            journal_at(tmp_path / "journal.sqlite3"),
+            order(),
+            now=now,
+            live=True,
+            risk=replace(risk_context(now), snapshot=None),
+        )
+    assert not exchange.orders
 
 
 def test_network_failure_remains_unresolved(tmp_path: Path) -> None:
@@ -119,7 +149,7 @@ def test_rejects_implicit_live_mode(tmp_path: Path) -> None:
             order(),
             now=now,
             live=False,
-            risk=risk_context(now),
+            risk=replace(risk_context(now), snapshot=None),
         )
 
 
@@ -434,6 +464,8 @@ def test_reduce_only_exit_remains_available_after_unknown_order(tmp_path: Path) 
         ),
     )
     exit_order = replace(order(), side="sell", reduce_only=True)
+    assert context.snapshot is not None
+    context = replace(context, snapshot=replace(context.snapshot, account=context.account))
     result = submit_limit_order(ExchangeStub(), journal, exit_order, now=now, live=True, risk=context)
     assert result.outcome == "filled"
 
@@ -447,3 +479,182 @@ def test_unsupported_reconciliation_status_stays_unresolved(tmp_path: Path, stat
     with pytest.raises(SubmissionError, match="Unsupported"):
         journal.reconcile(InfoStub(request, status=status), request.client_id, now=now)
     assert journal.unresolved() == (request.client_id,)
+
+
+@pytest.mark.parametrize("change", ["account", "network", "clock", "stale", "replaced"])
+def test_submission_rejects_invalid_account_authority(tmp_path: Path, change: str) -> None:
+    now = datetime.now(UTC)
+    context = risk_context(now)
+    assert context.snapshot is not None
+    snapshot = context.snapshot
+    if change == "account":
+        snapshot = replace(snapshot, account_address="0x" + "1" * 40)
+    elif change == "network":
+        snapshot = replace(snapshot, network="mainnet")
+    elif change == "clock":
+        snapshot = replace(snapshot, clock=replace(snapshot.clock, received_at=now - timedelta(seconds=1)))
+    elif change == "stale":
+        snapshot = replace(snapshot, clock=replace(snapshot.clock, monotonic_at=time.monotonic() - 11))
+    else:
+        snapshot = replace(snapshot, account=replace(context.account, daily_pnl=Decimal("1")))
+    context = replace(context, snapshot=snapshot)
+    exchange = ExchangeStub()
+    journal = journal_at(tmp_path / "journal.sqlite3")
+    with pytest.raises(SubmissionError):
+        submit_limit_order(exchange, journal, order(), now=now, live=True, risk=context)
+    assert journal.unresolved() == ()
+    assert not exchange.orders
+
+
+def test_cancel_confirmation_still_requires_reconciliation(tmp_path: Path) -> None:
+    journal = journal_at(tmp_path / "journal.sqlite3")
+    request = order()
+    journal.record_intent(request, datetime.now(UTC))
+    journal.mark(request.client_id, "reconciled")
+
+    class CancelExchange(ExchangeStub):
+        def cancel_by_cloid(self, name: str, cloid: Cloid) -> object:
+            assert journal.unresolved() == (request.client_id,)
+            assert (name, cloid.to_raw()) == (request.coin, request.client_id)
+            return super().cancel_by_cloid(name, cloid)
+
+    cancel_order(CancelExchange(), journal, request.client_id, live=True)
+    assert journal.unresolved() == (request.client_id,)
+
+
+@pytest.mark.parametrize("failure", ["network", "malformed", "rejected", "per_order_error"])
+def test_cancel_failure_remains_unresolved(tmp_path: Path, failure: str) -> None:
+    journal = journal_at(tmp_path / "journal.sqlite3")
+    request = order()
+    journal.record_intent(request, datetime.now(UTC))
+
+    class CancelExchange(ExchangeStub):
+        def cancel_by_cloid(self, name: str, cloid: Cloid) -> object:
+            if failure == "network":
+                raise OSError("network down")
+            if failure == "malformed":
+                return {}
+            if failure == "rejected":
+                return {"status": "err", "response": "rejected"}
+            return {"status": "ok", "response": {"type": "cancel", "data": {"statuses": [{"error": "missing"}]}}}
+
+    with pytest.raises(SubmissionError):
+        cancel_order(CancelExchange(), journal, request.client_id, live=True)
+    assert journal.unresolved() == (request.client_id,)
+
+
+@pytest.mark.parametrize("failure", ["live", "account", "network", "unknown"])
+def test_cancel_preconditions_prevent_signed_action(tmp_path: Path, failure: str) -> None:
+    journal = journal_at(tmp_path / "journal.sqlite3")
+    request = order()
+    journal.record_intent(request, datetime.now(UTC))
+
+    class NeverCancel(ExchangeStub):
+        def cancel_by_cloid(self, name: str, cloid: Cloid) -> object:
+            pytest.fail("Must not contact signed exchange")
+
+    exchange = NeverCancel()
+    if failure == "account":
+        exchange.account_address = "0x" + "1" * 40
+    if failure == "network":
+        exchange.network = "mainnet"
+    with pytest.raises(SubmissionError):
+        cancel_order(
+            exchange, journal, new_client_id() if failure == "unknown" else request.client_id, live=failure != "live"
+        )
+
+
+def test_restart_reconciles_disk_intents_before_loading_account(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "journal.sqlite3"
+    journal = journal_at(path)
+    request = order()
+    journal.record_intent(request, datetime.now(UTC) - timedelta(seconds=1))
+    journal.close()
+    restarted = journal_at(path)
+
+    def load(**kwargs: object) -> AccountSnapshot:
+        assert restarted.unresolved() == ()
+        assert kwargs["account_address"] == ExchangeStub.account_address
+        context = risk_context(datetime.now(UTC))
+        assert context.snapshot is not None
+        return context.snapshot
+
+    monkeypatch.setattr(execution_module, "load_account_snapshot", load)
+    snapshot = reconcile_restart(InfoStub(request), restarted, baseline=baseline)
+    assert snapshot.network == "testnet"
+    assert restarted.unresolved() == ()
+
+
+def test_restart_unknown_id_never_loads_account(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    journal = journal_at(tmp_path / "journal.sqlite3")
+    request = order()
+    journal.record_intent(request, datetime.now(UTC))
+
+    def never_load(**kwargs: object) -> AccountSnapshot:
+        pytest.fail("Snapshot must not hide unresolved intent")
+
+    monkeypatch.setattr(execution_module, "load_account_snapshot", never_load)
+    with pytest.raises(SubmissionError, match="do not resend"):
+        reconcile_restart(InfoStub(request, missing=True), journal, baseline=baseline)
+    assert journal.unresolved() == (request.client_id,)
+
+
+def test_restart_rejects_exchange_state_older_than_reconciliation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    journal = journal_at(tmp_path / "journal.sqlite3")
+    now = datetime.now(UTC)
+    request = order()
+    journal.record_intent(request, now)
+    context = risk_context(now)
+    assert context.snapshot is not None
+    stale = context.snapshot
+    monkeypatch.setattr(execution_module, "load_account_snapshot", lambda **kwargs: stale)
+    with pytest.raises(SubmissionError, match="Refresh account"):
+        reconcile_restart(InfoStub(request), journal, baseline=baseline)
+
+
+def test_slow_deadline_confirmation_requires_fresh_snapshot(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    now = datetime.now(UTC)
+    context = risk_context(now)
+    tick = time.monotonic()
+    exchange = ExchangeStub()
+
+    def delay(*args: object, **kwargs: object) -> None:
+        monkeypatch.setattr(time, "monotonic", lambda: tick + 11)
+
+    monkeypatch.setattr(execution_module, "arm_cancel_deadline", delay)
+    journal = journal_at(tmp_path / "journal.sqlite3")
+    with pytest.raises(SubmissionError, match="Clock evidence"):
+        submit_limit_order(exchange, journal, order(), now=now, live=True, risk=context, time_in_force="Gtc")
+    assert not exchange.orders
+    assert journal.unresolved() == ()
+
+
+def test_gtc_deadline_needs_five_seconds_remaining_even_with_long_risk_ages(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = datetime.now(UTC)
+    context = risk_context(now)
+    context = replace(context, limits=replace(context.limits, max_account_age_seconds=60, max_quote_age_seconds=60))
+    assert context.snapshot is not None
+    tick = context.snapshot.clock.monotonic_at
+
+    class Later(datetime):
+        @classmethod
+        def now(cls, tz: object = None) -> Later:
+            return cls.fromtimestamp((now + timedelta(seconds=26)).timestamp(), UTC)
+
+    def delayed_ack(*args: object, **kwargs: object) -> None:
+        monkeypatch.setattr(execution_module, "datetime", Later)
+        monkeypatch.setattr(time, "monotonic", lambda: tick + 26)
+
+    monkeypatch.setattr(execution_module, "arm_cancel_deadline", delayed_ack)
+    journal = journal_at(tmp_path / "journal.sqlite3")
+    exchange = ExchangeStub()
+    with pytest.raises(SubmissionError, match="Cancellation deadline"):
+        submit_limit_order(exchange, journal, order(), now=now, live=True, risk=context, time_in_force="Gtc")
+    assert not exchange.orders
+    assert journal.unresolved() == ()
