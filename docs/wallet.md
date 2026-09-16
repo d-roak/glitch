@@ -8,6 +8,8 @@ Wallet inspection uses a public address only. The owner requested a replaceable 
 
 The local file must have mode 0600 when it contains a key. `WalletConfig` omits the key from its representation. Never copy this file to reports, issues or source control. A key already disclosed in chat should be retired. A dedicated test wallet still controls real funds. Replacing this slot does not enable a live runner; signing remains an explicit library operation using an environment credential.
 
+The loader rejects symlinks, directories and named pipes. It checks the opened file descriptor and reads at most 4,097 bytes before applying the 4,096-byte limit. Tests use synthetic credentials only. The execution factory consumes `HYPERLIQUID_PRIVATE_KEY`; `.env` files are not loaded automatically, and network/account arguments must be supplied explicitly to the factory.
+
 `wallet-status` reports native perpetual account value separately from spot balances, the account mode, account-specific maker/taker rates and open-order count. A spot USDC balance is not the native perpetual margin balance in default account mode. These are read-only requests.
 
 `wallet-costs` reads fills and funding for an explicit window. Positive fees are paid; negative fees are rebates. Funding is reported with positive USDC received. Hyperliquid's fill `fee` already includes an optional `builderFee`; adding both would double-count it. Gross closed P&L less fees plus funding is a realized accounting subtotal. It is not a full account equity return if open positions or balance transfers exist.

@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import json
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -53,3 +56,26 @@ def test_rejects_unknown_fields(tmp_path: Path) -> None:
     path.write_text(json.dumps(row))
     with pytest.raises(ValueError, match="fields"):
         load_wallet_config(path)
+
+
+def test_rejects_symlink_config(tmp_path: Path) -> None:
+    link = tmp_path / "linked-wallet.json"
+    link.symlink_to(config_file(tmp_path))
+    with pytest.raises(ValueError, match="regular local file"):
+        load_wallet_config(link)
+
+
+def test_rejects_directory_config(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="regular local file"):
+        load_wallet_config(tmp_path)
+
+
+def test_rejects_fifo_without_waiting_for_writer(tmp_path: Path) -> None:
+    path = tmp_path / "wallet.pipe"
+    os.mkfifo(path, 0o600)
+    command = (
+        "from pathlib import Path; from quant.config import load_wallet_config; "
+        f"load_wallet_config(Path({str(path)!r}))"
+    )
+    result = subprocess.run([sys.executable, "-c", command], capture_output=True, text=True, timeout=3, check=False)
+    assert result.returncode != 0 and "regular local file" in result.stderr

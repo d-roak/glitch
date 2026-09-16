@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import errno
 import json
+import os
 import re
 import stat
 from dataclasses import dataclass, field
@@ -19,10 +21,22 @@ class WalletConfig:
 
 
 def load_wallet_config(path: Path) -> WalletConfig:
-    if path.is_symlink():
-        raise ValueError("Wallet config must be a regular local file, not a symlink")
-    with path.open("rb") as handle:
-        raw = handle.read(4097)
+    try:
+        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError as error:
+        if error.errno == errno.ELOOP:
+            raise ValueError("Wallet config must be a regular local file, not a symlink") from None
+        raise
+    try:
+        metadata = os.fstat(descriptor)
+        if not stat.S_ISREG(metadata.st_mode):
+            raise ValueError("Wallet config must be a regular local file")
+        # Inspect the opened inode, so replacing the path cannot change which
+        # file's permissions are checked. Nonblocking open prevents FIFO hangs.
+        with open(descriptor, "rb", closefd=False) as handle:
+            raw = handle.read(4097)
+    finally:
+        os.close(descriptor)
     if len(raw) > 4096:
         raise ValueError("Wallet config exceeds 4096 bytes")
     try:
@@ -36,6 +50,6 @@ def load_wallet_config(path: Path) -> WalletConfig:
         raise ValueError("Wallet address must be a public 0x-prefixed address")
     if not isinstance(key, str) or key and re.fullmatch(r"0x[0-9a-fA-F]{64}", key) is None:
         raise ValueError("private_key must be empty or a 0x-prefixed 32-byte key")
-    if key and stat.S_IMODE(path.stat().st_mode) & 0o077:
+    if key and stat.S_IMODE(metadata.st_mode) & 0o077:
         raise ValueError("Wallet config with a key must be owner-only; run chmod 600 on that file")
     return WalletConfig(network, address, key)

@@ -12,6 +12,7 @@ from quant.batch import run_batch
 from quant.config import load_wallet_config
 from quant.data import ENDPOINTS, INTERVAL_MS, fetch_dataset, save_dataset
 from quant.experiment import write_experiment
+from quant.observe import collect_observation
 from quant.screen import screen_rwa
 from quant.wallet import observed_costs, wallet_status
 
@@ -50,6 +51,9 @@ def parser() -> argparse.ArgumentParser:
     batch = commands.add_parser("research-batch", help="Compare fixed strategies across saved crypto and RWA history")
     batch.add_argument("--data-root", type=Path, default=Path("."))
     batch.add_argument("--output", type=Path, required=True)
+    observe = commands.add_parser("observe", help="Append one public book, oracle and closed-history observation")
+    observe.add_argument("--network", choices=sorted(ENDPOINTS), default="mainnet")
+    observe.add_argument("--output", type=Path, required=True)
     for name in ("wallet-status", "wallet-costs"):
         wallet = commands.add_parser(name, help="Read public wallet balances or observed costs")
         wallet.add_argument("--config", type=Path, default=Path("state/wallet.json"))
@@ -62,6 +66,10 @@ def parser() -> argparse.ArgumentParser:
 
 def main(arguments: Sequence[str] | None = None) -> int:
     args = parser().parse_args(arguments)
+    if args.command == "observe":
+        observation = collect_observation(args.output, network=args.network)
+        print(json.dumps(observation, indent=2))
+        return 0 if observation["complete"] else 2
     if args.command == "research-batch":
         print(json.dumps(run_batch(args.data_root, args.output), indent=2))
         return 0

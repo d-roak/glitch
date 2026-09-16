@@ -81,6 +81,15 @@ def test_no_fills_does_not_claim_measured_costs(monkeypatch: pytest.MonkeyPatch)
     assert wallet.observed_costs("mainnet", ADDRESS, 0, 200)["actual_costs_measured"] is False
 
 
+@pytest.mark.parametrize("coin", ["kPEPE", "kSHIB", "kBONK"])
+def test_costs_accept_mixed_case_native_fills_and_funding(monkeypatch: pytest.MonkeyPatch, coin: str) -> None:
+    credit = funding() | {
+        "delta": {"coin": coin, "fundingRate": "-0.0001", "szi": "1", "type": "funding", "usdc": "0.2"}
+    }
+    responses(monkeypatch, [fill() | {"coin": coin}], [credit])
+    assert wallet.observed_costs("mainnet", ADDRESS, 0, 200)["net_realized_after_fees_and_funding_usdc"] == "2.05"
+
+
 @pytest.mark.parametrize(
     "change",
     [

@@ -17,6 +17,7 @@ Research Hyperliquid crypto and USDC-collateralized RWA perpetual algorithms. Pr
 - `quant/wallet.py`: public account balances and observed costs; no signing.
 - `quant/candidates.py`, `quant/batch.py`: fixed exploratory comparisons across crypto and RWA markets.
 - `quant/statistics.py`: net round-trip accounting, win rates and trade-risk metrics.
+- `quant/observe.py`: public prospective market snapshots; no wallet access, fills or performance claims.
 
 ## Workflow
 

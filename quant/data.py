@@ -94,7 +94,8 @@ def _list(value: object) -> list[object]:
 def _window(network: str, coin: str, interval: str, start_ms: int, end_ms: int, now_ms: int) -> int:
     if network not in ENDPOINTS:
         raise ValueError("network must be mainnet or testnet")
-    if not isinstance(coin, str) or re.fullmatch(r"(?:[a-z][a-z0-9]{0,31}:)?[A-Z0-9][A-Z0-9._-]{0,31}", coin) is None:
+    symbol_pattern = r"(?:[A-Za-z0-9][A-Za-z0-9._-]{0,31}|[a-z][a-z0-9]{0,31}:[A-Z0-9][A-Z0-9._-]{0,31})"
+    if not isinstance(coin, str) or re.fullmatch(symbol_pattern, coin) is None:
         raise ValueError("coin must be a native symbol such as BTC or a qualified research symbol such as xyz:GOLD")
     if interval not in INTERVAL_MS:
         raise ValueError(f"interval must be one of: {', '.join(INTERVAL_MS)}")

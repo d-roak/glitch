@@ -92,7 +92,7 @@ def _history(network: str, address: str, kind: str, start: int, end: int, cap: i
 
 
 def _native_coin(value: object) -> str:
-    if not isinstance(value, str) or re.fullmatch(r"[A-Z0-9][A-Z0-9._-]{0,31}", value) is None:
+    if not isinstance(value, str) or re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,31}", value) is None:
         raise ValueError("Observed costs support native perpetual fills and funding only")
     return value
 

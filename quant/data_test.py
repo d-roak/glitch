@@ -205,6 +205,16 @@ def test_fetch_paginates_short_funding_pages_and_preserves_jitter(monkeypatch: p
     assert [call["startTime"] for call in calls if call["type"] == "fundingHistory"] == [0, HOUR_MS]
 
 
+@pytest.mark.parametrize("coin", ["kPEPE", "kSHIB", "kBONK"])
+def test_fetch_preserves_mixed_case_native_symbol(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, coin: str) -> None:
+    calls = mock_api(monkeypatch, coin=coin)
+    result = fetch_dataset(network="testnet", coin=coin, interval="1h", start_ms=0, end_ms=2 * HOUR_MS)
+    path = tmp_path / "mixed-case.json"
+    save_dataset(result, path)
+    assert load_dataset(path).coin == coin
+    assert [call["coin"] for call in calls if call["type"] == "fundingHistory"] == [coin, coin]
+
+
 @pytest.mark.parametrize("malformed", ["symbol", "candle", "coverage", "empty", "funding"])
 def test_fetch_rejects_incomplete_or_malformed_response(monkeypatch: pytest.MonkeyPatch, malformed: str) -> None:
     mock_api(monkeypatch, malformed=malformed)

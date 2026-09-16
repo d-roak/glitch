@@ -11,6 +11,8 @@ uv sync --locked
 just verify
 ```
 
+`just audit` checks installed dependencies for known advisories. GitHub Actions runs the same verification commands and audit on pull requests and pushes to `main`, with pinned action commits and read-only repository permissions. Hosted CI requires a separately authorized push; local checks do not prove that a hosted run completed.
+
 With `uv` installed and the local wallet config present, double-click `run.command` on macOS or run:
 
 ```sh
@@ -24,6 +26,8 @@ The local credential slot is `state/wallet.json` (gitignored, mode 0600). See [w
 Results: [crypto screen](docs/experiments/initial-screen.md), [RWA screen](docs/experiments/rwa-screen.md). Local datasets and reports are ignored by git; preserve them to reproduce results after exchange history expires.
 
 The [expanded results and remarks](docs/experiments/strategy-batch-001.md) include all 140 strategy–market trials. Reproduce them with `uv run glitch research-batch --output reports/strategy-batch-001-reproduction`.
+
+For fresh public book and oracle observations, run `./observe.command` or `uv run glitch observe --output reports/prospective-002`. This captures one snapshot per invocation; it does not run a continuous strategy. See [observation limits](docs/observations.md).
 
 ## Operating model
 
