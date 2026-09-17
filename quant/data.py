@@ -12,6 +12,8 @@ from typing import cast
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
+from quant.public_http import admit_request, defer_after_429
+
 HOUR_MS = 3_600_000
 INTERVAL_MS = {
     "1m": 60_000,
@@ -158,6 +160,8 @@ def _decode(raw: bytes) -> object:
 
 
 def _post(network: str, payload: dict[str, object]) -> object:
+    if network not in ENDPOINTS:
+        raise ValueError("network must be mainnet or testnet")
     request = Request(
         ENDPOINTS[network],
         data=json.dumps(payload).encode(),
@@ -165,15 +169,20 @@ def _post(network: str, payload: dict[str, object]) -> object:
         method="POST",
     )
     # Only public info requests are retried. Signed exchange actions never use this client.
-    for attempt in range(4):
+    for attempt in range(3):
+        admit_request(payload)
         try:
             with urlopen(request, timeout=20) as response:
                 return _decode(response.read(MAX_BYTES + 1))
         except HTTPError as error:
-            if error.code != 429 or attempt == 3:
+            if error.code != 429:
                 raise
-            error.close()
-            time.sleep((5, 15, 30)[attempt])
+            try:
+                retry = defer_after_429(error, attempt=attempt)
+            finally:
+                error.close()
+            if not retry:
+                raise
     raise RuntimeError("Unreachable public request retry state")
 
 

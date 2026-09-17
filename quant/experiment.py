@@ -16,7 +16,7 @@ from quant.strategy import moving_average_signals
 CANDIDATES = ("trend_8_32", "trend_16_64", "trend_24_96", "reversion_24_1pct", "reversion_48_2pct")
 D = Decimal
 BASE_FEE_BPS = D("4.5")
-REPORT_VERSION = 2
+REPORT_VERSION = 3
 
 
 def candidate_signals(candles: Sequence[Candle], candidate: str) -> tuple[float, ...]:
@@ -165,6 +165,7 @@ def evaluate(dataset: Dataset, *, sz_decimals: int, fee_bps: Decimal = BASE_FEE_
         "limitations": [
             "Bar-based fills are simulated; queue, spread jumps, latency and liquidation are not modeled.",
             "Funding uses the containing bar open as a mark approximation.",
+            "Each segment exits at its last covered open after boundary funding; terminal entries are suppressed.",
             "Past minimum order value and lot precision are approximated with current metadata.",
             "No live account balance, fees, fills or forward observations are included.",
             "Do not rerun selection against the same holdout after observing these results.",

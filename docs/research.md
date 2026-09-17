@@ -2,7 +2,7 @@
 
 Every experiment identifies its coin, network, dataset filename and hash, candle interval, time range, strategy parameters, fees, slippage, funding policy and annualization. The input dataset is immutable once used in a result.
 
-Current research commands use `quant/paper.py`: directions are `-1`, `0` or `1`, observed at a close and executed at the next candle open. Entry size is rounded down to the current lot size, with fees reserved and a 10 USDC minimum. Quantity stays fixed until direction changes; every test segment closes its final position. The older fractional close-to-close evaluator in `quant/backtest.py` is a separate baseline and does not produce these research reports.
+Current single-asset research commands use `quant/paper.py`: directions are `-1`, `0` or `1`, observed at a close and executed at the next candle open. Entry size is rounded down to the current lot size, with fees reserved and a 10 USDC minimum. Quantity stays fixed until direction changes; every test segment closes its final position at the last covered candle's open, after any funding settlement at that timestamp. No new position opens there. The dataset excludes events at its end, so waiting until the final close would omit a possible funding settlement at liquidation. The last candle contributes no intrabar position return or funding after liquidation; two-candle segments cannot enter. The older fractional close-to-close evaluator in `quant/backtest.py` is a separate baseline and does not produce these research reports.
 
 Each market starts with its own simulated 100 USDC and a 25% entry allocation. These separate accounts are not a portfolio. Five chronological blocks reset account capital and positions; causal indicator history carries forward. The blocks and correlated markets are not statistically independent.
 
@@ -16,9 +16,11 @@ Promotion requires a reproducible holdout result after conservative costs, stabl
 
 Version 2 keeps the original 10-bps slippage stress and adds a separate higher-fee case at base 2-bps slippage. Native fees are doubled with a 9-bps floor; RWA fees are tripled with a 27-bps floor. Both cases must have positive holdout returns for forward-paper eligibility. Reports identify the version, fee budget and each case's metrics. These cases isolate the modeled fee and slippage assumptions; they do not measure actual fill costs.
 
+Version 3 changes the terminal policy to the last covered open, with funding before liquidation and no terminal entry ([issue 23](https://github.com/glitch-trading/glitch/issues/23)). Expanded batch declarations are now version 2 and name this policy. Version-1/2 initial-screen reports and version-1 batches remain historical artifacts: their original figures have not been recalculated. Corrected replications need new output directories and are not independent observations. The separate pair engine already used covered-open liquidation; its original reports and frozen source hashes remain unchanged.
+
 RWA declarations pin report version and financial assumptions before fetching data. Resume validates the saved dataset's market, network and window, then reproduces each cached report offline and compares the full report, including cost assumptions, precision, results and dataset hash. A mismatch stops the run without overwriting the cached report or summary. Historical declarations are rejected with an instruction to preserve them and use a new directory; they are never silently upgraded. Reproduction adds no independent evidence.
 
-The one-click `run.command` requires `just` and `uv` on PATH. It runs `just verify` before wallet diagnostics or public research, stops if verification fails, and uses `reports/rwa-v2` so the historical `reports/rwa-initial` artifacts remain untouched. Verification does not submit orders or load wallet credentials.
+The one-click `run.command` requires `just` and `uv` on PATH. It runs `just verify` before wallet diagnostics or public research, stops if verification fails, and uses `reports/rwa-v3` so the historical `reports/rwa-initial` and `reports/rwa-v2` artifacts remain untouched. Verification does not submit orders or load wallet credentials.
 
 ## Expanded strategy comparisons
 

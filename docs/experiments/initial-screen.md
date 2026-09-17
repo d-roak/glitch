@@ -42,4 +42,8 @@ Sources: [Hyperliquid fees](https://hyperliquid.gitbook.io/hyperliquid-docs/trad
 
 The figures above are the original version-1 experiment, whose stress case increased slippage only. Version 2 adds a separate fee-only stress case: at least 9 bps per fill for native markets (twice the supplied fee), or at least 27 bps for qualified RWA markets (three times the supplied fee), with base slippage unchanged at 2 bps. This case must also remain positive before a candidate can qualify for forward paper observation. It does not authorize live trading.
 
-Reproduction commands now write version-2 reports. Preserve the original reports rather than overwriting them or treating the new sensitivity as an untouched holdout. The original return columns have not been recalculated. RWA resume rejects historical declarations; use a new output directory for version 2.
+Version-2 reproduction added this sensitivity. Preserve the original reports rather than overwriting them or treating a new sensitivity as an untouched holdout. The original return columns have not been recalculated. RWA resume rejects historical declarations.
+
+## Report version 3
+
+Current reproduction commands write version-3 reports, which close positions at the last covered candle open after boundary funding and suppress entries there. This corrects the uncovered end-boundary settlement in earlier single-asset simulations ([issue 23](https://github.com/glitch-trading/glitch/issues/23)). Use a new output directory; `run.command` uses `reports/rwa-v3`. Historical results above remain unchanged and are not corrected results or new holdout evidence.

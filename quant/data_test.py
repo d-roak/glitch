@@ -14,20 +14,30 @@ from quant import data
 from quant.data import HOUR_MS, Candle, Dataset, Funding, fetch_dataset, load_dataset, save_dataset, validate_dataset
 
 
-def test_public_rate_limit_retries_are_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_public_rate_limit_retries_are_bounded(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    from quant import public_http
+
     calls: list[int] = []
     pauses: list[float] = []
+    now = [1000.0]
+
+    def sleep(seconds: float) -> None:
+        pauses.append(seconds)
+        now[0] += seconds
 
     def limited(*args: object, **kwargs: object) -> object:
         calls.append(1)
         raise HTTPError("https://api.hyperliquid.xyz/info", 429, "rate limited", Message(), None)
 
     monkeypatch.setattr(data, "urlopen", limited)
-    monkeypatch.setattr(time, "sleep", pauses.append)
+    monkeypatch.setattr(public_http, "_state_path", lambda: tmp_path / "pacing.json")
+    monkeypatch.setattr(time, "time", lambda: now[0])
+    monkeypatch.setattr(time, "sleep", sleep)
     with pytest.raises(HTTPError):
         data._post("mainnet", {"type": "meta"})
-    assert len(calls) == 4
-    assert pauses == [5, 15, 30]
+    assert len(calls) == 3
+    assert pauses == [15, 30]
+    assert json.loads((tmp_path / "pacing.json").read_text())["cooldown_until"] == 1105
 
 
 def dataset() -> Dataset:

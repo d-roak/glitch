@@ -3,7 +3,7 @@
 Collect one public snapshot across the fixed crypto, commodity, stock and index universe:
 
 ```sh
-uv run glitch observe --output reports/prospective-003
+uv run glitch observe --output reports/prospective-004
 ```
 
 On macOS, `observe.command` runs the same collection after syncing dependencies. It requires `uv` on the launching shell's PATH. It does not read wallet configuration, submit orders or start a background process. Repeating the command records another observation under the same declaration.
@@ -11,7 +11,7 @@ On macOS, `observe.command` runs the same collection after syncing dependencies.
 For hourly foreground collection, choose an explicit number of samples:
 
 ```sh
-uv run glitch observe-series --output reports/prospective-003 --samples 2161
+uv run glitch observe-series --output reports/prospective-004 --samples 2161
 ```
 
 This records the first sample immediately and at most 2160 further hourly samples (90 days). It stays attached to the terminal; no daemon is installed. Each sample is printed and stored, including partial failures. The final exit code is 2 if any sample was incomplete. Ctrl-C stops collection and preserves finished snapshots. Do not run two collectors for one study.
@@ -40,8 +40,10 @@ The first local smoke study, `prospective-001`, recorded partial RWA contexts be
 
 The corrected local smoke run collected all 11 declared markets with zero failed markets. This includes a valid recent 180-hour S&P 500 window; it does not repair the missing 200-day history in the earlier experiment. The result has `performance_evaluated: false` and `live_eligible: false`.
 
-`prospective-001` and `prospective-002` predate the forward protocol. Preserve them as collection diagnostics; the evaluator rejects them as predeclared performance studies. Use `prospective-003` for the new protocol. Its observation horizon begins at its own declaration, not at the first older study.
+`prospective-001` and `prospective-002` predate the forward protocol. Preserve them as collection diagnostics; the evaluator rejects them as predeclared performance studies. `prospective-003` introduced the forward protocol. Each study's observation horizon begins at its own declaration, not at the first older study.
 
 The `prospective-003` study's first public smoke on 2026-09-16 captured all 11 markets with no failed components. Offline replay of that single observation succeeded and inferred no fills. Both minimum-evidence checks, `evidence_sufficient`, `consistent_return_demonstrated`, and `live_eligible` were false. All eight RWA markets retained `rwa_pricing_session_unknown`. The local result is `reports/prospective-003-evaluation.json`; it is a software/data check, not a return measurement. No continuous collector was left running.
+
+The 2026-09-17 terminal-funding correction (issue 23) changes frozen accounting code hashes. Current code cannot append to or evaluate `prospective-003`; that rejection is intentional. Preserve the study and its original evaluation. The launcher now targets `prospective-004`, a new directory with a new evidence clock. Do not edit the old declaration to make hashes match. No replacement continuous study was started by the replication work.
 
 Sources: [public information API](https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/api/info-endpoint), [XYZ discovery bounds](https://docs.trade.xyz/perpetuals/mechanics/discovery-bounds.md).

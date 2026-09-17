@@ -92,7 +92,7 @@ def test_fee_stress_is_separate_and_charges_higher_fees(coin: str, fee: str, str
         for i, bar in enumerate(original.candles)
     )
     report = evaluate(replace(original, coin=coin, candles=bars), sz_decimals=3, fee_bps=Decimal(fee))
-    assert report["schema_version"] == 2
+    assert report["schema_version"] == 3
     assert report["fee_stress_bps_per_fill"] == stress_fee
     base, stress = report["holdout"], report["fee_stressed_holdout"]
     assert isinstance(base, dict) and isinstance(stress, dict)

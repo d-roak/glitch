@@ -1,0 +1,92 @@
+{
+  "strategy_declaration": {
+    "base_slippage_bps_each_fill": "2",
+    "base_spot_perp_fees_bps": [
+      "7",
+      "4.5"
+    ],
+    "block_days": 40,
+    "blocks": 5,
+    "classification": "one_position_carry_mechanism_study_not_existing_strategy_gate",
+    "code_sha256": {
+      "carry.py": "b145e3ee20a1056939150c72f01625a993701ab092a9f056eaf7032be9e4b475",
+      "carry_data.py": "229a0ff6c3fb44c93b44018dca44f28f701ec564f7fbd9a160488f1bacab2874",
+      "carry_experiment.py": "054a583115c1a226d3cdb9d653b2354cce4dd5d2534b68c590ccbda38caecef6",
+      "data.py": "691491ae062e0969ee41d22bb3eedf7d56b72576838c8b9e3f4a831b42bac9ae",
+      "public_http.py": "b78ecb8af68f50821a31cabb00d89b087da86bf5d3ae73f8d902a8c304a20ba5"
+    },
+    "coin": "HYPE",
+    "consistent_return_demonstrated": false,
+    "days": 200,
+    "diagnostic": "base_costs_discard_positive_funding_keep_negative_not_acceptance_test",
+    "fee_accounting": "USDC_equivalent_proxy_token_fee_net_inventory_and_dust_not_modeled",
+    "funding": "signed_actual_rates_with_perp_candle_open_oracle_proxy",
+    "gate": "all5_stress_blocks_positive_full_stress_positive_drawdown_at_least_minus5_margin_positive",
+    "initial_perp_notional_cap": "1x_independent_collateral",
+    "initial_usdc": "100",
+    "interval": "1h",
+    "live_eligible": false,
+    "minimum_notional_usdc": "10_on_each_entry_and_spot_exit",
+    "network": "mainnet",
+    "perp_collateral": "remaining_cash_only",
+    "perp_maintenance_proxy_fraction": "0.1",
+    "quantity": "equal_fixed_common_lot_rounded_down",
+    "request_attempt_budget": 20,
+    "schema_version": 1,
+    "source": {
+      "adaptation": "parameter_free_HYPE_spot_long_perp_short_fixed_quantity_hold",
+      "url": "https://forum.noon.capital/t/risk-assessment-basis-trading/101"
+    },
+    "source_declaration_sha256": "a13fb089f54571dbcbce1530289e34eae4db4ae501b33f58c1659dce5e775551",
+    "source_digest_scope": "local_URL_and_adaptation_not_archived_webpage_body",
+    "spot_expenditure_cap_usdc": "25",
+    "stress_slippage_bps_each_fill": "10",
+    "stress_spot_perp_fees_bps": [
+      "14",
+      "9"
+    ],
+    "terminal": "last_covered_open_after_boundary_funding"
+  },
+  "data_declaration": {
+    "code_sha256": {
+      "carry_data.py": "229a0ff6c3fb44c93b44018dca44f28f701ec564f7fbd9a160488f1bacab2874",
+      "data.py": "691491ae062e0969ee41d22bb3eedf7d56b72576838c8b9e3f4a831b42bac9ae",
+      "public_http.py": "b78ecb8af68f50821a31cabb00d89b087da86bf5d3ae73f8d902a8c304a20ba5"
+    },
+    "coin": "HYPE",
+    "days": 200,
+    "end_ms": 1789516800000,
+    "interval": "1h",
+    "live_eligible": false,
+    "max_public_request_attempts": 20,
+    "metadata_source": "https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/api/info-endpoint/spot",
+    "native_spot_token_index": 150,
+    "network": "mainnet",
+    "quote_token_index": 0,
+    "retry_429": false,
+    "schema_version": 1,
+    "source": "https://api.hyperliquid.xyz/info",
+    "start_ms": 1772236800000
+  },
+  "data_hashes": {
+    "collection.json": "783abb907468ab1932b53b21393694e8f9d906593ecccb38dfda80433fbb529e",
+    "declaration.json": "d3bb6e2f56f28d88e585a1d3c9586dd1a4d27924d2e54b96ca911afc5c5d23a4",
+    "perp-dataset.json": "a288e5fffa0b0bb0e6069357ab745f630a42dc33bb31dc44017dba01fbcbbe86",
+    "perp-metadata.json": "1ea8a1ee753899247867bf032c687fdb179c256c24cfd1c787c0ca7c917cde5b",
+    "spot-candles.json": "c7d3795f1b2e78cb3eac66d8b4c9c7475a815ffa51dd68454e3e7d4cc0fb179d",
+    "spot-metadata.json": "136a1e3bf62c37242a83f1015a410cfcbaa58296b615720a12b6ad7c4ad58632"
+  },
+  "collection": {
+    "files": {
+      "declaration.json": "d3bb6e2f56f28d88e585a1d3c9586dd1a4d27924d2e54b96ca911afc5c5d23a4",
+      "perp-dataset.json": "a288e5fffa0b0bb0e6069357ab745f630a42dc33bb31dc44017dba01fbcbbe86",
+      "perp-metadata.json": "1ea8a1ee753899247867bf032c687fdb179c256c24cfd1c787c0ca7c917cde5b",
+      "spot-candles.json": "c7d3795f1b2e78cb3eac66d8b4c9c7475a815ffa51dd68454e3e7d4cc0fb179d",
+      "spot-metadata.json": "136a1e3bf62c37242a83f1015a410cfcbaa58296b615720a12b6ad7c4ad58632"
+    },
+    "reason": null,
+    "request_attempts": 15,
+    "schema_version": 1,
+    "status": "saved"
+  }
+}

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from dataclasses import replace
 from decimal import Decimal
 from pathlib import Path
@@ -100,5 +101,8 @@ def test_no_data_reports_every_unavailable_market_without_promotion(tmp_path: Pa
     assert summary["completed_trials"] == 0
     assert summary["live_eligible"] is False
     assert (output / "declaration.json").is_file()
+    declaration = json.loads((output / "declaration.json").read_text())
+    assert declaration["schema_version"] == 2
+    assert declaration["terminal_policy"] == "last_covered_open_after_boundary_funding_no_new_entry"
     with pytest.raises(FileExistsError):
         run_batch(tmp_path, output)

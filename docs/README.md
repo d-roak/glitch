@@ -1,5 +1,10 @@
 # Documentation
 
+- [International Polymarket](polymarket.md): contract rules, fee-aware paired outcomes, capped entries, synthetic tests and the HTTP 451 live-access blocker.
+- [Polymarket synthetic results](experiments/polymarket-scenarios-001.md): 60 deterministic accounting checks, with no market-profit claim.
+- [Public-wallet and copy-trading research](polymarket-copy-trading.md): screening hypotheses, delayed-copy protocol and reasons wallet profits may not be reproducible.
+- [Internet research ledger](experiments/internet-research-001.md): published ideas, all attempted comparisons and source-quality remarks.
+
 - [Architecture](architecture.md): component boundaries and safety properties.
 - [Research protocol](research.md): causal evaluation and promotion criteria.
 - [Market data](data.md): source, dataset schema and coverage checks.
@@ -12,4 +17,17 @@
 - [Expanded strategy results](experiments/strategy-batch-001.md): 140 trials, candidate definitions and research remarks.
 - [Complete trial ledger](experiments/strategy-batch-001-ledger.md): every market result, time block and rejection reason.
 - [Prospective observations](observations.md): public book/oracle collection and its remaining evidence limits.
+- [Public tick recordings](ticks.md): bounded WebSocket capture, source archives, data quality and fixed delayed-imbalance research.
+- [First tick recording](experiments/ticks-001.md): 328,156 records, acquisition gaps, and all 8 delayed-imbalance cost-stress results.
 - [Forward evaluation](forward.md): continuous-state offline replay, modeled costs and insufficient-evidence reporting.
+- [Relative-value research](relative-value.md): fixed crypto/RWA pairs, bounded public collection and offline result reproduction.
+- [First pair trial](experiments/pairs-001.md): all four outcomes, data gaps, model rejections and frozen provenance.
+- [Published-rule replications](replication.md): source rules, explicit adaptations and offline replay.
+- [First replication results](experiments/replication-001.md): 42 declared comparisons, no historical leads, and research remarks.
+- [Funding carry research](carry.md): matched HYPE spot/perpetual paper positions, separate collateral and bounded data collection.
+- [HYPE carry results](experiments/carry-001.md): positive 200-day returns, but one stressed block failed the declared rule.
+- [BTC and ETH carry research](unit-carry.md): fixed Unit-wrapped spot/perpetual hedges, cached funding and two bounded spot requests.
+- [BTC and ETH carry results](experiments/unit-carry-001.md): positive full-period returns, but both markets lost money in 3 of 5 stressed blocks.
+- [SOL carry result](experiments/unit-sol-001.md): one further fixed comparison, rejected on full-period and all five stressed-block returns.
+- [Daily relative reversal](ibs.md): fixed BTC/ETH/SOL IBS ranks, paired cash accounting and delayed execution.
+- [First daily reversal result](experiments/ibs-001.md): 198 daily pairs, rejected under both costs and delayed execution.

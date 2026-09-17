@@ -1,0 +1,275 @@
+{
+  "base": {
+    "leading_omitted_hours": 29,
+    "statistics": {
+      "average_loss_usdc": "-0.3011402519515256754385964912",
+      "average_win_usdc": "0.1896972992017842619047619048",
+      "drawdown_pct": "-21.02968048834061615613072449",
+      "fees_usdc": "8.148767693130900",
+      "funding_paid_usdc": "-0.0820363656068510",
+      "max_losing_streak": 7,
+      "profit_factor": "0.4641589970147121715976020910",
+      "return_pct": "-18.39541558952404900",
+      "trades": 198,
+      "win_rate_lower_95_pct": "35.74858188887445087551958197",
+      "win_rate_pct": "42.42424242424242424242424242",
+      "worst_trade_usdc": "-2.2615173552087660"
+    },
+    "trailing_omitted_hours": 19
+  },
+  "basket": [
+    "BTC",
+    "ETH",
+    "SOL"
+  ],
+  "blocks": [
+    {
+      "base": {
+        "leading_omitted_hours": 29,
+        "statistics": {
+          "average_loss_usdc": "-0.2076772982160655454545454545",
+          "average_win_usdc": "0.268044788138658625",
+          "drawdown_pct": "-3.733881907303117885640212810",
+          "fees_usdc": "1.705375955505600",
+          "funding_paid_usdc": "-0.0109769609706960",
+          "max_losing_streak": 7,
+          "profit_factor": "0.9386758484214636073002288360",
+          "return_pct": "-0.28018395053490400",
+          "trades": 38,
+          "win_rate_lower_95_pct": "27.85227481181953104438430032",
+          "win_rate_pct": "42.10526315789473684210526316",
+          "worst_trade_usdc": "-0.8341954821593360"
+        },
+        "trailing_omitted_hours": 19
+      },
+      "end_ms": 1775674800000,
+      "start_ms": 1772218800000,
+      "stress": {
+        "leading_omitted_hours": 29,
+        "statistics": {
+          "average_loss_usdc": "-0.2732079958421840714285714286",
+          "average_win_usdc": "0.2571859622725467",
+          "drawdown_pct": "-6.239156651764671936240431530",
+          "fees_usdc": "3.3334675871220",
+          "funding_paid_usdc": "0.2260616137336870",
+          "max_losing_streak": 10,
+          "profit_factor": "0.3361985402363914622356359098",
+          "return_pct": "-5.07796426085568700",
+          "trades": 38,
+          "win_rate_lower_95_pct": "14.97146238970130190330250147",
+          "win_rate_pct": "26.31578947368421052631578947",
+          "worst_trade_usdc": "-0.9366256671939370"
+        },
+        "trailing_omitted_hours": 19
+      }
+    },
+    {
+      "base": {
+        "leading_omitted_hours": 29,
+        "statistics": {
+          "average_loss_usdc": "-0.3765162959822955217391304348",
+          "average_win_usdc": "0.1497073001325986666666666667",
+          "drawdown_pct": "-6.626685691485626046319192750",
+          "fees_usdc": "1.643598512846100",
+          "funding_paid_usdc": "-0.0081112732422830",
+          "max_losing_streak": 4,
+          "profit_factor": "0.2593120052982840564978150389",
+          "return_pct": "-6.41426530560381700",
+          "trades": 38,
+          "win_rate_lower_95_pct": "25.59785926361891283049046145",
+          "win_rate_pct": "39.47368421052631578947368421",
+          "worst_trade_usdc": "-1.3763571539167260"
+        },
+        "trailing_omitted_hours": 19
+      },
+      "end_ms": 1779130800000,
+      "start_ms": 1775674800000,
+      "stress": {
+        "leading_omitted_hours": 29,
+        "statistics": {
+          "average_loss_usdc": "-0.3819851199860401290322580645",
+          "average_win_usdc": "0.1346397704484518571428571429",
+          "drawdown_pct": "-11.03662820346262493649059565",
+          "fees_usdc": "3.2070153184470",
+          "funding_paid_usdc": "0.1848685979810810",
+          "max_losing_streak": 14,
+          "profit_factor": "0.07959087205295279627529247654",
+          "return_pct": "-10.89906032642808100",
+          "trades": 38,
+          "win_rate_lower_95_pct": "9.221648453257490759440013716",
+          "win_rate_pct": "18.42105263157894736842105263",
+          "worst_trade_usdc": "-1.5116606202716070"
+        },
+        "trailing_omitted_hours": 19
+      }
+    },
+    {
+      "base": {
+        "leading_omitted_hours": 29,
+        "statistics": {
+          "average_loss_usdc": "-0.28665309024559845",
+          "average_win_usdc": "0.2095435043447175",
+          "drawdown_pct": "-3.221591307658065769166322800",
+          "fees_usdc": "1.684739008815300",
+          "funding_paid_usdc": "-0.0424031921082460",
+          "max_losing_streak": 5,
+          "profit_factor": "0.6579002994479021879759236744",
+          "return_pct": "-1.96127872670705400",
+          "trades": 38,
+          "win_rate_lower_95_pct": "32.47877880894159212190147885",
+          "win_rate_pct": "47.36842105263157894736842105",
+          "worst_trade_usdc": "-1.3812759977775660"
+        },
+        "trailing_omitted_hours": 19
+      },
+      "end_ms": 1782586800000,
+      "start_ms": 1779130800000,
+      "stress": {
+        "leading_omitted_hours": 29,
+        "statistics": {
+          "average_loss_usdc": "-0.3198235718910099629629629630",
+          "average_win_usdc": "0.1768290425548494545454545455",
+          "drawdown_pct": "-7.412666931452081855998923950",
+          "fees_usdc": "3.2837255672310",
+          "funding_paid_usdc": "0.2042169957229250",
+          "max_losing_streak": 11,
+          "profit_factor": "0.2252537589885830831388213560",
+          "return_pct": "-6.69011697295392500",
+          "trades": 38,
+          "win_rate_lower_95_pct": "17.00310626365612935837156670",
+          "win_rate_pct": "28.94736842105263157894736842",
+          "worst_trade_usdc": "-1.4799409462998000"
+        },
+        "trailing_omitted_hours": 19
+      }
+    },
+    {
+      "base": {
+        "leading_omitted_hours": 29,
+        "statistics": {
+          "average_loss_usdc": "-0.3189360537474154545454545455",
+          "average_win_usdc": "0.14903130678942175",
+          "drawdown_pct": "-4.6489811310409800",
+          "fees_usdc": "1.635676032140100",
+          "funding_paid_usdc": "-0.0154407923277080",
+          "max_losing_streak": 6,
+          "profit_factor": "0.3398374177652519411366247077",
+          "return_pct": "-4.63209227381239200",
+          "trades": 38,
+          "win_rate_lower_95_pct": "27.85227481181953104438430032",
+          "win_rate_pct": "42.10526315789473684210526316",
+          "worst_trade_usdc": "-1.1223222945613940"
+        },
+        "trailing_omitted_hours": 19
+      },
+      "end_ms": 1786042800000,
+      "start_ms": 1782586800000,
+      "stress": {
+        "leading_omitted_hours": 29,
+        "statistics": {
+          "average_loss_usdc": "-0.3289795847709152258064516129",
+          "average_win_usdc": "0.1374424881129370",
+          "drawdown_pct": "-9.23626971110781300",
+          "fees_usdc": "3.1947338689920",
+          "funding_paid_usdc": "0.2129538221158130",
+          "max_losing_streak": 7,
+          "profit_factor": "0.09433837836242155144311413707",
+          "return_pct": "-9.23626971110781300",
+          "trades": 38,
+          "win_rate_lower_95_pct": "9.221648453257490759440013716",
+          "win_rate_pct": "18.42105263157894736842105263",
+          "worst_trade_usdc": "-1.2532485798990390"
+        },
+        "trailing_omitted_hours": 19
+      }
+    },
+    {
+      "base": {
+        "leading_omitted_hours": 29,
+        "statistics": {
+          "average_loss_usdc": "-0.4652245107659655238095238095",
+          "average_win_usdc": "0.2174468966479971764705882353",
+          "drawdown_pct": "-6.44676293732880800",
+          "fees_usdc": "1.632130163009100",
+          "funding_paid_usdc": "-0.0233937139397760",
+          "max_losing_streak": 5,
+          "profit_factor": "0.3783730995896927538966289117",
+          "return_pct": "-6.07311748306932400",
+          "trades": 38,
+          "win_rate_lower_95_pct": "30.14616531155088770523273924",
+          "win_rate_pct": "44.73684210526315789473684211",
+          "worst_trade_usdc": "-2.6103245648845220"
+        },
+        "trailing_omitted_hours": 19
+      },
+      "end_ms": 1789498800000,
+      "start_ms": 1786042800000,
+      "stress": {
+        "leading_omitted_hours": 29,
+        "statistics": {
+          "average_loss_usdc": "-0.4340735610376511034482758621",
+          "average_win_usdc": "0.2086020217052043333333333333",
+          "drawdown_pct": "-10.91830653451004300",
+          "fees_usdc": "3.1906750307760",
+          "funding_paid_usdc": "0.2162093239690430",
+          "max_losing_streak": 10,
+          "profit_factor": "0.1491419065134457019730719440",
+          "return_pct": "-10.71071507474504300",
+          "trades": 38,
+          "win_rate_lower_95_pct": "12.99356149696951023468209044",
+          "win_rate_pct": "23.68421052631578947368421053",
+          "worst_trade_usdc": "-2.7203432835936120"
+        },
+        "trailing_omitted_hours": 19
+      }
+    }
+  ],
+  "classification": "adaptive_crypto_extension_on_previously_inspected_history_not_untouched_holdout",
+  "consistent_return_demonstrated": false,
+  "delay": {
+    "leading_omitted_hours": 30,
+    "statistics": {
+      "average_loss_usdc": "-0.3035492340906412920353982301",
+      "average_win_usdc": "0.2057480413062247647058823529",
+      "drawdown_pct": "-20.00379976283136217066762007",
+      "fees_usdc": "8.178334545212100",
+      "funding_paid_usdc": "-0.0863597539987390",
+      "max_losing_streak": 6,
+      "profit_factor": "0.5098554316072020073099373292",
+      "return_pct": "-16.81247994121336100",
+      "trades": 198,
+      "win_rate_lower_95_pct": "36.23390184493556171031371101",
+      "win_rate_pct": "42.92929292929292929292929293",
+      "worst_trade_usdc": "-2.3449593362589190"
+    },
+    "trailing_omitted_hours": 18
+  },
+  "live_eligible": false,
+  "reasons": [
+    "Fewer than 4/5 positive base blocks",
+    "Fewer than 4/5 positive stress blocks",
+    "Full-period return not positive in both cost cases",
+    "Base or stressed bar-close drawdown exceeds 5%",
+    "Net profit factor below 1.2 or undefined",
+    "One-hour delayed base return is not positive"
+  ],
+  "status": "rejected",
+  "stress": {
+    "leading_omitted_hours": 29,
+    "statistics": {
+      "average_loss_usdc": "-0.2926273194639247549668874172",
+      "average_win_usdc": "0.1567200078777604255319148936",
+      "drawdown_pct": "-37.35060256247889626404130234",
+      "fees_usdc": "14.4212706078660",
+      "funding_paid_usdc": "0.9272457009318980",
+      "max_losing_streak": 15,
+      "profit_factor": "0.1666980372590440781434519929",
+      "return_pct": "-36.82088486879789800",
+      "trades": 198,
+      "win_rate_lower_95_pct": "18.34618427941530534032453613",
+      "win_rate_pct": "23.73737373737373737373737374",
+      "worst_trade_usdc": "-1.9273978617017830"
+    },
+    "trailing_omitted_hours": 19
+  }
+}

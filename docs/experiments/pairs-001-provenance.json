@@ -1,0 +1,147 @@
+{
+  "declaration": {
+    "classification": "historical_exploration_not_prospective_evidence",
+    "code_sha256": {
+      "data.py": "691491ae062e0969ee41d22bb3eedf7d56b72576838c8b9e3f4a831b42bac9ae",
+      "pair_experiment.py": "d7abaa4911f0c5ad7f09c1cb6af6f50c727a52964a369b62c2c38c6904307307",
+      "public_http.py": "5a61c01002ca4a9d9511d2ff339604abe283ce388896757d5ce7209acf36cba1",
+      "relative.py": "508f4fe59ecf17a62845e5f2899a207a5137ca8b3083d834e6fc1a11e325d7cb"
+    },
+    "coins": [
+      "BTC",
+      "ETH",
+      "SOL",
+      "xyz:SP500",
+      "xyz:XYZ100",
+      "xyz:GOLD",
+      "xyz:SILVER"
+    ],
+    "end_ms": 1789534800000,
+    "hours": 336,
+    "initial_usdc_per_independent_experiment": "100",
+    "interval": "5m",
+    "live_eligible": false,
+    "max_public_request_attempts": 50,
+    "native_fee_bps_per_fill": "4.5",
+    "network": "mainnet",
+    "pairs": [
+      [
+        "BTC",
+        "ETH"
+      ],
+      [
+        "ETH",
+        "SOL"
+      ],
+      [
+        "xyz:SP500",
+        "xyz:XYZ100"
+      ],
+      [
+        "xyz:GOLD",
+        "xyz:SILVER"
+      ]
+    ],
+    "protocol": {
+      "base_execution_delay_bars": 1,
+      "base_slippage_bps_per_fill": "2",
+      "chronological_split": "60pct_train_20pct_validation_20pct_holdout_aligned_to_utc_hours",
+      "convergence_abs_zscore": "0.5",
+      "entry_abs_zscore_max_exclusive": "4",
+      "entry_abs_zscore_min": "2",
+      "entry_expected_convergence_cost_buffer_bps": "2",
+      "funding_stress": "discard_credits_keep_debits",
+      "gross_entry_fraction_including_entry_fees": "0.5",
+      "half_life_max_bars": 12,
+      "half_life_min_bars": 1,
+      "hedge_beta_max": "4",
+      "hedge_beta_min": "0.25",
+      "max_holding_bars_before_exit_instruction": 12,
+      "max_holdout_drawdown_fraction": "0.05",
+      "max_rounded_hedge_ratio_deviation_fraction": "0.05",
+      "min_holdout_closed_pairs": 30,
+      "min_leg_notional_usdc": "10",
+      "model": "training_only_ols_log_residual_with_intercept",
+      "relationship_break_abs_zscore": "4",
+      "relationship_break_stops_segment_entries": true,
+      "stress_execution_delay_bars": 2,
+      "stress_fee_multiplier": "2",
+      "stress_slippage_bps_per_fill": "10",
+      "terminal_exit": "last_covered_candle_open_before_uncovered_funding_boundary"
+    },
+    "rwa_fee_bps_per_fill": "9",
+    "schema_version": 1,
+    "start_ms": 1788325200000
+  },
+  "collection": {
+    "datasets": [
+      {
+        "file": "BTC-dataset.json",
+        "identifier": "BTC",
+        "reason": null,
+        "sha256": "4dbbbbc39d2f7ea81cb803dcfb29accfaa5f7f44811a41c86d2b469eae2b1859",
+        "status": "saved"
+      },
+      {
+        "file": "ETH-dataset.json",
+        "identifier": "ETH",
+        "reason": null,
+        "sha256": "49a6af62fa54931c1fd36dc7285d2466badde7cf153b61bef00704c249c20f24",
+        "status": "saved"
+      },
+      {
+        "file": "SOL-dataset.json",
+        "identifier": "SOL",
+        "reason": null,
+        "sha256": "66443172f1220b1964e7514480aca34b23f4526d1791327a01d55ffe55f46e37",
+        "status": "saved"
+      },
+      {
+        "file": "xyz-SP500-dataset.json",
+        "identifier": "xyz:SP500",
+        "reason": null,
+        "sha256": "7273a3f55dd22578e37069713aa5ca83d3f54b993c358f8e8cad40a65114cea5",
+        "status": "saved"
+      },
+      {
+        "file": "xyz-XYZ100-dataset.json",
+        "identifier": "xyz:XYZ100",
+        "reason": null,
+        "sha256": "779cce365b6f31283c91963db233b881be5ba1439b9ccc7d115cdef88dc144d4",
+        "status": "saved"
+      },
+      {
+        "file": "xyz-GOLD-dataset.json",
+        "identifier": "xyz:GOLD",
+        "reason": null,
+        "sha256": "af10d632170dc4cd67eaf6235a07761db59b9254e755c3b7f5ceada3a001023e",
+        "status": "saved"
+      },
+      {
+        "file": "xyz-SILVER-dataset.json",
+        "identifier": "xyz:SILVER",
+        "reason": null,
+        "sha256": "dce012f4ed56791d0c1adf366fd035eacefca959e4c6065acfb3d83c5e9bf468",
+        "status": "saved"
+      }
+    ],
+    "metadata": [
+      {
+        "file": "native-metadata.json",
+        "identifier": "native",
+        "reason": null,
+        "sha256": "1ea8a1ee753899247867bf032c687fdb179c256c24cfd1c787c0ca7c917cde5b",
+        "status": "saved"
+      },
+      {
+        "file": "xyz-metadata.json",
+        "identifier": "xyz",
+        "reason": null,
+        "sha256": "c5b1666cd43f1076fb848b8437e48d6b83ef5866d8c917646eb1439f0b33d381",
+        "status": "saved"
+      }
+    ],
+    "request_attempts": 23,
+    "schema_version": 1
+  }
+}

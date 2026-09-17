@@ -1,0 +1,114 @@
+{
+  "strategy_declaration": {
+    "adaptation": "fixed_quantity_hold_omits_provider_HLP_sleeve_discretionary_entries_and_rebalancing",
+    "base_slippage_bps_each_fill": "2",
+    "base_spot_perp_fees_bps": [
+      "7",
+      "4.5"
+    ],
+    "block_hours": 960,
+    "blocks": 5,
+    "classification": "adaptive_extension_after_HYPE_rejection_not_untouched_holdout",
+    "code_sha256": {
+      "carry.py": "b145e3ee20a1056939150c72f01625a993701ab092a9f056eaf7032be9e4b475",
+      "carry_data.py": "229a0ff6c3fb44c93b44018dca44f28f701ec564f7fbd9a160488f1bacab2874",
+      "carry_experiment.py": "054a583115c1a226d3cdb9d653b2354cce4dd5d2534b68c590ccbda38caecef6",
+      "data.py": "691491ae062e0969ee41d22bb3eedf7d56b72576838c8b9e3f4a831b42bac9ae",
+      "pair_experiment.py": "d7abaa4911f0c5ad7f09c1cb6af6f50c727a52964a369b62c2c38c6904307307",
+      "public_http.py": "b78ecb8af68f50821a31cabb00d89b087da86bf5d3ae73f8d902a8c304a20ba5",
+      "unit_carry.py": "a26dcd2ad8afd1cc054e87cd6d27eab331fa69492258693a8e783e7799354bc9"
+    },
+    "consistent_return_demonstrated": false,
+    "custody": "Unit_wrapping_redemption_depeg_custody_risk_equal_token_count_is_nominal_hedge_only",
+    "diagnostic": "base_costs_discard_positive_funding_keep_negative_not_acceptance_test",
+    "existing_strategy_gate_passed": false,
+    "fee_accounting": "USDC_equivalent_proxy_token_fee_net_inventory_and_dust_not_modeled",
+    "funding": "signed_actual_rates_with_perp_candle_open_oracle_proxy",
+    "gate": "all5_stress_blocks_positive_full_stress_positive_drawdown_at_least_minus5_margin_positive",
+    "hours": 4800,
+    "initial_perp_notional_cap": "1x_independent_collateral",
+    "initial_usdc_per_trial": "100",
+    "input_errors": {},
+    "inputs": {
+      "datasets/btc-initial-4800h.json": "9cc267de5f5aa7a60a890e167ac33c342646326467cecc891f4b768d2bc89594",
+      "datasets/eth-initial-4800h.json": "b04d21d7736dda20ff6e9af6e4de5da1af49c8dee07f005d5927f64efae1b449",
+      "reports/carry-001/data/spot-metadata.json": "136a1e3bf62c37242a83f1015a410cfcbaa58296b615720a12b6ad7c4ad58632",
+      "reports/pairs-001/native-metadata.json": "1ea8a1ee753899247867bf032c687fdb179c256c24cfd1c787c0ca7c917cde5b"
+    },
+    "interval": "1h",
+    "live_eligible": false,
+    "minimum_notional_usdc": "10_on_each_entry_and_spot_exit",
+    "network": "mainnet",
+    "perp_collateral": "remaining_cash_only",
+    "perp_maintenance_proxy_fraction": "0.1",
+    "quantity": "equal_fixed_common_lot_rounded_down",
+    "request_attempt_budget": 4,
+    "resolved": {
+      "BTC": {
+        "end_ms": 1789498800000,
+        "spot_symbol": "@142",
+        "start_ms": 1772218800000,
+        "sz_decimals": 5
+      },
+      "ETH": {
+        "end_ms": 1789498800000,
+        "spot_symbol": "@151",
+        "start_ms": 1772218800000,
+        "sz_decimals": 4
+      }
+    },
+    "retry_429": false,
+    "schema_version": 1,
+    "source_declaration_sha256": "9f1c1dbb088e3f68bc263c2b4064fdd82078a3d3470b67470473b994fb717662",
+    "source_digest_scope": "local_URL_mapping_not_archived_webpage_body",
+    "sources": {
+      "identity": "https://docs.hyperunit.xyz/developers/key-addresses/mainnet/token-metadata",
+      "mechanism": "https://docs.neutral.trade/for-capital-allocators/market-neutral/hyperliquid-funding-arb"
+    },
+    "spot_expenditure_cap_usdc": "25",
+    "stop_all_on_429_or_budget_exhaustion": true,
+    "stress_slippage_bps_each_fill": "10",
+    "stress_spot_perp_fees_bps": [
+      "14",
+      "9"
+    ],
+    "terminal": "last_covered_open_after_boundary_funding",
+    "trials": [
+      {
+        "coin": "BTC",
+        "perp_file": "datasets/btc-initial-4800h.json",
+        "token": "UBTC",
+        "token_id": "0x8f254b963e8468305d409b33aa137c67"
+      },
+      {
+        "coin": "ETH",
+        "perp_file": "datasets/eth-initial-4800h.json",
+        "token": "UETH",
+        "token_id": "0xe1edd30daaf5caac3fe63569e24748da"
+      }
+    ]
+  },
+  "data_hashes": {
+    "BTC-spot-candles.json": "856ac2aff890ac7e854eb830c999f231f31a07f601d699229a52efece5ab370a",
+    "ETH-spot-candles.json": "9cf6bcf168aa2257185c5a1f17687ad06bcd83a1b4f3eee04f9cfb004869fd53",
+    "collection.json": "ae6c623cd78add9a2c216a964fc66f76e0c795ab2619c6fcc8d698a18e812b53"
+  },
+  "collection": {
+    "request_attempts": 2,
+    "schema_version": 1,
+    "trials": [
+      {
+        "coin": "BTC",
+        "reason": null,
+        "spot_file": "BTC-spot-candles.json",
+        "status": "saved"
+      },
+      {
+        "coin": "ETH",
+        "reason": null,
+        "spot_file": "ETH-spot-candles.json",
+        "status": "saved"
+      }
+    ]
+  }
+}

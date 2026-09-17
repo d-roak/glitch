@@ -1,9 +1,9 @@
 [project]
 name = "glitch-quant"
 version = "0.2.0"
-description = "Hyperliquid algorithm research and controlled execution"
+description = "Hyperliquid and Polymarket algorithm research and controlled execution"
 requires-python = ">=3.12,<3.15"
-dependencies = ["hyperliquid-python-sdk==0.22.0"]
+dependencies = ["hyperliquid-python-sdk==0.22.0", "websocket-client==1.9.2", "polymarket-client==0.10.0"]
 
 [project.scripts]
 glitch = "quant.cli:main"

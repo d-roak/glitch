@@ -36,6 +36,13 @@ def test_documentation_local_links_exist() -> None:
     assert broken == []
 
 
-def test_environment_example_contains_only_the_consumed_empty_credential() -> None:
+def test_environment_example_contains_only_consumed_empty_credentials() -> None:
     entries = [line for line in (ROOT / ".env.example").read_text().splitlines() if line and not line.startswith("#")]
-    assert entries == ["HYPERLIQUID_PRIVATE_KEY="]
+    assert entries == [
+        "HYPERLIQUID_PRIVATE_KEY=",
+        "POLYMARKET_PRIVATE_KEY=",
+        "POLYMARKET_WALLET_ADDRESS=",
+        "POLYMARKET_API_KEY=",
+        "POLYMARKET_API_SECRET=",
+        "POLYMARKET_API_PASSPHRASE=",
+    ]

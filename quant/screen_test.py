@@ -9,7 +9,7 @@ import pytest
 
 from quant import screen
 from quant.data import save_dataset
-from quant.experiment import CANDIDATES, write_experiment
+from quant.experiment import CANDIDATES, REPORT_VERSION, write_experiment
 from quant.experiment_test import dataset
 
 
@@ -49,7 +49,7 @@ def test_resume_rejects_changed_candidates(tmp_path: Path) -> None:
 
 def saved_run(root: Path) -> Path:
     declaration = {
-        "report_schema_version": 2,
+        "report_schema_version": REPORT_VERSION,
         "network": "mainnet",
         "coins": list(screen.RWA_MARKETS),
         "start_ms": 0,
@@ -132,6 +132,19 @@ def test_resume_rejects_noninteger_declaration_version(tmp_path: Path) -> None:
     path.write_text(json.dumps(declaration))
     with pytest.raises(ValueError, match="declaration"):
         screen.screen_rwa(tmp_path, hours=600, resume=True)
+
+
+@pytest.mark.parametrize("version", [1, 2])
+def test_resume_preserves_reports_with_historical_terminal_policy(tmp_path: Path, version: int) -> None:
+    report = saved_run(tmp_path)
+    path = tmp_path / "declaration.json"
+    declaration = json.loads(path.read_text())
+    declaration["report_schema_version"] = version
+    path.write_text(json.dumps(declaration))
+    original = {file: file.read_bytes() for file in (path, report, tmp_path / "summary.json")}
+    with pytest.raises(ValueError, match="historical.*new directory"):
+        screen.screen_rwa(tmp_path, hours=600, resume=True)
+    assert {file: file.read_bytes() for file in original} == original
 
 
 @pytest.mark.parametrize("collateral", [False, 0.0, "0", None, 1])

@@ -1,0 +1,95 @@
+{
+  "declaration": {
+    "adaptation": "fixed_quantity_hold_omits_provider_HLP_sleeve_discretionary_entries_and_rebalancing",
+    "base_slippage_bps_each_fill": "2",
+    "base_spot_perp_fees_bps": [
+      "7",
+      "4.5"
+    ],
+    "block_hours": 960,
+    "blocks": 5,
+    "classification": "adaptive_extension_after_HYPE_BTC_ETH_rejections_not_untouched_holdout",
+    "code_sha256": {
+      "carry.py": "b145e3ee20a1056939150c72f01625a993701ab092a9f056eaf7032be9e4b475",
+      "carry_data.py": "229a0ff6c3fb44c93b44018dca44f28f701ec564f7fbd9a160488f1bacab2874",
+      "carry_experiment.py": "054a583115c1a226d3cdb9d653b2354cce4dd5d2534b68c590ccbda38caecef6",
+      "data.py": "691491ae062e0969ee41d22bb3eedf7d56b72576838c8b9e3f4a831b42bac9ae",
+      "pair_experiment.py": "d7abaa4911f0c5ad7f09c1cb6af6f50c727a52964a369b62c2c38c6904307307",
+      "public_http.py": "b78ecb8af68f50821a31cabb00d89b087da86bf5d3ae73f8d902a8c304a20ba5",
+      "unit_carry.py": "12d6cbde89b802aaf5dc5435b1eceb1a2f8af255df0fdaba06b8ecce6dbb7673"
+    },
+    "consistent_return_demonstrated": false,
+    "custody": "Unit_wrapping_redemption_depeg_custody_risk_equal_token_count_is_nominal_hedge_only",
+    "diagnostic": "base_costs_discard_positive_funding_keep_negative_not_acceptance_test",
+    "existing_strategy_gate_passed": false,
+    "fee_accounting": "USDC_equivalent_proxy_token_fee_net_inventory_and_dust_not_modeled",
+    "funding": "signed_actual_rates_with_perp_candle_open_oracle_proxy",
+    "gate": "all5_stress_blocks_positive_full_stress_positive_drawdown_at_least_minus5_margin_positive",
+    "hours": 4800,
+    "initial_perp_notional_cap": "1x_independent_collateral",
+    "initial_usdc_per_trial": "100",
+    "input_errors": {},
+    "inputs": {
+      "datasets/sol-initial-4800h.json": "f402569c9ac329adb696592e4cf85ca0ac18cd0ddf80b12bb05ae075ce695030",
+      "reports/carry-001/data/spot-metadata.json": "136a1e3bf62c37242a83f1015a410cfcbaa58296b615720a12b6ad7c4ad58632",
+      "reports/pairs-001/native-metadata.json": "1ea8a1ee753899247867bf032c687fdb179c256c24cfd1c787c0ca7c917cde5b"
+    },
+    "interval": "1h",
+    "live_eligible": false,
+    "minimum_notional_usdc": "10_on_each_entry_and_spot_exit",
+    "network": "mainnet",
+    "perp_collateral": "remaining_cash_only",
+    "perp_maintenance_proxy_fraction": "0.1",
+    "quantity": "equal_fixed_common_lot_rounded_down",
+    "request_attempt_budget": 4,
+    "resolved": {
+      "SOL": {
+        "end_ms": 1789498800000,
+        "spot_symbol": "@156",
+        "start_ms": 1772218800000,
+        "sz_decimals": 2
+      }
+    },
+    "retry_429": false,
+    "schema_version": 2,
+    "source_declaration_sha256": "9f1c1dbb088e3f68bc263c2b4064fdd82078a3d3470b67470473b994fb717662",
+    "source_digest_scope": "local_URL_mapping_not_archived_webpage_body",
+    "sources": {
+      "identity": "https://docs.hyperunit.xyz/developers/key-addresses/mainnet/token-metadata",
+      "mechanism": "https://docs.neutral.trade/for-capital-allocators/market-neutral/hyperliquid-funding-arb"
+    },
+    "spot_expenditure_cap_usdc": "25",
+    "stop_all_on_429_or_budget_exhaustion": true,
+    "stress_slippage_bps_each_fill": "10",
+    "stress_spot_perp_fees_bps": [
+      "14",
+      "9"
+    ],
+    "study_mode": "sol_only",
+    "terminal": "last_covered_open_after_boundary_funding",
+    "trials": [
+      {
+        "coin": "SOL",
+        "perp_file": "datasets/sol-initial-4800h.json",
+        "token": "USOL",
+        "token_id": "0x49b67c39f5566535de22b29b0e51e685"
+      }
+    ]
+  },
+  "data_hashes": {
+    "SOL-spot-candles.json": "6aa53faea4748c555128ecc007c98847eff0726241f9b610dcd5639a3ffb9fa9",
+    "collection.json": "1b9e58181d5f32fa1dc595b5f47e2d82fa3d71c9b470489612e9b7be8b8a6d9f"
+  },
+  "collection": {
+    "request_attempts": 1,
+    "schema_version": 1,
+    "trials": [
+      {
+        "coin": "SOL",
+        "reason": null,
+        "spot_file": "SOL-spot-candles.json",
+        "status": "saved"
+      }
+    ]
+  }
+}

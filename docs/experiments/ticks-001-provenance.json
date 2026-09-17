@@ -1,0 +1,426 @@
+{
+  "declaration": {
+    "book_fast": true,
+    "book_levels": 5,
+    "channels": [
+      "bbo",
+      "trades",
+      "l2Book"
+    ],
+    "chunk_seconds": 60,
+    "classification": "public_tick_capture_not_strategy_validation",
+    "code_sha256": {
+      "data.py": "691491ae062e0969ee41d22bb3eedf7d56b72576838c8b9e3f4a831b42bac9ae",
+      "tick_schema.py": "056c3b83900baf0f808a5aad5af1032fa79f25324e226227b276676ffb6e9a80",
+      "tick_transport.py": "2e9185fd8d1642a0dd40d38f050b35174a0de5310725451cf436853b98e755ae",
+      "ticks.py": "dfcf9fa1555796e418c2bf16a51d4ed9970795345d757a13c53b08191c122328"
+    },
+    "coins": [
+      "BTC",
+      "ETH",
+      "SOL",
+      "HYPE",
+      "xyz:GOLD",
+      "xyz:CL",
+      "xyz:XYZ100",
+      "xyz:NVDA"
+    ],
+    "declared_at_ms": 1789579994209,
+    "disk_headroom_bytes": 2097152,
+    "endpoint": "wss://api.hyperliquid.xyz/ws",
+    "fragmented_frames": "rejected",
+    "frame_timeout": "per_read_not_absolute_deadline",
+    "heartbeat_seconds": 20,
+    "live_eligible": false,
+    "max_compressed_bytes": 536870912,
+    "max_connection_attempts": 3,
+    "max_raw_bytes": 1073741824,
+    "max_records": 2000000,
+    "minimum_free_disk_bytes": 1073741824,
+    "public_trade_users": "redacted_before_persistence",
+    "requested_seconds": 3600,
+    "schema_version": 1,
+    "snapshots_duplicates_gaps": "retained_for_explicit_offline_filtering",
+    "source": "https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/api/websocket/subscriptions",
+    "subscription_spacing_seconds": 0.1,
+    "websocket_client_version": "1.9.2"
+  },
+  "capture_summary": {
+    "acknowledged_subscriptions": 24,
+    "chunks": 60,
+    "complete": true,
+    "connection_attempts": 3,
+    "continuous_connection": false,
+    "counts": {
+      "bbo:BTC": 38127,
+      "bbo:ETH": 38394,
+      "bbo:HYPE": 32314,
+      "bbo:SOL": 32970,
+      "bbo:xyz:CL": 20776,
+      "bbo:xyz:GOLD": 25142,
+      "bbo:xyz:NVDA": 17435,
+      "bbo:xyz:XYZ100": 24331,
+      "l2Book:BTC": 6698,
+      "l2Book:ETH": 6695,
+      "l2Book:HYPE": 6693,
+      "l2Book:SOL": 6695,
+      "l2Book:xyz:CL": 6690,
+      "l2Book:xyz:GOLD": 6691,
+      "l2Book:xyz:NVDA": 6687,
+      "l2Book:xyz:XYZ100": 6688,
+      "trades:BTC": 13456,
+      "trades:ETH": 9420,
+      "trades:HYPE": 9588,
+      "trades:SOL": 5147,
+      "trades:xyz:CL": 2350,
+      "trades:xyz:GOLD": 2012,
+      "trades:xyz:NVDA": 762,
+      "trades:xyz:XYZ100": 2139
+    },
+    "declaration_sha256": "28d4ed73d9fa1acfff3ad3cb787216c6826aea23b4d4be6d8c34ca2369709f1b",
+    "disconnects": 2,
+    "elapsed_seconds": 3600.076,
+    "ended_at_ms": 1789584488545,
+    "expected_subscriptions": 24,
+    "files": {
+      "events-0000.jsonl.gz": {
+        "bytes": 132727,
+        "sha256": "0d4a55cc5b338f13370451d7cd3060887a6ed627dd43573de2b3a43666d60fef"
+      },
+      "events-0001.jsonl.gz": {
+        "bytes": 120364,
+        "sha256": "606f6464fed15bff495869803d16dd97bc5ae49e4a9e572a63667c899bdb6490"
+      },
+      "events-0002.jsonl.gz": {
+        "bytes": 187700,
+        "sha256": "2e2d4f0450ece021067afcb38d7dfd716f83b36e2b5bbe1d8aedf4a79f213830"
+      },
+      "events-0003.jsonl.gz": {
+        "bytes": 167509,
+        "sha256": "7788426916631c44aed2c378688c095fa701cd9671bbc995efc865733c863fcc"
+      },
+      "events-0004.jsonl.gz": {
+        "bytes": 171388,
+        "sha256": "6be481d65b4d92eb026b5472640bfc9cd7c98314a32ef756cfef5bd1fe6e080b"
+      },
+      "events-0005.jsonl.gz": {
+        "bytes": 124189,
+        "sha256": "fa570b12665b613c387ec14a2ebbb44b78233316e4fa5eaaef10243b2bcdfd9f"
+      },
+      "events-0006.jsonl.gz": {
+        "bytes": 150174,
+        "sha256": "6c9b0fa6bab19bf18b6067c0f7d779f9b2e148b10f47bd6ab68eb253a49da70f"
+      },
+      "events-0007.jsonl.gz": {
+        "bytes": 133800,
+        "sha256": "ce21bb34b8c18e53035895935cc40fd4d4474883386e6fe7db1a60ea5d023370"
+      },
+      "events-0008.jsonl.gz": {
+        "bytes": 120775,
+        "sha256": "ea395a6f3d2979da26acadc7fced3ed53cdaa3bb88a08a26234ad31520271828"
+      },
+      "events-0009.jsonl.gz": {
+        "bytes": 169838,
+        "sha256": "cf6f99300b04d8e38b6ebb47d7050df01511af82dee82aacc76daf232d054300"
+      },
+      "events-0010.jsonl.gz": {
+        "bytes": 153301,
+        "sha256": "63a7d3262408f3f5c489e27929f815f6fa7c7485819faaf2e2e05c01b1d359b2"
+      },
+      "events-0011.jsonl.gz": {
+        "bytes": 127711,
+        "sha256": "3951279bb93570d938799e9afba3ce996d478f53cc272d64dc3b30c16136295f"
+      },
+      "events-0012.jsonl.gz": {
+        "bytes": 144064,
+        "sha256": "bb85952dab1692dc5cbbba5af40b28e7e8627a2965f64e137bfb5a02962423bf"
+      },
+      "events-0013.jsonl.gz": {
+        "bytes": 129492,
+        "sha256": "9dd704b2d5f2c926d792ba828a659bfe7086fa18a751c47b9a1e491d35511bea"
+      },
+      "events-0014.jsonl.gz": {
+        "bytes": 109674,
+        "sha256": "6727b3d05ae5c722d399fa7e9a2aa370f44bfe8d764ae0af1a3dae68b710342a"
+      },
+      "events-0015.jsonl.gz": {
+        "bytes": 460369,
+        "sha256": "bf9daa6e7b63a0c4998abcf49e2e4c7ad795bd72c393e5efd749931efece9493"
+      },
+      "events-0016.jsonl.gz": {
+        "bytes": 297483,
+        "sha256": "1b0866dbf219004a5366d48be2b8657b05f4d0fbce926bfd725b0b59a757c4ba"
+      },
+      "events-0017.jsonl.gz": {
+        "bytes": 460880,
+        "sha256": "b86ec8fb57d166c5afd1b866577b3b05c4ca94f8ffc841c83bb6ca7fcbfaf4b1"
+      },
+      "events-0018.jsonl.gz": {
+        "bytes": 387079,
+        "sha256": "7cb795837004bdf0895c11e1a23f18e48ce2301187390c74f5e4ed7e33633d4d"
+      },
+      "events-0019.jsonl.gz": {
+        "bytes": 369705,
+        "sha256": "1ad898c260e2c0b7bf8613a0ee60665a21f23ad359634607cc4bf44cbdfb7462"
+      },
+      "events-0020.jsonl.gz": {
+        "bytes": 417764,
+        "sha256": "70a40d18c8be52cb9ae682ee39d5e46dcfeecaf169e2d9ad46390ed22087117e"
+      },
+      "events-0021.jsonl.gz": {
+        "bytes": 322714,
+        "sha256": "9f722e4d7014c7bdede95656da1e8675186811df61b0e12b00f130fb14b57450"
+      },
+      "events-0022.jsonl.gz": {
+        "bytes": 312985,
+        "sha256": "1ddce4bcde9d8373818f974e3a4a84fb1ec77ab7cfd61386c1b5bf076024c293"
+      },
+      "events-0023.jsonl.gz": {
+        "bytes": 266354,
+        "sha256": "60f798df4a465e922be9b8823fe51093076829548ceb15e07c04bb71d8686465"
+      },
+      "events-0024.jsonl.gz": {
+        "bytes": 252200,
+        "sha256": "038732e7516d850afc3a239fd5ee3d412d37ee185f7712e50bfb0be1485707fe"
+      },
+      "events-0025.jsonl.gz": {
+        "bytes": 272540,
+        "sha256": "c2787ba7f8c07873bcd7894bbd0df58ca9d50129d1b4a32fd2ba16829cdb3a1f"
+      },
+      "events-0026.jsonl.gz": {
+        "bytes": 292061,
+        "sha256": "627024a910fae6e6ae3e1b7c5d60c2dd0af164e98c78887f3e34f875f3b666be"
+      },
+      "events-0027.jsonl.gz": {
+        "bytes": 249227,
+        "sha256": "405b35237686a236b26ba33cd991a78e4bf0ad0b8a11e23c922d550aa37eb118"
+      },
+      "events-0028.jsonl.gz": {
+        "bytes": 253220,
+        "sha256": "3eff970497b1ff4797ca663614e911a15fa8a3ad8ba01519edf9ab087ead64b6"
+      },
+      "events-0029.jsonl.gz": {
+        "bytes": 198131,
+        "sha256": "1bffe5e62981a3b9184033f2116533f94829d31d492aa661a62733b9d7c04840"
+      },
+      "events-0030.jsonl.gz": {
+        "bytes": 217389,
+        "sha256": "17330be05ae923b949834ac91a76ad49fa379982e9fc69b6d85e1b578ca39817"
+      },
+      "events-0031.jsonl.gz": {
+        "bytes": 232180,
+        "sha256": "9a727bb9a3b4a7f2fb3fb0737bb55514217a91a4808114b21c4c862f8e163cc8"
+      },
+      "events-0032.jsonl.gz": {
+        "bytes": 230770,
+        "sha256": "3fdf3b734aeddb37e0f704ef5694cde83016a68d34a41629b890860218d75919"
+      },
+      "events-0033.jsonl.gz": {
+        "bytes": 217588,
+        "sha256": "435b0daf759c09ab15695856875c0f012b1806db48e2a41977167140df02fa86"
+      },
+      "events-0034.jsonl.gz": {
+        "bytes": 208996,
+        "sha256": "b40b0df64dfb8033b7aced1886085cb27fc20730a2fcd308113e7aced629e7ec"
+      },
+      "events-0035.jsonl.gz": {
+        "bytes": 198713,
+        "sha256": "19074d7ed0eeddf2cd204599174c5833cf41c7d01325f262ebf9558d789ca476"
+      },
+      "events-0036.jsonl.gz": {
+        "bytes": 211143,
+        "sha256": "9b967f98948875aad98d227daa6c12c32a74f5a754115c2e9cc2b71fc80a2d8f"
+      },
+      "events-0037.jsonl.gz": {
+        "bytes": 197535,
+        "sha256": "8922118c3039f9786c5a9c957dd914c9d44e22f9d99240d817c4d5cf736134a1"
+      },
+      "events-0038.jsonl.gz": {
+        "bytes": 202019,
+        "sha256": "d36ae2ecfe757a542f1d7f2d16509c84ccba21da20c26151f51a49039cf8b556"
+      },
+      "events-0039.jsonl.gz": {
+        "bytes": 220854,
+        "sha256": "9076d3eb1aedaa1afbacf8ef85740d0f5f371aba391917871ab59e58daee5a7f"
+      },
+      "events-0040.jsonl.gz": {
+        "bytes": 240003,
+        "sha256": "bfb1709e90aabc873466a04b4e99cbbb9c5ec545faaeef03b690ee281a089495"
+      },
+      "events-0041.jsonl.gz": {
+        "bytes": 226440,
+        "sha256": "b060955e0e69132c9381bc2607d2cc0a1c106f583b61751bd00bd787ffa183e0"
+      },
+      "events-0042.jsonl.gz": {
+        "bytes": 246855,
+        "sha256": "a23abcec6b0bf5a533cd87f9bc131494173260fb3fae248ee2cac6f9d17e4b32"
+      },
+      "events-0043.jsonl.gz": {
+        "bytes": 249895,
+        "sha256": "7792d57079aea9a81622c37634b33912733454d556e945c7801a49883cd0bbf3"
+      },
+      "events-0044.jsonl.gz": {
+        "bytes": 265384,
+        "sha256": "82854ea8d064cbae054dd9665aa4049d6f449c8ed6a6bb797800ea1b4095e774"
+      },
+      "events-0045.jsonl.gz": {
+        "bytes": 280406,
+        "sha256": "a1a9706f1ddf502901eb48ce7b0ac244d30e65db88c06e68026b9703b8aa6260"
+      },
+      "events-0046.jsonl.gz": {
+        "bytes": 236952,
+        "sha256": "302a8b3f77c9a8422751a75bdd774d32cc371d66e0d7265d7a6899b4154567be"
+      },
+      "events-0047.jsonl.gz": {
+        "bytes": 413375,
+        "sha256": "ea08ab43f82f3dcfd9a432539ea33829c4003a4fbf25636ac12b5ce79c06c71c"
+      },
+      "events-0048.jsonl.gz": {
+        "bytes": 406180,
+        "sha256": "a6d1411f5eec870f8a26f0e2393868f7d82c7c330879f38366b36f2cece8f86e"
+      },
+      "events-0049.jsonl.gz": {
+        "bytes": 332221,
+        "sha256": "75c733a496af9d29dd538dcf849388262da2f852177b4f67b134a93aec24e703"
+      },
+      "events-0050.jsonl.gz": {
+        "bytes": 400339,
+        "sha256": "eb1a2b6d34c89051d99ae17069bf03b4cd146f5d00d2ba17fc76ed4f06f7ae24"
+      },
+      "events-0051.jsonl.gz": {
+        "bytes": 300394,
+        "sha256": "d1e0a16e0b8a32aaff6e6609c5f944bab2376da707e970c6ee042d82cac940b7"
+      },
+      "events-0052.jsonl.gz": {
+        "bytes": 228192,
+        "sha256": "d41301d07b5562917941447095921c078e6c765c489f0b11365629002398874c"
+      },
+      "events-0053.jsonl.gz": {
+        "bytes": 238756,
+        "sha256": "f82421fc5ab5dda1b45697be4c25985a3147e1fa44ba00f50b43e8f901eb7448"
+      },
+      "events-0054.jsonl.gz": {
+        "bytes": 333395,
+        "sha256": "c3a63a01c7018076f0973cb3fa5815f13a0b9e44a475d5733afaedc301287b74"
+      },
+      "events-0055.jsonl.gz": {
+        "bytes": 304485,
+        "sha256": "6db63692353acc8fa390dd846232803e039ea5d03593dbdbf0b9bc91858db275"
+      },
+      "events-0056.jsonl.gz": {
+        "bytes": 259599,
+        "sha256": "20d83f1157578c96eecb992930ec2e6a716b3514f639cc2b067bd1430d93be25"
+      },
+      "events-0057.jsonl.gz": {
+        "bytes": 248070,
+        "sha256": "898c4f1795467ab0c40db65a545575d2d96f2a09135e87fca18e0039d796c8af"
+      },
+      "events-0058.jsonl.gz": {
+        "bytes": 233187,
+        "sha256": "6f72c87a21fedc65c4500aa80a0f3f5eeac468b000d037216ed31f82448ac4ed"
+      },
+      "events-0059.jsonl.gz": {
+        "bytes": 200575,
+        "sha256": "7a2bf8dc83084cce62e3459a3a78f1cfdac17e7ccae660736fde54675e65cc6f"
+      }
+    },
+    "latest_receipt_ms": {
+      "bbo:BTC": 1789584488484,
+      "bbo:ETH": 1789584488415,
+      "bbo:HYPE": 1789584488415,
+      "bbo:SOL": 1789584488415,
+      "bbo:xyz:CL": 1789584488416,
+      "bbo:xyz:GOLD": 1789584488415,
+      "bbo:xyz:NVDA": 1789584488361,
+      "bbo:xyz:XYZ100": 1789584488415,
+      "l2Book:BTC": 1789584487965,
+      "l2Book:ETH": 1789584487966,
+      "l2Book:HYPE": 1789584487967,
+      "l2Book:SOL": 1789584487969,
+      "l2Book:xyz:CL": 1789584487969,
+      "l2Book:xyz:GOLD": 1789584487970,
+      "l2Book:xyz:NVDA": 1789584487970,
+      "l2Book:xyz:XYZ100": 1789584487970,
+      "trades:BTC": 1789584487492,
+      "trades:ETH": 1789584487581,
+      "trades:HYPE": 1789584487840,
+      "trades:SOL": 1789584488153,
+      "trades:xyz:CL": 1789584486940,
+      "trades:xyz:GOLD": 1789584488416,
+      "trades:xyz:NVDA": 1789584488363,
+      "trades:xyz:XYZ100": 1789584488362
+    },
+    "live_eligible": false,
+    "raw_bytes": 123775475,
+    "reason": "duration_elapsed",
+    "records": 328156,
+    "requested_seconds": 3600,
+    "source_first_ms": {
+      "bbo:BTC": 1789579994374,
+      "bbo:ETH": 1789579994374,
+      "bbo:HYPE": 1789579995393,
+      "bbo:SOL": 1789579997438,
+      "bbo:xyz:CL": 1789579995795,
+      "bbo:xyz:GOLD": 1789579995862,
+      "bbo:xyz:NVDA": 1789579996402,
+      "bbo:xyz:XYZ100": 1789579998640,
+      "l2Book:BTC": 1789579994284,
+      "l2Book:ETH": 1789579994912,
+      "l2Book:HYPE": 1789579994912,
+      "l2Book:SOL": 1789579994912,
+      "l2Book:xyz:CL": 1789579995463,
+      "l2Book:xyz:GOLD": 1789579995463,
+      "l2Book:xyz:NVDA": 1789579996535,
+      "l2Book:xyz:XYZ100": 1789579995995,
+      "trades:BTC": 1789579994106,
+      "trades:ETH": 1789579994106,
+      "trades:HYPE": 1789579994912,
+      "trades:SOL": 1789579994912,
+      "trades:xyz:CL": 1789579995862,
+      "trades:xyz:GOLD": 1789579991053,
+      "trades:xyz:NVDA": 1789579991053,
+      "trades:xyz:XYZ100": 1789579988033
+    },
+    "source_last_ms": {
+      "bbo:BTC": 1789584488196,
+      "bbo:ETH": 1789584488130,
+      "bbo:HYPE": 1789584488130,
+      "bbo:SOL": 1789584488130,
+      "bbo:xyz:CL": 1789584488130,
+      "bbo:xyz:GOLD": 1789584488130,
+      "bbo:xyz:NVDA": 1789584488064,
+      "bbo:xyz:XYZ100": 1789584488130,
+      "l2Book:BTC": 1789584487649,
+      "l2Book:ETH": 1789584487649,
+      "l2Book:HYPE": 1789584487649,
+      "l2Book:SOL": 1789584487649,
+      "l2Book:xyz:CL": 1789584487649,
+      "l2Book:xyz:GOLD": 1789584487649,
+      "l2Book:xyz:NVDA": 1789584487649,
+      "l2Book:xyz:XYZ100": 1789584487649,
+      "trades:BTC": 1789584487121,
+      "trades:ETH": 1789584487314,
+      "trades:HYPE": 1789584487585,
+      "trades:SOL": 1789584487861,
+      "trades:xyz:CL": 1789584486627,
+      "trades:xyz:GOLD": 1789584488130,
+      "trades:xyz:NVDA": 1789584488064,
+      "trades:xyz:XYZ100": 1789584488064
+    },
+    "status": "complete",
+    "trade_events": 177871
+  },
+  "analysis_files": {
+    "ticks-001-quality.json": "45ef033a4377f8b58ae8edaea979f53221504838c3d51705cc10d152705c145d",
+    "ticks-001-probe.json": "20489d9ac8d0b9c9e3e21f315f3c684c044254fa96f5725c31b38f8df1b6ffa2"
+  },
+  "archived_evaluator_sources": {
+    "__init__.py": "3626400b56869f030b0b5407fb00ae3e082f123623a78d92faf969ffe00cfbe4",
+    "data.py": "691491ae062e0969ee41d22bb3eedf7d56b72576838c8b9e3f4a831b42bac9ae",
+    "public_http.py": "b78ecb8af68f50821a31cabb00d89b087da86bf5d3ae73f8d902a8c304a20ba5",
+    "tick_probe.py": "ba96c166aeb561c9a5a5402241fda5932d874726fba9bab62371f24784313640",
+    "tick_quality.py": "d40da4d7bd4e6bb15fd1aa29c919172a708f3c2d7c064544bdba2d8c38871080",
+    "tick_schema.py": "056c3b83900baf0f808a5aad5af1032fa79f25324e226227b276676ffb6e9a80"
+  },
+  "live_eligible": false
+}

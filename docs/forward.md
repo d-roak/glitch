@@ -3,12 +3,14 @@
 Replay a newly declared study offline into a new report file:
 
 ```sh
-uv run glitch evaluate-forward --study reports/prospective-003 --output reports/prospective-003-evaluation.json
+uv run glitch evaluate-forward --study reports/prospective-004 --output reports/prospective-004-evaluation.json
 ```
 
 This reads the declaration and immutable observation files. It never reads a wallet, contacts an API or submits orders. The output directory must exist and the report file must not already exist. The Python interface is `quant.forward.evaluate_study(Path(...))`.
 
 The old `prospective-001` and `prospective-002` studies predate the evaluator's cost and fill protocol. They are data-availability smoke tests, not predeclared performance experiments. They are rejected. Do not edit their declarations to qualify them.
+
+The terminal-funding correction changed accounting code frozen by `prospective-003`. That study needs its original source version for replay. New collection examples use `prospective-004`; preserve all earlier declarations and start its evidence clock at its own declaration.
 
 ## Frozen experiment
 

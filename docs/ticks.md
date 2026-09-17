@@ -1,0 +1,62 @@
+# Public tick recordings
+
+Record one hour of public Hyperliquid data:
+
+```sh
+uv run glitch capture-ticks --output reports/ticks-001 --seconds 3600
+```
+
+Use a new directory for every run. The command stays in the foreground and stops after the requested duration, between 1 and 3600 seconds. It never reads wallet configuration, signs, submits orders or polls the HTTP API. `Ctrl-C` closes the current gzip chunk and writes an incomplete summary when storage remains available.
+
+The earlier wall-clock or monotonic deadline controls shutdown. A suspended process cannot wake itself; it checks the deadline when it runs again. Progress includes both elapsed clocks and their signed difference. On macOS, prevent idle sleep for just this command with `caffeinate -i uv run glitch capture-ticks --output reports/ticks-002 --seconds 3600`. Closing the laptop or a network outage can still interrupt data.
+
+## Feeds and request budget
+
+One mainnet WebSocket connection subscribes to best bid/offer, public trades and the fast 5-level book for BTC, ETH, SOL, HYPE, `xyz:GOLD`, `xyz:CL`, `xyz:XYZ100` and `xyz:NVDA`. That is 24 subscriptions, spaced 100 ms apart. A JSON heartbeat is sent every 20 seconds. A quiet connection without any response stops after 45 seconds.
+
+There are at most 3 connection attempts, with 5- and 10-second backoffs. An HTTP handshake rejection, server error or malformed market message stops the run. HTTP 429 is never retried. Reconnects are recorded as gaps; historical ticks are not backfilled.
+
+The [official subscriptions](https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/api/websocket/subscriptions) define BBO updates on changed blocks and fast book snapshots at qualifying blocks at least 0.5 seconds apart. The default 20-level mode arrived about every 5 seconds in smoke testing, so the hour recording requests `fast:true`. These feeds are not every order event. The [official limits](https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/api/rate-limits-and-user-limits) distinguish outbound message limits from inbound market traffic.
+
+## Files and limits
+
+- `declaration.json`: assets, subscriptions, duration, limits and collector source hashes, written before connecting.
+- `source/`: archived collector/parser/transport/data source for the declared run.
+- `events-0000.jsonl.gz`, subsequent numbered chunks: received messages and connection events, rotated every 60 seconds when records arrive.
+- `progress.json`: replaceable status, updated about every 5 seconds while receiving.
+- `summary.json`: final status, declaration hash and compressed chunk hashes.
+
+Every event has local wall-clock and monotonic receive times. Market messages retain exchange timestamps. Trade `users` addresses are removed before persistence. Initial trade batches, duplicate IDs, empty quotes and crossed books are retained for explicit offline filtering. Live trade sides are `B`/`A`; the first smoke run exposed and stopped on an incorrect `B`/`S` assumption.
+
+Storage stops at 1 GiB of raw records or 2 million records. The compressed-data limit is 512 MiB, with 2 MiB reserved for buffering and compression overhead. Checks preserve at least 1 GiB of free disk space. Raw data is ignored by git; copy the whole recording directory to preserve provenance.
+
+The pinned `websocket-client` frame reader rejects advertised payloads over 1 MiB before reading them. Fragmented messages are rejected. Its private buffer interface has regression tests and must be reviewed when upgrading the dependency. Socket timeouts apply per read, not to an absolute whole-frame deadline; a slow partial frame can extend runtime. An abrupt process kill or storage failure can leave an unfinished chunk without a final summary. Such a run is incomplete, not resumable.
+
+## What completion means
+
+`complete=true` means the duration elapsed, every subscription was acknowledged, and every declared asset produced at least one BBO and book message. `continuous_connection=true` means there was one connection and no detected disconnect. Neither field proves gap-free market coverage. Inspect source spans, receipt gaps and quote quality before using a feed.
+
+A large backward wall-clock correction can make final timestamps precede the declaration. Offline validation rejects that run even if bounded shutdown succeeded. Preserve it as evidence; do not repair timestamps by guessing.
+
+One hour can reveal spread costs, stale quotes and short-horizon signal behavior. It cannot establish consistent returns, independent market regimes or executable maker fills. A quote touch is not a fill. Trade IDs are unique only with `(time, coin, tid)`, and initial batches can precede the recording.
+
+## Fixed research probe
+
+[Issue 32](https://github.com/glitch-trading/glitch/issues/32) freezes a queue-imbalance probe before its results are inspected. It adapts the mechanism studied by [Gould and Bonart](https://arxiv.org/abs/1512.03492), who tested stock next-tick direction. This experiment does not reproduce their fitted logistic models.
+
+The fixed signal uses the top levels of `l2Book`: `(bid size - ask size) / (bid size + ask size)`, with thresholds +0.6 and -0.6. Entry waits 1 second; the holding period is 30 seconds. Each asset has at most one pending or active observation. Two-second freshness limits and gap exclusions apply. Entry and exit use opposite executable quote sides, followed by 9- and 18-basis-point round-trip cost stresses. These are assumed costs, not verified account-specific fees.
+
+Funding, market impact, lot precision, minimum order sizes and actual fills remain unmeasured. Results are diagnostic markouts, not account profit. Every asset and exclusion stays in the report; one positive hour cannot pass a strategy for live use.
+
+After a recording finishes, run both offline commands:
+
+```sh
+uv run glitch summarize-ticks --capture reports/ticks-001 --output reports/ticks-001-quality.json
+uv run glitch research-ticks --capture reports/ticks-001 --output reports/ticks-001-probe.json
+```
+
+Neither command contacts Hyperliquid. Both refuse to overwrite output files. They verify declaration, archived source and chunk hashes before analysis. The quality report counts bootstrap trades and duplicates, quote ages, per-feed spans, crossed/empty quotes and detected connection gaps. Its spread averages weight messages, not elapsed time.
+
+The probe uses only the top level of fast book snapshots. A receipt or source gap over 2 seconds cancels an observation. The first qualifying quote at or after the entry/exit deadline is used only if it arrives within 2 seconds of that deadline. Each asset keeps six 10-minute bins, including bins with no completed observations. Censored observations are not assigned a made-up exit, so completed-only statistics can be biased.
+
+The [first recording and results](experiments/ticks-001.md) retain acquisition gaps and all 8 market outcomes. No candidate passed.

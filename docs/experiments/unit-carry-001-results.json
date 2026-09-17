@@ -1,0 +1,512 @@
+{
+  "summary": {
+    "classification": "adaptive_extension_after_HYPE_rejection_not_untouched_holdout",
+    "complete": true,
+    "consistent_return_demonstrated": false,
+    "existing_strategy_gate_passed": false,
+    "live_eligible": false,
+    "request_attempts": 2,
+    "trials": [
+      {
+        "coin": "BTC",
+        "reasons": [
+          "Not all five independently funded stressed blocks have positive returns"
+        ],
+        "result_file": "BTC-result.json",
+        "status": "rejected"
+      },
+      {
+        "coin": "ETH",
+        "reasons": [
+          "Not all five independently funded stressed blocks have positive returns"
+        ],
+        "result_file": "ETH-result.json",
+        "status": "rejected"
+      }
+    ]
+  },
+  "results": {
+    "BTC": {
+      "base": {
+        "basis_pnl_usdc": "-0.0387156920",
+        "drawdown_pct": "-0.2597225714383102832354665700",
+        "entry_ms": 1772218800000,
+        "exit_ms": 1789495200000,
+        "fee_accounting": "USDC_equivalent_proxy_not_feeToken_or_net_spot_inventory_reconstruction",
+        "fees_usdc": "0.062145322892000",
+        "final_equity_usdc": "100.5695179137711340",
+        "funding_received_usdc": "0.6703789286631340",
+        "perp_min_buffer_usdc": "65.3396200355679140",
+        "perp_pnl_usdc": "-4.4408475040",
+        "quantity": "0.00038",
+        "return_pct": "0.56951791377113400",
+        "spot_pnl_usdc": "4.4021318120"
+      },
+      "blocks": [
+        {
+          "base": {
+            "basis_pnl_usdc": "-0.0375648240",
+            "drawdown_pct": "-0.10354161306434600",
+            "entry_ms": 1772218800000,
+            "exit_ms": 1775671200000,
+            "fee_accounting": "USDC_equivalent_proxy_not_feeToken_or_net_spot_inventory_reconstruction",
+            "fees_usdc": "0.059929221206800",
+            "final_equity_usdc": "99.8964583869356540",
+            "funding_received_usdc": "-0.0060475678575460",
+            "perp_min_buffer_usdc": "68.1809532660406660",
+            "perp_pnl_usdc": "-2.5131020320",
+            "quantity": "0.00038",
+            "return_pct": "-0.10354161306434600",
+            "spot_pnl_usdc": "2.4755372080"
+          },
+          "end_ms": 1775674800000,
+          "start_ms": 1772218800000,
+          "stress": {
+            "basis_pnl_usdc": "-0.120944120",
+            "drawdown_pct": "-0.24684914792554600",
+            "entry_ms": 1772218800000,
+            "exit_ms": 1775671200000,
+            "fee_accounting": "USDC_equivalent_proxy_not_feeToken_or_net_spot_inventory_reconstruction",
+            "fees_usdc": "0.1198574600680",
+            "final_equity_usdc": "99.7531508520744540",
+            "funding_received_usdc": "-0.0060475678575460",
+            "perp_min_buffer_usdc": "68.1127164164300660",
+            "perp_pnl_usdc": "-2.554790160",
+            "quantity": "0.00038",
+            "return_pct": "-0.24684914792554600",
+            "spot_pnl_usdc": "2.433846040"
+          }
+        },
+        {
+          "base": {
+            "basis_pnl_usdc": "-0.0490343700",
+            "drawdown_pct": "-0.0957727295806553861789366300",
+            "entry_ms": 1775674800000,
+            "exit_ms": 1779127200000,
+            "fee_accounting": "USDC_equivalent_proxy_not_feeToken_or_net_spot_inventory_reconstruction",
+            "fees_usdc": "0.059467688066500",
+            "final_equity_usdc": "99.9276881907847600",
+            "funding_received_usdc": "0.0361902488512600",
+            "perp_min_buffer_usdc": "68.0724769778419500",
+            "perp_pnl_usdc": "-1.9783920100",
+            "quantity": "0.00035",
+            "return_pct": "-0.0723118092152400",
+            "spot_pnl_usdc": "1.9293576400"
+          },
+          "end_ms": 1779130800000,
+          "start_ms": 1775674800000,
+          "stress": {
+            "basis_pnl_usdc": "-0.131771850",
+            "drawdown_pct": "-0.2145162218137400",
+            "entry_ms": 1775674800000,
+            "exit_ms": 1779127200000,
+            "fee_accounting": "USDC_equivalent_proxy_not_feeToken_or_net_spot_inventory_reconstruction",
+            "fees_usdc": "0.1189346206650",
+            "final_equity_usdc": "99.7854837781862600",
+            "funding_received_usdc": "0.0361902488512600",
+            "perp_min_buffer_usdc": "68.0040479419289500",
+            "perp_pnl_usdc": "-2.019760050",
+            "quantity": "0.00035",
+            "return_pct": "-0.2145162218137400",
+            "spot_pnl_usdc": "1.887988200"
+          }
+        },
+        {
+          "base": {
+            "basis_pnl_usdc": "-0.0117341440",
+            "drawdown_pct": "-0.0667053979232636634537155500",
+            "entry_ms": 1779130800000,
+            "exit_ms": 1782583200000,
+            "fee_accounting": "USDC_equivalent_proxy_not_feeToken_or_net_spot_inventory_reconstruction",
+            "fees_usdc": "0.050292154777600",
+            "final_equity_usdc": "100.0627822682469440",
+            "funding_received_usdc": "0.1248085670245440",
+            "perp_min_buffer_usdc": "72.479521098956800",
+            "perp_pnl_usdc": "5.0229299200",
+            "quantity": "0.00032",
+            "return_pct": "0.06278226824694400",
+            "spot_pnl_usdc": "-5.0346640640"
+          },
+          "end_ms": 1782586800000,
+          "start_ms": 1779130800000,
+          "stress": {
+            "basis_pnl_usdc": "-0.081710720",
+            "drawdown_pct": "-0.11962238243200",
+            "entry_ms": 1779130800000,
+            "exit_ms": 1782583200000,
+            "fee_accounting": "USDC_equivalent_proxy_not_feeToken_or_net_spot_inventory_reconstruction",
+            "fees_usdc": "0.1005863157760",
+            "final_equity_usdc": "99.9425115312485440",
+            "funding_received_usdc": "0.1248085670245440",
+            "perp_min_buffer_usdc": "72.4124616655680",
+            "perp_pnl_usdc": "4.987929600",
+            "quantity": "0.00032",
+            "return_pct": "-0.05748846875145600",
+            "spot_pnl_usdc": "-5.069640320"
+          }
+        },
+        {
+          "base": {
+            "basis_pnl_usdc": "-0.0110838580",
+            "drawdown_pct": "-0.2805844054198439774894178700",
+            "entry_ms": 1782586800000,
+            "exit_ms": 1786039200000,
+            "fee_accounting": "USDC_equivalent_proxy_not_feeToken_or_net_spot_inventory_reconstruction",
+            "fees_usdc": "0.058973311175300",
+            "final_equity_usdc": "100.1732786305814830",
+            "funding_received_usdc": "0.2433357997567830",
+            "perp_min_buffer_usdc": "69.9645489422977930",
+            "perp_pnl_usdc": "-1.6703500860",
+            "quantity": "0.00041",
+            "return_pct": "0.17327863058148300",
+            "spot_pnl_usdc": "1.6592662280"
+          },
+          "end_ms": 1786042800000,
+          "start_ms": 1782586800000,
+          "stress": {
+            "basis_pnl_usdc": "-0.093139290",
+            "drawdown_pct": "-0.2807754103305533682809599400",
+            "entry_ms": 1782586800000,
+            "exit_ms": 1786039200000,
+            "fee_accounting": "USDC_equivalent_proxy_not_feeToken_or_net_spot_inventory_reconstruction",
+            "fees_usdc": "0.1179459477530",
+            "final_equity_usdc": "100.0322505620037830",
+            "funding_received_usdc": "0.2433357997567830",
+            "perp_min_buffer_usdc": "69.8963130815512930",
+            "perp_pnl_usdc": "-1.711390430",
+            "quantity": "0.00041",
+            "return_pct": "0.03225056200378300",
+            "spot_pnl_usdc": "1.618251140"
+          }
+        },
+        {
+          "base": {
+            "basis_pnl_usdc": "-0.0161571440",
+            "drawdown_pct": "-0.0625328663087615347295943600",
+            "entry_ms": 1786042800000,
+            "exit_ms": 1789495200000,
+            "fee_accounting": "USDC_equivalent_proxy_not_feeToken_or_net_spot_inventory_reconstruction",
+            "fees_usdc": "0.061744174995200",
+            "final_equity_usdc": "100.1845108097382960",
+            "funding_received_usdc": "0.2624121287334960",
+            "perp_min_buffer_usdc": "65.7814325466568800",
+            "perp_pnl_usdc": "-4.7759404720",
+            "quantity": "0.00038",
+            "return_pct": "0.18451080973829600",
+            "spot_pnl_usdc": "4.7597833280"
+          },
+          "end_ms": 1789498800000,
+          "start_ms": 1786042800000,
+          "stress": {
+            "basis_pnl_usdc": "-0.102065720",
+            "drawdown_pct": "-0.1428000135156267298786780000",
+            "entry_ms": 1786042800000,
+            "exit_ms": 1789495200000,
+            "fee_accounting": "USDC_equivalent_proxy_not_feeToken_or_net_spot_inventory_reconstruction",
+            "fees_usdc": "0.1234864379520",
+            "final_equity_usdc": "100.0368599707814960",
+            "funding_received_usdc": "0.2624121287334960",
+            "perp_min_buffer_usdc": "65.7141511961174800",
+            "perp_pnl_usdc": "-4.818902360",
+            "quantity": "0.00038",
+            "return_pct": "0.03685997078149600",
+            "spot_pnl_usdc": "4.716836640"
+          }
+        }
+      ],
+      "classification": "adaptive_extension_after_HYPE_rejection_not_untouched_holdout",
+      "coin": "BTC",
+      "consistent_return_demonstrated": false,
+      "custody": "Unit_wrapping_redemption_depeg_custody_risk_equal_token_count_is_nominal_hedge_only",
+      "end_ms": 1789498800000,
+      "existing_strategy_gate_passed": false,
+      "live_eligible": false,
+      "perp_file": "datasets/btc-initial-4800h.json",
+      "reasons": [
+        "Not all five independently funded stressed blocks have positive returns"
+      ],
+      "sources": {
+        "identity": "https://docs.hyperunit.xyz/developers/key-addresses/mainnet/token-metadata",
+        "mechanism": "https://docs.neutral.trade/for-capital-allocators/market-neutral/hyperliquid-funding-arb"
+      },
+      "spot_symbol": "@142",
+      "start_ms": 1772218800000,
+      "status": "rejected",
+      "stress": {
+        "basis_pnl_usdc": "-0.125178460",
+        "drawdown_pct": "-0.2598991520606530119756576900",
+        "entry_ms": 1772218800000,
+        "exit_ms": 1789495200000,
+        "fee_accounting": "USDC_equivalent_proxy_not_feeToken_or_net_spot_inventory_reconstruction",
+        "fees_usdc": "0.1242888929200",
+        "final_equity_usdc": "100.4209115757431340",
+        "funding_received_usdc": "0.6703789286631340",
+        "perp_min_buffer_usdc": "65.2713831859573140",
+        "perp_pnl_usdc": "-4.484077520",
+        "quantity": "0.00038",
+        "return_pct": "0.42091157574313400",
+        "spot_pnl_usdc": "4.358899060"
+      },
+      "sz_decimals": 5,
+      "token": "UBTC",
+      "token_id": "0x8f254b963e8468305d409b33aa137c67",
+      "zero_positive_funding": {
+        "basis_pnl_usdc": "-0.0387156920",
+        "drawdown_pct": "-0.34991065433682600",
+        "entry_ms": 1772218800000,
+        "exit_ms": 1789495200000,
+        "fee_accounting": "USDC_equivalent_proxy_not_feeToken_or_net_spot_inventory_reconstruction",
+        "fees_usdc": "0.062145322892000",
+        "final_equity_usdc": "99.6500893456631740",
+        "funding_received_usdc": "-0.2490496394448260",
+        "perp_min_buffer_usdc": "65.1622671442495220",
+        "perp_pnl_usdc": "-4.4408475040",
+        "quantity": "0.00038",
+        "return_pct": "-0.34991065433682600",
+        "spot_pnl_usdc": "4.4021318120"
+      },
+      "zero_positive_funding_error": null
+    },
+    "ETH": {
+      "base": {
+        "basis_pnl_usdc": "-0.034355620",
+        "drawdown_pct": "-0.1431576124208139087206641900",
+        "entry_ms": 1772218800000,
+        "exit_ms": 1789495200000,
+        "fee_accounting": "USDC_equivalent_proxy_not_feeToken_or_net_spot_inventory_reconstruction",
+        "fees_usdc": "0.06513505662300",
+        "final_equity_usdc": "100.720989675975920",
+        "funding_received_usdc": "0.820480352598920",
+        "perp_min_buffer_usdc": "62.617596050106400",
+        "perp_pnl_usdc": "-6.811627420",
+        "quantity": "0.0130",
+        "return_pct": "0.7209896759759200",
+        "spot_pnl_usdc": "6.777271800"
+      },
+      "blocks": [
+        {
+          "base": {
+            "basis_pnl_usdc": "-0.022871940",
+            "drawdown_pct": "-0.0990913752766147787570985900",
+            "entry_ms": 1772218800000,
+            "exit_ms": 1775671200000,
+            "fee_accounting": "USDC_equivalent_proxy_not_feeToken_or_net_spot_inventory_reconstruction",
+            "fees_usdc": "0.06202091088700",
+            "final_equity_usdc": "99.993613896245710",
+            "funding_received_usdc": "0.078506747132710",
+            "perp_min_buffer_usdc": "65.902950261191320",
+            "perp_pnl_usdc": "-4.096684540",
+            "quantity": "0.0130",
+            "return_pct": "-0.0063861037542900",
+            "spot_pnl_usdc": "4.073812600"
+          },
+          "end_ms": 1775674800000,
+          "start_ms": 1772218800000,
+          "stress": {
+            "basis_pnl_usdc": "-0.10915970",
+            "drawdown_pct": "-0.1788984636424933874812389600",
+            "entry_ms": 1772218800000,
+            "exit_ms": 1775671200000,
+            "fee_accounting": "USDC_equivalent_proxy_not_feeToken_or_net_spot_inventory_reconstruction",
+            "fees_usdc": "0.124040188870",
+            "final_equity_usdc": "99.845306858262710",
+            "funding_received_usdc": "0.078506747132710",
+            "perp_min_buffer_usdc": "65.834401738083320",
+            "perp_pnl_usdc": "-4.13982270",
+            "quantity": "0.0130",
+            "return_pct": "-0.1546931417372900",
+            "spot_pnl_usdc": "4.03066300"
+          }
+        },
+        {
+          "base": {
+            "basis_pnl_usdc": "-0.023991256",
+            "drawdown_pct": "-0.1245443077318512410954324900",
+            "entry_ms": 1775674800000,
+            "exit_ms": 1779127200000,
+            "fee_accounting": "USDC_equivalent_proxy_not_feeToken_or_net_spot_inventory_reconstruction",
+            "fees_usdc": "0.05598019673430",
+            "final_equity_usdc": "99.983529372126052",
+            "funding_received_usdc": "0.063500824860352",
+            "perp_min_buffer_usdc": "69.342098039676353",
+            "perp_pnl_usdc": "1.042294598",
+            "quantity": "0.0113",
+            "return_pct": "-0.01647062787394800",
+            "spot_pnl_usdc": "-1.066285854"
+          },
+          "end_ms": 1779130800000,
+          "start_ms": 1775674800000,
+          "stress": {
+            "basis_pnl_usdc": "-0.10187628",
+            "drawdown_pct": "-0.15586159588032900",
+            "entry_ms": 1775674800000,
+            "exit_ms": 1779127200000,
+            "fee_accounting": "USDC_equivalent_proxy_not_feeToken_or_net_spot_inventory_reconstruction",
+            "fees_usdc": "0.111960819343",
+            "final_equity_usdc": "99.849663725517352",
+            "funding_received_usdc": "0.063500824860352",
+            "perp_min_buffer_usdc": "69.273704331370953",
+            "perp_pnl_usdc": "1.00335299",
+            "quantity": "0.0113",
+            "return_pct": "-0.15033627448264800",
+            "spot_pnl_usdc": "-1.10522927"
+          }
+        },
+        {
+          "base": {
+            "basis_pnl_usdc": "-0.039217440",
+            "drawdown_pct": "-0.1131342934454400",
+            "entry_ms": 1779130800000,
+            "exit_ms": 1782583200000,
+            "fee_accounting": "USDC_equivalent_proxy_not_feeToken_or_net_spot_inventory_reconstruction",
+            "fees_usdc": "0.05064863696400",
+            "final_equity_usdc": "100.047818026288840",
+            "funding_received_usdc": "0.137684103252840",
+            "perp_min_buffer_usdc": "71.506012749381880",
+            "perp_pnl_usdc": "5.869989840",
+            "quantity": "0.0120",
+            "return_pct": "0.0478180262888400",
+            "spot_pnl_usdc": "-5.909207280"
+          },
+          "end_ms": 1782586800000,
+          "start_ms": 1779130800000,
+          "stress": {
+            "basis_pnl_usdc": "-0.10877314",
+            "drawdown_pct": "-0.18028909770692800",
+            "entry_ms": 1779130800000,
+            "exit_ms": 1782583200000,
+            "fee_accounting": "USDC_equivalent_proxy_not_feeToken_or_net_spot_inventory_reconstruction",
+            "fees_usdc": "0.100455485893",
+            "final_equity_usdc": "99.927308109832733",
+            "funding_received_usdc": "0.136536735725733",
+            "perp_min_buffer_usdc": "71.675365053096831",
+            "perp_pnl_usdc": "5.78612629",
+            "quantity": "0.0119",
+            "return_pct": "-0.07269189016726700",
+            "spot_pnl_usdc": "-5.89489943"
+          }
+        },
+        {
+          "base": {
+            "basis_pnl_usdc": "-0.014075880",
+            "drawdown_pct": "-0.1071572507804760188309131300",
+            "entry_ms": 1782586800000,
+            "exit_ms": 1786039200000,
+            "fee_accounting": "USDC_equivalent_proxy_not_feeToken_or_net_spot_inventory_reconstruction",
+            "fees_usdc": "0.06289036915200",
+            "final_equity_usdc": "100.185205883845996",
+            "funding_received_usdc": "0.262172132997996",
+            "perp_min_buffer_usdc": "66.195645186244708",
+            "perp_pnl_usdc": "-5.006059968",
+            "quantity": "0.0156",
+            "return_pct": "0.18520588384599600",
+            "spot_pnl_usdc": "4.991984088"
+          },
+          "end_ms": 1786042800000,
+          "start_ms": 1782586800000,
+          "stress": {
+            "basis_pnl_usdc": "-0.10157940",
+            "drawdown_pct": "-0.15037844665942800",
+            "entry_ms": 1782586800000,
+            "exit_ms": 1786039200000,
+            "fee_accounting": "USDC_equivalent_proxy_not_feeToken_or_net_spot_inventory_reconstruction",
+            "fees_usdc": "0.125778731520",
+            "final_equity_usdc": "100.034814001477996",
+            "funding_received_usdc": "0.262172132997996",
+            "perp_min_buffer_usdc": "66.127311090373108",
+            "perp_pnl_usdc": "-5.04981984",
+            "quantity": "0.0156",
+            "return_pct": "0.03481400147799600",
+            "spot_pnl_usdc": "4.94824044"
+          }
+        },
+        {
+          "base": {
+            "basis_pnl_usdc": "-0.034559110",
+            "drawdown_pct": "-0.0756223082213173766258050700",
+            "entry_ms": 1786042800000,
+            "exit_ms": 1789495200000,
+            "fee_accounting": "USDC_equivalent_proxy_not_feeToken_or_net_spot_inventory_reconstruction",
+            "fees_usdc": "0.06546133392210",
+            "final_equity_usdc": "100.202652132685175",
+            "funding_received_usdc": "0.302672576607275",
+            "perp_min_buffer_usdc": "61.806155478924351",
+            "perp_pnl_usdc": "-7.015954162",
+            "quantity": "0.0131",
+            "return_pct": "0.20265213268517500",
+            "spot_pnl_usdc": "6.981395052"
+          },
+          "end_ms": 1789498800000,
+          "start_ms": 1786042800000,
+          "stress": {
+            "basis_pnl_usdc": "-0.12467650",
+            "drawdown_pct": "-0.1574575053650224939259364500",
+            "entry_ms": 1786042800000,
+            "exit_ms": 1789495200000,
+            "fee_accounting": "USDC_equivalent_proxy_not_feeToken_or_net_spot_inventory_reconstruction",
+            "fees_usdc": "0.129920490830",
+            "final_equity_usdc": "100.045765108093250",
+            "funding_received_usdc": "0.300362098923250",
+            "perp_min_buffer_usdc": "62.029577788722730",
+            "perp_pnl_usdc": "-7.00758630",
+            "quantity": "0.0130",
+            "return_pct": "0.0457651080932500",
+            "spot_pnl_usdc": "6.88290980"
+          }
+        }
+      ],
+      "classification": "adaptive_extension_after_HYPE_rejection_not_untouched_holdout",
+      "coin": "ETH",
+      "consistent_return_demonstrated": false,
+      "custody": "Unit_wrapping_redemption_depeg_custody_risk_equal_token_count_is_nominal_hedge_only",
+      "end_ms": 1789498800000,
+      "existing_strategy_gate_passed": false,
+      "live_eligible": false,
+      "perp_file": "datasets/eth-initial-4800h.json",
+      "reasons": [
+        "Not all five independently funded stressed blocks have positive returns"
+      ],
+      "sources": {
+        "identity": "https://docs.hyperunit.xyz/developers/key-addresses/mainnet/token-metadata",
+        "mechanism": "https://docs.neutral.trade/for-capital-allocators/market-neutral/hyperliquid-funding-arb"
+      },
+      "spot_symbol": "@151",
+      "start_ms": 1772218800000,
+      "status": "rejected",
+      "stress": {
+        "basis_pnl_usdc": "-0.12497810",
+        "drawdown_pct": "-0.1566454326639520318969214800",
+        "entry_ms": 1772218800000,
+        "exit_ms": 1789495200000,
+        "fee_accounting": "USDC_equivalent_proxy_not_feeToken_or_net_spot_inventory_reconstruction",
+        "fees_usdc": "0.130267406230",
+        "final_equity_usdc": "100.565234846368920",
+        "funding_received_usdc": "0.820480352598920",
+        "perp_min_buffer_usdc": "62.549047526998400",
+        "perp_pnl_usdc": "-6.85693710",
+        "quantity": "0.0130",
+        "return_pct": "0.5652348463689200",
+        "spot_pnl_usdc": "6.73195900"
+      },
+      "sz_decimals": 4,
+      "token": "UETH",
+      "token_id": "0xe1edd30daaf5caac3fe63569e24748da",
+      "zero_positive_funding": {
+        "basis_pnl_usdc": "-0.034355620",
+        "drawdown_pct": "-0.3343542784302500",
+        "entry_ms": 1772218800000,
+        "exit_ms": 1789495200000,
+        "fee_accounting": "USDC_equivalent_proxy_not_feeToken_or_net_spot_inventory_reconstruction",
+        "fees_usdc": "0.06513505662300",
+        "final_equity_usdc": "99.678852234962420",
+        "funding_received_usdc": "-0.221657088414580",
+        "perp_min_buffer_usdc": "61.606391429228780",
+        "perp_pnl_usdc": "-6.811627420",
+        "quantity": "0.0130",
+        "return_pct": "-0.3211477650375800",
+        "spot_pnl_usdc": "6.777271800"
+      },
+      "zero_positive_funding_error": null
+    }
+  }
+}

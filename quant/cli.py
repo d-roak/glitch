@@ -9,12 +9,21 @@ from decimal import Decimal
 from pathlib import Path
 
 from quant.batch import run_batch
+from quant.carry_experiment import run_carry
 from quant.config import load_wallet_config
 from quant.data import ENDPOINTS, INTERVAL_MS, fetch_dataset, save_dataset
 from quant.experiment import write_experiment
 from quant.forward import evaluate_study
+from quant.ibs import run_ibs
 from quant.observe import collect_observation, collect_series
+from quant.pair_experiment import run_pairs
+from quant.polymarket_research import run_scenarios
+from quant.replication import run_replication
 from quant.screen import screen_rwa
+from quant.tick_probe import evaluate_ticks
+from quant.tick_quality import summarize_ticks
+from quant.ticks import capture_ticks
+from quant.unit_carry import run_unit_carry
 from quant.wallet import observed_costs, wallet_status
 
 
@@ -29,8 +38,37 @@ def _milliseconds(value: str) -> int:
 
 
 def parser() -> argparse.ArgumentParser:
-    result = argparse.ArgumentParser(prog="glitch", description="Hyperliquid algorithm research tools")
+    result = argparse.ArgumentParser(prog="glitch", description="Hyperliquid and Polymarket research tools")
     commands = result.add_subparsers(dest="command", required=True)
+    polymarket = commands.add_parser("research-polymarket", help="Run synthetic Polymarket accounting checks offline")
+    polymarket.add_argument("--output", type=Path, required=True)
+    ticks = commands.add_parser("capture-ticks", help="Record bounded public WebSocket ticks without wallet access")
+    ticks.add_argument("--output", type=Path, required=True)
+    ticks.add_argument("--seconds", type=int, default=3600)
+    quality = commands.add_parser("summarize-ticks", help="Validate a finalized tick recording offline")
+    quality.add_argument("--capture", type=Path, required=True)
+    quality.add_argument("--output", type=Path, required=True)
+    probe = commands.add_parser("research-ticks", help="Run the fixed delayed-imbalance quote diagnostic offline")
+    probe.add_argument("--capture", type=Path, required=True)
+    probe.add_argument("--output", type=Path, required=True)
+    ibs = commands.add_parser("research-ibs", help="Test fixed daily BTC/ETH/SOL relative reversal from cached data")
+    ibs.add_argument("--data-root", type=Path, default=Path("."))
+    ibs.add_argument("--output", type=Path, required=True)
+    ibs.add_argument("--replay", action="store_true", help="Validate saved results offline without rewriting files")
+    carry = commands.add_parser("research-carry", help="Test fixed HYPE spot/perpetual carry without wallet or orders")
+    carry.add_argument("--output", type=Path, required=True)
+    carry.add_argument(
+        "--replay", action="store_true", help="Validate the frozen study offline without exchange requests"
+    )
+    unit_carry = commands.add_parser(
+        "research-unit-carry", help="Test fixed BTC/UBTC and ETH/UETH carry using cached perpetual funding"
+    )
+    unit_carry.add_argument("--data-root", type=Path, default=Path("."))
+    unit_carry.add_argument("--output", type=Path, required=True)
+    unit_carry.add_argument("--replay", action="store_true", help="Validate saved results offline without requests")
+    unit_carry.add_argument(
+        "--sol-only", action="store_true", help="Run the separately declared SOL/USOL extension only"
+    )
     fetch = commands.add_parser("fetch-dataset", help="Fetch public candles and funding, then validate and save them")
     fetch.add_argument("--network", choices=sorted(ENDPOINTS), default="mainnet")
     fetch.add_argument("--coin", required=True, help="Perpetual symbol, for example BTC or xyz:GOLD")
@@ -52,6 +90,20 @@ def parser() -> argparse.ArgumentParser:
     batch = commands.add_parser("research-batch", help="Compare fixed strategies across saved crypto and RWA history")
     batch.add_argument("--data-root", type=Path, default=Path("."))
     batch.add_argument("--output", type=Path, required=True)
+    replication = commands.add_parser(
+        "research-replication", help="Replicate frozen published rules on cached data only"
+    )
+    replication.add_argument("--data-root", type=Path, default=Path("."))
+    replication.add_argument("--output", type=Path, required=True)
+    replication.add_argument(
+        "--replay", action="store_true", help="Recompute and validate every saved artifact offline"
+    )
+    pairs = commands.add_parser("research-pairs", help="Run fixed five-minute relative-value research without orders")
+    pairs.add_argument("--output", type=Path, required=True)
+    pairs.add_argument("--hours", type=int, default=336, help="Frozen history window, 168 to 336 hours (default: 336)")
+    pairs.add_argument(
+        "--replay", action="store_true", help="Validate every saved result offline without changing files"
+    )
     observe = commands.add_parser("observe", help="Append one public book, oracle and closed-history observation")
     observe.add_argument("--network", choices=sorted(ENDPOINTS), default="mainnet")
     observe.add_argument("--output", type=Path, required=True)
@@ -76,6 +128,44 @@ def parser() -> argparse.ArgumentParser:
 
 def main(arguments: Sequence[str] | None = None) -> int:
     args = parser().parse_args(arguments)
+    if args.command == "research-polymarket":
+        run_scenarios(args.output)
+        print(f"Saved synthetic Polymarket scenarios to {args.output}; live_eligible=false")
+        return 0
+    if args.command == "capture-ticks":
+        summary = capture_ticks(args.output, seconds=args.seconds)
+        print(json.dumps(summary, indent=2, allow_nan=False))
+        return 0 if summary["complete"] else 2
+    if args.command in ("summarize-ticks", "research-ticks"):
+        if (
+            args.output.exists()
+            or any(path.is_symlink() for path in (args.output, *args.output.parents))
+            or not args.output.parent.is_dir()
+        ):
+            raise ValueError("Tick analysis output must be a new file in an existing directory without symlinks")
+        report = summarize_ticks(args.capture) if args.command == "summarize-ticks" else evaluate_ticks(args.capture)
+        with args.output.open("x", encoding="utf-8") as handle:
+            handle.write(json.dumps(report, indent=2, allow_nan=False) + "\n")
+        print(f"Saved {args.command} to {args.output}; live_eligible=false")
+        return 0
+    if args.command == "research-ibs":
+        summary = run_ibs(args.data_root, args.output, replay=args.replay)
+        print(json.dumps(summary, indent=2, default=str, allow_nan=False))
+        return 0 if summary["complete"] else 2
+    if args.command == "research-unit-carry":
+        summary = run_unit_carry(args.data_root, args.output, replay=args.replay, sol_only=args.sol_only)
+        print(json.dumps(summary, indent=2, default=str, allow_nan=False))
+        return 0 if summary["complete"] else 2
+    if args.command == "research-carry":
+        report = run_carry(args.output, replay=args.replay)
+        print(json.dumps(report, indent=2, default=str, allow_nan=False))
+        return 2 if report["status"] == "untestable" else 0
+    if args.command == "research-replication":
+        print(json.dumps(run_replication(args.data_root, args.output, replay=args.replay), indent=2, allow_nan=False))
+        return 0
+    if args.command == "research-pairs":
+        print(json.dumps(run_pairs(args.output, hours=args.hours, replay=args.replay), indent=2, allow_nan=False))
+        return 0
     if args.command == "evaluate-forward":
         if args.output.exists() or args.output.is_symlink() or not args.output.parent.is_dir():
             raise ValueError("Evaluation output must be a new file in an existing directory")

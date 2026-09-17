@@ -54,13 +54,14 @@ def simulate(
     min_notional: Decimal = Decimal("10"),
     credit_funding: bool = True,
 ) -> PaperResult:
-    """Trade signal[i] at open[i+1], hold size until direction changes, close at end.
+    """Trade signal[i] at open[i+1], liquidating at the last covered candle open.
 
     Exposure caps entry notional as a fraction of equity, reserving entry fees.
     Price drift can subsequently increase gross exposure; fixed quantity means no
     continuous leverage targeting. A skipped entry is retried only on a new signal
     direction. Equity contains initial capital then each candle close, with final
-    liquidation included in its last value. Positive funding_paid is a net debit.
+    liquidation included in its last value. No entry occurs at the terminal open.
+    Positive funding_paid is a net debit.
     Set credit_funding=False for a sensitivity run that retains payments but
     discards receipts. Candle opens approximate unavailable oracle history.
     """
@@ -148,7 +149,9 @@ def simulate(
         if event_index < len(funding) and funding[event_index].time_ms == candle.start_ms:
             settle(funding[event_index], candle.open)
             event_index += 1
-        desired = int(signals[i - 1]) if i else 0
+        # The dataset excludes funding at end_ms. Exit at its final covered open
+        # after boundary funding, never holding into an uncovered settlement.
+        desired = int(signals[i - 1]) if 0 < i < len(candles) - 1 else 0
         if desired != desired_previous:
             if position:
                 execute(-1 if position > 0 else 1, abs(position), candle.open, candle.start_ms, reduce=True)
@@ -169,8 +172,6 @@ def simulate(
             event_index += 1
         if position:
             mark_equity(candle.low if position > 0 else candle.high)
-        if i == len(candles) - 1 and position:
-            execute(-1 if position > 0 else 1, abs(position), candle.close, candle.end_ms, reduce=True)
         equity.append(mark_equity(candle.close))
 
     peak = initial_usdc

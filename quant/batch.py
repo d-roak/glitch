@@ -140,7 +140,8 @@ def run_batch(data_root: Path, output: Path) -> dict[str, object]:
             {**asdict(market), "sha256": hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None}
         )
     declaration = {
-        "schema_version": 1,
+        "schema_version": 2,
+        "terminal_policy": "last_covered_open_after_boundary_funding_no_new_entry",
         "classification": "exploratory_reused_history",
         "candidates": list(ALL_CANDIDATES),
         "inputs": inputs,
