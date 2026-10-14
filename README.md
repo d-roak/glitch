@@ -1,5 +1,7 @@
 # Glitch quant
 
+![Glitch](glitch.gif)
+
 Hyperliquid perpetual and international Polymarket research with cost-aware tests and controlled execution libraries.
 
 No strategy has demonstrated live profitability. The expanded screen tested 14 candidates across 10 markets; none met the declared consistency gates. Historical results do not authorize trading.
