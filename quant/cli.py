@@ -25,6 +25,7 @@ from quant.tick_quality import summarize_ticks
 from quant.ticks import capture_ticks
 from quant.unit_carry import run_unit_carry
 from quant.wallet import observed_costs, wallet_status
+from quant.whale_study import write_study
 
 
 def _milliseconds(value: str) -> int:
@@ -40,6 +41,9 @@ def _milliseconds(value: str) -> int:
 def parser() -> argparse.ArgumentParser:
     result = argparse.ArgumentParser(prog="glitch", description="Hyperliquid and Polymarket research tools")
     commands = result.add_subparsers(dest="command", required=True)
+    whales = commands.add_parser("research-whales", help="Analyze a verified public-wallet capture offline")
+    whales.add_argument("--capture", type=Path, required=True)
+    whales.add_argument("--output", type=Path, required=True)
     polymarket = commands.add_parser("research-polymarket", help="Run synthetic Polymarket accounting checks offline")
     polymarket.add_argument("--output", type=Path, required=True)
     ticks = commands.add_parser("capture-ticks", help="Record bounded public WebSocket ticks without wallet access")
@@ -128,6 +132,10 @@ def parser() -> argparse.ArgumentParser:
 
 def main(arguments: Sequence[str] | None = None) -> int:
     args = parser().parse_args(arguments)
+    if args.command == "research-whales":
+        report = write_study(args.capture, args.output)
+        print(json.dumps(report, indent=2, allow_nan=False))
+        return 0 if report["analysis_complete"] else 2
     if args.command == "research-polymarket":
         run_scenarios(args.output)
         print(f"Saved synthetic Polymarket scenarios to {args.output}; live_eligible=false")

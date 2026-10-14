@@ -31,6 +31,7 @@ Research Hyperliquid crypto/RWA perpetual algorithms and Polymarket BTC/ETH/SOL 
 - `quant/polymarket.py`: validated binary contracts, depth/fee accounting and fixed paper hypotheses.
 - `quant/polymarket_research.py`: deterministic synthetic diagnostics; no observed opportunities or profit claims.
 - `quant/polymarket_execution.py`: separate paper-first single-leg SDK boundary and durable intent journal; live setup requires an independently verified market reader that is not included.
+- `quant/whale_data.py`, `quant/whale_analysis.py`, `quant/whale_study.py`: bounded public-wallet archives and offline inventory reconstruction; no signing or copy-order execution.
 
 ## Workflow
 
@@ -56,6 +57,9 @@ For `glitch-trading/glitch`, direct commits and non-force pushes to `main` are p
 - One process and dedicated API wallet per account. The exchange is account truth.
 - Decisions use only data available at the decision timestamp. Fees, slippage and funding are explicit.
 - History already inspected cannot become an untouched holdout again. Keep all trial results, including failures. Freeze candidate lists and screening thresholds before evaluation; require new prospective data before claiming consistency beyond the historical sample.
+- The objective is positive long-run net expectancy with measured uncertainty and drawdown risk, not every trade or period winning. Preserve existing frozen gate results; a revised research objective requires a new declaration, never relabeling a rejected study.
+- Whale leaderboards are selected historical outcomes, not strategy proofs. Preserve zero-volume winners, missing/censored history, unrealized exposure and unknown hedges. Maker fills alone do not establish spread capture; leader fills are not executable follower prices. Use public historical Polymarket archives without accessing blocked live APIs.
+- Fill count is not bet count. Same-timestamp trade IDs do not establish execution order; inventory discontinuities inside such groups may be ordering artifacts. Report fill and funding coverage separately. Known spot dust conversions stay excluded from perpetual PnL.
 - Pair research must stay read-only. Its bounded collection stops on the first HTTP 429 or request-budget exhaustion; `--replay` never queries Hyperliquid. Keep failed runs, and do not retune parameters against inspected reports.
 - Published-rule replications must name every adaptation and retain unavailable trials. A high win rate or positive total cannot override a failed chronological or cost gate.
 - Carry research is a separate mechanism study, not a pass of the 30-trade directional-strategy gate. Spot gains cannot rescue perpetual collateral. Fee-token inventory and oracle funding proxies must remain visible limitations, and live eligibility stays false.

@@ -33,6 +33,8 @@ The [published-rule replication](docs/experiments/replication-001.md) tested 42 
 
 The [HYPE carry study](docs/experiments/carry-001.md) returned 2.44% at base costs and 2.18% under stress over 200 days, but failed the all-five-positive stress-block requirement. This was simulated spot/perpetual funding carry, not live profit or a passing strategy.
 
+The objective is positive long-run expectancy after costs, not winning every trade or period. The [whale reconstruction study](docs/experiments/whales-001.md) preserves earlier gates, reinterprets positive carry results as historical leads and examines actual public wallet fills on both platforms. No inferred wallet strategy is validated for live use.
+
 The same fixed carry test rejected [BTC and ETH](docs/experiments/unit-carry-001.md): both earned a positive full-period return but lost money in 3 of 5 stressed blocks. [SOL carry](docs/experiments/unit-sol-001.md) lost 0.09% under stress, with all 5 stressed blocks negative. These are separate paper accounts, not wallet returns.
 
 The [daily relative-reversal test](docs/experiments/ibs-001.md) lost 18.40% at base costs across 198 BTC/ETH/SOL paired trades. The [internet research ledger](docs/experiments/internet-research-001.md) records all 47 declared comparisons, sources and remarks: 41 rejected, 6 untestable, no passing strategy.
