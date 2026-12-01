@@ -5,13 +5,15 @@ This runner tests published rules against cached Hyperliquid history. It makes n
 Run from the algorithm repository:
 
 ```sh
-uv run glitch research-replication --data-root . --output reports/replication-002
-uv run glitch research-replication --data-root . --output reports/replication-002 --replay
+uv run glitch research-replication --data-root . --output reports/replication-003
+uv run glitch research-replication --data-root . --output reports/replication-003 --replay
 ```
 
 The output directory must be new. Replay recomputes every result without modifying files and rejects changed inputs, code, source declarations, protocol settings, unexpected files or altered reports. Preserve failed runs; choose a new directory after a documented code correction.
 
 Schema 2 records an insolvent benchmark as null control statistics plus an explicit `control_errors` entry. A control failure cannot erase valid candidate statistics. `replication-002` reproduces the same 42 hypotheses after this reporting fix; all candidate values and decisions match `replication-001`. It is not another 42 strategy trials. Original source files are preserved locally under `reports/source-snapshots/replication-001/` with hashes matching the original declaration; the old report requires that source for exact replay.
+
+Schema 3 keeps malformed or mismatched datasets in the ledger as untestable and reports intended markets, completed markets, and historical lead markets per rule. One passing market is a single-asset lead. Two or more passing markets show historical breadth, with no inference of independence or out-of-sample consistency. The 15-minute baseline always has exploratory status when evaluated, even if its numerical `passes` field is true. Schema 3 replay requires a fresh declaration and matching artifacts. Use the original code and inputs to replay schemas 1 and 2.
 
 ## Frozen comparisons
 
