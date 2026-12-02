@@ -86,6 +86,11 @@ def test_cli_validates_the_archive_and_prints_a_read_only_signal(
     assert error.value.code == 2
 
 
+def test_rejects_noninteger_cutoff_from_decoded_input() -> None:
+    with pytest.raises(ValueError, match="integer millisecond timestamp"):
+        evaluate_ema3(history(98, 102), as_of_ms=json.loads("2400000.0"))
+
+
 def test_rejects_wrong_interval() -> None:
     with pytest.raises(ValueError, match="1m"):
         evaluate_ema3(replace(history(98, 102), interval="5m"), as_of_ms=40 * MINUTE)

@@ -1,6 +1,6 @@
 # EMA(3) offline verification
 
-Run against a local Hyperliquid dataset produced by the existing [market data tools](data.md):
+Use a local Hyperliquid dataset from the existing [market data tools](data.md).
 
 ```bash
 uv run glitch evaluate-ema3 --dataset datasets/btc-1m.json --as-of-ms 1767225600000

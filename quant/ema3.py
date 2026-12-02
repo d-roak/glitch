@@ -27,6 +27,8 @@ class Ema3Report:
 
 def evaluate_ema3(dataset: Dataset, *, as_of_ms: int) -> Ema3Report:
     """Compare the last two close/EMA pairs from one fixed historical window."""
+    if type(as_of_ms) is not int:
+        raise ValueError("EMA(3) cutoff must be an integer millisecond timestamp")
     if dataset.interval != "1m":
         raise ValueError("EMA(3) evaluation requires 1m candles")
     validate_dataset(dataset)
