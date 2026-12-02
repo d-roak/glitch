@@ -754,3 +754,112 @@ def test_xyz_snapshot_cannot_authorize_native_submission(tmp_path: Path) -> None
 
     assert not exchange.orders
     assert journal.unresolved() == ()
+
+
+def daemon_journal_at(path: Path) -> OrderJournal:
+    return OrderJournal(path, network="testnet", account_address=ExchangeStub.account_address, daemon=True)
+
+
+@pytest.mark.parametrize("legacy_unbound", [False, True])
+def test_daemon_refuses_existing_unversioned_journals(tmp_path: Path, legacy_unbound: bool) -> None:
+    path = tmp_path / "journal.db"
+    request = order()
+    if legacy_unbound:
+        connection = sqlite3.connect(path)
+        try:
+            connection.execute("CREATE TABLE orders (id TEXT)")
+        finally:
+            connection.close()
+    else:
+        journal = journal_at(path)
+        try:
+            journal.record_intent(request, datetime.now(UTC))
+            with pytest.raises(SubmissionError, match="mode"):
+                journal.venue_state("hyperliquid")
+        finally:
+            journal.close()
+    previous = path.read_bytes()
+    with pytest.raises(SubmissionError, match="schema"):
+        daemon_journal_at(path)
+    assert path.read_bytes() == previous
+    if not legacy_unbound:
+        journal = journal_at(path)
+        try:
+            assert journal.unresolved() == (request.client_id,)
+        finally:
+            journal.close()
+
+
+@pytest.mark.parametrize("change", ["PRAGMA user_version=2", "DROP TABLE daemon_events"])
+def test_daemon_refuses_unknown_or_incomplete_version(tmp_path: Path, change: str) -> None:
+    path = tmp_path / "journal.db"
+    daemon_journal_at(path).close()
+    connection = sqlite3.connect(path)
+    try:
+        connection.execute(change)
+    finally:
+        connection.close()
+    previous = path.read_bytes()
+    with pytest.raises(SubmissionError, match="schema"):
+        daemon_journal_at(path)
+    assert path.read_bytes() == previous
+
+
+def test_daemon_persists_venue_state_baselines_and_ordered_events(tmp_path: Path) -> None:
+    path = tmp_path / "journal.db"
+    now = datetime(2026, 12, 2, 1, tzinfo=UTC)
+    first_baseline = replace(
+        baseline(now),
+        account_address=ExchangeStub.account_address,
+        opening_equity=Decimal("101.000000000000000001"),
+        net_transfers=Decimal("-0.1234567890123456789"),
+    )
+    journal = daemon_journal_at(path)
+    try:
+        with pytest.raises(SubmissionError, match="owns"):
+            daemon_journal_at(path)
+        assert journal.venue_state("hyperliquid") is None
+        assert journal.daily_baseline("hyperliquid", now.date()) is None
+        journal.save_venue_state("hyperliquid", {"running": True})
+        journal.save_venue_state("hyperliquid", {"running": False})
+        journal.save_venue_state("other", {"running": True})
+        journal.save_daily_baseline("hyperliquid", first_baseline)
+        journal.save_daily_baseline("hyperliquid", first_baseline)
+        updated = replace(first_baseline, transfers_through=now + timedelta(seconds=1), net_transfers=Decimal("4.1"))
+        journal.save_daily_baseline("hyperliquid", updated)
+        first = journal.append_daemon_event("hyperliquid", now, "started", {})
+        journal.append_daemon_event("other", now, "started", {})
+        last = journal.append_daemon_event("hyperliquid", now, "paused", {"reason": "test"})
+    finally:
+        journal.close()
+
+    with pytest.raises(SubmissionError, match="binding"):
+        OrderJournal(path, network="mainnet", account_address=ExchangeStub.account_address, daemon=True)
+    journal = daemon_journal_at(path)
+    try:
+        assert journal.venue_state("hyperliquid") == {"running": False}
+        assert journal.venue_state("other") == {"running": True}
+        assert journal.daily_baseline("hyperliquid", now.date()) == updated
+        assert journal.daily_baseline("other", now.date()) is None
+        assert [event.id for event in journal.daemon_events("hyperliquid", limit=1)] == [first]
+        assert journal.daemon_events("hyperliquid", after_id=first) == (
+            execution_module.DaemonEvent(last, "hyperliquid", now, "paused", {"reason": "test"}),
+        )
+        for conflict in (
+            first_baseline,
+            replace(updated, opening_equity=Decimal("99")),
+            replace(updated, net_transfers=Decimal("99")),
+        ):
+            with pytest.raises(SubmissionError, match="conflicts"):
+                journal.save_daily_baseline("hyperliquid", conflict)
+        assert journal.daily_baseline("hyperliquid", now.date()) == updated
+        with pytest.raises(ValueError):
+            journal.save_daily_baseline("hyperliquid", replace(updated, net_transfers=Decimal("NaN")))
+        with pytest.raises(ValueError):
+            journal.append_daemon_event("hyperliquid", now.replace(tzinfo=None), "paused", {})
+        with pytest.raises(ValueError):
+            journal.save_venue_state("hyperliquid", {"value": float("nan")})
+        assert journal.venue_state("hyperliquid") == {"running": False}
+        assert len(journal.daemon_events("hyperliquid")) == 2
+    finally:
+        journal.close()
