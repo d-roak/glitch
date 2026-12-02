@@ -19,7 +19,7 @@ from typing import Literal, Protocol, cast
 from hyperliquid.utils.signing import OrderRequest, OrderType, order_request_to_order_wire
 from hyperliquid.utils.types import Cloid
 
-from quant.account import AccountSnapshot, AccountSnapshotError, DailyBaseline, load_account_snapshot
+from quant.account import AccountSnapshot, AccountSnapshotError, DailyBaseline, Venue, load_account_snapshot
 from quant.risk import Account, Instrument, Order, Quote, RiskLimits, check_order
 
 TimeInForce = Literal["Ioc", "Gtc"]
@@ -586,6 +586,8 @@ def submit_limit_order(
     check_order(order, risk.instrument, risk.quote, risk.account, risk.limits, now=now)
     if risk.snapshot is None or risk.snapshot.account is not risk.account:
         raise SubmissionError("Submission requires an authoritative account snapshot matching risk account")
+    if risk.snapshot.venue is not Venue.DEFAULT:
+        raise SubmissionError("Submission requires a native account snapshot")
     try:
         risk.snapshot.check(
             network=journal.network,

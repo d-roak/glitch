@@ -356,3 +356,70 @@ def test_btc_daily_loss_removes_deposits(tmp_path: Path, responses: dict[str, ob
     with closing(OrderJournal(tmp_path / "btc.sqlite3", network="testnet", account_address=ADDRESS)) as journal:
         with pytest.raises(SubmissionError, match="UTC-day loss reached 5%"):
             btc_entry_budget(journal, baseline=with_deposit)
+
+
+@pytest.mark.parametrize("selected,dex", [(None, ""), ("default", ""), ("xyz", "xyz")])
+def test_snapshot_routes_public_reads_and_keeps_venue_symbols(
+    monkeypatch: pytest.MonkeyPatch, selected: str | None, dex: str
+) -> None:
+    at = datetime.now(UTC)
+    venue = module.Venue(selected or "default")
+    position_coin, order_coin = ("xyz:GOLD", "xyz:CL") if dex else ("BTC", "ETH")
+    responses = {
+        "userAbstraction": "disabled",
+        "clearinghouseState": state(at, [position(position_coin)]),
+        "frontendOpenOrders": [open_order(order_coin)],
+        "allMids": {position_coin: "100010", order_coin: "2100"},
+    }
+    requests: list[dict[str, object]] = []
+
+    def post(network: str, payload: dict[str, object]) -> object:
+        assert network == "testnet"
+        requests.append(payload)
+        return deepcopy(responses[str(payload["type"])])
+
+    def venue_baseline(at: datetime) -> DailyBaseline:
+        return replace(baseline(at), venue=venue)
+
+    monkeypatch.setattr(module, "_post", post)
+    kwargs = {} if selected is None else {"venue": selected}
+    result = load_account_snapshot(network="testnet", account_address=ADDRESS, baseline=venue_baseline, **kwargs)
+    assert requests == [
+        {"type": "userAbstraction", "user": ADDRESS},
+        {"type": "clearinghouseState", "user": ADDRESS, "dex": dex},
+        {"type": "frontendOpenOrders", "user": ADDRESS, "dex": dex},
+        {"type": "allMids", "dex": dex},
+        {"type": "frontendOpenOrders", "user": ADDRESS, "dex": dex},
+        {"type": "clearinghouseState", "user": ADDRESS, "dex": dex},
+        {"type": "userAbstraction", "user": ADDRESS},
+    ]
+    assert result.venue is venue
+    assert result.account.positions == {position_coin: Decimal("0.01")}
+    assert result.account.open_orders[0].coin == order_coin
+    assert result.account.marks == {position_coin: Decimal("100010"), order_coin: Decimal("2100")}
+
+
+@pytest.mark.parametrize("venue", ["other", "", "XYZ"])
+def test_unknown_venue_is_rejected_before_io(monkeypatch: pytest.MonkeyPatch, venue: str) -> None:
+    def never_post(*args: object) -> object:
+        pytest.fail("Unknown venue must not reach network")
+
+    monkeypatch.setattr(module, "_post", never_post)
+    with pytest.raises(AccountSnapshotError, match="default, xyz"):
+        load_account_snapshot(network="testnet", account_address=ADDRESS, baseline=baseline, venue=venue)
+
+
+@pytest.mark.parametrize("coin", ["GOLD", "other:GOLD", "xyz:xyz:GOLD"])
+def test_xyz_rejects_symbols_outside_its_namespace(responses: dict[str, object], coin: str) -> None:
+    responses["frontendOpenOrders"] = [open_order(coin)]
+    responses["clearinghouseState"] = state(datetime.now(UTC), [position("xyz:GOLD")])
+    with pytest.raises(AccountSnapshotError, match="xyz perpetual symbol"):
+        load_account_snapshot(network="testnet", account_address=ADDRESS, baseline=baseline, venue=module.Venue.XYZ)
+
+
+def test_xyz_rejects_native_daily_baseline(responses: dict[str, object]) -> None:
+    responses["clearinghouseState"] = state(datetime.now(UTC), [position("xyz:GOLD")])
+    responses["frontendOpenOrders"] = []
+    responses["allMids"] = {"xyz:GOLD": "100010"}
+    with pytest.raises(AccountSnapshotError, match="baseline venue binding"):
+        load_account_snapshot(network="testnet", account_address=ADDRESS, baseline=baseline, venue=module.Venue.XYZ)
