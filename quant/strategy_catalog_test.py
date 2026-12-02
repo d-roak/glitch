@@ -65,10 +65,14 @@ def test_preview_rejects_bad_coverage_and_never_crosses_midnight() -> None:
         assess(rows, completed_at_ms=rows[-1].end_ms + 1)
 
 
-def test_public_preview_requests_only_closed_btc_bars(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("failure", [None, "symbol", "delay"])
+def test_public_preview_requests_only_closed_btc_bars(monkeypatch: pytest.MonkeyPatch, failure: str | None) -> None:
     rows = bars(0, STEP_MS, [100] * 480 + [110, 70])
     boundary = rows[-1].end_ms
-    monkeypatch.setattr("quant.ema_vwap_preview.time.time_ns", lambda: (boundary + 12345) * 1_000_000)
+    now = boundary + 12345
+    checked = boundary + STEP_MS if failure == "delay" else now
+    clock = iter((now * 1_000_000, checked * 1_000_000))
+    monkeypatch.setattr("quant.ema_vwap_preview.time.time_ns", lambda: next(clock))
 
     def post(network: str, payload: dict[str, object]) -> list[object]:
         assert network == "mainnet"
@@ -80,7 +84,7 @@ def test_public_preview_requests_only_closed_btc_bars(monkeypatch: pytest.Monkey
             dict(
                 t=bar.start_ms,
                 T=bar.end_ms - 1,
-                s="BTC",
+                s="ETH" if failure == "symbol" else "BTC",
                 i="3m",
                 o=str(bar.open),
                 h=str(bar.high),
@@ -93,7 +97,14 @@ def test_public_preview_requests_only_closed_btc_bars(monkeypatch: pytest.Monkey
         ]
 
     monkeypatch.setattr("quant.data._post", post)
-    assert public_preview("mainnet").completed_at_ms == boundary
+    if failure == "symbol":
+        with pytest.raises(ValueError, match="symbol or interval"):
+            public_preview("mainnet")
+    elif failure == "delay":
+        with pytest.raises(ValueError, match="next decision boundary"):
+            public_preview("mainnet")
+    else:
+        assert public_preview("mainnet").completed_at_ms == boundary
 
 
 def test_midnight_cutoff_uses_the_preceding_session() -> None:
