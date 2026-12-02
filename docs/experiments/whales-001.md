@@ -10,7 +10,7 @@ Existing study declarations and rejected results are unchanged. Their all-period
 
 ## Polymarket evidence
 
-The tracked [evidence extract](whales-polymarket-001-evidence.json) records 18 actual historical fills, public wallet addresses, transaction identifiers, source hashes and a reproduction query. Source: Vincent Grégoire's [Polymarket users archive](https://huggingface.co/datasets/vgregoire/polymarket-users), pinned revision `91ddb961b090de18fd79e79edd8fa15f36ca11b9`, CC BY 4.0. The extract is a normalized subset with derived wallet-side labels, not the original dataset.
+The evidence extract (`whales-polymarket-001-evidence.json`, absent from this checkout) records 18 actual historical fills, public wallet addresses, transaction identifiers, source hashes and a reproduction query. Source: Vincent Grégoire's [Polymarket users archive](https://huggingface.co/datasets/vgregoire/polymarket-users), pinned revision `91ddb961b090de18fd79e79edd8fa15f36ca11b9`, CC BY 4.0. The extract is a normalized subset with derived wallet-side labels, not the original dataset.
 
 We inspected one February 2, 2026 partition: 3,397,325 fills. The partition and market metadata totaled 154,838,911 downloaded bytes. Raw archives were processed in memory, not retained; pinned URLs and hashes permit reacquisition. Wallet fragments came from [Telonex's published research and notebook](https://telonex.io/research/top-crypto-traders-polymarket-15m). Selection used reported profitable-week examples, so it has hindsight and survivor bias. Two selected fragments had no match that day. No ETH episode was verified.
 
@@ -47,7 +47,7 @@ The three selected winners report zero monthly volume. Preserve this observation
 
 ### Original capture results
 
-[Full offline results](whales-001-results-v2.json). All 17 requests returned HTTP 200; no HTTP 429 occurred. All four accounts returned empty fill and funding arrays for the declared 24 hours and had zero native perpetual positions at their respective snapshots.
+The offline result file `whales-001-results-v2.json` is absent from this checkout. All 17 requests returned HTTP 200; no HTTP 429 occurred. All four accounts returned empty fill and funding arrays for the declared 24 hours and had zero native perpetual positions at their respective snapshots.
 
 | Public account | Leaderboard monthly PnL | Leaderboard monthly volume | Portfolio monthly PnL change | Portfolio monthly volume |
 | --- | ---: | ---: | ---: | ---: |
@@ -64,7 +64,7 @@ A separate post-hoc follow-up uses the same cached leaderboard and selects the h
 
 ### Active-account follow-up
 
-[Full offline results](whales-active-001-results-v2.json). The first [analysis attempt](whales-active-001-results.json) rejected an unrecognized `Spot Dust Conversion` row. A regression test now verifies that this known spot-only event is excluded and cannot enter native perpetual accounting. Earlier results remain preserved; the v2 reports use the revised parser and include record coverage times.
+The result files `whales-active-001-results.json` and `whales-active-001-results-v2.json` are absent from this checkout. The first analysis attempt rejected an unrecognized `Spot Dust Conversion` row. A regression test now verifies that this known spot-only event is excluded and cannot enter native perpetual accounting. Earlier results remain preserved; the v2 reports use the revised parser and include record coverage times.
 
 The follow-up completed four additional HTTP 200 requests without another leaderboard GET. Total actual requests across both studies: 21, with no rate-limit responses or retries.
 
