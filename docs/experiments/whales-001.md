@@ -8,6 +8,18 @@ Find rules with positive expected cumulative returns after costs and tolerable d
 
 Existing study declarations and rejected results are unchanged. Their all-period-positive tests are stricter screens, not definitions of profitable trading. Reusing inspected data does not create an untouched holdout.
 
+## What can be reproduced from Git
+
+The repository includes the collector, offline analyzer, accounting tests and observations below. The original Hyperliquid capture directories and result JSON files, and the Polymarket fill extract, are absent from this checkout. Treat the study numbers below as reported observations until the corresponding evidence can be replayed. A new leaderboard snapshot or a new archive extraction is a separate study and cannot validate the original capture.
+
+| Study | Evidence needed to reproduce the reported observations |
+| --- | --- |
+| Original Hyperliquid cohort | Original `reports/whales-001/` directory, including its declaration, manifest and archived responses. Compare replay with `whales-001-results-v2.json`. |
+| Hyperliquid active account | Original follow-up capture, including the cached leaderboard and the follow-up declaration. Preserve `whales-active-001-results.json` (parser rejection) alongside `whales-active-001-results-v2.json`. |
+| Polymarket episodes | `whales-polymarket-001-evidence.json` with its exact query, pinned archive paths and source hashes. Verify the input hashes before reselecting fills, then compare wallet side, condition, outcome token, quantity and settlement per episode. |
+
+Run `uv run pytest quant/whale_data_test.py quant/whale_analysis_test.py quant/whale_study_test.py` from the repository root to reproduce the offline collector and accounting tests. These fixtures verify the implementation independently of the original evidence files.
+
 ## Polymarket evidence
 
 The evidence extract (`whales-polymarket-001-evidence.json`, absent from this checkout) records 18 actual historical fills, public wallet addresses, transaction identifiers, source hashes and a reproduction query. Source: Vincent Grégoire's [Polymarket users archive](https://huggingface.co/datasets/vgregoire/polymarket-users), pinned revision `91ddb961b090de18fd79e79edd8fa15f36ca11b9`, CC BY 4.0. The extract is a normalized subset with derived wallet-side labels, not the original dataset.
@@ -128,6 +140,8 @@ Carry seeks funding income with opposing spot/perpetual exposure. It is less dep
 Freeze rules before collecting new data. Evaluate net cumulative PnL, turnover, cost sensitivity, drawdown size/duration, margin breaches and capital tied up. Use chronological forward data and uncertainty estimates that account for overlapping trades, serial dependence and selecting among many candidates. Do not treat individual fills as independent bets or bootstrap five blocks into false precision.
 
 For binary tails, record all losses and the rare wins with their current payoff rules. For paired trades, account for every unfilled or delayed leg. For carry, keep collateral histories separate and test a predeclared funding-reversal exit. A positive historical total is a lead; it is not yet a quantified probability of future profit.
+
+Predeclare a calendar horizon and a starting capital budget for each forward study. Include inactive intervals, losing periods and the costs of closing any residual inventory at the horizon. Report mean daily net PnL and the fraction of strictly profitable horizon-length windows, alongside maximum drawdown and the lower tail of horizon PnL. Use nonoverlapping calendar windows for the descriptive fraction. Estimate uncertainty by resampling contiguous calendar blocks, preserving the dependence among legs, markets and outcomes within each block. Declare the block length and the minimum number of blocks before seeing the results. Leave the probability estimate unavailable when the data cannot support that analysis.
 
 ## Verification
 
