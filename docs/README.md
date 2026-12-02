@@ -34,3 +34,9 @@
 - [SOL carry result](experiments/unit-sol-001.md): one further fixed comparison, rejected on full-period and all five stressed-block returns.
 - [Daily relative reversal](ibs.md): fixed BTC/ETH/SOL IBS ranks, paired cash accounting and delayed execution.
 - [First daily reversal result](experiments/ibs-001.md): 198 daily pairs, rejected under both costs and delayed execution.
+
+## Default-venue session equity
+
+Run `uv run glitch daily-baseline --network testnet --account-address <public-address> --journal <daemon.sqlite3> --session-baseline` to establish first-seen equity for the current UTC day. The journal binds to the account and network and records the establishment and its session scope together. After a restart, run the same command without the flag to read against the stored baseline. At UTC rollover the command requires a current-day observation and a new explicit opt-in if the day has no baseline.
+
+The report shows raw equity change since the first observation. Transfers can affect it. It carries `live_eligible: false` and cannot provide the transfer-attested daily P&L required for order risk checks.

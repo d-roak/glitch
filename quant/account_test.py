@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import time
 from contextlib import closing
 from copy import deepcopy
@@ -16,6 +17,7 @@ from quant.account import AccountSnapshotError, ClockEvidence, DailyBaseline, lo
 from quant.btc_guard import btc_entry_budget
 from quant.execution import OrderJournal, SubmissionError, new_client_id
 from quant.risk import Order
+from quant.cli import main
 
 ADDRESS = "0x" + "0" * 40
 
@@ -423,3 +425,23 @@ def test_xyz_rejects_native_daily_baseline(responses: dict[str, object]) -> None
     responses["allMids"] = {"xyz:GOLD": "100010"}
     with pytest.raises(AccountSnapshotError, match="baseline venue binding"):
         load_account_snapshot(network="testnet", account_address=ADDRESS, baseline=baseline, venue=module.Venue.XYZ)
+def test_daily_baseline_cli_is_read_only_at_network_edge(
+    responses: dict[str, object], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    journal = tmp_path / "daemon.sqlite3"
+    args = ["daily-baseline", "--network", "testnet", "--account-address", ADDRESS, "--journal", str(journal)]
+    assert main(args) == 2
+    assert "--session-baseline" in capsys.readouterr().out
+    assert main([*args, "--session-baseline"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["live_eligible"] is False
+    assert report["scope"] == "first_seen_session"
+    assert Decimal(report["equity_change"]) == 0
+
+    updated = state(datetime.now(UTC))
+    cast(dict[str, str], updated["marginSummary"])["accountValue"] = "9800"
+    responses["clearinghouseState"] = updated
+    assert main(args) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert Decimal(report["first_seen_equity"]) == 9900
+    assert Decimal(report["equity_change"]) == -100

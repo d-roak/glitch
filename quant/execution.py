@@ -230,6 +230,8 @@ def create_exchange(*, network: str, account_address: str, timeout_seconds: floa
     return _ExchangeClient(network, address, cast(Exchange, sdk))
 
 
+# This key is reserved so session equity can never resolve as an attested daily baseline.
+_DEFAULT_SESSION_KEY = "hyperliquid:session"
 _DAEMON_SCHEMA_VERSION = 1
 _DAEMON_SCHEMA = {
     "venue_state": """CREATE TABLE venue_state (
@@ -394,6 +396,8 @@ class OrderJournal:
     def _require_daemon_venue(self, venue: str) -> None:
         if not self._daemon:
             raise SubmissionError("Daemon journal mode is required")
+        if venue == _DEFAULT_SESSION_KEY:
+            raise ValueError("Reserved session baseline storage")
         if not venue or venue.strip() != venue:
             raise ValueError("Expected a nonempty venue identifier without surrounding whitespace")
 
@@ -410,6 +414,14 @@ class OrderJournal:
         self._require_daemon_venue(venue)
         row = self._connection.execute("SELECT state_json FROM venue_state WHERE venue=?", (venue,)).fetchone()
         return None if row is None else cast(dict[str, object], json.loads(row[0]))
+
+    def default_venue_session(self, day: date) -> tuple[Decimal, datetime] | None:
+        self._require_daemon_venue("hyperliquid")
+        row = self._connection.execute(
+            "SELECT opening_equity, transfers_through FROM daily_baselines WHERE venue=? AND day=?",
+            (_DEFAULT_SESSION_KEY, day.isoformat()),
+        ).fetchone()
+        return None if row is None else (Decimal(row[0]), datetime.fromisoformat(row[1]))
 
     def save_daily_baseline(self, venue: str, baseline: DailyBaseline) -> None:
         """Keep opening equity fixed and permit only forward transfer coverage."""
@@ -466,6 +478,30 @@ class OrderJournal:
             Decimal(row[1]),
             datetime.fromisoformat(row[2]),
         )
+
+    def record_default_venue_session(self, *, first_seen_at: datetime, equity: Decimal) -> None:
+        """Atomically persist the first equity observation and its session-scope event."""
+        venue = "hyperliquid"
+        self._require_daemon_venue(venue)
+        _aware(first_seen_at)
+        if not equity.is_finite() or equity < 0:
+            raise ValueError("Invalid first-seen equity")
+        at = first_seen_at.astimezone(UTC)
+        day = at.date().isoformat()
+        with self._connection:
+            self._connection.execute(
+                "INSERT INTO daily_baselines VALUES (?, ?, ?, ?, ?)",
+                (_DEFAULT_SESSION_KEY, day, str(equity), "0", at.isoformat()),
+            )
+            self._connection.execute(
+                "INSERT INTO daemon_events (venue, occurred_at, kind, details_json) VALUES (?, ?, ?, ?)",
+                (
+                    venue,
+                    at.isoformat(),
+                    "session_baseline_established",
+                    json.dumps({"day": day, "scope": "first_seen_session", "live_eligible": False}),
+                ),
+            )
 
     def append_daemon_event(self, venue: str, occurred_at: datetime, kind: str, details: dict[str, object]) -> int:
         self._require_daemon_venue(venue)
