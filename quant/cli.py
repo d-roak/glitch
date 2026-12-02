@@ -5,13 +5,15 @@ from __future__ import annotations
 import argparse
 import json
 from collections.abc import Sequence
+from dataclasses import asdict
 from decimal import Decimal
 from pathlib import Path
 
 from quant.batch import run_batch
 from quant.carry_experiment import run_carry
 from quant.config import load_wallet_config
-from quant.data import ENDPOINTS, INTERVAL_MS, fetch_dataset, save_dataset
+from quant.data import ENDPOINTS, INTERVAL_MS, fetch_dataset, load_dataset, save_dataset
+from quant.ema3 import evaluate_ema3
 from quant.experiment import write_experiment
 from quant.forward import evaluate_study
 from quant.ibs import run_ibs
@@ -80,6 +82,9 @@ def parser() -> argparse.ArgumentParser:
     fetch.add_argument("--start-ms", type=_milliseconds, required=True)
     fetch.add_argument("--end-ms", type=_milliseconds, required=True)
     fetch.add_argument("--output", type=Path, required=True)
+    ema3 = commands.add_parser("evaluate-ema3", help="Evaluate a frozen EMA(3) signal from a local candle archive")
+    ema3.add_argument("--dataset", type=Path, required=True)
+    ema3.add_argument("--as-of-ms", type=_milliseconds, required=True)
     research = commands.add_parser("research", help="Evaluate fixed candidates on a chronological holdout")
     research.add_argument("--dataset", type=Path, required=True)
     research.add_argument("--sz-decimals", type=int, required=True)
@@ -132,6 +137,10 @@ def parser() -> argparse.ArgumentParser:
 
 def main(arguments: Sequence[str] | None = None) -> int:
     args = parser().parse_args(arguments)
+    if args.command == "evaluate-ema3":
+        signal = evaluate_ema3(load_dataset(args.dataset), as_of_ms=args.as_of_ms)
+        print(json.dumps(asdict(signal), indent=2, default=str, allow_nan=False))
+        return 0
     if args.command == "research-whales":
         report = write_study(args.capture, args.output)
         print(json.dumps(report, indent=2, allow_nan=False))

@@ -9,6 +9,7 @@
 - [Research protocol](research.md): causal evaluation and promotion criteria.
 - [Market data](data.md): source, dataset schema and coverage checks.
 - [Risk](risk.md): account exposure, accounting and rejection rules.
+- [EMA(3) offline verification](ema3.md)
 - [Execution](execution.md): testnet, paper and live controls.
 - [Migration inventory](migration.md): retired systems and retained assets.
 - [Wallet checks](wallet.md): public balances and observed cost reporting.
