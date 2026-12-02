@@ -1,3 +1,4 @@
+import sqlite3
 from datetime import UTC, datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
@@ -54,5 +55,22 @@ def test_utc_rollover_and_out_of_order_observation(tmp_path: Path) -> None:
         assert result.first_seen_at == midnight
         assert result.equity_change == Decimal(0)
         assert len(journal.daemon_events("hyperliquid")) == 2
+    finally:
+        journal.close()
+
+
+def test_scope_event_failure_rolls_back_baseline(tmp_path: Path) -> None:
+    path = tmp_path / "daemon.sqlite3"
+    journal = OrderJournal(path, network="testnet", account_address=ADDRESS, daemon=True)
+    try:
+        with sqlite3.connect(path) as database:
+            database.execute(
+                "CREATE TRIGGER reject_event BEFORE INSERT ON daemon_events "
+                "BEGIN SELECT RAISE(ABORT, 'scope event failed'); END"
+            )
+        with pytest.raises(sqlite3.IntegrityError, match="scope event failed"):
+            session_baseline(journal, Decimal(100), at=FIRST, now=FIRST, allow_create=True)
+        assert journal.default_venue_session(FIRST.date()) is None
+        assert not journal.daemon_events("hyperliquid")
     finally:
         journal.close()
