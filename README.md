@@ -37,6 +37,8 @@ The objective is positive long-run expectancy after costs, not winning every tra
 
 The same fixed carry test rejected [BTC and ETH](docs/experiments/unit-carry-001.md): both earned a positive full-period return but lost money in 3 of 5 stressed blocks. [SOL carry](docs/experiments/unit-sol-001.md) lost 0.09% under stress, with all 5 stressed blocks negative. These are separate paper accounts, not wallet returns.
 
+The [BTC EMA(9) / UTC-session VWAP study](docs/experiments/ema-vwap.md) selects paper exit brackets on cached three-minute BTC perpetual data and evaluates a sealed chronological holdout.
+
 The [daily relative-reversal test](docs/experiments/ibs-001.md) lost 18.40% at base costs across 198 BTC/ETH/SOL paired trades. The [internet research ledger](docs/experiments/internet-research-001.md) records all 47 declared comparisons, sources and remarks: 41 rejected, 6 untestable, no passing strategy.
 
 For fresh public book and oracle observations, run `./observe.command` or `uv run glitch observe --output reports/prospective-004`. This captures one snapshot per invocation. `observe-series --output reports/prospective-004 --samples 2161` collects an explicit hourly foreground series. See [collection limits](docs/observations.md) and [offline forward evaluation](docs/forward.md). Older studies stay unchanged; `prospective-003` requires its original frozen code after the terminal-funding correction.

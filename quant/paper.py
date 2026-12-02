@@ -22,6 +22,16 @@ BPS = Decimal(10000)
 
 
 @dataclass(frozen=True)
+class Bracket:
+    take_profit: Decimal
+    stop_loss: Decimal
+
+    def __post_init__(self) -> None:
+        if any(not value.is_finite() or not ZERO < value < ONE for value in (self.take_profit, self.stop_loss)):
+            raise ValueError("Bracket distances must be finite fractions in (0, 1)")
+
+
+@dataclass(frozen=True)
 class PaperTrade:
     timestamp_ms: int
     side: Literal["buy", "sell"]
@@ -53,6 +63,7 @@ def simulate(
     slippage_bps: Decimal,
     min_notional: Decimal = Decimal("10"),
     credit_funding: bool = True,
+    bracket: Bracket | None = None,
 ) -> PaperResult:
     """Trade signal[i] at open[i+1], liquidating at the last covered candle open.
 
@@ -64,6 +75,11 @@ def simulate(
     Positive funding_paid is a net debit.
     Set credit_funding=False for a sensitivity run that retains payments but
     discards receipts. Candle opens approximate unavailable oracle history.
+    Brackets use slipped entry prices and exit with ordinary fees/slippage.
+    Reversals precede bracket checks. Opening gaps fill stops at the open and
+    targets at the target. Inside a bar, funding precedes bracket fills and a
+    stop wins an ambiguous double touch. A bracket exit stays flat until the
+    next signal change. Intrabar exits are recorded at end_ms - 1 for accounting.
     """
     if len(candles) < 2 or len(signals) != len(candles):
         raise ValueError("expected at least 2 candles and one signal per candle")
@@ -143,6 +159,21 @@ def simulate(
         balance -= payment
         mark_equity(mark)
 
+    def check_bracket(candle: Candle, *, at_open: bool) -> None:
+        if bracket is None or not position:
+            return
+        direction = 1 if position > 0 else -1
+        stop = entry_price * (ONE - direction * bracket.stop_loss)
+        target = entry_price * (ONE + direction * bracket.take_profit)
+        adverse, favorable = candle.open, candle.open
+        if not at_open:
+            adverse, favorable = (candle.low, candle.high) if direction > 0 else (candle.high, candle.low)
+        timestamp = candle.start_ms if at_open else candle.end_ms - 1
+        if direction * (adverse - stop) <= 0:
+            execute(-direction, abs(position), adverse if at_open else stop, timestamp, reduce=True)
+        elif direction * (favorable - target) >= 0:
+            execute(-direction, abs(position), target, timestamp, reduce=True)
+
     for i, candle in enumerate(candles):
         mark_equity(candle.open)
         # Boundary settlements belong to the position held before the opening order.
@@ -163,6 +194,7 @@ def simulate(
                 else:
                     execute(desired, quantity, candle.open, candle.start_ms, reduce=False)
             desired_previous = desired
+        check_bracket(candle, at_open=True)
         # Candle extremes have no timestamps; reject insolvency before any funding
         # credit as well as after settlement, rather than assume a rescuing order.
         if position:
@@ -172,6 +204,7 @@ def simulate(
             event_index += 1
         if position:
             mark_equity(candle.low if position > 0 else candle.high)
+        check_bracket(candle, at_open=False)
         equity.append(mark_equity(candle.close))
 
     peak = initial_usdc
