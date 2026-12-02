@@ -243,7 +243,7 @@ def test_incremental_entries_have_equal_clips_fresh_edge_and_three_addition_cap(
         portfolio, order = incremental_entry(
             instrument,
             book(instrument, now_ms=now),
-            probability(instrument, now_ms=now),
+            probability(instrument, ("0.70", "0.75", "0.80")[index], now_ms=now),
             portfolio,
             side="up",
             now_ms=now,
@@ -426,6 +426,28 @@ def test_incremental_requires_wider_edge_for_each_addition() -> None:
     assert second is not None and len(added.entries) == 2
 
 
+@pytest.mark.parametrize("next_lower", ["0.79", "0.80", "0.81"])
+def test_incremental_edge_must_exceed_last_accepted_edge(next_lower: str) -> None:
+    instrument = market()
+    portfolio, first = incremental_entry(
+        instrument, book(instrument), probability(instrument, "0.80"), PaperPortfolio(D(30)), side="up", now_ms=NOW
+    )
+    assert first is not None
+    now = NOW + 60_000
+    updated, second = incremental_entry(
+        instrument,
+        book(instrument, now_ms=now),
+        probability(instrument, next_lower, now_ms=now),
+        portfolio,
+        side="up",
+        now_ms=now,
+    )
+    if next_lower == "0.81":
+        assert second is not None and len(updated.entries) == 2
+    else:
+        assert second is None and updated == portfolio
+
+
 def test_portfolio_spend_cap_is_shared_across_conditions() -> None:
     first = market()
     second = replace(first, condition_id="0x" + "c" * 64, up_token="3", down_token="4")
@@ -435,6 +457,22 @@ def test_portfolio_spend_cap_is_shared_across_conditions() -> None:
     assert order is not None
     unchanged, order = incremental_entry(second, book(second), probability(second), portfolio, side="up", now_ms=NOW)
     assert order is None and unchanged == portfolio
+
+
+def test_legacy_entry_reserves_cash_but_cannot_support_an_addition() -> None:
+    instrument = market()
+    legacy = PaperEntry(instrument.condition_id, instrument.rule_hash, "up", NOW, D(2), D(5))
+    portfolio = PaperPortfolio(D(30), (legacy,))
+    now = NOW + 60_000
+    unchanged, order = incremental_entry(
+        instrument,
+        book(instrument, now_ms=now),
+        probability(instrument, now_ms=now),
+        portfolio,
+        side="up",
+        now_ms=now,
+    )
+    assert order is None and unchanged == portfolio and unchanged.spent == D(2)
 
 
 @pytest.mark.parametrize("fault", ["cash", "fourth", "side", "cooldown", "clock", "pending", "clip", "rule"])

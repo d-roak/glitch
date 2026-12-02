@@ -213,6 +213,7 @@ class PaperEntry:
     entered_ms: int
     cost: Decimal
     shares: Decimal
+    net_edge: Decimal | None = None
 
     def __post_init__(self) -> None:
         _hash(self.condition_id, "condition_id", condition=True)
@@ -223,6 +224,10 @@ class PaperEntry:
         _decimal(self.shares, "shares", positive=True)
         if self.shares != CLIP:
             raise ValueError("Paper tranches must contain exactly five shares")
+        if self.net_edge is not None:
+            _decimal(self.net_edge, "net_edge", positive=True)
+            if self.net_edge + self.cost / self.shares > ONE:
+                raise ValueError("Paper net edge implies a probability above one")
 
 
 @dataclass(frozen=True)
@@ -254,6 +259,12 @@ class PaperPortfolio:
                 or entry.entered_ms - group[-1].entered_ms < 60_000
             ):
                 raise ValueError("Existing condition binds side, rules, and a minimum 60-second addition interval")
+            if entry.net_edge is not None:
+                prior_edge = group[-1].net_edge if group else None
+                if entry.net_edge < EDGE_LEVELS[len(group)] or (
+                    group and (prior_edge is None or entry.net_edge <= prior_edge)
+                ):
+                    raise ValueError("Paper net edge must clear the tranche minimum and widen from prior evidence")
             group.append(entry)
         if self.spent > self.cash_budget:
             raise ValueError("Paper portfolio exceeds its cash and worst-case loss budget")
@@ -460,7 +471,10 @@ def incremental_entry(
     estimate = estimate_buy(market, book, CLIP, now_ms=now_ms)
     conservative_probability = bounds.lower if side == "up" else ONE - bounds.upper
     net_edge = conservative_probability - estimate.total_cost / CLIP
+    prior_edge = previous[-1].net_edge if previous else None
+    if previous and (prior_edge is None or net_edge <= prior_edge):
+        return portfolio, None
     if net_edge < EDGE_LEVELS[len(previous)] or portfolio.spent + estimate.total_cost > portfolio.cash_budget:
         return portfolio, None
-    entry = PaperEntry(market.condition_id, market.rule_hash, side, now_ms, estimate.total_cost, CLIP)
+    entry = PaperEntry(market.condition_id, market.rule_hash, side, now_ms, estimate.total_cost, CLIP, net_edge)
     return PaperPortfolio(portfolio.cash_budget, (*portfolio.entries, entry), False), estimate
