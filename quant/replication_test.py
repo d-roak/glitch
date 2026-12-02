@@ -55,6 +55,13 @@ def test_no_data_preserves_all_trials_and_replay_is_read_only(tmp_path: Path) ->
     assert summary["intended_trials"] == 42
     assert summary["completed_trials"] == 0
     assert summary["live_eligible"] is False
+    saved_summary = json.loads((output / "summary.json").read_text())
+    assert saved_summary["breadth"]["connors_r2_hourly"] == {
+        "intended_markets": 11,
+        "completed_markets": 0,
+        "historical_lead_markets": [],
+        "classification": "no_historical_leads",
+    }
     assert len(list(output.iterdir())) == 45
     before = {path.name: (path.read_bytes(), path.stat().st_mtime_ns) for path in output.iterdir()}
     assert run_replication(tmp_path, output, replay=True) == summary
@@ -143,6 +150,11 @@ def test_fifteen_minute_blocks_align_hours_and_cover_every_bar() -> None:
     assert trial.blocks[-1].end_ms == sample.end_ms
     assert all(block.start_ms % HOUR_MS == block.end_ms % HOUR_MS == 0 for block in trial.blocks)
     assert all(first.end_ms == second.start_ms for first, second in zip(trial.blocks, trial.blocks[1:], strict=False))
+    assert trial.status == "exploratory_only"
+    hypothetical_pass = replace(trial, reasons=())
+    assert hypothetical_pass.passes
+    assert hypothetical_pass.status == "exploratory_only"
+    assert replace(hypothetical_pass, candidate="alvarez_rsi5_hourly").status == "historical_lead_only"
 
 
 def test_inactive_source_bar_cannot_be_hidden_by_aggregation(tmp_path: Path) -> None:
@@ -169,14 +181,26 @@ def test_five_minute_input_requires_cached_verified_precision(tmp_path: Path) ->
     assert "metadata unavailable" in trial["reasons"][0]
 
 
-def test_wrong_input_market_is_rejected_after_declaration_before_reports(tmp_path: Path) -> None:
+@pytest.mark.parametrize("reason", ["market/network", "fields"])
+def test_invalid_input_retains_trials_and_other_markets(tmp_path: Path, reason: str) -> None:
     source = tmp_path / TRIALS[0].dataset_file
     source.parent.mkdir()
-    save_dataset(replace(dataset(1000), coin="ETH"), source)
+    if reason == "market/network":
+        save_dataset(replace(dataset(1000), coin="ETH"), source)
+    else:
+        source.write_text("{}")
+    eth = next(spec for spec in TRIALS if spec.coin == "ETH")
+    save_dataset(replace(dataset(1000), coin="ETH"), tmp_path / eth.dataset_file)
     output = tmp_path / "replication"
-    with pytest.raises(ValueError, match="market/network"):
-        run_replication(tmp_path, output)
-    assert [path.name for path in output.iterdir()] == ["declaration.json"]
+    summary = run_replication(tmp_path, output)
+    assert summary["intended_trials"] == 42
+    assert summary["completed_trials"] == 4
+    for spec in TRIALS:
+        if spec.dataset_file == TRIALS[0].dataset_file:
+            trial = json.loads((output / f"BTC-{spec.candidate}.json").read_text())
+            assert trial["status"] == "untestable"
+            assert reason in trial["reasons"][0]
+    assert run_replication(tmp_path, output, replay=True) == summary
 
 
 def test_replay_rejects_symlink_result(tmp_path: Path) -> None:
@@ -236,5 +260,5 @@ def test_control_reporting_revision_is_explicit_in_declaration(tmp_path: Path) -
     output = tmp_path / "replication"
     run_replication(tmp_path, output)
     declaration = json.loads((output / "declaration.json").read_text())
-    assert declaration["schema_version"] == 2
+    assert declaration["schema_version"] == 3
     assert declaration["control_failure_policy"] == "null_statistics_and_explicit_error_preserve_candidate_results"

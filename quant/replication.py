@@ -57,6 +57,12 @@ class Evaluation:
     def passes(self) -> bool:
         return not self.reasons
 
+    @property
+    def status(self) -> str:
+        if self.candidate == "reversal_15m":
+            return "exploratory_only"
+        return "historical_lead_only" if self.passes else "rejected"
+
 
 def evaluate_trial(dataset: Dataset, candidate: str, *, sz_decimals: int) -> Evaluation:
     """Use the existing consistency gate plus positive one-bar-delayed net return."""
@@ -138,8 +144,9 @@ def _declaration(data_root: Path) -> dict[str, object]:
         raise ValueError("Replication inputs must be regular files, not symlinks")
     sources = {candidate: SOURCES[candidate] for candidate in sorted({trial.candidate for trial in TRIALS})}
     return {
-        "schema_version": 2,
+        "schema_version": 3,
         "classification": "exploratory_reused_history",
+        "exploratory_only_candidates": ["reversal_15m"],
         "trials": [asdict(trial) for trial in TRIALS],
         "inputs": {name: _sha(data_root / name) if (data_root / name).is_file() else None for name in files},
         "sources": sources,
@@ -245,10 +252,10 @@ def _evaluate(data_root: Path) -> tuple[dict[str, str], dict[str, object]]:
             reason_text = "Declared dataset unavailable; no network fallback"
             report.update(status="unavailable", reasons=[reason_text])
         else:
-            dataset = load_dataset(path)
-            if dataset.coin != spec.coin or dataset.network != "mainnet":
-                raise ValueError("Dataset market/network differs from declared input")
             try:
+                dataset = load_dataset(path)
+                if dataset.coin != spec.coin or dataset.network != "mainnet":
+                    raise ValueError("Dataset market/network differs from declared input")
                 if spec.aggregate:
                     if any(bar.volume == 0 or bar.trades == 0 for bar in dataset.candles):
                         raise ValueError("Unobserved liquidity in source five-minute candles")
@@ -267,10 +274,12 @@ def _evaluate(data_root: Path) -> tuple[dict[str, str], dict[str, object]]:
                 report.update(status="untestable", reasons=[reason_text])
             else:
                 completed += 1
-                status = "historical_lead_only" if evaluation.passes else "rejected"
+                status = evaluation.status
                 report.update(asdict(evaluation), status=status, passes=evaluation.passes)
-                reason_text = "; ".join(evaluation.reasons) or "Historical screen passed; prospective evidence required"
-                if evaluation.passes:
+                reason_text = "; ".join(evaluation.reasons) or "Numerical screen passed"
+                if status == "exploratory_only":
+                    reason_text += "; 15-minute baseline is exploratory regardless of the screen"
+                if status == "historical_lead_only":
                     leads.append({"coin": spec.coin, "candidate": spec.candidate})
                 ledger.append(
                     f"| {spec.coin} | {spec.candidate} | {evaluation.base.return_pct:.3f} "
@@ -284,16 +293,42 @@ def _evaluate(data_root: Path) -> tuple[dict[str, str], dict[str, object]]:
         remarks.append(f"- {spec.coin} / {spec.candidate}: {reason_text}.")
         artifacts[_filename(spec)] = _encode(report)
         rows.append({"coin": spec.coin, "candidate": spec.candidate, "status": report["status"]})
+
+    breadth: dict[str, object] = {}
+    breadth_table = [
+        "## Cross-market breadth",
+        "",
+        "| Candidate | Markets intended | Markets completed | Historical lead markets | Classification |",
+        "| --- | ---: | ---: | --- | --- |",
+    ]
+    for candidate in sorted({spec.candidate for spec in TRIALS}):
+        candidate_rows = [row for row in rows if row["candidate"] == candidate]
+        completed_markets = sum(row["status"] not in ("untestable", "unavailable") for row in candidate_rows)
+        lead_markets = [lead["coin"] for lead in leads if lead["candidate"] == candidate]
+        classification = ("no_historical_leads", "single_asset_lead", "multi_asset_leads")[min(len(lead_markets), 2)]
+        if candidate == "reversal_15m":
+            classification = "exploratory_only"
+        breadth[candidate] = {
+            "intended_markets": len(candidate_rows),
+            "completed_markets": completed_markets,
+            "historical_lead_markets": lead_markets,
+            "classification": classification,
+        }
+        breadth_table.append(
+            f"| {candidate} | {len(candidate_rows)} | {completed_markets} | "
+            f"{', '.join(lead_markets) or 'None'} | {classification} |"
+        )
     summary: dict[str, object] = {
         "classification": "exploratory_reused_history",
         "intended_trials": len(TRIALS),
         "completed_trials": completed,
         "historical_leads": leads,
+        "breadth": breadth,
         "trials": rows,
         "live_eligible": False,
     }
     artifacts["summary.json"] = _encode(summary)
-    artifacts["ledger.md"] = "\n".join(ledger + ["", "## Remarks", ""] + remarks) + "\n"
+    artifacts["ledger.md"] = "\n".join(ledger + [""] + breadth_table + ["", "## Remarks", ""] + remarks) + "\n"
     return artifacts, summary
 
 
