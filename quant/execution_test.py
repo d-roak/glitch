@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import sqlite3
 import time
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -456,6 +457,7 @@ def test_reduce_only_exit_remains_available_after_unknown_order(tmp_path: Path) 
     now = datetime.now(UTC)
     journal = journal_at(tmp_path / "journal.sqlite3")
     journal.record_intent(order(), now)
+    journal.halt("operator stop")
     context = risk_context(now)
     context = replace(
         context,
@@ -468,6 +470,85 @@ def test_reduce_only_exit_remains_available_after_unknown_order(tmp_path: Path) 
     context = replace(context, snapshot=replace(context.snapshot, account=context.account))
     result = submit_limit_order(ExchangeStub(), journal, exit_order, now=now, live=True, risk=context)
     assert result.outcome == "filled"
+
+
+def test_durable_halt_blocks_exposure_until_explicit_release(tmp_path: Path) -> None:
+    path = tmp_path / "journal.sqlite3"
+    journal = journal_at(path)
+    journal.halt("operator stop")
+    journal.close()
+    journal = journal_at(path)
+    exchange = ExchangeStub()
+    now = datetime.now(UTC)
+    context = risk_context(now)
+    with pytest.raises(SubmissionError, match="halted"):
+        submit_limit_order(exchange, journal, order(), now=now, live=True, risk=context, time_in_force="Gtc")
+    assert not exchange.orders
+    assert exchange.deadline is None
+    assert journal.unresolved() == ()
+
+    assert context.snapshot is not None
+    journal.release_halt(context.snapshot, maximum_age=10)
+    journal.close()
+    journal = journal_at(path)
+    submit_limit_order(exchange, journal, order(), now=datetime.now(UTC), live=True, risk=context)
+    journal.close()
+    with sqlite3.connect(path) as connection:
+        assert connection.execute("SELECT event, reason FROM halt_events ORDER BY id").fetchall() == [
+            ("halt", "operator stop"),
+            ("release", None),
+        ]
+
+
+def test_unreadable_halt_state_blocks_exposure(tmp_path: Path) -> None:
+    path = tmp_path / "journal.sqlite3"
+    journal = journal_at(path)
+    with sqlite3.connect(path) as connection:
+        connection.execute("ALTER TABLE halt_events RENAME TO unavailable_halt_events")
+    exchange = ExchangeStub()
+    now = datetime.now(UTC)
+    with pytest.raises(SubmissionError, match="Cannot verify journal halt state"):
+        submit_limit_order(exchange, journal, order(), now=now, live=True, risk=risk_context(now))
+    assert not exchange.orders
+    assert journal.unresolved() == ()
+    journal.close()
+
+
+def test_release_requires_empty_intents_and_snapshot_after_reconciliation(tmp_path: Path) -> None:
+    journal = journal_at(tmp_path / "journal.sqlite3")
+    request = order()
+    journal.record_intent(request, datetime.now(UTC))
+    journal.halt("operator stop")
+    context = risk_context(datetime.now(UTC))
+    assert context.snapshot is not None
+    with pytest.raises(SubmissionError, match="Unresolved intent"):
+        journal.release_halt(context.snapshot, maximum_age=10)
+    journal.reconcile(InfoStub(request), request.client_id, now=datetime.now(UTC))
+    with pytest.raises(SubmissionError, match="after reconciliation"):
+        journal.release_halt(context.snapshot, maximum_age=10)
+
+    context = risk_context(datetime.now(UTC))
+    assert context.snapshot is not None
+    with pytest.raises(SubmissionError, match="binding mismatch"):
+        journal.release_halt(replace(context.snapshot, network="mainnet"), maximum_age=10)
+    stale = replace(context.snapshot, clock=replace(context.snapshot.clock, monotonic_at=time.monotonic() - 11))
+    with pytest.raises(SubmissionError, match="stale"):
+        journal.release_halt(stale, maximum_age=10)
+    with pytest.raises(SubmissionError, match="halted"):
+        journal.assert_context(ExchangeStub(), context.account, reduce_only=False)
+    journal.release_halt(context.snapshot, maximum_age=10)
+    journal.close()
+
+
+def test_release_rejects_snapshot_taken_before_latest_halt(tmp_path: Path) -> None:
+    journal = journal_at(tmp_path / "journal.sqlite3")
+    journal.halt("operator stop")
+    snapshot = risk_context(datetime.now(UTC)).snapshot
+    assert snapshot is not None
+    journal.halt("renewed stop")
+    with pytest.raises(SubmissionError, match="after the halt"):
+        journal.release_halt(snapshot, maximum_age=10)
+    journal.close()
 
 
 @pytest.mark.parametrize("status", ["triggered", "invented"])

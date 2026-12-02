@@ -275,6 +275,13 @@ class OrderJournal:
                 self._connection.execute(
                     "CREATE TABLE IF NOT EXISTS btc_halt (id INTEGER PRIMARY KEY CHECK(id=1), reason TEXT NOT NULL)"
                 )
+                self._connection.execute("""CREATE TABLE IF NOT EXISTS halt_events (
+                    id INTEGER PRIMARY KEY,
+                    event TEXT NOT NULL CHECK(event IN ('halt', 'release')),
+                    recorded_at TEXT NOT NULL,
+                    reason TEXT,
+                    CHECK((event='halt' AND reason IS NOT NULL AND length(trim(reason)) > 0)
+                          OR (event='release' AND reason IS NULL)))""")
         except Exception:
             self.close()
             raise
@@ -287,11 +294,65 @@ class OrderJournal:
         with self._connection:
             self._connection.execute("INSERT OR IGNORE INTO btc_halt VALUES(1, ?)", (reason,))
 
+    def _latest_halt_event(self) -> tuple[str, datetime] | None:
+        try:
+            row = self._connection.execute(
+                "SELECT event, recorded_at FROM halt_events ORDER BY id DESC LIMIT 1"
+            ).fetchone()
+            if row is None:
+                return None
+            event, timestamp = row
+            if event not in ("halt", "release") or not isinstance(timestamp, str):
+                raise ValueError("Invalid halt event")
+            at = datetime.fromisoformat(timestamp)
+            _aware(at)
+        except (sqlite3.Error, ValueError):
+            raise SubmissionError("Cannot verify journal halt state") from None
+        return event, at
+
+    def halt(self, reason: str) -> None:
+        """Persist a stop before allowing any further exposure increases."""
+        if not isinstance(reason, str) or not reason.strip():
+            raise ValueError("Halt requires a reason")
+        with self._connection:
+            self._connection.execute(
+                "INSERT INTO halt_events(event, recorded_at, reason) VALUES('halt', ?, ?)",
+                (datetime.now(UTC).isoformat(), reason.strip()),
+            )
+
+    def release_halt(self, snapshot: AccountSnapshot, *, maximum_age: int) -> None:
+        """Explicitly release a stop using fresh authoritative account state."""
+        latest = self._latest_halt_event()
+        if latest is None or latest[0] != "halt":
+            raise SubmissionError("No active journal halt to release")
+        if self.unresolved():
+            raise SubmissionError("Unresolved intent: reconcile before releasing the journal halt")
+        now = datetime.now(UTC)
+        try:
+            snapshot.check(network=self.network, address=self.account_address, now=now, maximum_age=maximum_age)
+            _aware(snapshot.started_at)
+        except AccountSnapshotError as error:
+            raise SubmissionError(str(error)) from None
+        if not snapshot.started_at <= snapshot.clock.received_at <= now or (
+            snapshot.account.observed_at != snapshot.started_at
+        ):
+            raise SubmissionError("Inconsistent account snapshot timing")
+        self.assert_snapshot_after_reconciliation(snapshot)
+        if min(snapshot.started_at, snapshot.clock.exchange_at) <= latest[1]:
+            raise SubmissionError("Refresh account snapshot after the halt")
+        with self._connection:
+            self._connection.execute(
+                "INSERT INTO halt_events(event, recorded_at) VALUES('release', ?)", (now.isoformat(),)
+            )
+
     def assert_context(self, exchange: Exchange, account: Account, *, reduce_only: bool) -> None:
         if (exchange.network, exchange.account_address.lower()) != (self.network, self.account_address):
             raise SubmissionError("Exchange and journal network/account binding mismatch")
         if reduce_only:
             return
+        latest = self._latest_halt_event()
+        if latest is not None and latest[0] == "halt":
+            raise SubmissionError("Order journal is halted; explicit release required before increasing exposure")
         if self.unresolved():
             raise SubmissionError("Unresolved intent: reconcile before increasing exposure")
         row = self._connection.execute("SELECT reconciled_at FROM binding WHERE id=1").fetchone()
@@ -444,7 +505,8 @@ class OrderJournal:
                 "UPDATE intents SET status='reconciled', response_json=? WHERE client_id=?",
                 (json.dumps(root), client_id.lower()),
             )
-            self._connection.execute("UPDATE binding SET reconciled_at=? WHERE id=1", (now.isoformat(),))
+            completed_at = max(now, datetime.now(UTC))
+            self._connection.execute("UPDATE binding SET reconciled_at=? WHERE id=1", (completed_at.isoformat(),))
         return status
 
     def close(self) -> None:
@@ -569,6 +631,9 @@ def submit_limit_order(
         except AccountSnapshotError as error:
             raise SubmissionError(str(error)) from None
         check_order(order, risk.instrument, risk.quote, risk.account, risk.limits, now=now)
+        journal.assert_context(exchange, risk.account, reduce_only=order.reduce_only)
+        if not order.reduce_only:
+            journal.assert_snapshot_after_reconciliation(risk.snapshot)
     journal.record_intent(order, now.astimezone(UTC))
     try:
         response = exchange.order(order.coin, order.side == "buy", size, price, order_type, order.reduce_only, cloid)
