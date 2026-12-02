@@ -73,3 +73,23 @@ stale account evidence latches the journal. Restarting or passing midnight
 leaves the latch in place for operator review. Preserve the journal and
 reconcile exchange state before planning any recovery. This module has no
 signing, order submission, or automatic reset entry point.
+
+### Default-venue adoption cycle
+
+`adopt_default_venue(info, journal, baseline=...)` is a read-only readiness
+check for the native Hyperliquid account bound to the journal. Run it at
+startup and on each subsequent adoption cycle. It uses restart reconciliation
+before any snapshot and requires fresh, matching account evidence each time.
+Failed reconciliation or an invalid snapshot raises before granting readiness.
+
+A journal starts with a flat expectation. A future daemon can checkpoint
+independently accounted exposure with `record_expected_exposure`. Compare
+open orders by client ID, symbol, side, remaining size, price and reduce-only
+flag, and positions by symbol and signed size. Orders without a real client
+ID cannot match. A discrepancy latches a halt in SQLite that survives process
+restart and prevents checkpoint replacement. Preserve a halted journal for
+investigation.
+
+The adoption cycle grants no signing or submission capability. Wiring it
+into the daemon runner and connecting checkpoint writes to that runner's
+accounting remain follow-up work.

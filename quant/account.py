@@ -147,6 +147,7 @@ class AccountSnapshot:
     withdrawable: Decimal | None = None
     opening_equity: Decimal | None = None
     venue: Venue = Venue.DEFAULT
+    has_unidentified_orders: bool = False
 
     def check(self, *, network: str, address: str, now: datetime, maximum_age: int) -> None:
         if (self.network, self.account_address) != (network, _binding(network, address)):
@@ -301,6 +302,7 @@ class _Observation:
     orders: tuple[Order, ...]
     clock: ClockEvidence
     started_at: datetime
+    has_unidentified_orders: bool
 
 
 def _read_account(network: str, address: str, selected: Venue) -> _Observation:
@@ -340,6 +342,12 @@ def _read_account(network: str, address: str, selected: Venue) -> _Observation:
     orders = _orders(raw_orders, at=exchange_at, venue=selected)
     if latest.positions != first.positions or orders != _orders(repeated_orders, at=exchange_at, venue=selected):
         raise AccountSnapshotError("Account exposure changed during snapshot; retry read-only acquisition")
+    # A synthetic client ID is suitable for risk accounting, but cannot prove order identity.
+    has_unidentified_orders = any(
+        row.get("cloid") is None
+        for batch in (raw_orders, repeated_orders)
+        for row in cast(list[dict[str, object]], batch)
+    )
     if not isinstance(mids, dict):
         raise AccountSnapshotError("Malformed midpoint response")
     for symbol in set(latest.positions) | {order.coin for order in orders}:
@@ -356,6 +364,7 @@ def _read_account(network: str, address: str, selected: Venue) -> _Observation:
         orders,
         clock,
         started,
+        has_unidentified_orders,
     )
 
 
@@ -399,4 +408,5 @@ def load_account_snapshot(
         observed.withdrawable,
         day_baseline.opening_equity,
         selected,
+        observed.has_unidentified_orders,
     )
