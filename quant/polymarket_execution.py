@@ -389,18 +389,27 @@ class Journal:
             raise ExecutionError("An unresolved intent locks this account journal")
         self._db.execute(
             "INSERT INTO orders VALUES (?,?,?,NULL,?)",
-            (client_id, json.dumps(intent, sort_keys=True, allow_nan=False), "intent", now_ms),
+            (client_id, json.dumps(intent, sort_keys=True, allow_nan=False), "prepared", now_ms),
         )
         self._db.commit()
 
+    def _mark_submitting(self, client_id: str) -> None:
+        self._transition(client_id, "prepared", "submitting")
+
     def _record_submission(self, client_id: str, status: str, order_id: str | None = None) -> None:
-        if status not in {"unknown", "accepted", "rejected"} or self.get(client_id)[0] != "intent":
+        if status not in {"unknown", "accepted", "rejected"}:
             raise ExecutionError("Unknown journal transition")
-        self._db.execute(
-            "UPDATE orders SET status=?, order_id=COALESCE(?,order_id) WHERE client_id=?",
-            (status, order_id, client_id),
-        )
-        self._db.commit()
+        previous = "prepared" if status == "rejected" else "submitting"
+        self._transition(client_id, previous, status, order_id)
+
+    def _transition(self, client_id: str, previous: str, status: str, order_id: str | None = None) -> None:
+        with self._db:
+            result = self._db.execute(
+                "UPDATE orders SET status=?, order_id=? WHERE client_id=? AND status=?",
+                (status, order_id, client_id, previous),
+            )
+            if result.rowcount != 1:
+                raise ExecutionError("Unknown journal transition")
 
     def get(self, client_id: str) -> tuple[str, str | None, dict[str, object]]:
         row = self._db.execute("SELECT status,order_id,intent FROM orders WHERE client_id=?", (client_id,)).fetchone()
@@ -476,12 +485,21 @@ def submit_single_order(
     journal.begin(order.client_id, plan, now)
     try:
         signed = _signed_fok(session, order, state.book.token_id)
-        prepare_order(market, state.book, order, limits, now_ms=_now_ms())
-        if not 0 <= _now_ms() - state.sampled_at_ms <= limits.max_age_ms:
+        now = _now_ms()
+        prepare_order(market, state.book, order, limits, now_ms=now)
+        if not 0 <= now - state.sampled_at_ms <= limits.max_age_ms:
             raise ExecutionError("Account snapshot expired while signing")
     except Exception:
         journal._record_submission(order.client_id, "rejected")
         raise ExecutionError("Signing validation failed before submission; no request sent") from None
+    try:
+        journal._mark_submitting(order.client_id)
+    except sqlite3.Error:
+        raise ExecutionError("Submission checkpoint failed; no request sent; do not resend") from None
+    now = _now_ms()
+    if not 0 <= now - state.sampled_at_ms <= limits.max_age_ms:
+        raise ExecutionError("Account snapshot expired at the submission checkpoint; journal remains locked")
+    prepare_order(market, state.book, order, limits, now_ms=now)
     try:
         result = session.sdk.post_order(signed)
     except Exception:

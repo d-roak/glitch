@@ -154,6 +154,8 @@ def test_journal_persists_intent_and_blocks_unknown_restarts(tmp_path: Path) -> 
     path = tmp_path / "orders.sqlite"
     with Journal(path, WALLET) as journal:
         journal.begin("first", {"shares": "10"}, NOW)
+    with sqlite3.connect(path) as connection:
+        connection.execute("UPDATE orders SET status = 'intent'")
     with Journal(path, WALLET) as journal:
         with pytest.raises(ExecutionError, match="unresolved"):
             journal.begin("second", {}, NOW)
@@ -227,7 +229,7 @@ def test_live_fok_exact_shares_and_durable_intent(tmp_path: Path, monkeypatch: p
 
     def post(signed: SignedOrder) -> AcceptedOrder:
         with sqlite3.connect(path) as connection:
-            assert connection.execute("SELECT status FROM orders").fetchone() == ("intent",)
+            assert connection.execute("SELECT status FROM orders").fetchone() == ("submitting",)
         return original(signed)
 
     monkeypatch.setattr(sdk, "post_order", post)
@@ -248,6 +250,58 @@ def test_live_fok_exact_shares_and_durable_intent(tmp_path: Path, monkeypatch: p
     assert payload["order"]["signature"] == "0x" + "1" * 130
     assert payload["deferExec"] is False
     assert "postOnly" not in payload
+
+
+def test_interrupted_submission_checkpoint_stays_locked_after_restart(tmp_path: Path) -> None:
+    path = tmp_path / "orders.sqlite"
+    with Journal(path, WALLET) as journal:
+        journal.begin("first", {"shares": "10"}, NOW)
+        journal._mark_submitting("first")
+
+    with Journal(path, WALLET) as journal:
+        assert journal.get("first") == ("submitting", None, {"shares": "10"})
+        with pytest.raises(ExecutionError, match="transition"):
+            journal._record_submission("first", "rejected")
+        with pytest.raises(ExecutionError, match="unresolved"):
+            journal.begin("second", {}, NOW)
+
+
+def test_checkpoint_failure_never_posts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    sdk = FakeSDK()
+    session = live_session(monkeypatch, sdk)
+
+    def fail_checkpoint(client_id: str) -> None:
+        raise sqlite3.OperationalError("checkpoint failed")
+
+    path = tmp_path / "orders.sqlite"
+    with Journal(path, WALLET) as journal:
+        monkeypatch.setattr(journal, "_mark_submitting", fail_checkpoint)
+        with pytest.raises(ExecutionError, match="checkpoint"):
+            submit_single_order(market(), book(), order(), limits(), live=True, session=session, journal=journal)
+
+    assert sdk.post_calls == 0
+    with Journal(path, WALLET) as journal:
+        assert journal.get("first")[0] == "prepared"
+        with pytest.raises(ExecutionError, match="unresolved"):
+            journal.begin("second", {}, NOW)
+
+
+def test_expiry_during_checkpoint_never_posts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    sdk = FakeSDK()
+    session = live_session(monkeypatch, sdk)
+    with Journal(tmp_path / "orders.sqlite", WALLET) as journal:
+        mark_submitting = journal._mark_submitting
+
+        def checkpoint_then_expire(client_id: str) -> None:
+            mark_submitting(client_id)
+            monkeypatch.setattr("quant.polymarket_execution._now_ms", lambda: NOW + limits().max_age_ms + 1)
+
+        monkeypatch.setattr(journal, "_mark_submitting", checkpoint_then_expire)
+        with pytest.raises(ExecutionError, match="expired at the submission checkpoint"):
+            submit_single_order(market(), book(), order(), limits(), live=True, session=session, journal=journal)
+
+        assert journal.get("first")[0] == "submitting"
+    assert sdk.post_calls == 0
 
 
 def test_timeout_is_sanitized_and_persistently_locked(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -354,6 +408,7 @@ def test_wrong_signed_amount_never_posts(tmp_path: Path, monkeypatch: pytest.Mon
 def test_accepted_cannot_be_cleared_through_submission_transition(tmp_path: Path) -> None:
     with Journal(tmp_path / "orders.sqlite", WALLET) as journal:
         journal.begin("first", {}, NOW)
+        journal._mark_submitting("first")
         journal._record_submission("first", "accepted", "0x" + "c" * 64)
         with pytest.raises(ExecutionError, match="transition"):
             journal._record_submission("first", "rejected")
