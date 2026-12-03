@@ -1,4 +1,4 @@
-verify: verify-py verify-rs
+verify: verify-py verify-rs verify-binding-wheel
 
 verify-py:
     uv sync --locked
@@ -14,6 +14,9 @@ verify-rs:
     cargo nextest run --locked --offline --workspace --no-tests=pass
     cargo test --locked --offline --workspace --doc
     cargo deny check
+
+verify-binding-wheel:
+    ./tools/verify-binding-wheel.sh
 
 audit:
     uv run pip-audit
