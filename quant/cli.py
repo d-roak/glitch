@@ -14,6 +14,7 @@ from quant.carry_experiment import run_carry
 from quant.config import load_wallet_config
 from quant.data import ENDPOINTS, INTERVAL_MS, fetch_dataset, load_dataset, save_dataset
 from quant.ema3 import evaluate_ema3
+from quant.ema_vwap import run_study as run_ema_vwap
 from quant.ema_vwap_preview import public_preview
 from quant.experiment import write_experiment
 from quant.forward import evaluate_study
@@ -65,6 +66,11 @@ def parser() -> argparse.ArgumentParser:
     probe = commands.add_parser("research-ticks", help="Run the fixed delayed-imbalance quote diagnostic offline")
     probe.add_argument("--capture", type=Path, required=True)
     probe.add_argument("--output", type=Path, required=True)
+    ema_vwap = commands.add_parser("research-ema-vwap", help="Run the frozen BTC 3m EMA/VWAP study offline")
+    ema_vwap.add_argument("--output", type=Path, required=True)
+    ema_input = ema_vwap.add_mutually_exclusive_group(required=True)
+    ema_input.add_argument("--dataset", type=Path, help="Cached mainnet BTC 3m candles and hourly funding")
+    ema_input.add_argument("--replay", action="store_true", help="Recompute and verify the saved study offline")
     ibs = commands.add_parser("research-ibs", help="Test fixed daily BTC/ETH/SOL relative reversal from cached data")
     ibs.add_argument("--data-root", type=Path, default=Path("."))
     ibs.add_argument("--output", type=Path, required=True)
@@ -184,6 +190,10 @@ def main(arguments: Sequence[str] | None = None) -> int:
         with args.output.open("x", encoding="utf-8") as handle:
             handle.write(json.dumps(report, indent=2, allow_nan=False) + "\n")
         print(f"Saved {args.command} to {args.output}; live_eligible=false")
+        return 0
+    if args.command == "research-ema-vwap":
+        summary = run_ema_vwap(args.output, cache=args.dataset, replay=args.replay)
+        print(json.dumps(summary, indent=2, default=str, allow_nan=False))
         return 0
     if args.command == "research-ibs":
         summary = run_ibs(args.data_root, args.output, replay=args.replay)
