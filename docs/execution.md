@@ -55,3 +55,19 @@ The journal tracks submission uncertainty; it is not a position ledger. Never cl
 Before an explicitly authorized funded test, supply a verified daily-equity/transfer ledger and a controlled operator flow. Check account/API-wallet approval and permissions without exposing the credential. Source instrument precision and quotes from current exchange metadata/books. Record fill-level fees, funding, slippage and final reconciled positions. Passing offline tests does not establish live readiness or positive expectancy. No funded validation or strategy runner is included.
 
 Hyperliquid's `scheduleCancel` requires at least 5 seconds of lead time and allows at most 10 triggered deadlines per UTC day. Continuous GTC operation would need a monitored refresh loop, which this adapter does not provide. [Cancellation deadline](https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/api/exchange-endpoint#schedule-cancel-dead-mans-switch).
+
+## BTC testnet entry preflight
+
+`quant.btc_guard.btc_entry_budget` reads a dedicated native testnet account and
+requires a flat account, no open orders, and no unresolved journal intents. It
+returns a gross BTC entry ceiling equal to 10% of the smaller of equity and
+withdrawable collateral. The snapshot uses the lower withdrawable amount from
+the two account reads. Any future submitter must apply this ceiling to the
+actual order alongside the existing price, size, and exposure checks.
+
+Daily loss compares equity adjusted for net transfers with the attested UTC
+opening equity. Loss at or above 5%, an unresolved intent, or incomplete or
+stale account evidence latches the journal. Restarting or passing midnight
+leaves the latch in place for operator review. Preserve the journal and
+reconcile exchange state before planning any recovery. This module has no
+signing, order submission, or automatic reset entry point.

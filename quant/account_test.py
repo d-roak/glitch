@@ -1,16 +1,21 @@
 from __future__ import annotations
 
 import time
+from contextlib import closing
 from copy import deepcopy
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from pathlib import Path
 from typing import cast
 
 import pytest
 
 from quant import account as module
 from quant.account import AccountSnapshotError, ClockEvidence, DailyBaseline, load_account_snapshot
+from quant.btc_guard import btc_entry_budget
+from quant.execution import OrderJournal, SubmissionError, new_client_id
+from quant.risk import Order
 
 ADDRESS = "0x" + "0" * 40
 
@@ -285,3 +290,69 @@ def test_network_exception_is_sanitized(responses: dict[str, object], monkeypatc
     with pytest.raises(AccountSnapshotError, match="Public account request failed") as error:
         load_account_snapshot(network="testnet", account_address=ADDRESS, baseline=baseline)
     assert "sensitive" not in str(error.value)
+
+
+@pytest.fixture
+def flat_testnet(responses: dict[str, object]) -> None:
+    raw = cast(dict[str, object], responses["clearinghouseState"])
+    raw["assetPositions"] = []
+    for key in ("marginSummary", "crossMarginSummary"):
+        cast(dict[str, object], raw[key])["totalNtlPos"] = "0"
+    responses["frontendOpenOrders"] = []
+
+
+def test_btc_cap_uses_withdrawable_not_equity(tmp_path: Path, flat_testnet: None) -> None:
+    with closing(OrderJournal(tmp_path / "btc.sqlite3", network="testnet", account_address=ADDRESS)) as journal:
+        budget = btc_entry_budget(journal, baseline=baseline)
+    assert budget.coin == "BTC"
+    assert budget.maximum_notional == Decimal("980")
+    assert budget.snapshot.network == "testnet"
+
+
+def test_btc_guard_refuses_mainnet_before_reading(tmp_path: Path) -> None:
+    with closing(OrderJournal(tmp_path / "btc.sqlite3", network="mainnet", account_address=ADDRESS)) as journal:
+        with pytest.raises(SubmissionError, match="testnet"):
+            btc_entry_budget(journal, baseline=baseline)
+
+
+@pytest.mark.parametrize("failure", ["loss", "stale", "partial", "unknown", "exposed"])
+def test_btc_guard_latches_across_restart(
+    tmp_path: Path, responses: dict[str, object], flat_testnet: None, failure: str
+) -> None:
+    path = tmp_path / "btc.sqlite3"
+    raw = cast(dict[str, object], responses["clearinghouseState"])
+    if failure == "loss":
+        for key in ("marginSummary", "crossMarginSummary"):
+            cast(dict[str, object], raw[key])["accountValue"] = "9500"
+    elif failure == "stale":
+        raw["time"] = 1
+    elif failure == "partial":
+        cast(dict[str, object], raw["marginSummary"])["totalNtlPos"] = "1"
+    elif failure == "exposed":
+        responses["frontendOpenOrders"] = [open_order("BTC")]
+
+    with closing(OrderJournal(path, network="testnet", account_address=ADDRESS)) as journal:
+        if failure == "unknown":
+            order = Order(new_client_id(), "BTC", "buy", Decimal("0.001"), Decimal("100000"))
+            journal.record_intent(order, datetime.now(UTC))
+            journal.mark(order.client_id, "unknown")
+        with pytest.raises(SubmissionError, match="halt"):
+            btc_entry_budget(journal, baseline=baseline)
+
+    responses["clearinghouseState"] = object()  # A latched guard never calls the reader.
+    with closing(OrderJournal(path, network="testnet", account_address=ADDRESS)) as journal:
+        with pytest.raises(SubmissionError, match="already halted"):
+            btc_entry_budget(journal, baseline=baseline)
+
+
+def test_btc_daily_loss_removes_deposits(tmp_path: Path, responses: dict[str, object], flat_testnet: None) -> None:
+    raw = cast(dict[str, object], responses["clearinghouseState"])
+    for key in ("marginSummary", "crossMarginSummary"):
+        cast(dict[str, object], raw[key])["accountValue"] = "10400"
+
+    def with_deposit(at: datetime) -> DailyBaseline:
+        return replace(baseline(at), net_transfers=Decimal("1000"))
+
+    with closing(OrderJournal(tmp_path / "btc.sqlite3", network="testnet", account_address=ADDRESS)) as journal:
+        with pytest.raises(SubmissionError, match="UTC-day loss reached 5%"):
+            btc_entry_budget(journal, baseline=with_deposit)

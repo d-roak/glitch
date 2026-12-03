@@ -272,9 +272,20 @@ class OrderJournal:
                     request_json TEXT NOT NULL,
                     status TEXT NOT NULL CHECK(status IN ('pending','accepted','unknown','rejected','reconciled')),
                     response_json TEXT)""")
+                self._connection.execute(
+                    "CREATE TABLE IF NOT EXISTS btc_halt (id INTEGER PRIMARY KEY CHECK(id=1), reason TEXT NOT NULL)"
+                )
         except Exception:
             self.close()
             raise
+
+    def btc_halt_reason(self) -> str | None:
+        row = self._connection.execute("SELECT reason FROM btc_halt WHERE id=1").fetchone()
+        return str(row[0]) if row is not None else None
+
+    def halt_btc(self, reason: str) -> None:
+        with self._connection:
+            self._connection.execute("INSERT OR IGNORE INTO btc_halt VALUES(1, ?)", (reason,))
 
     def assert_context(self, exchange: Exchange, account: Account, *, reduce_only: bool) -> None:
         if (exchange.network, exchange.account_address.lower()) != (self.network, self.account_address):

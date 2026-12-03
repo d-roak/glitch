@@ -132,6 +132,8 @@ class AccountSnapshot:
     account: Account
     clock: ClockEvidence
     started_at: datetime
+    withdrawable: Decimal | None = None
+    opening_equity: Decimal | None = None
 
     def check(self, *, network: str, address: str, now: datetime, maximum_age: int) -> None:
         if (self.network, self.account_address) != (network, _binding(network, address)):
@@ -147,13 +149,24 @@ def _timestamp(value: object) -> datetime:
     return datetime.fromtimestamp(value / 1000, UTC)
 
 
-def _state(value: object) -> tuple[Decimal, dict[str, Decimal], dict[str, Decimal], datetime]:
+@dataclass(frozen=True)
+class _NativeState:
+    equity: Decimal
+    positions: dict[str, Decimal]
+    marks: dict[str, Decimal]
+    at: datetime
+    withdrawable: Decimal
+
+
+def _state(value: object) -> _NativeState:
     root = _object(
         value, "assetPositions crossMaintenanceMarginUsed crossMarginSummary marginSummary time withdrawable"
     )
-    for name in ("crossMaintenanceMarginUsed", "withdrawable"):
-        if _decimal(root[name], name) < 0:
-            raise AccountSnapshotError(f"{name} must be nonnegative")
+    if _decimal(root["crossMaintenanceMarginUsed"], "crossMaintenanceMarginUsed") < 0:
+        raise AccountSnapshotError("crossMaintenanceMarginUsed must be nonnegative")
+    withdrawable = _decimal(root["withdrawable"], "withdrawable")
+    if withdrawable < 0:
+        raise AccountSnapshotError("withdrawable must be nonnegative")
     equity = Decimal(0)
     total_notional = Decimal(0)
     for name in ("crossMarginSummary", "marginSummary"):
@@ -207,7 +220,7 @@ def _state(value: object) -> tuple[Decimal, dict[str, Decimal], dict[str, Decima
         position_total += value
     if position_total != total_notional:
         raise AccountSnapshotError("Account position total does not match the complete position list")
-    return equity, positions, marks, _timestamp(root["time"])
+    return _NativeState(equity, positions, marks, _timestamp(root["time"]), withdrawable)
 
 
 def _orders(value: object, *, at: datetime) -> tuple[Order, ...]:
@@ -296,29 +309,40 @@ def load_account_snapshot(
     raw_orders = query("frontendOpenOrders")
     mids = query("allMids")
     repeated_orders = query("frontendOpenOrders")
-    equity, positions, marks, exchange_at = _state(query("clearinghouseState"))
+    latest = _state(query("clearinghouseState"))
+    exchange_at = latest.at
     if query("userAbstraction") != mode:
         raise AccountSnapshotError("Account abstraction changed during snapshot acquisition")
     received = datetime.now(UTC)
     elapsed = time.monotonic() - tick
     if not 0 <= elapsed <= 5 or abs((received - started).total_seconds() - elapsed) > 0.5:
         raise AccountSnapshotError("Account request exceeded 5 seconds or local clock jumped")
-    if first[3] > exchange_at or abs((first[3] - started).total_seconds()) > 2:
+    if first.at > exchange_at or abs((first.at - started).total_seconds()) > 2:
         raise AccountSnapshotError("Initial exchange timestamp stale or reversed")
     clock = ClockEvidence(exchange_at, received, tick + elapsed)
     clock.check(now=received, monotonic_now=tick + elapsed, maximum_age=5)
     orders = _orders(raw_orders, at=exchange_at)
-    if positions != first[1] or orders != _orders(repeated_orders, at=exchange_at):
+    if latest.positions != first.positions or orders != _orders(repeated_orders, at=exchange_at):
         raise AccountSnapshotError("Account exposure changed during snapshot; retry read-only acquisition")
     if not isinstance(mids, dict):
         raise AccountSnapshotError("Malformed midpoint response")
-    for symbol in set(positions) | {order.coin for order in orders}:
+    for symbol in set(latest.positions) | {order.coin for order in orders}:
         if symbol not in mids:
             raise AccountSnapshotError(f"Missing public valuation for {symbol}")
-        marks[symbol] = max(marks.get(symbol, Decimal(0)), _decimal(mids[symbol], "midpoint", positive=True))
+        latest.marks[symbol] = max(
+            latest.marks.get(symbol, Decimal(0)), _decimal(mids[symbol], "midpoint", positive=True)
+        )
     day_baseline = baseline(exchange_at)
     if not isinstance(day_baseline, DailyBaseline):
         raise AccountSnapshotError("Daily baseline provider must return a DailyBaseline")
-    pnl = day_baseline.pnl(equity, exchange_at, network, address)
-    account = Account(equity, positions, orders, marks, pnl, started)
-    return AccountSnapshot(network, address, account, clock, started)
+    pnl = day_baseline.pnl(latest.equity, exchange_at, network, address)
+    account = Account(latest.equity, latest.positions, orders, latest.marks, pnl, started)
+    return AccountSnapshot(
+        network,
+        address,
+        account,
+        clock,
+        started,
+        min(first.withdrawable, latest.withdrawable),
+        day_baseline.opening_equity,
+    )
