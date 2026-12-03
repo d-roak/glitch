@@ -239,6 +239,14 @@ def test_loads_all_exposure_and_transfer_adjusted_loss(responses: dict[str, obje
     result.check(network="testnet", address=ADDRESS, now=datetime.now(UTC), maximum_age=10)
 
 
+@pytest.mark.parametrize("client_id", [None, "0x" + "A" * 32])
+def test_snapshot_preserves_open_order_identity_evidence(responses: dict[str, object], client_id: str | None) -> None:
+    responses["frontendOpenOrders"] = [dict(open_order(), cloid=client_id)]
+    snapshot = load_account_snapshot(network="testnet", account_address=ADDRESS, baseline=baseline)
+    assert snapshot.has_unidentified_orders is (client_id is None)
+    assert snapshot.account.open_orders[0].client_id == (client_id or f"0x{5:032x}").lower()
+
+
 def test_zero_midnight_equity_allows_verified_first_deposit(responses: dict[str, object]) -> None:
     result = load_account_snapshot(
         network="testnet",

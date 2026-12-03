@@ -9,7 +9,7 @@ import os
 import re
 import sqlite3
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
@@ -19,7 +19,15 @@ from typing import Literal, Protocol, cast
 from hyperliquid.utils.signing import OrderRequest, OrderType, order_request_to_order_wire
 from hyperliquid.utils.types import Cloid
 
-from quant.account import AccountSnapshot, AccountSnapshotError, DailyBaseline, Venue, load_account_snapshot
+from quant.account import (
+    AccountSnapshot,
+    AccountSnapshotError,
+    DailyBaseline,
+    Venue,
+    _decimal,
+    _symbol,
+    load_account_snapshot,
+)
 from quant.risk import Account, Instrument, Order, Quote, RiskLimits, check_order
 
 TimeInForce = Literal["Ioc", "Gtc"]
@@ -254,6 +262,43 @@ class DaemonEvent:
     details: dict[str, object]
 
 
+def _encode_exposure(orders: tuple[Order, ...], positions: Mapping[str, Decimal]) -> tuple[str, str]:
+    # Integer ratios represent equal Decimal values identically, regardless of scale or context.
+    encoded_orders = {}
+    for order in orders:
+        if (
+            re.fullmatch(r"0x[0-9a-f]{32}", order.client_id) is None
+            or order.client_id in encoded_orders
+            or order.side not in ("buy", "sell")
+            or type(order.reduce_only) is not bool
+        ):
+            raise SubmissionError("Invalid expected order identity or attributes")
+        encoded_orders[order.client_id] = (
+            _symbol(order.coin, Venue.DEFAULT),
+            order.side,
+            _decimal(order.quantity, "remaining quantity", positive=True).as_integer_ratio(),
+            _decimal(order.limit_price, "limit price", positive=True).as_integer_ratio(),
+            order.reduce_only,
+        )
+    encoded_positions = {}
+    for coin, size in positions.items():
+        quantity = _decimal(size, "position size")
+        if not quantity:
+            raise SubmissionError("Expected positions must have nonzero size")
+        encoded_positions[_symbol(coin, Venue.DEFAULT)] = quantity.as_integer_ratio()
+    return json.dumps(encoded_orders, sort_keys=True), json.dumps(encoded_positions, sort_keys=True)
+
+
+@dataclass(frozen=True)
+class VenueAdoption:
+    snapshot: AccountSnapshot | None
+    halt_reason: str | None = None
+
+    @property
+    def ready(self) -> bool:
+        return self.snapshot is not None and self.halt_reason is None
+
+
 class OrderJournal:
     """Account-bound intent records with one owner per journal file."""
 
@@ -309,6 +354,12 @@ class OrderJournal:
                     reason TEXT,
                     CHECK((event='halt' AND reason IS NOT NULL AND length(trim(reason)) > 0)
                           OR (event='release' AND reason IS NULL)))""")
+                self._connection.execute("""CREATE TABLE IF NOT EXISTS default_venue_adoption (
+                    id INTEGER PRIMARY KEY CHECK(id=1),
+                    expected_orders TEXT NOT NULL,
+                    expected_positions TEXT NOT NULL,
+                    halt_reason TEXT)""")
+                self._connection.execute("INSERT OR IGNORE INTO default_venue_adoption VALUES(1, '{}', '{}', NULL)")
                 if initialize_daemon:
                     for statement in _DAEMON_SCHEMA.values():
                         self._connection.execute(statement)
@@ -388,6 +439,7 @@ class OrderJournal:
             "intents",
             "btc_halt",
             "halt_events",
+            "default_venue_adoption",
             *_DAEMON_SCHEMA,
         }:
             raise SubmissionError("Unsupported daemon journal schema; preserve it and use a new path")
@@ -584,6 +636,47 @@ class OrderJournal:
             )
         )
 
+    def record_expected_exposure(self, *, orders: tuple[Order, ...], positions: Mapping[str, Decimal]) -> None:
+        """Checkpoint independently known default-venue exposure for the next adoption cycle."""
+        encoded = _encode_exposure(orders, positions)
+        with self._connection:
+            cursor = self._connection.execute(
+                "UPDATE default_venue_adoption SET expected_orders=?, expected_positions=? "
+                "WHERE id=1 AND halt_reason IS NULL",
+                encoded,
+            )
+            if cursor.rowcount != 1:
+                raise SubmissionError("Cannot replace expected exposure while adoption is halted")
+
+    def _adoption_halt(self) -> str | None:
+        row = self._connection.execute("SELECT halt_reason FROM default_venue_adoption WHERE id=1").fetchone()
+        if row is None:
+            raise SubmissionError("Missing default-venue adoption state")
+        return cast(str | None, row[0])
+
+    def _compare_adoption_snapshot(self, snapshot: AccountSnapshot) -> VenueAdoption:
+        """Compare a verified snapshot and latch discrepancies in one journal transaction."""
+        actual_orders, actual_positions = _encode_exposure(snapshot.account.open_orders, snapshot.account.positions)
+        with self._connection:
+            row = self._connection.execute(
+                "SELECT expected_orders, expected_positions, halt_reason FROM default_venue_adoption WHERE id=1"
+            ).fetchone()
+            if row is None:
+                raise SubmissionError("Missing default-venue adoption state")
+            expected_orders, expected_positions, halt_reason = row
+            if halt_reason is not None:
+                return VenueAdoption(None, halt_reason)
+            differences = []
+            if snapshot.has_unidentified_orders or actual_orders != expected_orders:
+                differences.append("open orders")
+            if actual_positions != expected_positions:
+                differences.append("positions")
+            if differences:
+                reason = "Default venue differs from expected " + " and ".join(differences)
+                self._connection.execute("UPDATE default_venue_adoption SET halt_reason=? WHERE id=1", (reason,))
+                return VenueAdoption(None, reason)
+        return VenueAdoption(snapshot)
+
     def intent_coin(self, client_id: str) -> str:
         row = self._connection.execute("SELECT coin FROM intents WHERE client_id=?", (client_id.lower(),)).fetchone()
         if row is None:
@@ -715,6 +808,18 @@ def reconcile_restart(
     )
     journal.assert_snapshot_after_reconciliation(snapshot)
     return snapshot
+
+
+def adopt_default_venue(
+    info: OrderInfo, journal: OrderJournal, *, baseline: Callable[[datetime], DailyBaseline]
+) -> VenueAdoption:
+    """Run one read-only adoption cycle. Only a fresh match grants readiness."""
+    halt_reason = journal._adoption_halt()
+    if halt_reason is not None:
+        return VenueAdoption(None, halt_reason)
+    snapshot = reconcile_restart(info, journal, baseline=baseline)
+    snapshot.check(network=journal.network, address=journal.account_address, now=datetime.now(UTC), maximum_age=5)
+    return journal._compare_adoption_snapshot(snapshot)
 
 
 def cancel_order(exchange: Exchange, journal: OrderJournal, client_id: str, *, live: bool) -> None:
