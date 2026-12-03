@@ -40,6 +40,8 @@ An uncalibrated normal-price scenario converts distance to the opening strike in
 
 The entry ladder requires a conservative probability minus all-in acquisition cost edge of 4, 6 and 8 percentage points. Each increment is 5 shares, at least 60 seconds apart, with a maximum of 3 clips. One aggregate cash budget covers BTC/ETH/SOL together. Pending exposure blocks new entries. A falling mark price alone is never a reason to add; there is no size doubling.
 
+Each addition must also strictly exceed the last accepted after-fee edge for its condition. Paper entries record that edge. Older entries without edge evidence still reserve cash but cannot support another tranche for their condition.
+
 These probabilities are scenario assumptions, not calibrated forecasts. A binary token price and a futures price have different units. A perpetual hedge cannot guarantee the binary payout, particularly near expiry or when oracles disagree. Calibration, delayed-book replay and out-of-sample outcomes remain required before any live eligibility.
 
 ## Sources and rejected shortcuts
@@ -60,7 +62,7 @@ The output file must be new, its parent must already exist, and symlink paths ar
 
 The cases show when fees erase a nominal two-cent paired discount; a deliberately larger paired discount; compatible ordered thresholds; an uncalibrated probability interval; and three equal increments followed by a refused fourth. Invented books with abundant depth cannot establish execution quality or a real opportunity frequency. There is no realized PnL or success-rate estimate.
 
-The [first synthetic result ledger](experiments/polymarket-scenarios-001.md) records exact costs and interpretation limits.
+The [first synthetic result ledger](experiments/polymarket-scenarios-001.md) records the historical inputs, exact costs and interpretation limits. The revised ladder fixture uses assumed lower probability bounds of 0.70, 0.75, 0.80 and 0.85 with the same 0.50 ask and 60-second spacing. The accepted after-fee edges are 0.1825, 0.2325 and 0.2825. The fourth clip still exceeds the position cap. The three accepted clips still cost 7.762500 pUSD in total. Use a new report path with the revised source.
 
 ## Execution limits
 

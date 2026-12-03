@@ -119,10 +119,10 @@ def _cases(market: Market) -> list[dict[str, object]]:
     # Deliberately supplied probabilities test sizing rules, not predictive skill.
     portfolio = PaperPortfolio(cash_budget=D("20"))
     clips: list[object] = []
-    for offset in range(4):
+    for offset, lower in enumerate(("0.70", "0.75", "0.80", "0.85")):
         now = NOW + offset * 60_000
         assumed = ProbabilityBounds(
-            market.condition_id, market.rule_hash, now, D("0.8"), D("0.9"), "supplied_probability_bounds"
+            market.condition_id, market.rule_hash, now, D(lower), D("0.9"), "supplied_probability_bounds"
         )
         portfolio, order = incremental_entry(
             market, _book(market, "up", "0.50", now), assumed, portfolio, side="up", now_ms=now
