@@ -4,6 +4,19 @@ On 2026-09-17, 42 declared comparisons produced no historical leads: 36 complete
 
 These were separate simulated 100 USDC accounts at 25% entry allocation. Hourly tests used the existing 200-day caches; 15-minute tests aggregated the 14-day pair caches. Return percentages are net account returns over those windows, not annualized yields. Historical oracle prices were unavailable, so funding uses the candle-open proxy.
 
+## Cross-market breadth
+
+| Rule | Intended markets | Completed | Historical leads |
+| --- | ---: | ---: | ---: |
+| Connors R2 | 11 | 10 | 0 |
+| Alvarez RSI5 | 11 | 10 | 0 |
+| Bollinger Method I | 11 | 10 | 0 |
+| BTC session reversal | 1 | 1 | 0 |
+| ETH session reversal | 1 | 1 | 0 |
+| 15-minute reversal | 7 | 4 | Exploratory only |
+
+This table summarizes the frozen ledger. There were no single-asset leads or multiple markets passing the same rule. The session rules each apply to a single market by design.
+
 ## Positive totals that still failed
 
 | Adaptation | Base return | Stress return | Closed trades | Why rejected |
@@ -27,4 +40,4 @@ BTC's 72.2% observed win rate came from 18 trades. That is insufficient evidence
 
 The software-correction reproduction in `reports/replication-002` preserves all 42 original candidate statistics and decisions exactly; only control-error reporting and declared source hashes change. Its [provenance](replication-002-provenance.json) identifies schema 2. This is the same hypothesis batch, not 42 new trials. Its exact offline replay also passed.
 
-Reproduce the current version using [replication instructions](../replication.md). Both runtime reports are local ignored artifacts. The original seven source files are preserved under `reports/source-snapshots/replication-001/`, with hashes matching its declaration. Missing original inputs or changed code must fail replay rather than silently regenerate another experiment.
+See the [replication instructions](../replication.md) for running the current schema. Both historical runtime reports are local ignored artifacts. The original seven source files are preserved under `reports/source-snapshots/replication-001/`, with hashes matching its declaration. Missing original inputs or changed code must fail replay rather than silently regenerate another experiment.

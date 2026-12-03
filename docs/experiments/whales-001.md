@@ -47,7 +47,7 @@ The three selected winners report zero monthly volume. Preserve this observation
 
 ### Original capture results
 
-The offline result file `whales-001-results-v2.json` is absent from this checkout. All 17 requests returned HTTP 200; no HTTP 429 occurred. All four accounts returned empty fill and funding arrays for the declared 24 hours and had zero native perpetual positions at their respective snapshots.
+The full offline results file (`whales-001-results-v2.json`) is absent from this checkout. All 17 requests returned HTTP 200; no HTTP 429 occurred. All four accounts returned empty fill and funding arrays for the declared 24 hours and had zero native perpetual positions at their respective snapshots.
 
 | Public account | Leaderboard monthly PnL | Leaderboard monthly volume | Portfolio monthly PnL change | Portfolio monthly volume |
 | --- | ---: | ---: | ---: | ---: |
@@ -64,7 +64,7 @@ A separate post-hoc follow-up uses the same cached leaderboard and selects the h
 
 ### Active-account follow-up
 
-The result files `whales-active-001-results.json` and `whales-active-001-results-v2.json` are absent from this checkout. The first analysis attempt rejected an unrecognized `Spot Dust Conversion` row. A regression test now verifies that this known spot-only event is excluded and cannot enter native perpetual accounting. Earlier results remain preserved; the v2 reports use the revised parser and include record coverage times.
+The full offline results file (`whales-active-001-results-v2.json`) is absent from this checkout. The first analysis attempt (`whales-active-001-results.json`, also absent) rejected an unrecognized `Spot Dust Conversion` row. A regression test now verifies that this known spot-only event is excluded and cannot enter native perpetual accounting. Earlier results remain preserved; the v2 reports use the revised parser and include record coverage times.
 
 The follow-up completed four additional HTTP 200 requests without another leaderboard GET. Total actual requests across both studies: 21, with no rate-limit responses or retries.
 

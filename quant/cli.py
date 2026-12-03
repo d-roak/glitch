@@ -14,6 +14,7 @@ from quant.carry_experiment import run_carry
 from quant.config import load_wallet_config
 from quant.data import ENDPOINTS, INTERVAL_MS, fetch_dataset, load_dataset, save_dataset
 from quant.ema3 import evaluate_ema3
+from quant.ema_vwap_preview import public_preview
 from quant.experiment import write_experiment
 from quant.forward import evaluate_study
 from quant.ibs import run_ibs
@@ -22,6 +23,7 @@ from quant.pair_experiment import run_pairs
 from quant.polymarket_research import run_scenarios
 from quant.replication import run_replication
 from quant.screen import screen_rwa
+from quant.strategy_catalog import evaluate, strategies
 from quant.tick_probe import evaluate_ticks
 from quant.tick_quality import summarize_ticks
 from quant.ticks import capture_ticks
@@ -43,6 +45,12 @@ def _milliseconds(value: str) -> int:
 def parser() -> argparse.ArgumentParser:
     result = argparse.ArgumentParser(prog="glitch", description="Hyperliquid and Polymarket research tools")
     commands = result.add_subparsers(dest="command", required=True)
+    commands.add_parser("strategies", help="List single-instrument signal rules")
+    signals = commands.add_parser("strategy-signals", help="Export signals from a validated dataset")
+    signals.add_argument("--dataset", type=Path, required=True)
+    signals.add_argument("--strategy", choices=[rule.name for rule in strategies()], required=True)
+    preview = commands.add_parser("preview-ema-vwap", help="Read the latest completed BTC EMA/VWAP signal")
+    preview.add_argument("--network", choices=sorted(ENDPOINTS), required=True)
     whales = commands.add_parser("research-whales", help="Analyze a verified public-wallet capture offline")
     whales.add_argument("--capture", type=Path, required=True)
     whales.add_argument("--output", type=Path, required=True)
@@ -140,6 +148,18 @@ def main(arguments: Sequence[str] | None = None) -> int:
     if args.command == "evaluate-ema3":
         signal = evaluate_ema3(load_dataset(args.dataset), as_of_ms=args.as_of_ms)
         print(json.dumps(asdict(signal), indent=2, default=str, allow_nan=False))
+        return 0
+    if args.command == "strategies":
+        print(json.dumps([asdict(rule) for rule in strategies()], indent=2))
+        return 0
+    if args.command == "strategy-signals":
+        signals = evaluate(load_dataset(args.dataset), args.strategy)
+        print(json.dumps({"strategy": args.strategy, "signals": [asdict(row) for row in signals]}, indent=2))
+        return 0
+    if args.command == "preview-ema-vwap":
+        report = {"strategy": "ema_vwap_3", "network": args.network, "coin": "BTC", "live_eligible": False}
+        report.update(asdict(public_preview(args.network)))
+        print(json.dumps(report, indent=2, default=str, allow_nan=False))
         return 0
     if args.command == "research-whales":
         report = write_study(args.capture, args.output)

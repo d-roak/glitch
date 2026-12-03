@@ -8,6 +8,7 @@
 - [Architecture](architecture.md): component boundaries and safety properties.
 - [Research protocol](research.md): causal evaluation and promotion criteria.
 - [Market data](data.md): source, dataset schema and coverage checks.
+- [Strategy catalog and BTC preview](strategy-catalog.md)
 - [Risk](risk.md): account exposure, accounting and rejection rules.
 - [EMA(3) offline verification](ema3.md)
 - [Execution](execution.md): testnet, paper and live controls.
