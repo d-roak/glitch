@@ -112,42 +112,75 @@ Any deliberate arithmetic change needs a separate engine ID and declaration. Pre
 
 ## Proposed `glitch-num` API (#168)
 
-Sketch of the public interface, independent of a backend type. Use an owned context and return checked failures. Preserve the `Decimal` quantum and signed zero for serialization. Compare finite values exactly and require validation at the venue boundary. Existing engine calls obtain a decimal-to-f64 conversion only after decimal `ln`; SDK callers apply their stricter round-trip policy.
+Keep the backend private and expose finite decimals, validated financial newtypes and integer tick/lot representations. Use explicit rounding in both the parity and new-engine APIs. Python bindings can exchange canonical strings. Only the relative-engine diagnostics adapter needs the CPython decimal-to-f64 result, behind the feature boundary in [#168](https://github.com/ziku-io/glitch/issues/168).
 
 ```rust
-pub struct Decimal { /* private fields */ }
-pub struct PyContext { /* private fields */ }
+pub struct Dec { /* private fields */ }
+pub struct Price(Dec);
+pub struct Qty(Dec);
+pub struct Money(Dec);
+pub struct Rate(Dec);
+pub struct Lots(i128);
+pub struct Ticks(i128);
+pub struct Instrument {
+    pub coin: String,
+    pub sz_decimals: u32,
+}
 
-pub enum Rounding { HalfEven, Ceiling, Down, Floor }
+pub enum RoundingMode { HalfEven, Ceiling, Down, Floor, Up }
 pub enum NumError {
     InvalidSyntax, InvalidContext, InvalidOperation, DivisionByZero,
     Overflow, Underflow, InexactConversion,
 }
 
-impl Decimal {
+impl Dec {
     pub fn parse(text: &str) -> Result<Self, NumError>;
     pub fn to_canonical_string(&self) -> String;
     pub fn compare(&self, rhs: &Self) -> std::cmp::Ordering;
-    pub fn to_f64_rounded(&self) -> Result<f64, NumError>;
-    pub fn to_f64_exact(&self) -> Result<f64, NumError>;
+    pub fn checked_add(&self, rhs: &Self) -> Result<Self, NumError>;
+    pub fn checked_sub(&self, rhs: &Self) -> Result<Self, NumError>;
+    pub fn mul_round(&self, rhs: &Self, exponent: i32, mode: RoundingMode) -> Result<Self, NumError>;
+    pub fn div_round(&self, rhs: &Self, exponent: i32, mode: RoundingMode) -> Result<Self, NumError>;
+    pub fn quantize(&self, exponent: i32, mode: RoundingMode) -> Result<Self, NumError>;
+    #[cfg(feature = "diagnostics")]
+    pub fn to_f64_lossy(&self) -> Result<f64, NumError>;
 }
 
-impl PyContext {
-    pub fn new(precision: u32, rounding: Rounding, emin: i32, emax: i32) -> Result<Self, NumError>;
-    pub fn python_default() -> Self;
-    pub fn add(&self, lhs: &Decimal, rhs: &Decimal) -> Result<Decimal, NumError>;
-    pub fn sub(&self, lhs: &Decimal, rhs: &Decimal) -> Result<Decimal, NumError>;
-    pub fn mul(&self, lhs: &Decimal, rhs: &Decimal) -> Result<Decimal, NumError>;
-    pub fn div(&self, lhs: &Decimal, rhs: &Decimal) -> Result<Decimal, NumError>;
-    pub fn quantize(&self, value: &Decimal, exponent: i32, mode: Rounding) -> Result<Decimal, NumError>;
-    pub fn normalize(&self, value: &Decimal) -> Result<Decimal, NumError>;
-    pub fn pow_u32(&self, value: &Decimal, exponent: u32) -> Result<Decimal, NumError>;
-    pub fn sqrt(&self, value: &Decimal) -> Result<Decimal, NumError>;
-    pub fn ln(&self, value: &Decimal) -> Result<Decimal, NumError>;
+impl Price { pub fn new(value: Dec) -> Result<Self, NumError>; }
+impl Qty { pub fn new(value: Dec) -> Result<Self, NumError>; }
+impl Money { pub fn new(value: Dec) -> Result<Self, NumError>; }
+impl Rate { pub fn new(value: Dec) -> Result<Self, NumError>; }
+impl Lots { pub fn from_dec_exact(value: &Qty, lot_exponent: i32) -> Result<Self, NumError>; }
+impl Ticks { pub fn from_dec_exact(value: &Price, tick_exponent: i32) -> Result<Self, NumError>; }
+
+pub mod py_context {
+    use super::{Dec, NumError, RoundingMode};
+
+    pub struct PyContext { /* private fields */ }
+    pub struct Traps { /* private fields */ }
+
+    impl PyContext {
+        pub fn new(
+            precision: u32, rounding: RoundingMode, emin: i32, emax: i32, traps: Traps,
+        ) -> Result<Self, NumError>;
+        pub fn default28() -> Self;
+        pub fn half_even(precision: u32) -> Result<Self, NumError>;
+        pub fn add(&self, lhs: &Dec, rhs: &Dec) -> Result<Dec, NumError>;
+        pub fn sub(&self, lhs: &Dec, rhs: &Dec) -> Result<Dec, NumError>;
+        pub fn mul(&self, lhs: &Dec, rhs: &Dec) -> Result<Dec, NumError>;
+        pub fn div(&self, lhs: &Dec, rhs: &Dec) -> Result<Dec, NumError>;
+        pub fn quantize(&self, value: &Dec, exponent: i32, mode: RoundingMode) -> Result<Dec, NumError>;
+        pub fn normalize(&self, value: &Dec) -> Result<Dec, NumError>;
+        pub fn pow_u32(&self, value: &Dec, exponent: u32) -> Result<Dec, NumError>;
+        pub fn sqrt(&self, value: &Dec) -> Result<Dec, NumError>;
+        pub fn ln(&self, value: &Dec) -> Result<Dec, NumError>;
+    }
 }
 ```
 
-Define `python_default` as precision 28 with half-even rounding, `Emin=-999999`, `Emax=999999` and clamp off. Specify round-to-nearest-even for the transcendental calls regardless of context rounding. Match CPython's finite subnormal behavior and map signals at each call site before exposing this API. This proposal has no implementation dependency on the spike binary.
+Define `default28` with precision 28, half-even rounding, `Emin=-999999`, `Emax=999999` and clamp off. `half_even` supplies the same exponent range and default CPython traps. Outside the parity module, exact add/subtract must reject overflow and multiplication/division require a mode and result exponent. The explicit-quantum operations should round directly from the exact mathematical value. Do not overload the multiplication or division operators. Validate financial newtypes at their existing consumer limits, including 24 significant digits and exponent magnitude 24 at the Hyperliquid risk boundary. Preserve quantum and signed zero when serializing `Dec`.
+
+Specify round-to-nearest-even for transcendental calls regardless of context rounding. Match CPython's finite subnormal behavior and map signals at each call site before exposing this API. SDK adapters own any venue-specific conversion and exact round-trip validation. This proposal has no implementation dependency on the spike binary.
 
 ## Remaining scope
 
