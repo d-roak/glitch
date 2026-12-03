@@ -36,14 +36,14 @@ Research Hyperliquid crypto/RWA perpetual algorithms and Polymarket BTC/ETH/SOL 
 ## Workflow
 
 1. Preserve existing user changes.
-2. Open a GitHub issue in `glitch-trading/glitch` before a fix or feature. Record the failure and verification.
+2. Open a GitHub issue in `ziku-io/glitch` before a fix or feature. Record the failure and verification.
 3. Write rejection and accounting regression tests before financial behavior changes.
 4. Review signing, orders, risk and credentials with the audit skill.
 5. Run `just verify`. Commit, push, deploy and remote repository changes require explicit instructions.
 
 ### Direct-to-main exception
 
-For `glitch-trading/glitch`, direct commits and non-force pushes to `main` are permitted when the owner explicitly requests the respective action. Otherwise use a feature branch and pull request. This repository-specific exception overrides inherited branch-only guidance; verification, secret exclusion and the prohibition on force-pushing shared history still apply.
+For `ziku-io/glitch`, direct commits and non-force pushes to `main` are permitted when the owner explicitly requests the respective action. Otherwise use a feature branch and pull request. This repository-specific exception overrides inherited branch-only guidance; verification, secret exclusion and the prohibition on force-pushing shared history still apply.
 
 ## Trading invariants
 
