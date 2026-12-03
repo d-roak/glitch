@@ -14,7 +14,7 @@ from hyperliquid.utils.signing import OrderRequest, OrderType, order_request_to_
 from hyperliquid.utils.types import Cloid
 
 from quant import execution as execution_module
-from quant.account import AccountSnapshot, ClockEvidence
+from quant.account import AccountSnapshot, ClockEvidence, Venue
 from quant.account_test import baseline
 from quant.execution import (
     OrderJournal,
@@ -737,5 +737,20 @@ def test_gtc_deadline_needs_five_seconds_remaining_even_with_long_risk_ages(
     exchange = ExchangeStub()
     with pytest.raises(SubmissionError, match="Cancellation deadline"):
         submit_limit_order(exchange, journal, order(), now=now, live=True, risk=context, time_in_force="Gtc")
+    assert not exchange.orders
+    assert journal.unresolved() == ()
+
+
+def test_xyz_snapshot_cannot_authorize_native_submission(tmp_path: Path) -> None:
+    journal = journal_at(tmp_path / "journal.sqlite3")
+    exchange = ExchangeStub()
+    now = datetime.now(UTC)
+    risk = risk_context(now)
+    assert risk.snapshot is not None
+    xyz_risk = replace(risk, snapshot=replace(risk.snapshot, venue=Venue.XYZ))
+
+    with pytest.raises(SubmissionError, match="native account snapshot"):
+        submit_limit_order(exchange, journal, order(), now=now, live=True, risk=xyz_risk)
+
     assert not exchange.orders
     assert journal.unresolved() == ()

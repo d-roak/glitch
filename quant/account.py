@@ -1,4 +1,4 @@
-"""Read-only, native-perpetual account snapshots and bounded clock evidence."""
+"""Read-only perpetual account snapshots and bounded clock evidence."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from decimal import Decimal, InvalidOperation
+from enum import StrEnum
 from typing import cast
 
 from quant.data import ENDPOINTS, _post
@@ -17,6 +18,15 @@ from quant.risk import Account, Order
 
 class AccountSnapshotError(ValueError):
     """Account data or its timing cannot safely authorize an order."""
+
+
+class Venue(StrEnum):
+    DEFAULT = "default"
+    XYZ = "xyz"
+
+    @property
+    def dex(self) -> str:
+        return "" if self is Venue.DEFAULT else self.value
 
 
 def _decimal(value: object, name: str, *, positive: bool = False) -> Decimal:
@@ -52,9 +62,10 @@ def _array(value: object) -> list[object]:
     return value
 
 
-def _symbol(value: object) -> str:
-    if not isinstance(value, str) or re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,31}", value) is None:
-        raise AccountSnapshotError("Only native perpetual symbols are supported")
+def _symbol(value: object, venue: Venue) -> str:
+    prefix = f"{venue.dex}:" if venue.dex else ""
+    if not isinstance(value, str) or re.fullmatch(prefix + r"[A-Za-z0-9][A-Za-z0-9_-]{0,31}", value) is None:
+        raise AccountSnapshotError(f"Expected a {venue.value} perpetual symbol")
     return value
 
 
@@ -84,6 +95,7 @@ class DailyBaseline:
     opening_equity: Decimal
     net_transfers: Decimal
     transfers_through: datetime
+    venue: Venue = Venue.DEFAULT
 
     def pnl(self, equity: Decimal, at: datetime, network: str, address: str) -> Decimal:
         _aware(self.transfers_through)
@@ -134,6 +146,7 @@ class AccountSnapshot:
     started_at: datetime
     withdrawable: Decimal | None = None
     opening_equity: Decimal | None = None
+    venue: Venue = Venue.DEFAULT
 
     def check(self, *, network: str, address: str, now: datetime, maximum_age: int) -> None:
         if (self.network, self.account_address) != (network, _binding(network, address)):
@@ -158,7 +171,7 @@ class _NativeState:
     withdrawable: Decimal
 
 
-def _state(value: object) -> _NativeState:
+def _state(value: object, venue: Venue) -> _NativeState:
     root = _object(
         value, "assetPositions crossMaintenanceMarginUsed crossMarginSummary marginSummary time withdrawable"
     )
@@ -190,7 +203,7 @@ def _state(value: object) -> _NativeState:
             "coin cumFunding entryPx leverage liquidationPx marginUsed maxLeverage "
             "positionValue returnOnEquity szi unrealizedPnl",
         )
-        symbol = _symbol(row["coin"])
+        symbol = _symbol(row["coin"], venue)
         if symbol in positions:
             raise AccountSnapshotError("Duplicate position symbol")
         size = _decimal(row["szi"], "position size")
@@ -223,7 +236,7 @@ def _state(value: object) -> _NativeState:
     return _NativeState(equity, positions, marks, _timestamp(root["time"]), withdrawable)
 
 
-def _orders(value: object, *, at: datetime) -> tuple[Order, ...]:
+def _orders(value: object, *, at: datetime, venue: Venue) -> tuple[Order, ...]:
     orders: list[Order] = []
     seen_oids: set[int] = set()
     seen_cloids: set[str] = set()
@@ -234,7 +247,7 @@ def _orders(value: object, *, at: datetime) -> tuple[Order, ...]:
             "triggerCondition triggerPx",
             "cloid children tif",
         )
-        symbol = _symbol(row["coin"])
+        symbol = _symbol(row["coin"], venue)
         oid = row["oid"]
         if type(oid) is not int or not 0 <= oid < 2**64 or oid in seen_oids:
             raise AccountSnapshotError("Invalid or duplicate exchange order ID")
@@ -280,9 +293,18 @@ def _orders(value: object, *, at: datetime) -> tuple[Order, ...]:
 
 
 def load_account_snapshot(
-    *, network: str, account_address: str, baseline: Callable[[datetime], DailyBaseline]
+    *,
+    network: str,
+    account_address: str,
+    baseline: Callable[[datetime], DailyBaseline],
+    venue: Venue | str = Venue.DEFAULT,
 ) -> AccountSnapshot:
-    """Fetch all native exposure without credentials; callback attests daily accounting coverage."""
+    """Fetch one venue's exposure publicly; callback attests daily accounting coverage."""
+    try:
+        selected = Venue(venue)
+    except ValueError:
+        allowed = ", ".join(Venue)
+        raise AccountSnapshotError(f"Unknown venue; allowed values: {allowed}") from None
     address = _binding(network, account_address)
     if not callable(baseline):
         raise AccountSnapshotError("A daily baseline provider is required")
@@ -294,7 +316,7 @@ def load_account_snapshot(
         if kind != "allMids":
             payload["user"] = address
         if kind in ("clearinghouseState", "frontendOpenOrders", "allMids"):
-            payload["dex"] = ""
+            payload["dex"] = selected.dex
         try:
             return _post(network, payload)
         except Exception:
@@ -302,14 +324,12 @@ def load_account_snapshot(
 
     mode = query("userAbstraction")
     if mode not in ("disabled", "default"):
-        raise AccountSnapshotError(
-            "Only segregated native accounts are supported; abstraction must be disabled/default"
-        )
-    first = _state(query("clearinghouseState"))
+        raise AccountSnapshotError("Only segregated accounts are supported; abstraction must be disabled/default")
+    first = _state(query("clearinghouseState"), selected)
     raw_orders = query("frontendOpenOrders")
     mids = query("allMids")
     repeated_orders = query("frontendOpenOrders")
-    latest = _state(query("clearinghouseState"))
+    latest = _state(query("clearinghouseState"), selected)
     exchange_at = latest.at
     if query("userAbstraction") != mode:
         raise AccountSnapshotError("Account abstraction changed during snapshot acquisition")
@@ -321,8 +341,8 @@ def load_account_snapshot(
         raise AccountSnapshotError("Initial exchange timestamp stale or reversed")
     clock = ClockEvidence(exchange_at, received, tick + elapsed)
     clock.check(now=received, monotonic_now=tick + elapsed, maximum_age=5)
-    orders = _orders(raw_orders, at=exchange_at)
-    if latest.positions != first.positions or orders != _orders(repeated_orders, at=exchange_at):
+    orders = _orders(raw_orders, at=exchange_at, venue=selected)
+    if latest.positions != first.positions or orders != _orders(repeated_orders, at=exchange_at, venue=selected):
         raise AccountSnapshotError("Account exposure changed during snapshot; retry read-only acquisition")
     if not isinstance(mids, dict):
         raise AccountSnapshotError("Malformed midpoint response")
@@ -335,6 +355,8 @@ def load_account_snapshot(
     day_baseline = baseline(exchange_at)
     if not isinstance(day_baseline, DailyBaseline):
         raise AccountSnapshotError("Daily baseline provider must return a DailyBaseline")
+    if day_baseline.venue is not selected:
+        raise AccountSnapshotError("Daily baseline venue binding mismatch")
     pnl = day_baseline.pnl(latest.equity, exchange_at, network, address)
     account = Account(latest.equity, latest.positions, orders, latest.marks, pnl, started)
     return AccountSnapshot(
@@ -345,4 +367,5 @@ def load_account_snapshot(
         started,
         min(first.withdrawable, latest.withdrawable),
         day_baseline.opening_equity,
+        selected,
     )

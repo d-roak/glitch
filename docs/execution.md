@@ -4,9 +4,9 @@ The execution adapter uses Hyperliquid Python SDK 0.22.0. Offline tests cover si
 
 ## Account snapshots
 
-`load_account_snapshot(network=..., account_address=..., baseline=...)` in `quant.account` uses only public `/info` requests. Pass the actual trading account, not its API-wallet address. It queries account abstraction, native clearinghouse state, all native open orders and public midpoints. It does not read a private key.
+`load_account_snapshot(network=..., account_address=..., baseline=...)` in `quant.account` uses public `/info` requests. Use the actual trading account address. The optional `venue` accepts `Venue.DEFAULT` (`"default"`) or `Venue.XYZ` (`"xyz"`). The default sends an empty `dex` for clearinghouse state, frontend open orders and midpoints. The xyz selection sends `dex="xyz"` for those reads and expects qualified symbols such as `xyz:GOLD` in positions, open orders and their midpoint keys. Account abstraction is queried at the account level.
 
-Only segregated native-perpetual accounts (`disabled` or `default` abstraction) are supported. Unified accounts, portfolio margin and DEX abstraction fail closed because their collateral accounting differs. Spot orders and conditional/TP-SL orders also fail closed; the loader never drops unsupported exposure. All native positions and open orders count, including symbols outside the strategy allowlist. HIP-3/RWA execution remains unsupported.
+The loader supports segregated accounts with `disabled` or `default` abstraction. Unified accounts, portfolio margin and DEX abstraction fail closed because their collateral accounting differs. Spot and conditional orders also fail closed. Every position and open order on the selected venue counts toward the snapshot, including symbols outside the strategy allowlist. Restart reconciliation and order submission require native account state. The xyz selection is available through the read-only Python API.
 
 Positions and open orders are read twice. A changed position size or order set rejects the snapshot. Position values must sum to the exchange's total notional. Remaining order size, duplicate IDs, decimal values and response shapes are validated. Exposure valuation uses the greater of the position's implied mark and its public midpoint. Order-only symbols require a public midpoint. Orders without a client ID get an exchange-ID-derived local exposure ID; that ID must never be submitted or reconciled as a real client ID.
 
@@ -14,7 +14,7 @@ These REST requests are not an atomic exchange transaction. Equal bracketed read
 
 ### Daily-loss baseline
 
-`baseline` is a required callback receiving the exchange snapshot timestamp. It returns a `DailyBaseline` with network, trading account, UTC day, midnight opening equity, net deposits/transfers minus withdrawals, and `transfers_through` equal to that exact timestamp. Missing, wrong-day or incompletely covered accounting rejects the snapshot.
+`baseline` is a required callback receiving the exchange snapshot timestamp. It returns a `DailyBaseline` with network, trading account, venue, UTC day, midnight opening equity, net deposits/transfers minus withdrawals, and `transfers_through` equal to that exact timestamp. Use `venue=Venue.XYZ` on an xyz baseline and attest equity and transfers for that venue. A venue mismatch, missing data, wrong day or incomplete coverage rejects the snapshot.
 
 The callback is an operator/ledger attestation, not exchange-verified history. Reconstruct midnight equity and complete transfers before providing it. PnL is `current_equity - opening_equity - net_transfers`, so fees, funding and unrealized changes already included in exchange equity are counted once. Do not use a new mid-day balance as opening equity, reset the baseline on restart, or subtract fees/funding again. No callback implementation or zero-PnL fallback is supplied.
 
