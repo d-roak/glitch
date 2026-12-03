@@ -42,6 +42,7 @@ Signals execute at the next candle open. The delay case shifts instructions by a
 Adjacent session instructions with the same direction retain the existing fixed quantity. The original session paper multiplies session returns; our simulator does not reinvest or resize at every session boundary. Record this accounting adaptation when comparing results with the paper.
 
 Base fills cost 4.5 bps for native perps or 9 bps for RWA perps, plus 2 bps slippage. Stress uses 9/27 bps fees, 10 bps slippage, and discards funding receipts while retaining payments. Historical oracle prices are unavailable: funding uses the containing candle open as a declared proxy. These are conservative fixed research schedules, not a reconstruction of historical growth-mode or account-tier fees.
+See the [HIP-3 evidence plan](hip3-fee-evidence.md) for the coverage required before a fee-correct reproduction.
 
 The existing historical gate is unchanged: positive returns in at least 4 of 5 chronological blocks under both base and stress costs, positive full-period returns in both, maximum bar-close drawdown no worse than 5%, at least 30 closed positions, and net profit factor at least 1.2. The additional delayed full-period return must also be positive. The 5 nearly equal blocks align to UTC hours and independently reset capital. Signals can use prior historical warmup; they cannot use future bars.
 

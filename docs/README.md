@@ -16,6 +16,7 @@
 - [Wallet checks](wallet.md): public balances and observed cost reporting.
 - [Initial strategy screen](experiments/initial-screen.md): parameters and measured paper results.
 - [RWA strategy screen](experiments/rwa-screen.md): stock, index and commodity results, with limits on interpretation.
+- [HIP-3 fee evidence](hip3-fee-evidence.md): source coverage and acceptance criteria for a separate fee-correct reproduction.
 - [Expanded strategy results](experiments/strategy-batch-001.md): 140 trials, candidate definitions and research remarks.
 - [Complete trial ledger](experiments/strategy-batch-001-ledger.md): every market result, time block and rejection reason.
 - [Prospective observations](observations.md): public book/oracle collection and its remaining evidence limits.
