@@ -81,4 +81,6 @@ Python 3.12+, `uv`, Ruff, strict mypy and pytest. Typed signatures; small datacl
 
 ## Scope boundaries
 
-No webapp, customer auth, billing, waitlist, visual strategy graph or generic multi-venue router. Polymarket crypto up/down execution is the explicit exception added by the owner, not permission to restore the retired product. Do not restore archived code without a concrete need and a GitHub issue.
+No public webapp, customer auth, billing, waitlist, visual strategy graph or generic multi-venue router. Polymarket crypto up/down execution is the explicit exception added by the owner, not permission to restore the retired product.
+
+Research results viewer: the owner allows a local, read-only viewer and static reports for the research framework (issues #128 and #157). It binds to loopback or an explicitly chosen tailnet address and has no authentication, accounts, order submission, wallet access, signing or outbound calls. It must never import the execution or wallet modules. It is not the retired webapp and is not permission to restore it. Do not restore archived code without a concrete need and a GitHub issue.
