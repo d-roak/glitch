@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import argparse
 import json
+import time
 from collections.abc import Sequence
 from dataclasses import asdict
+from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 
+from quant.account import AccountSnapshotError, read_native_equity
 from quant.batch import run_batch
 from quant.carry_experiment import run_carry
 from quant.config import load_wallet_config
@@ -16,6 +19,7 @@ from quant.data import ENDPOINTS, INTERVAL_MS, fetch_dataset, load_dataset, save
 from quant.ema3 import evaluate_ema3
 from quant.ema_vwap import run_study as run_ema_vwap
 from quant.ema_vwap_preview import public_preview
+from quant.execution import OrderJournal, SubmissionError
 from quant.experiment import write_experiment
 from quant.forward import evaluate_study
 from quant.ibs import run_ibs
@@ -24,6 +28,7 @@ from quant.pair_experiment import run_pairs
 from quant.polymarket_research import run_scenarios
 from quant.replication import run_replication
 from quant.screen import screen_rwa
+from quant.session_baseline import session_baseline
 from quant.strategy_catalog import evaluate, strategies
 from quant.tick_probe import evaluate_ticks
 from quant.tick_quality import summarize_ticks
@@ -52,6 +57,13 @@ def parser() -> argparse.ArgumentParser:
     signals.add_argument("--strategy", choices=[rule.name for rule in strategies()], required=True)
     preview = commands.add_parser("preview-ema-vwap", help="Read the latest completed BTC EMA/VWAP signal")
     preview.add_argument("--network", choices=sorted(ENDPOINTS), required=True)
+    baseline = commands.add_parser("daily-baseline", help="Inspect first-seen default-venue Hyperliquid equity")
+    baseline.add_argument("--network", choices=sorted(ENDPOINTS), required=True)
+    baseline.add_argument("--account-address", required=True, help="Public account address")
+    baseline.add_argument("--journal", type=Path, required=True)
+    baseline.add_argument(
+        "--session-baseline", action="store_true", help="Allow first-seen equity for the current UTC day"
+    )
     whales = commands.add_parser("research-whales", help="Analyze a verified public-wallet capture offline")
     whales.add_argument("--capture", type=Path, required=True)
     whales.add_argument("--output", type=Path, required=True)
@@ -166,6 +178,40 @@ def main(arguments: Sequence[str] | None = None) -> int:
         report = {"strategy": "ema_vwap_3", "network": args.network, "coin": "BTC", "live_eligible": False}
         report.update(asdict(public_preview(args.network)))
         print(json.dumps(report, indent=2, default=str, allow_nan=False))
+        return 0
+    if args.command == "daily-baseline":
+        try:
+            journal = OrderJournal(
+                args.journal, network=args.network, account_address=args.account_address, daemon=True
+            )
+            try:
+                equity, clock = read_native_equity(network=journal.network, account_address=journal.account_address)
+                now = datetime.now(UTC)
+                clock.check(now=now, monotonic_now=time.monotonic(), maximum_age=5)
+                session = session_baseline(
+                    journal, equity, at=clock.exchange_at, now=now, allow_create=args.session_baseline
+                )
+            finally:
+                journal.close()
+        except (AccountSnapshotError, SubmissionError) as error:
+            print(f"Daily baseline unavailable: {error}")
+            return 2
+        print(
+            json.dumps(
+                {
+                    "venue": "hyperliquid",
+                    "scope": "first_seen_session",
+                    "live_eligible": False,
+                    "utc_day": session.first_seen_at.date().isoformat(),
+                    "first_seen_at": session.first_seen_at.isoformat(),
+                    "first_seen_equity": str(session.first_seen_equity),
+                    "observed_at": clock.exchange_at.isoformat(),
+                    "observed_equity": str(equity),
+                    "equity_change": str(session.equity_change),
+                },
+                indent=2,
+            )
+        )
         return 0
     if args.command == "research-whales":
         report = write_study(args.capture, args.output)

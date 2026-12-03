@@ -292,22 +292,18 @@ def _orders(value: object, *, at: datetime, venue: Venue) -> tuple[Order, ...]:
     return tuple(sorted(orders, key=lambda order: order.client_id))
 
 
-def load_account_snapshot(
-    *,
-    network: str,
-    account_address: str,
-    baseline: Callable[[datetime], DailyBaseline],
-    venue: Venue | str = Venue.DEFAULT,
-) -> AccountSnapshot:
-    """Fetch one venue's exposure publicly; callback attests daily accounting coverage."""
-    try:
-        selected = Venue(venue)
-    except ValueError:
-        allowed = ", ".join(Venue)
-        raise AccountSnapshotError(f"Unknown venue; allowed values: {allowed}") from None
-    address = _binding(network, account_address)
-    if not callable(baseline):
-        raise AccountSnapshotError("A daily baseline provider is required")
+@dataclass(frozen=True)
+class _Observation:
+    equity: Decimal
+    withdrawable: Decimal
+    positions: dict[str, Decimal]
+    marks: dict[str, Decimal]
+    orders: tuple[Order, ...]
+    clock: ClockEvidence
+    started_at: datetime
+
+
+def _read_account(network: str, address: str, selected: Venue) -> _Observation:
     started = datetime.now(UTC)
     tick = time.monotonic()
 
@@ -352,20 +348,55 @@ def load_account_snapshot(
         latest.marks[symbol] = max(
             latest.marks.get(symbol, Decimal(0)), _decimal(mids[symbol], "midpoint", positive=True)
         )
+    return _Observation(
+        latest.equity,
+        min(first.withdrawable, latest.withdrawable),
+        latest.positions,
+        latest.marks,
+        orders,
+        clock,
+        started,
+    )
+
+
+def read_native_equity(*, network: str, account_address: str) -> tuple[Decimal, ClockEvidence]:
+    """Read validated default-venue equity without constructing a risk snapshot."""
+    observed = _read_account(network, _binding(network, account_address), Venue.DEFAULT)
+    return observed.equity, observed.clock
+
+
+def load_account_snapshot(
+    *,
+    network: str,
+    account_address: str,
+    baseline: Callable[[datetime], DailyBaseline],
+    venue: Venue | str = Venue.DEFAULT,
+) -> AccountSnapshot:
+    """Fetch one venue's exposure publicly; callback attests daily accounting coverage."""
+    try:
+        selected = Venue(venue)
+    except ValueError:
+        allowed = ", ".join(Venue)
+        raise AccountSnapshotError(f"Unknown venue; allowed values: {allowed}") from None
+    address = _binding(network, account_address)
+    if not callable(baseline):
+        raise AccountSnapshotError("A daily baseline provider is required")
+    observed = _read_account(network, address, selected)
+    exchange_at = observed.clock.exchange_at
     day_baseline = baseline(exchange_at)
     if not isinstance(day_baseline, DailyBaseline):
         raise AccountSnapshotError("Daily baseline provider must return a DailyBaseline")
     if day_baseline.venue is not selected:
         raise AccountSnapshotError("Daily baseline venue binding mismatch")
-    pnl = day_baseline.pnl(latest.equity, exchange_at, network, address)
-    account = Account(latest.equity, latest.positions, orders, latest.marks, pnl, started)
+    pnl = day_baseline.pnl(observed.equity, exchange_at, network, address)
+    account = Account(observed.equity, observed.positions, observed.orders, observed.marks, pnl, observed.started_at)
     return AccountSnapshot(
         network,
         address,
         account,
-        clock,
-        started,
-        min(first.withdrawable, latest.withdrawable),
+        observed.clock,
+        observed.started_at,
+        observed.withdrawable,
         day_baseline.opening_equity,
         selected,
     )
