@@ -11,7 +11,7 @@ import sqlite3
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Literal, Protocol, cast
@@ -230,12 +230,35 @@ def create_exchange(*, network: str, account_address: str, timeout_seconds: floa
     return _ExchangeClient(network, address, cast(Exchange, sdk))
 
 
+_DAEMON_SCHEMA_VERSION = 1
+_DAEMON_SCHEMA = {
+    "venue_state": """CREATE TABLE venue_state (
+        venue TEXT PRIMARY KEY NOT NULL, state_json TEXT NOT NULL)""",
+    "daily_baselines": """CREATE TABLE daily_baselines (
+        venue TEXT NOT NULL, day TEXT NOT NULL, opening_equity TEXT NOT NULL,
+        net_transfers TEXT NOT NULL, transfers_through TEXT NOT NULL, PRIMARY KEY (venue, day))""",
+    "daemon_events": """CREATE TABLE daemon_events (
+        id INTEGER PRIMARY KEY, venue TEXT NOT NULL, occurred_at TEXT NOT NULL, kind TEXT NOT NULL,
+        details_json TEXT NOT NULL)""",
+}
+
+
+@dataclass(frozen=True)
+class DaemonEvent:
+    id: int
+    venue: str
+    occurred_at: datetime
+    kind: str
+    details: dict[str, object]
+
+
 class OrderJournal:
     """Account-bound intent records with one owner per journal file."""
 
-    def __init__(self, path: Path, *, network: str, account_address: str) -> None:
+    def __init__(self, path: Path, *, network: str, account_address: str, daemon: bool = False) -> None:
         self.network = network
         self.account_address = _binding(network, account_address)
+        self._daemon = daemon
         self._lock = path.with_suffix(path.suffix + ".lock").open("a+b")
         try:
             fcntl.flock(self._lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -249,6 +272,7 @@ class OrderJournal:
             raise
         try:
             with self._connection:
+                initialize_daemon = daemon and self._prepare_daemon_schema()
                 legacy = self._connection.execute(
                     "SELECT name FROM sqlite_master WHERE type='table' AND name='orders'"
                 ).fetchone()
@@ -260,10 +284,11 @@ class OrderJournal:
                     "CREATE TABLE IF NOT EXISTS binding (id INTEGER PRIMARY KEY CHECK(id=1), "
                     "network TEXT NOT NULL, account TEXT NOT NULL, reconciled_at TEXT)"
                 )
-                self._connection.execute(
-                    "INSERT OR IGNORE INTO binding(id, network, account) VALUES(1, ?, ?)",
-                    (network, self.account_address),
-                )
+                if not daemon or initialize_daemon:
+                    self._connection.execute(
+                        "INSERT OR IGNORE INTO binding(id, network, account) VALUES(1, ?, ?)",
+                        (network, self.account_address),
+                    )
                 bound = self._connection.execute("SELECT network, account FROM binding WHERE id=1").fetchone()
                 if bound != (network, self.account_address):
                     raise SubmissionError("Journal network/account binding mismatch")
@@ -282,6 +307,10 @@ class OrderJournal:
                     reason TEXT,
                     CHECK((event='halt' AND reason IS NOT NULL AND length(trim(reason)) > 0)
                           OR (event='release' AND reason IS NULL)))""")
+                if initialize_daemon:
+                    for statement in _DAEMON_SCHEMA.values():
+                        self._connection.execute(statement)
+                    self._connection.execute(f"PRAGMA user_version = {_DAEMON_SCHEMA_VERSION}")
         except Exception:
             self.close()
             raise
@@ -344,6 +373,127 @@ class OrderJournal:
             self._connection.execute(
                 "INSERT INTO halt_events(event, recorded_at) VALUES('release', ?)", (now.isoformat(),)
             )
+
+    def _prepare_daemon_schema(self) -> bool:
+        # sqlite3 does not implicitly begin a transaction for DDL.
+        self._connection.execute("BEGIN IMMEDIATE")
+        (version,) = self._connection.execute("PRAGMA user_version").fetchone()
+        tables = {row[0] for row in self._connection.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
+        if version == 0 and not self._connection.execute("SELECT 1 FROM sqlite_schema LIMIT 1").fetchone():
+            return True
+        if version != _DAEMON_SCHEMA_VERSION or tables != {
+            "binding",
+            "intents",
+            "btc_halt",
+            "halt_events",
+            *_DAEMON_SCHEMA,
+        }:
+            raise SubmissionError("Unsupported daemon journal schema; preserve it and use a new path")
+        return False
+
+    def _require_daemon_venue(self, venue: str) -> None:
+        if not self._daemon:
+            raise SubmissionError("Daemon journal mode is required")
+        if not venue or venue.strip() != venue:
+            raise ValueError("Expected a nonempty venue identifier without surrounding whitespace")
+
+    def save_venue_state(self, venue: str, state: dict[str, object]) -> None:
+        self._require_daemon_venue(venue)
+        encoded = json.dumps(state, allow_nan=False)
+        with self._connection:
+            self._connection.execute(
+                "INSERT INTO venue_state VALUES (?, ?) ON CONFLICT(venue) DO UPDATE SET state_json=excluded.state_json",
+                (venue, encoded),
+            )
+
+    def venue_state(self, venue: str) -> dict[str, object] | None:
+        self._require_daemon_venue(venue)
+        row = self._connection.execute("SELECT state_json FROM venue_state WHERE venue=?", (venue,)).fetchone()
+        return None if row is None else cast(dict[str, object], json.loads(row[0]))
+
+    def save_daily_baseline(self, venue: str, baseline: DailyBaseline) -> None:
+        """Keep opening equity fixed and permit only forward transfer coverage."""
+        self._require_daemon_venue(venue)
+        _aware(baseline.transfers_through)
+        through = baseline.transfers_through.astimezone(UTC)
+        if (baseline.network, _binding(baseline.network, baseline.account_address)) != (
+            self.network,
+            self.account_address,
+        ):
+            raise SubmissionError("Daily baseline account/network binding mismatch")
+        if (
+            baseline.day != through.date()
+            or not baseline.opening_equity.is_finite()
+            or baseline.opening_equity < 0
+            or not baseline.net_transfers.is_finite()
+        ):
+            raise ValueError("Invalid daily baseline")
+        with self._connection:
+            self._connection.execute("BEGIN IMMEDIATE")
+            existing = self.daily_baseline(venue, baseline.day)
+            if existing is not None:
+                if (
+                    baseline.opening_equity != existing.opening_equity
+                    or through < existing.transfers_through
+                    or (through == existing.transfers_through and baseline.net_transfers != existing.net_transfers)
+                ):
+                    raise SubmissionError("Daily baseline conflicts with recorded equity or transfer coverage")
+            self._connection.execute(
+                "INSERT INTO daily_baselines VALUES (?, ?, ?, ?, ?) ON CONFLICT(venue, day) "
+                "DO UPDATE SET net_transfers=excluded.net_transfers, transfers_through=excluded.transfers_through",
+                (
+                    venue,
+                    baseline.day.isoformat(),
+                    str(baseline.opening_equity),
+                    str(baseline.net_transfers),
+                    through.isoformat(),
+                ),
+            )
+
+    def daily_baseline(self, venue: str, day: date) -> DailyBaseline | None:
+        self._require_daemon_venue(venue)
+        row = self._connection.execute(
+            "SELECT opening_equity, net_transfers, transfers_through FROM daily_baselines WHERE venue=? AND day=?",
+            (venue, day.isoformat()),
+        ).fetchone()
+        if row is None:
+            return None
+        return DailyBaseline(
+            self.network,
+            self.account_address,
+            day,
+            Decimal(row[0]),
+            Decimal(row[1]),
+            datetime.fromisoformat(row[2]),
+        )
+
+    def append_daemon_event(self, venue: str, occurred_at: datetime, kind: str, details: dict[str, object]) -> int:
+        self._require_daemon_venue(venue)
+        _aware(occurred_at)
+        if not kind.strip():
+            raise ValueError("Expected a nonempty event kind")
+        encoded = json.dumps(details, allow_nan=False)
+        with self._connection:
+            cursor = self._connection.execute(
+                "INSERT INTO daemon_events (venue, occurred_at, kind, details_json) VALUES (?, ?, ?, ?)",
+                (venue, occurred_at.astimezone(UTC).isoformat(), kind, encoded),
+            )
+            assert cursor.lastrowid is not None
+            return cursor.lastrowid
+
+    def daemon_events(self, venue: str, *, after_id: int = 0, limit: int = 100) -> tuple[DaemonEvent, ...]:
+        """Read a page in append order, including events with matching timestamps."""
+        self._require_daemon_venue(venue)
+        if not 0 <= after_id <= 2**63 - 1 or not 1 <= limit <= 2**63 - 1:
+            raise ValueError("Expected a nonnegative event cursor and a positive page size")
+        return tuple(
+            DaemonEvent(event_id, venue, datetime.fromisoformat(at), kind, json.loads(details))
+            for event_id, at, kind, details in self._connection.execute(
+                "SELECT id, occurred_at, kind, details_json FROM daemon_events "
+                "WHERE venue=? AND id>? ORDER BY id LIMIT ?",
+                (venue, after_id, limit),
+            )
+        )
 
     def assert_context(self, exchange: Exchange, account: Account, *, reduce_only: bool) -> None:
         if (exchange.network, exchange.account_address.lower()) != (self.network, self.account_address):
