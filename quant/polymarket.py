@@ -419,17 +419,27 @@ def scenario_up(
         raise ValueError("probability_uncertainty must be strictly between zero and one")
     if basis_uncertainty < abs(futures_price - oracle_price):
         raise ValueError("Basis uncertainty must cover the observed futures/oracle price difference")
-    horizon = (market.end_ms - now_ms) / 1000
+
+    def estimator_input(value: Decimal) -> float:
+        converted = float(value)
+        if not math.isfinite(converted) or Decimal(str(converted)) != value:
+            raise ValueError("Estimator input must round-trip through float")
+        return converted
+
+    horizon = estimator_input(Decimal(market.end_ms - now_ms) / 1000)
     if horizon <= market.twap_seconds:
         raise ValueError("The final averaging window requires unavailable verified partial-TWAP state")
     if market.twap_seconds and twap_uncertainty <= 0:
         raise ValueError("TWAP scenarios require an explicit positive averaging uncertainty allowance")
-    scale = float(volatility_per_sqrt_second) * math.sqrt(horizon)
+    scale = estimator_input(volatility_per_sqrt_second) * math.sqrt(horizon)
     displacement = futures_price - market.strike
     allowance = basis_uncertainty + twap_uncertainty
     normal = NormalDist()
-    lower = max(ZERO, Decimal(str(normal.cdf(float(displacement - allowance) / scale))) - probability_uncertainty)
-    upper = min(ONE, Decimal(str(normal.cdf(float(displacement + allowance) / scale))) + probability_uncertainty)
+    lower_cdf = normal.cdf(estimator_input(displacement - allowance) / scale)
+    upper_cdf = normal.cdf(estimator_input(displacement + allowance) / scale)
+    # The shortest decimal representation preserves each float on conversion back.
+    lower = max(ZERO, Decimal(str(lower_cdf)) - probability_uncertainty)
+    upper = min(ONE, Decimal(str(upper_cdf)) + probability_uncertainty)
     return ProbabilityBounds(
         market.condition_id, market.rule_hash, now_ms, lower, upper, "uncalibrated_normal_scenario"
     )

@@ -218,9 +218,9 @@ def main(arguments: Sequence[str] | None = None) -> int:
         print(json.dumps(report, indent=2, allow_nan=False))
         return 0 if report["analysis_complete"] else 2
     if args.command == "research-polymarket":
-        run_scenarios(args.output)
+        report = run_scenarios(args.output)
         print(f"Saved synthetic Polymarket scenarios to {args.output}; live_eligible=false")
-        return 0
+        return 0 if report["checks_passed"] else 2
     if args.command == "capture-ticks":
         summary = capture_ticks(args.output, seconds=args.seconds)
         print(json.dumps(summary, indent=2, allow_nan=False))
