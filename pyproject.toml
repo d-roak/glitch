@@ -22,7 +22,8 @@ packages = ["quant"]
 dev = ["pytest==9.0.3", "ruff==0.13.0", "mypy==1.18.1", "pip-audit==2.9.0", "glitch"]
 
 [tool.pytest.ini_options]
-testpaths = ["quant", "python/tests"]
+testpaths = ["quant", "python/tests", "tools/boundary"]
+pythonpath = ["."]
 python_files = ["*_test.py"]
 addopts = "-ra --strict-markers"
 
@@ -37,7 +38,9 @@ select = ["E", "F", "I", "UP", "B"]
 [tool.mypy]
 python_version = "3.12"
 strict = true
-files = ["quant", "python"]
+explicit_package_bases = true
+mypy_path = ["python/src"]
+files = ["quant", "python", "tools/boundary"]
 
 [[tool.mypy.overrides]]
 module = ["hyperliquid.*", "eth_account.*"]
