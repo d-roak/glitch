@@ -36,14 +36,14 @@ Research Hyperliquid crypto/RWA perpetual algorithms and Polymarket BTC/ETH/SOL 
 ## Workflow
 
 1. Preserve existing user changes.
-2. Open a GitHub issue in `glitch-trading/glitch` before a fix or feature. Record the failure and verification.
+2. Open a GitHub issue in `ziku-io/glitch` before a fix or feature. Record the failure and verification.
 3. Write rejection and accounting regression tests before financial behavior changes.
 4. Review signing, orders, risk and credentials with the audit skill.
 5. Run `just verify`. Commit, push, deploy and remote repository changes require explicit instructions.
 
 ### Direct-to-main exception
 
-For `glitch-trading/glitch`, direct commits and non-force pushes to `main` are permitted when the owner explicitly requests the respective action. Otherwise use a feature branch and pull request. This repository-specific exception overrides inherited branch-only guidance; verification, secret exclusion and the prohibition on force-pushing shared history still apply.
+For `ziku-io/glitch`, direct commits and non-force pushes to `main` are permitted when the owner explicitly requests the respective action. Otherwise use a feature branch and pull request. This repository-specific exception overrides inherited branch-only guidance; verification, secret exclusion and the prohibition on force-pushing shared history still apply.
 
 ## Trading invariants
 
@@ -81,4 +81,6 @@ Python 3.12+, `uv`, Ruff, strict mypy and pytest. Typed signatures; small datacl
 
 ## Scope boundaries
 
-No webapp, customer auth, billing, waitlist, visual strategy graph or generic multi-venue router. Polymarket crypto up/down execution is the explicit exception added by the owner, not permission to restore the retired product. Do not restore archived code without a concrete need and a GitHub issue.
+No public webapp, customer auth, billing, waitlist, visual strategy graph or generic multi-venue router. Polymarket crypto up/down execution is the explicit exception added by the owner, not permission to restore the retired product.
+
+Research results viewer: the owner allows a local, read-only viewer and static reports for the research framework (issues #128 and #157). It binds to loopback or an explicitly chosen tailnet address and has no authentication, accounts, order submission, wallet access, signing or outbound calls. It must never import the execution or wallet modules. It is not the retired webapp and is not permission to restore it. Do not restore archived code without a concrete need and a GitHub issue.
