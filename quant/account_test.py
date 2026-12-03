@@ -15,9 +15,9 @@ import pytest
 from quant import account as module
 from quant.account import AccountSnapshotError, ClockEvidence, DailyBaseline, load_account_snapshot
 from quant.btc_guard import btc_entry_budget
+from quant.cli import main
 from quant.execution import OrderJournal, SubmissionError, new_client_id
 from quant.risk import Order
-from quant.cli import main
 
 ADDRESS = "0x" + "0" * 40
 
@@ -425,6 +425,8 @@ def test_xyz_rejects_native_daily_baseline(responses: dict[str, object]) -> None
     responses["allMids"] = {"xyz:GOLD": "100010"}
     with pytest.raises(AccountSnapshotError, match="baseline venue binding"):
         load_account_snapshot(network="testnet", account_address=ADDRESS, baseline=baseline, venue=module.Venue.XYZ)
+
+
 def test_daily_baseline_cli_is_read_only_at_network_edge(
     responses: dict[str, object], tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

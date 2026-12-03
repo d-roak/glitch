@@ -28,8 +28,8 @@ from quant.pair_experiment import run_pairs
 from quant.polymarket_research import run_scenarios
 from quant.replication import run_replication
 from quant.screen import screen_rwa
-from quant.strategy_catalog import evaluate, strategies
 from quant.session_baseline import session_baseline
+from quant.strategy_catalog import evaluate, strategies
 from quant.tick_probe import evaluate_ticks
 from quant.tick_quality import summarize_ticks
 from quant.ticks import capture_ticks
