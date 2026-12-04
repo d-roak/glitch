@@ -1,0 +1,16 @@
+{"expected":{"fee":"0.00001"},"fn":"quant.polymarket.fee_for","id":"fee-000000","input":{"exponent":0,"price_ticks":5000,"rate_bps":1,"share_cents":1}}
+{"expected":{"error":"invalid_price"},"fn":"quant.polymarket.fee_for","id":"fee-000001","input":{"exponent":0,"price_ticks":0,"rate_bps":1,"share_cents":1}}
+{"expected":{"fee":"0.00000"},"fn":"quant.polymarket.fee_for","id":"fee-000002","input":{"exponent":2,"price_ticks":1,"rate_bps":0,"share_cents":1}}
+{"expected":{"fee":"0.02500"},"fn":"quant.polymarket.fee_for","id":"fee-000003","input":{"exponent":1,"price_ticks":5000,"rate_bps":1000,"share_cents":100}}
+{"expected":{"fee":"3254.88204"},"fn":"quant.polymarket.fee_for","id":"fee-000004","input":{"exponent":0,"price_ticks":3715,"rate_bps":4802,"share_cents":677818}}
+{"expected":{"fee":"812.97437"},"fn":"quant.polymarket.fee_for","id":"fee-000005","input":{"exponent":0,"price_ticks":1365,"rate_bps":5099,"share_cents":159438}}
+{"expected":{"fee":"59.68338"},"fn":"quant.polymarket.fee_for","id":"fee-000006","input":{"exponent":2,"price_ticks":935,"rate_bps":9055,"share_cents":917500}}
+{"expected":{"fee":"359.50157"},"fn":"quant.polymarket.fee_for","id":"fee-000007","input":{"exponent":1,"price_ticks":3208,"rate_bps":2918,"share_cents":565436}}
+{"expected":{"fee":"28.53107"},"fn":"quant.polymarket.fee_for","id":"fee-000008","input":{"exponent":1,"price_ticks":135,"rate_bps":2216,"share_cents":966757}}
+{"expected":{"fee":"60.41366"},"fn":"quant.polymarket.fee_for","id":"fee-000009","input":{"exponent":2,"price_ticks":7718,"rate_bps":9596,"share_cents":202957}}
+{"expected":{"fee":"11.44360"},"fn":"quant.polymarket.fee_for","id":"fee-000010","input":{"exponent":2,"price_ticks":7370,"rate_bps":3986,"share_cents":76415}}
+{"expected":{"fee":"75.82359"},"fn":"quant.polymarket.fee_for","id":"fee-000011","input":{"exponent":1,"price_ticks":7421,"rate_bps":546,"share_cents":725601}}
+{"expected":{"fee":"693.95211"},"fn":"quant.polymarket.fee_for","id":"fee-000012","input":{"exponent":0,"price_ticks":2518,"rate_bps":1765,"share_cents":393174}}
+{"expected":{"fee":"40.01494"},"fn":"quant.polymarket.fee_for","id":"fee-000013","input":{"exponent":1,"price_ticks":472,"rate_bps":6673,"share_cents":133339}}
+{"expected":{"fee":"45.92160"},"fn":"quant.polymarket.fee_for","id":"fee-000014","input":{"exponent":1,"price_ticks":5352,"rate_bps":650,"share_cents":284002}}
+{"expected":{"fee":"2667.20020"},"fn":"quant.polymarket.fee_for","id":"fee-000015","input":{"exponent":0,"price_ticks":2963,"rate_bps":3677,"share_cents":725374}}

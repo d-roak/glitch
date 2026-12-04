@@ -18,3 +18,5 @@ state/
 .DS_Store
 /target/
 /python/src/glitch/_native*.so
+.feedback/
+*.snap.new

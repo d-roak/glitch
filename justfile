@@ -1,4 +1,4 @@
-verify: verify-py verify-rs verify-binding-wheel
+verify: verify-py verify-rs parity-verify verify-binding-wheel
 
 verify-py:
     uv sync --locked
@@ -22,5 +22,14 @@ audit:
     uv run pip-audit
     cargo audit
 
+parity-verify:
+    python3 -m tools.parity.check
+
 parity:
-    @echo "Parity fixtures are pending. This recipe runs no parity checks."
+    mkdir -p target/parity
+    python3 -m tools.parity.gen polymarket > target/parity/generated.jsonl
+    GLITCH_PARITY_VECTORS="$PWD/target/parity/generated.jsonl" cargo nextest run --locked --offline -p glitch-parity --run-ignored only
+    python3 -m tools.parity.check --large target/parity/generated.jsonl
+
+parity-mutation:
+    python3 -m tools.parity.check --mutation
