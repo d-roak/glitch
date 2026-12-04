@@ -1,1 +1,237 @@
-//! Exact decimal and venue-precision primitives.
+//! Finite decimal arithmetic for the Rust financial core.
+//!
+//! Multiplication and division require a result quantum and rounding mode, or
+//! an explicit [CPython context](py_context::PyContext).
+//!
+//! ```compile_fail,E0369
+//! use glitch_num::Dec;
+//! let a = Dec::parse("1.2").unwrap();
+//! let b = Dec::parse("3").unwrap();
+//! let _ = a * b;
+//! ```
+//!
+//! ```compile_fail,E0369
+//! use glitch_num::Dec;
+//! let a = Dec::parse("1.2").unwrap();
+//! let b = Dec::parse("3").unwrap();
+//! let _ = a / b;
+//! ```
+#![forbid(unsafe_code)]
+#![deny(clippy::float_cmp)]
+
+use std::cmp::Ordering;
+use std::fmt;
+
+use dec::{Context, Decimal, Rounding, Status};
+
+pub mod py_context;
+mod units;
+
+pub use units::{Instrument, Lots, Money, Price, Qty, Rate, Ticks};
+
+const MAX_PRECISION: usize = 96;
+type Backend = Decimal<32>;
+type Wide = Decimal<65>;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RoundingMode {
+    Ceiling,
+    Down,
+    Floor,
+    HalfDown,
+    HalfEven,
+    HalfUp,
+    Up,
+    ZeroFiveUp,
+}
+
+impl From<RoundingMode> for Rounding {
+    fn from(mode: RoundingMode) -> Self {
+        match mode {
+            RoundingMode::Ceiling => Self::Ceiling,
+            RoundingMode::Down => Self::Down,
+            RoundingMode::Floor => Self::Floor,
+            RoundingMode::HalfDown => Self::HalfDown,
+            RoundingMode::HalfEven => Self::HalfEven,
+            RoundingMode::HalfUp => Self::HalfUp,
+            RoundingMode::Up => Self::Up,
+            RoundingMode::ZeroFiveUp => Self::ZeroFiveUp,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NumError {
+    InvalidSyntax,
+    InvalidContext,
+    InvalidOperation,
+    DivisionByZero,
+    Overflow,
+    Underflow,
+    Inexact,
+    Rounded,
+    Subnormal,
+    Clamped,
+    InexactConversion,
+    InvalidFinancialValue,
+    InvalidInstrument,
+}
+
+impl fmt::Display for NumError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "{self:?}")
+    }
+}
+
+impl std::error::Error for NumError {}
+
+/// A finite decimal with at most 96 coefficient digits and decNumber's exponent
+/// range. The stored sign and exponent are retained, including for zero.
+#[derive(Debug, Clone, Copy)]
+pub struct Dec(Backend);
+
+impl Dec {
+    /// Parse ASCII decimal text exactly. Invalid syntax and values outside the
+    /// storage envelope are errors, including any loss of trailing zeros.
+    pub fn parse(text: &str) -> Result<Self, NumError> {
+        let mut ctx: Context<Backend> = Context::default();
+        let value = ctx.parse(text).map_err(|_| NumError::InvalidSyntax)?;
+        ensure_exact(ctx.status())?;
+        if !value.is_finite() {
+            return Err(NumError::InvalidSyntax);
+        }
+        Ok(Self(value))
+    }
+
+    pub fn to_canonical_string(&self) -> String {
+        self.0.to_string()
+    }
+
+    #[expect(clippy::expect_used, reason = "Dec stores finite values only")]
+    pub fn compare(&self, rhs: &Self) -> Ordering {
+        self.0
+            .partial_cmp(&rhs.0)
+            .expect("finite decimals are ordered")
+    }
+
+    pub fn checked_add(&self, rhs: &Self) -> Result<Self, NumError> {
+        self.exact_binary(rhs, Context::<Backend>::add)
+    }
+
+    pub fn checked_sub(&self, rhs: &Self) -> Result<Self, NumError> {
+        self.exact_binary(rhs, Context::<Backend>::sub)
+    }
+
+    fn exact_binary(
+        &self,
+        rhs: &Self,
+        operation: fn(&mut Context<Backend>, &mut Backend, &Backend),
+    ) -> Result<Self, NumError> {
+        let mut ctx: Context<Backend> = Context::default();
+        let mut value = self.0;
+        operation(&mut ctx, &mut value, &rhs.0);
+        ensure_exact(ctx.status())?;
+        Ok(Self(value))
+    }
+
+    /// Round the exact product once to the requested power of ten.
+    pub fn mul_round(
+        &self,
+        rhs: &Self,
+        exponent: i32,
+        mode: RoundingMode,
+    ) -> Result<Self, NumError> {
+        let (mut value, mut ctx) = self.widen()?;
+        ctx.mul(&mut value, &rhs.0);
+        ensure_exact(ctx.status())?;
+        Self::quantize_wide(value, exponent, mode)
+    }
+
+    /// Round the quotient to the requested power of ten.
+    pub fn div_round(
+        &self,
+        rhs: &Self,
+        exponent: i32,
+        mode: RoundingMode,
+    ) -> Result<Self, NumError> {
+        let (mut value, mut ctx) = self.widen()?;
+        // Keep two guard digits beyond the largest output coefficient. 05UP
+        // preserves which side of a coarser integer or midpoint the quotient
+        // lies on, even if all discarded digits followed a zero or a five.
+        ctx.set_precision(MAX_PRECISION + 2)
+            .map_err(|_| NumError::InvalidContext)?;
+        ctx.set_rounding(Rounding::ZeroFiveUp);
+        ctx.div(&mut value, &rhs.0);
+        let status = ctx.status();
+        check_fatal(status)?;
+        if status.underflow() || status.clamped() {
+            return Err(NumError::Underflow);
+        }
+        Self::quantize_wide(value, exponent, mode)
+    }
+
+    fn widen(&self) -> Result<(Wide, Context<Wide>), NumError> {
+        let mut ctx: Context<Wide> = Context::default();
+        // Width conversion through decimal text preserves negative zero.
+        let value = ctx
+            .parse(self.to_canonical_string())
+            .map_err(|_| NumError::InvalidOperation)?;
+        ensure_exact(ctx.status())?;
+        Ok((value, ctx))
+    }
+
+    fn quantize_wide(mut value: Wide, exponent: i32, mode: RoundingMode) -> Result<Self, NumError> {
+        let mut ctx: Context<Wide> = Context::default();
+        ctx.set_precision(MAX_PRECISION)
+            .map_err(|_| NumError::InvalidContext)?;
+        ctx.set_rounding(mode.into());
+        ctx.quantize(&mut value, &quantum(exponent)?);
+        check_fatal(ctx.status())?;
+        Self::parse(&value.to_string())
+    }
+
+    pub fn quantize(&self, exponent: i32, mode: RoundingMode) -> Result<Self, NumError> {
+        let mut ctx: Context<Backend> = Context::default();
+        ctx.set_rounding(mode.into());
+        let mut value = self.0;
+        ctx.quantize(&mut value, &quantum(exponent)?);
+        check_fatal(ctx.status())?;
+        Ok(Self(value))
+    }
+}
+
+fn quantum(exponent: i32) -> Result<Backend, NumError> {
+    if i64::from(exponent).abs() > 999_999_999 + MAX_PRECISION as i64 - 1 {
+        return Err(NumError::InvalidOperation);
+    }
+    let mut value = Backend::zero();
+    value.set_exponent(exponent);
+    Ok(value)
+}
+
+fn check_fatal(status: Status) -> Result<(), NumError> {
+    if status.division_by_zero() {
+        return Err(NumError::DivisionByZero);
+    }
+    if status.invalid_operation() || status.division_undefined() || status.division_impossible() {
+        return Err(NumError::InvalidOperation);
+    }
+    if status.overflow() {
+        return Err(NumError::Overflow);
+    }
+    if status.invalid_context() || status.insufficient_storage() {
+        return Err(NumError::InvalidContext);
+    }
+    Ok(())
+}
+
+fn ensure_exact(status: Status) -> Result<(), NumError> {
+    check_fatal(status)?;
+    if status.underflow() {
+        return Err(NumError::Underflow);
+    }
+    if status.rounded() || status.clamped() {
+        return Err(NumError::Overflow);
+    }
+    Ok(())
+}
