@@ -1,4 +1,4 @@
-verify: verify-py verify-rs parity-verify verify-binding-wheel
+verify: verify-py verify-rs parity-verify verify-binding-wheel verify-polymarket
 
 verify-py:
     uv sync --locked
@@ -39,3 +39,6 @@ parity:
 
 parity-mutation:
     python3 -m tools.parity.check --mutation
+
+verify-polymarket:
+    uv run --offline python -m tools.polymarket_parity
