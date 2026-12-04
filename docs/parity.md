@@ -14,7 +14,8 @@ implementation for comparison.
   the standard library and the applicable legacy module.
 - `just parity` generates 100,000 cases per registered accounting function
   under `target/parity/`, runs the ignored nextest checks and diffs Python and
-  Rust canonical output. The scheduled Parity workflow runs this recipe too.
+  Rust canonical output. Hosted Rust checks and nightly scheduling remain
+  pending.
 - `just parity-mutation` runs after building the fixture CLI. It copies the
   legacy accounting source into a temporary directory, changes the fee rounding
   from ceiling to down, generates fresh vectors and requires the Rust CLI to
