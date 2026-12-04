@@ -1,0 +1,1260 @@
+{
+  "schema_version": 1,
+  "trades": {
+    "flip_funding_0_credit_false": {
+      "input": {
+        "candles": [
+          {
+            "start_ms": 0,
+            "end_ms": 3600000,
+            "open": "100",
+            "high": "100",
+            "low": "100",
+            "close": "100",
+            "volume": "1",
+            "trades": 1
+          },
+          {
+            "start_ms": 3600000,
+            "end_ms": 7200000,
+            "open": "100",
+            "high": "100",
+            "low": "100",
+            "close": "100",
+            "volume": "1",
+            "trades": 1
+          },
+          {
+            "start_ms": 7200000,
+            "end_ms": 10800000,
+            "open": "110",
+            "high": "110",
+            "low": "110",
+            "close": "110",
+            "volume": "1",
+            "trades": 1
+          },
+          {
+            "start_ms": 10800000,
+            "end_ms": 14400000,
+            "open": "90",
+            "high": "90",
+            "low": "90",
+            "close": "90",
+            "volume": "1",
+            "trades": 1
+          },
+          {
+            "start_ms": 14400000,
+            "end_ms": 18000000,
+            "open": "100",
+            "high": "100",
+            "low": "100",
+            "close": "100",
+            "volume": "1",
+            "trades": 1
+          }
+        ],
+        "funding": [
+          {
+            "time_ms": 0,
+            "rate": "0.001",
+            "premium": "0"
+          },
+          {
+            "time_ms": 3600000,
+            "rate": "0.001",
+            "premium": "0"
+          },
+          {
+            "time_ms": 7200000,
+            "rate": "0.001",
+            "premium": "0"
+          },
+          {
+            "time_ms": 10800000,
+            "rate": "0.001",
+            "premium": "0"
+          },
+          {
+            "time_ms": 14400000,
+            "rate": "0.001",
+            "premium": "0"
+          }
+        ],
+        "credit_funding": false,
+        "paper_result": {
+          "equity": [
+            "100",
+            "100",
+            "99.97260551800",
+            "102.37702404180",
+            "107.01702404180",
+            "104.67149986580"
+          ],
+          "trades": [
+            {
+              "timestamp_ms": 3600000,
+              "side": "buy",
+              "quantity": "0.249",
+              "price": "100.0200",
+              "fee": "0.02241448200",
+              "reduce_only": false
+            },
+            {
+              "timestamp_ms": 7200000,
+              "side": "sell",
+              "quantity": "0.249",
+              "price": "109.9780",
+              "fee": "0.02464606980",
+              "reduce_only": true
+            },
+            {
+              "timestamp_ms": 7200000,
+              "side": "sell",
+              "quantity": "0.232",
+              "price": "109.9780",
+              "fee": "0.02296340640",
+              "reduce_only": false
+            },
+            {
+              "timestamp_ms": 14400000,
+              "side": "buy",
+              "quantity": "0.232",
+              "price": "100.0200",
+              "fee": "0.02088417600",
+              "reduce_only": true
+            }
+          ],
+          "total_return": "0.046714998658",
+          "max_drawdown": "-0.0219172995792132743066083125",
+          "funding_paid": "0.027390",
+          "skipped_entries": 0
+        }
+      },
+      "expected": {
+        "return_pct": "4.671499865800",
+        "drawdown_pct": "-2.191729957921327430660831250",
+        "trades": 2,
+        "win_rate_pct": "100",
+        "win_rate_lower_95_pct": "34.23719528896192823883867434",
+        "profit_factor": null,
+        "average_win_usdc": "2.33574993290",
+        "average_loss_usdc": null,
+        "worst_trade_usdc": "2.26640841760",
+        "max_losing_streak": 0,
+        "fees_usdc": "0.09090813420",
+        "funding_paid_usdc": "0.027390",
+        "net_trade_pnls": [
+          "2.40509144820",
+          "2.26640841760"
+        ]
+      }
+    },
+    "flip_funding_0_credit_true": {
+      "input": {
+        "candles": [
+          {
+            "start_ms": 0,
+            "end_ms": 3600000,
+            "open": "100",
+            "high": "100",
+            "low": "100",
+            "close": "100",
+            "volume": "1",
+            "trades": 1
+          },
+          {
+            "start_ms": 3600000,
+            "end_ms": 7200000,
+            "open": "100",
+            "high": "100",
+            "low": "100",
+            "close": "100",
+            "volume": "1",
+            "trades": 1
+          },
+          {
+            "start_ms": 7200000,
+            "end_ms": 10800000,
+            "open": "110",
+            "high": "110",
+            "low": "110",
+            "close": "110",
+            "volume": "1",
+            "trades": 1
+          },
+          {
+            "start_ms": 10800000,
+            "end_ms": 14400000,
+            "open": "90",
+            "high": "90",
+            "low": "90",
+            "close": "90",
+            "volume": "1",
+            "trades": 1
+          },
+          {
+            "start_ms": 14400000,
+            "end_ms": 18000000,
+            "open": "100",
+            "high": "100",
+            "low": "100",
+            "close": "100",
+            "volume": "1",
+            "trades": 1
+          }
+        ],
+        "funding": [
+          {
+            "time_ms": 0,
+            "rate": "0.001",
+            "premium": "0"
+          },
+          {
+            "time_ms": 3600000,
+            "rate": "0.001",
+            "premium": "0"
+          },
+          {
+            "time_ms": 7200000,
+            "rate": "0.001",
+            "premium": "0"
+          },
+          {
+            "time_ms": 10800000,
+            "rate": "0.001",
+            "premium": "0"
+          },
+          {
+            "time_ms": 14400000,
+            "rate": "0.001",
+            "premium": "0"
+          }
+        ],
+        "credit_funding": true,
+        "paper_result": {
+          "equity": [
+            "100",
+            "100.000",
+            "99.97260551800",
+            "102.37702404180",
+            "107.03790404180",
+            "104.71557986580"
+          ],
+          "trades": [
+            {
+              "timestamp_ms": 3600000,
+              "side": "buy",
+              "quantity": "0.249",
+              "price": "100.0200",
+              "fee": "0.02241448200",
+              "reduce_only": false
+            },
+            {
+              "timestamp_ms": 7200000,
+              "side": "sell",
+              "quantity": "0.249",
+              "price": "109.9780",
+              "fee": "0.02464606980",
+              "reduce_only": true
+            },
+            {
+              "timestamp_ms": 7200000,
+              "side": "sell",
+              "quantity": "0.232",
+              "price": "109.9780",
+              "fee": "0.02296340640",
+              "reduce_only": false
+            },
+            {
+              "timestamp_ms": 14400000,
+              "side": "buy",
+              "quantity": "0.232",
+              "price": "100.0200",
+              "fee": "0.02088417600",
+              "reduce_only": true
+            }
+          ],
+          "total_return": "0.047155798658",
+          "max_drawdown": "-0.0216962784986250810624755097",
+          "funding_paid": "-0.016690",
+          "skipped_entries": 0
+        }
+      },
+      "expected": {
+        "return_pct": "4.715579865800",
+        "drawdown_pct": "-2.169627849862508106247550970",
+        "trades": 2,
+        "win_rate_pct": "100",
+        "win_rate_lower_95_pct": "34.23719528896192823883867434",
+        "profit_factor": null,
+        "average_win_usdc": "2.35778993290",
+        "average_loss_usdc": null,
+        "worst_trade_usdc": "2.31048841760",
+        "max_losing_streak": 0,
+        "fees_usdc": "0.09090813420",
+        "funding_paid_usdc": "-0.016690",
+        "net_trade_pnls": [
+          "2.40509144820",
+          "2.31048841760"
+        ]
+      }
+    },
+    "flip_funding_10_credit_false": {
+      "input": {
+        "candles": [
+          {
+            "start_ms": 0,
+            "end_ms": 3600000,
+            "open": "100",
+            "high": "100",
+            "low": "100",
+            "close": "100",
+            "volume": "1",
+            "trades": 1
+          },
+          {
+            "start_ms": 3600000,
+            "end_ms": 7200000,
+            "open": "100",
+            "high": "100",
+            "low": "100",
+            "close": "100",
+            "volume": "1",
+            "trades": 1
+          },
+          {
+            "start_ms": 7200000,
+            "end_ms": 10800000,
+            "open": "110",
+            "high": "110",
+            "low": "110",
+            "close": "110",
+            "volume": "1",
+            "trades": 1
+          },
+          {
+            "start_ms": 10800000,
+            "end_ms": 14400000,
+            "open": "90",
+            "high": "90",
+            "low": "90",
+            "close": "90",
+            "volume": "1",
+            "trades": 1
+          },
+          {
+            "start_ms": 14400000,
+            "end_ms": 18000000,
+            "open": "100",
+            "high": "100",
+            "low": "100",
+            "close": "100",
+            "volume": "1",
+            "trades": 1
+          }
+        ],
+        "funding": [
+          {
+            "time_ms": 10,
+            "rate": "0.001",
+            "premium": "0"
+          },
+          {
+            "time_ms": 3600010,
+            "rate": "0.001",
+            "premium": "0"
+          },
+          {
+            "time_ms": 7200010,
+            "rate": "0.001",
+            "premium": "0"
+          },
+          {
+            "time_ms": 10800010,
+            "rate": "0.001",
+            "premium": "0"
+          },
+          {
+            "time_ms": 14400010,
+            "rate": "0.001",
+            "premium": "0"
+          }
+        ],
+        "credit_funding": false,
+        "paper_result": {
+          "equity": [
+            "100",
+            "100",
+            "99.94770551800",
+            "102.37951404180",
+            "107.01951404180",
+            "104.67398986580"
+          ],
+          "trades": [
+            {
+              "timestamp_ms": 3600000,
+              "side": "buy",
+              "quantity": "0.249",
+              "price": "100.0200",
+              "fee": "0.02241448200",
+              "reduce_only": false
+            },
+            {
+              "timestamp_ms": 7200000,
+              "side": "sell",
+              "quantity": "0.249",
+              "price": "109.9780",
+              "fee": "0.02464606980",
+              "reduce_only": true
+            },
+            {
+              "timestamp_ms": 7200000,
+              "side": "sell",
+              "quantity": "0.232",
+              "price": "109.9780",
+              "fee": "0.02296340640",
+              "reduce_only": false
+            },
+            {
+              "timestamp_ms": 14400000,
+              "side": "buy",
+              "quantity": "0.232",
+              "price": "100.0200",
+              "fee": "0.02088417600",
+              "reduce_only": true
+            }
+          ],
+          "total_return": "0.046739898658",
+          "max_drawdown": "-0.0219167896341211023747850128",
+          "funding_paid": "0.024900",
+          "skipped_entries": 0
+        }
+      },
+      "expected": {
+        "return_pct": "4.673989865800",
+        "drawdown_pct": "-2.191678963412110237478501280",
+        "trades": 2,
+        "win_rate_pct": "100",
+        "win_rate_lower_95_pct": "34.23719528896192823883867434",
+        "profit_factor": null,
+        "average_win_usdc": "2.33699493290",
+        "average_loss_usdc": null,
+        "worst_trade_usdc": "2.26640841760",
+        "max_losing_streak": 0,
+        "fees_usdc": "0.09090813420",
+        "funding_paid_usdc": "0.024900",
+        "net_trade_pnls": [
+          "2.40758144820",
+          "2.26640841760"
+        ]
+      }
+    },
+    "flip_funding_10_credit_true": {
+      "input": {
+        "candles": [
+          {
+            "start_ms": 0,
+            "end_ms": 3600000,
+            "open": "100",
+            "high": "100",
+            "low": "100",
+            "close": "100",
+            "volume": "1",
+            "trades": 1
+          },
+          {
+            "start_ms": 3600000,
+            "end_ms": 7200000,
+            "open": "100",
+            "high": "100",
+            "low": "100",
+            "close": "100",
+            "volume": "1",
+            "trades": 1
+          },
+          {
+            "start_ms": 7200000,
+            "end_ms": 10800000,
+            "open": "110",
+            "high": "110",
+            "low": "110",
+            "close": "110",
+            "volume": "1",
+            "trades": 1
+          },
+          {
+            "start_ms": 10800000,
+            "end_ms": 14400000,
+            "open": "90",
+            "high": "90",
+            "low": "90",
+            "close": "90",
+            "volume": "1",
+            "trades": 1
+          },
+          {
+            "start_ms": 14400000,
+            "end_ms": 18000000,
+            "open": "100",
+            "high": "100",
+            "low": "100",
+            "close": "100",
+            "volume": "1",
+            "trades": 1
+          }
+        ],
+        "funding": [
+          {
+            "time_ms": 10,
+            "rate": "0.001",
+            "premium": "0"
+          },
+          {
+            "time_ms": 3600010,
+            "rate": "0.001",
+            "premium": "0"
+          },
+          {
+            "time_ms": 7200010,
+            "rate": "0.001",
+            "premium": "0"
+          },
+          {
+            "time_ms": 10800010,
+            "rate": "0.001",
+            "premium": "0"
+          },
+          {
+            "time_ms": 14400010,
+            "rate": "0.001",
+            "premium": "0"
+          }
+        ],
+        "credit_funding": true,
+        "paper_result": {
+          "equity": [
+            "100",
+            "100.000",
+            "99.94770551800",
+            "102.40503404180",
+            "107.06591404180",
+            "104.72038986580"
+          ],
+          "trades": [
+            {
+              "timestamp_ms": 3600000,
+              "side": "buy",
+              "quantity": "0.249",
+              "price": "100.0200",
+              "fee": "0.02241448200",
+              "reduce_only": false
+            },
+            {
+              "timestamp_ms": 7200000,
+              "side": "sell",
+              "quantity": "0.249",
+              "price": "109.9780",
+              "fee": "0.02464606980",
+              "reduce_only": true
+            },
+            {
+              "timestamp_ms": 7200000,
+              "side": "sell",
+              "quantity": "0.232",
+              "price": "109.9780",
+              "fee": "0.02296340640",
+              "reduce_only": false
+            },
+            {
+              "timestamp_ms": 14400000,
+              "side": "buy",
+              "quantity": "0.232",
+              "price": "100.0200",
+              "fee": "0.02088417600",
+              "reduce_only": true
+            }
+          ],
+          "total_return": "0.047203898658",
+          "max_drawdown": "-0.0219072913820571804041201186",
+          "funding_paid": "-0.021500",
+          "skipped_entries": 0
+        }
+      },
+      "expected": {
+        "return_pct": "4.720389865800",
+        "drawdown_pct": "-2.190729138205718040412011860",
+        "trades": 2,
+        "win_rate_pct": "100",
+        "win_rate_lower_95_pct": "34.23719528896192823883867434",
+        "profit_factor": null,
+        "average_win_usdc": "2.36019493290",
+        "average_loss_usdc": null,
+        "worst_trade_usdc": "2.31280841760",
+        "max_losing_streak": 0,
+        "fees_usdc": "0.09090813420",
+        "funding_paid_usdc": "-0.021500",
+        "net_trade_pnls": [
+          "2.40758144820",
+          "2.31280841760"
+        ]
+      }
+    },
+    "gross_win_net_loss": {
+      "input": {
+        "candles": [
+          {
+            "start_ms": 0,
+            "end_ms": 3600000,
+            "open": "100",
+            "high": "100",
+            "low": "100",
+            "close": "100",
+            "volume": "1",
+            "trades": 1
+          },
+          {
+            "start_ms": 3600000,
+            "end_ms": 7200000,
+            "open": "100",
+            "high": "100",
+            "low": "100",
+            "close": "100",
+            "volume": "1",
+            "trades": 1
+          },
+          {
+            "start_ms": 7200000,
+            "end_ms": 10800000,
+            "open": "100.01",
+            "high": "100.01",
+            "low": "100.01",
+            "close": "100.01",
+            "volume": "1",
+            "trades": 1
+          }
+        ],
+        "funding": [
+          {
+            "time_ms": 10,
+            "rate": "0",
+            "premium": "0"
+          },
+          {
+            "time_ms": 3600010,
+            "rate": "0",
+            "premium": "0"
+          },
+          {
+            "time_ms": 7200010,
+            "rate": "0",
+            "premium": "0"
+          }
+        ],
+        "credit_funding": true,
+        "paper_result": {
+          "equity": [
+            "100",
+            "100",
+            "99.9775900",
+            "99.957667759"
+          ],
+          "trades": [
+            {
+              "timestamp_ms": 3600000,
+              "side": "buy",
+              "quantity": "0.249",
+              "price": "100",
+              "fee": "0.0224100",
+              "reduce_only": false
+            },
+            {
+              "timestamp_ms": 7200000,
+              "side": "sell",
+              "quantity": "0.249",
+              "price": "100.01",
+              "fee": "0.022412241",
+              "reduce_only": true
+            }
+          ],
+          "total_return": "-0.00042332241",
+          "max_drawdown": "-0.00042332241",
+          "funding_paid": "0.000",
+          "skipped_entries": 0
+        }
+      },
+      "expected": {
+        "return_pct": "-0.04233224100",
+        "drawdown_pct": "-0.04233224100",
+        "trades": 1,
+        "win_rate_pct": "0",
+        "win_rate_lower_95_pct": "0",
+        "profit_factor": "0E+9",
+        "average_win_usdc": null,
+        "average_loss_usdc": "-0.042332241",
+        "worst_trade_usdc": "-0.042332241",
+        "max_losing_streak": 1,
+        "fees_usdc": "0.044822241",
+        "funding_paid_usdc": "0.000",
+        "net_trade_pnls": [
+          "-0.042332241"
+        ]
+      }
+    },
+    "flat": {
+      "input": {
+        "candles": [
+          {
+            "start_ms": 0,
+            "end_ms": 3600000,
+            "open": "100",
+            "high": "100",
+            "low": "100",
+            "close": "100",
+            "volume": "1",
+            "trades": 1
+          },
+          {
+            "start_ms": 3600000,
+            "end_ms": 7200000,
+            "open": "100",
+            "high": "100",
+            "low": "100",
+            "close": "100",
+            "volume": "1",
+            "trades": 1
+          },
+          {
+            "start_ms": 7200000,
+            "end_ms": 10800000,
+            "open": "100",
+            "high": "100",
+            "low": "100",
+            "close": "100",
+            "volume": "1",
+            "trades": 1
+          }
+        ],
+        "funding": [
+          {
+            "time_ms": 10,
+            "rate": "0",
+            "premium": "0"
+          },
+          {
+            "time_ms": 3600010,
+            "rate": "0",
+            "premium": "0"
+          },
+          {
+            "time_ms": 7200010,
+            "rate": "0",
+            "premium": "0"
+          }
+        ],
+        "credit_funding": true,
+        "paper_result": {
+          "equity": [
+            "100",
+            "100",
+            "100",
+            "100"
+          ],
+          "trades": [],
+          "total_return": "0",
+          "max_drawdown": "0",
+          "funding_paid": "0",
+          "skipped_entries": 0
+        }
+      },
+      "expected": {
+        "return_pct": "0",
+        "drawdown_pct": "0",
+        "trades": 0,
+        "win_rate_pct": null,
+        "win_rate_lower_95_pct": null,
+        "profit_factor": null,
+        "average_win_usdc": null,
+        "average_loss_usdc": null,
+        "worst_trade_usdc": null,
+        "max_losing_streak": 0,
+        "fees_usdc": "0",
+        "funding_paid_usdc": "0",
+        "net_trade_pnls": []
+      }
+    },
+    "single_win": {
+      "input": {
+        "candles": [
+          {
+            "start_ms": 0,
+            "end_ms": 3600000,
+            "open": "100",
+            "high": "100",
+            "low": "100",
+            "close": "100",
+            "volume": "1",
+            "trades": 1
+          },
+          {
+            "start_ms": 3600000,
+            "end_ms": 7200000,
+            "open": "100",
+            "high": "100",
+            "low": "100",
+            "close": "100",
+            "volume": "1",
+            "trades": 1
+          },
+          {
+            "start_ms": 7200000,
+            "end_ms": 10800000,
+            "open": "110",
+            "high": "110",
+            "low": "110",
+            "close": "110",
+            "volume": "1",
+            "trades": 1
+          }
+        ],
+        "funding": [
+          {
+            "time_ms": 10,
+            "rate": "0",
+            "premium": "0"
+          },
+          {
+            "time_ms": 3600010,
+            "rate": "0",
+            "premium": "0"
+          },
+          {
+            "time_ms": 7200010,
+            "rate": "0",
+            "premium": "0"
+          }
+        ],
+        "credit_funding": true,
+        "paper_result": {
+          "equity": [
+            "100",
+            "100",
+            "100.000",
+            "102.500"
+          ],
+          "trades": [
+            {
+              "timestamp_ms": 3600000,
+              "side": "buy",
+              "quantity": "0.250",
+              "price": "100",
+              "fee": "0.000",
+              "reduce_only": false
+            },
+            {
+              "timestamp_ms": 7200000,
+              "side": "sell",
+              "quantity": "0.250",
+              "price": "110",
+              "fee": "0.000",
+              "reduce_only": true
+            }
+          ],
+          "total_return": "0.025",
+          "max_drawdown": "0",
+          "funding_paid": "0.000",
+          "skipped_entries": 0
+        }
+      },
+      "expected": {
+        "return_pct": "2.500",
+        "drawdown_pct": "0",
+        "trades": 1,
+        "win_rate_pct": "100",
+        "win_rate_lower_95_pct": "20.65432914738929279576999339",
+        "profit_factor": null,
+        "average_win_usdc": "2.500",
+        "average_loss_usdc": null,
+        "worst_trade_usdc": "2.500",
+        "max_losing_streak": 0,
+        "fees_usdc": "0.000",
+        "funding_paid_usdc": "0.000",
+        "net_trade_pnls": [
+          "2.500"
+        ]
+      }
+    },
+    "loss_streak_broken_by_breakeven": {
+      "input": {
+        "candles": [
+          {
+            "start_ms": 0,
+            "end_ms": 3600000,
+            "open": "100",
+            "high": "100",
+            "low": "100",
+            "close": "100",
+            "volume": "1",
+            "trades": 1
+          },
+          {
+            "start_ms": 3600000,
+            "end_ms": 7200000,
+            "open": "100",
+            "high": "100",
+            "low": "100",
+            "close": "100",
+            "volume": "1",
+            "trades": 1
+          },
+          {
+            "start_ms": 7200000,
+            "end_ms": 10800000,
+            "open": "90",
+            "high": "90",
+            "low": "90",
+            "close": "90",
+            "volume": "1",
+            "trades": 1
+          },
+          {
+            "start_ms": 10800000,
+            "end_ms": 14400000,
+            "open": "100",
+            "high": "100",
+            "low": "100",
+            "close": "100",
+            "volume": "1",
+            "trades": 1
+          },
+          {
+            "start_ms": 14400000,
+            "end_ms": 18000000,
+            "open": "100",
+            "high": "100",
+            "low": "100",
+            "close": "100",
+            "volume": "1",
+            "trades": 1
+          },
+          {
+            "start_ms": 18000000,
+            "end_ms": 21600000,
+            "open": "110",
+            "high": "110",
+            "low": "110",
+            "close": "110",
+            "volume": "1",
+            "trades": 1
+          },
+          {
+            "start_ms": 21600000,
+            "end_ms": 25200000,
+            "open": "120",
+            "high": "120",
+            "low": "120",
+            "close": "120",
+            "volume": "1",
+            "trades": 1
+          }
+        ],
+        "funding": [
+          {
+            "time_ms": 10,
+            "rate": "0",
+            "premium": "0"
+          },
+          {
+            "time_ms": 3600010,
+            "rate": "0",
+            "premium": "0"
+          },
+          {
+            "time_ms": 7200010,
+            "rate": "0",
+            "premium": "0"
+          },
+          {
+            "time_ms": 10800010,
+            "rate": "0",
+            "premium": "0"
+          },
+          {
+            "time_ms": 14400010,
+            "rate": "0",
+            "premium": "0"
+          },
+          {
+            "time_ms": 18000010,
+            "rate": "0",
+            "premium": "0"
+          },
+          {
+            "time_ms": 21600010,
+            "rate": "0",
+            "premium": "0"
+          }
+        ],
+        "credit_funding": true,
+        "paper_result": {
+          "equity": [
+            "100",
+            "100",
+            "100.000",
+            "97.500",
+            "94.800",
+            "94.800",
+            "92.430",
+            "94.530"
+          ],
+          "trades": [
+            {
+              "timestamp_ms": 3600000,
+              "side": "buy",
+              "quantity": "0.250",
+              "price": "100",
+              "fee": "0.000",
+              "reduce_only": false
+            },
+            {
+              "timestamp_ms": 7200000,
+              "side": "sell",
+              "quantity": "0.250",
+              "price": "90",
+              "fee": "0.000",
+              "reduce_only": true
+            },
+            {
+              "timestamp_ms": 7200000,
+              "side": "sell",
+              "quantity": "0.270",
+              "price": "90",
+              "fee": "0.000",
+              "reduce_only": false
+            },
+            {
+              "timestamp_ms": 10800000,
+              "side": "buy",
+              "quantity": "0.270",
+              "price": "100",
+              "fee": "0.000",
+              "reduce_only": true
+            },
+            {
+              "timestamp_ms": 10800000,
+              "side": "buy",
+              "quantity": "0.237",
+              "price": "100",
+              "fee": "0.000",
+              "reduce_only": false
+            },
+            {
+              "timestamp_ms": 14400000,
+              "side": "sell",
+              "quantity": "0.237",
+              "price": "100",
+              "fee": "0.000",
+              "reduce_only": true
+            },
+            {
+              "timestamp_ms": 14400000,
+              "side": "sell",
+              "quantity": "0.237",
+              "price": "100",
+              "fee": "0.000",
+              "reduce_only": false
+            },
+            {
+              "timestamp_ms": 18000000,
+              "side": "buy",
+              "quantity": "0.237",
+              "price": "110",
+              "fee": "0.000",
+              "reduce_only": true
+            },
+            {
+              "timestamp_ms": 18000000,
+              "side": "buy",
+              "quantity": "0.210",
+              "price": "110",
+              "fee": "0.000",
+              "reduce_only": false
+            },
+            {
+              "timestamp_ms": 21600000,
+              "side": "sell",
+              "quantity": "0.210",
+              "price": "120",
+              "fee": "0.000",
+              "reduce_only": true
+            }
+          ],
+          "total_return": "-0.0547",
+          "max_drawdown": "-0.0757",
+          "funding_paid": "0.000",
+          "skipped_entries": 0
+        }
+      },
+      "expected": {
+        "return_pct": "-5.4700",
+        "drawdown_pct": "-7.5700",
+        "trades": 5,
+        "win_rate_pct": "20.0",
+        "win_rate_lower_95_pct": "3.622316096978744148425631769",
+        "profit_factor": "0.2774108322324966974900924703",
+        "average_win_usdc": "2.100",
+        "average_loss_usdc": "-2.523333333333333333333333333",
+        "worst_trade_usdc": "-2.700",
+        "max_losing_streak": 2,
+        "fees_usdc": "0.000",
+        "funding_paid_usdc": "0.000",
+        "net_trade_pnls": [
+          "-2.500",
+          "-2.700",
+          "0.000",
+          "-2.370",
+          "2.100"
+        ]
+      }
+    }
+  },
+  "chronological_split": {
+    "candle_count": 503,
+    "start_ms": 0,
+    "interval_ms": 3600000,
+    "split_indices": [
+      301,
+      402
+    ],
+    "holdout_start_ms": 1447200000,
+    "selected_candidate": "reversion_48_2pct",
+    "selection": [
+      {
+        "candidate": "trend_8_32",
+        "training": {
+          "return_pct": "-48.0827186781100",
+          "max_drawdown_pct": "-48.0827186781100",
+          "ending_usdc": "51.917281321890",
+          "fills": 92,
+          "closed_positions": 46,
+          "fees_usdc": "0.765394378110",
+          "funding_paid_usdc": "-0.00184910",
+          "skipped_entries": 0
+        },
+        "validation": {
+          "return_pct": "-19.9933005143700",
+          "max_drawdown_pct": "-21.07136118910355984835153649",
+          "ending_usdc": "80.006699485630",
+          "fills": 34,
+          "closed_positions": 17,
+          "fees_usdc": "0.346636304370",
+          "funding_paid_usdc": "-0.00039559",
+          "skipped_entries": 0
+        }
+      },
+      {
+        "candidate": "trend_16_64",
+        "training": {
+          "return_pct": "-44.0668220170200",
+          "max_drawdown_pct": "-44.0668220170200",
+          "ending_usdc": "55.933177982980",
+          "fills": 80,
+          "closed_positions": 40,
+          "fees_usdc": "0.685343977020",
+          "funding_paid_usdc": "-0.00111756",
+          "skipped_entries": 0
+        },
+        "validation": {
+          "return_pct": "-21.0888375139100",
+          "max_drawdown_pct": "-21.0888375139100",
+          "ending_usdc": "78.911162486090",
+          "fills": 34,
+          "closed_positions": 17,
+          "fees_usdc": "0.339758603910",
+          "funding_paid_usdc": "-0.00092409",
+          "skipped_entries": 0
+        }
+      },
+      {
+        "candidate": "trend_24_96",
+        "training": {
+          "return_pct": "0.00000",
+          "max_drawdown_pct": "0",
+          "ending_usdc": "100.00000",
+          "fills": 0,
+          "closed_positions": 0,
+          "fees_usdc": "0",
+          "funding_paid_usdc": "0.00000",
+          "skipped_entries": 0
+        },
+        "validation": {
+          "return_pct": "0.00000",
+          "max_drawdown_pct": "0",
+          "ending_usdc": "100.00000",
+          "fills": 0,
+          "closed_positions": 0,
+          "fees_usdc": "0",
+          "funding_paid_usdc": "0.00000",
+          "skipped_entries": 0
+        }
+      },
+      {
+        "candidate": "reversion_24_1pct",
+        "training": {
+          "return_pct": "99.8115675381100",
+          "max_drawdown_pct": "-0.7094647823815864194205983800",
+          "ending_usdc": "199.811567538110",
+          "fills": 94,
+          "closed_positions": 47,
+          "fees_usdc": "1.494236971890",
+          "funding_paid_usdc": "0.00908609",
+          "skipped_entries": 0
+        },
+        "validation": {
+          "return_pct": "28.1288848178600",
+          "max_drawdown_pct": "-0.7091853365799196947446161700",
+          "ending_usdc": "128.128884817860",
+          "fills": 34,
+          "closed_positions": 17,
+          "fees_usdc": "0.430387312140",
+          "funding_paid_usdc": "0.00344347",
+          "skipped_entries": 0
+        }
+      },
+      {
+        "candidate": "reversion_48_2pct",
+        "training": {
+          "return_pct": "96.604433721300",
+          "max_drawdown_pct": "-0.4739911684870714348731671500",
+          "ending_usdc": "196.604433721300",
+          "fills": 86,
+          "closed_positions": 43,
+          "fees_usdc": "1.349729228700",
+          "funding_paid_usdc": "0.01595345",
+          "skipped_entries": 0
+        },
+        "validation": {
+          "return_pct": "30.2868501326200",
+          "max_drawdown_pct": "-0.4740490745278420938145828800",
+          "ending_usdc": "130.286850132620",
+          "fills": 34,
+          "closed_positions": 17,
+          "fees_usdc": "0.432906217380",
+          "funding_paid_usdc": "0.00583965",
+          "skipped_entries": 0
+        }
+      }
+    ],
+    "holdout": {
+      "return_pct": "29.0533563417400",
+      "max_drawdown_pct": "-0.4737939332921788913692070000",
+      "ending_usdc": "129.053356341740",
+      "fills": 34,
+      "closed_positions": 17,
+      "fees_usdc": "0.434620828260",
+      "funding_paid_usdc": "0.00485683",
+      "skipped_entries": 0
+    }
+  }
+}
