@@ -17,3 +17,4 @@ state/
 *.key
 .DS_Store
 /target/
+/python/src/glitch/_native*.so

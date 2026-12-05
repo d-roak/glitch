@@ -1,0 +1,29 @@
+[project]
+name = "glitch"
+version = "0.1.0"
+description = "Native Python bindings for Glitch"
+requires-python = ">=3.12,<3.15"
+
+[build-system]
+requires = ["maturin==1.16.0"]
+build-backend = "maturin"
+
+[tool.maturin]
+manifest-path = "../crates/glitch-py/Cargo.toml"
+module-name = "glitch._native"
+python-source = "src"
+features = ["pyo3/extension-module", "pyo3/abi3-py312"]
+locked = true
+
+[tool.uv]
+cache-keys = [
+    { file = "pyproject.toml" },
+    { file = "../Cargo.toml" },
+    { file = "../rust-toolchain.toml" },
+    { file = "src/glitch/*.py" },
+    { file = "src/glitch/*.pyi" },
+    { file = "src/glitch/py.typed" },
+    { file = "../crates/glitch-py/Cargo.toml" },
+    { file = "../Cargo.lock" },
+    { file = "../crates/glitch-py/src/**/*.rs" },
+]

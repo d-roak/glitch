@@ -19,10 +19,10 @@ exclude = ["/tools/spikes/bindings/target"]
 packages = ["quant"]
 
 [dependency-groups]
-dev = ["pytest==9.0.3", "ruff==0.13.0", "mypy==1.18.1", "pip-audit==2.9.0"]
+dev = ["pytest==9.0.3", "ruff==0.13.0", "mypy==1.18.1", "pip-audit==2.9.0", "glitch"]
 
 [tool.pytest.ini_options]
-testpaths = ["quant"]
+testpaths = ["quant", "python/tests"]
 python_files = ["*_test.py"]
 addopts = "-ra --strict-markers"
 
@@ -37,8 +37,14 @@ select = ["E", "F", "I", "UP", "B"]
 [tool.mypy]
 python_version = "3.12"
 strict = true
-files = ["quant"]
+files = ["quant", "python"]
 
 [[tool.mypy.overrides]]
 module = ["hyperliquid.*", "eth_account.*"]
 ignore_missing_imports = true
+
+[tool.uv.workspace]
+members = ["python"]
+
+[tool.uv.sources]
+glitch = { workspace = true }
