@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 
 mod client;
+pub mod observe;
 mod pacing;
 pub mod ticks;
 mod wire;

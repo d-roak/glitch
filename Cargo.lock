@@ -461,6 +461,7 @@ dependencies = [
  "flate2",
  "glitch-canon",
  "glitch-data",
+ "glitch-num",
  "httpdate",
  "libc",
  "reqwest",
