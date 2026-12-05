@@ -6,6 +6,9 @@ license.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+[dependencies]
+glitch-num = { path = "../glitch-num" }
+
 [lints]
 workspace = true
 
