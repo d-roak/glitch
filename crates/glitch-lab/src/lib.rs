@@ -8,7 +8,9 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
 pub mod evidence;
+mod runner;
 pub mod study;
+pub use runner::{Cell, CellInput, DatasetFiles, Outcome, StudyError, declare_study, run_study};
 
 #[cfg(test)]
 mod tests;
@@ -37,12 +39,12 @@ pub enum CatalogError {
 
 /// Metadata for one byte-addressed dataset and a separate, verbatim provenance file.
 /// Coverage is caller-declared and uses a half-open Unix millisecond interval.
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(try_from = "RecordFields")]
 pub struct DatasetRecord(RecordFields);
 
 // Keep fields in lexical order for deterministic encoding of snapshot format v1.
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 struct RecordFields {
     content_sha256: String,
