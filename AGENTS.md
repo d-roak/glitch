@@ -30,6 +30,7 @@ Research Hyperliquid crypto/RWA perpetual algorithms and Polymarket BTC/ETH/SOL 
 - `quant/tick_quality.py`, `quant/tick_probe.py`: offline integrity/coverage checks and a fixed delayed top-of-book imbalance diagnostic; no inferred fills or strategy passes.
 - `quant/polymarket.py`: validated binary contracts, depth/fee accounting and fixed paper hypotheses.
 - `quant/polymarket_research.py`: deterministic synthetic diagnostics; no observed opportunities or profit claims.
+- `python/src/glitch/models/binary_fair_value.py`: the versioned offline normal-price scenario technique. The legacy scenario generator remains the CLI implementation.
 - `quant/polymarket_execution.py`: separate paper-first single-leg SDK boundary and durable intent journal; live setup requires an independently verified market reader that is not included.
 - `quant/whale_data.py`, `quant/whale_analysis.py`, `quant/whale_study.py`: bounded public-wallet archives and offline inventory reconstruction; no signing or copy-order execution.
 
