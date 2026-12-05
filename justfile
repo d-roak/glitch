@@ -1,4 +1,6 @@
-verify:
+verify: verify-py verify-rs
+
+verify-py:
     uv sync --locked
     uv run ruff format --check .
     uv run ruff check .
@@ -6,5 +8,16 @@ verify:
     uv run pytest
     uv build
 
+verify-rs:
+    cargo fmt --all --check
+    cargo clippy --locked --workspace --all-targets -- -D warnings
+    cargo nextest run --locked --offline --workspace --no-tests=pass
+    cargo test --locked --offline --workspace --doc
+    cargo deny check
+
 audit:
     uv run pip-audit
+    cargo audit
+
+parity:
+    @echo "Parity fixtures are pending. This recipe runs no parity checks."

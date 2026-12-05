@@ -7,8 +7,8 @@ from urllib.parse import unquote, urlsplit
 ROOT = Path(__file__).resolve().parent.parent
 
 
-def test_ci_contains_every_local_verification_command() -> None:
-    local = (ROOT / "justfile").read_text().split("verify:\n", 1)[1].split("\naudit:", 1)[0]
+def test_ci_contains_every_local_python_verification_command() -> None:
+    local = (ROOT / "justfile").read_text().split("\nverify-py:\n", 1)[1].split("\nverify-rs:", 1)[0]
     commands = [line.strip() for line in local.splitlines() if line.strip()]
     workflow = (ROOT / ".github/workflows/ci.yml").read_text()
     lines = {line.strip() for line in workflow.splitlines()}

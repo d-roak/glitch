@@ -16,3 +16,4 @@ state/
 *.pem
 *.key
 .DS_Store
+/target/
