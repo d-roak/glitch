@@ -13,7 +13,7 @@ uv sync --locked
 just verify
 ```
 
-`just audit` checks installed dependencies for known advisories. GitHub Actions runs the same verification commands and audit on pull requests and pushes to `main`, with pinned action commits and read-only repository permissions. Hosted CI requires a separately authorized push; local checks do not prove that a hosted run completed.
+`just verify` includes the local [Rust parity checks](docs/parity.md). GitHub Actions runs the Python verification commands and `just audit` equivalent on pull requests and pushes to `main`, with pinned action commits and read-only repository permissions.
 
 With `uv` and `just` installed and the local wallet config present, double-click `run.command` on macOS or run:
 
