@@ -4,6 +4,7 @@
 
 mod client;
 mod pacing;
+pub mod ticks;
 mod wire;
 
 pub use client::{Network, PublicClient};

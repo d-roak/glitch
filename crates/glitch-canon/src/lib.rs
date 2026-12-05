@@ -8,7 +8,7 @@ pub use encode::{EncodeError, Indent, Jcs, LegacyDigest, PyJson};
 
 use sha2::{Digest, Sha256};
 use std::fs::File;
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::path::Path;
 
 /// JSON values with distinct integer and binary64 representations and ordered object entries.
@@ -29,9 +29,14 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
 }
 
 pub fn sha256_file(path: impl AsRef<Path>) -> io::Result<String> {
+    sha256_reader(File::open(path)?).map(|(hash, _)| hash)
+}
+
+/// Hash an existing reader and return the digest and number of bytes read.
+pub fn sha256_reader(mut reader: impl Read) -> io::Result<(String, u64)> {
     let mut digest = Sha256::new();
-    io::copy(&mut File::open(path)?, &mut DigestWriter(&mut digest))?;
-    Ok(hex::encode(digest.finalize()))
+    let bytes = io::copy(&mut reader, &mut DigestWriter(&mut digest))?;
+    Ok((hex::encode(digest.finalize()), bytes))
 }
 
 struct DigestWriter<'a>(&'a mut Sha256);
