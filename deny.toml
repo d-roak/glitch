@@ -15,6 +15,11 @@ allow = ["Apache-2.0 WITH LLVM-exception"]
 crate = "unicode-ident@1.0.27"
 allow = ["Unicode-3.0"]
 
+# The pinned dec backend selected in the decimal spike bundles decNumber.
+[[licenses.exceptions]]
+crate = "decnumber-sys@0.1.6"
+allow = ["ICU"]
+
 [bans]
 multiple-versions = "deny"
 wildcards = "deny"
