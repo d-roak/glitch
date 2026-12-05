@@ -6,7 +6,7 @@ from decimal import Decimal
 import pytest
 
 from quant.data import Candle, Funding
-from quant.paper import simulate
+from quant.paper import Bracket, PaperResult, PaperTrade, simulate
 
 D = Decimal
 HOUR = 3600000
@@ -168,6 +168,77 @@ def test_below_minimum_entry_is_counted() -> None:
         slippage_bps=D(0),
     )
     assert (result.trades, result.skipped_entries) == ((), 1)
+
+
+def test_skipped_entry_waits_for_new_signal_direction_even_if_price_becomes_affordable() -> None:
+    result = simulate(
+        bars(["100", "100", "20", "20", "20"]),
+        funding(5),
+        [1, 1, -1, -1, 0],
+        sz_decimals=0,
+        fee_bps=D(0),
+        slippage_bps=D(0),
+    )
+    assert result.skipped_entries == 1
+    assert result.trades == (
+        PaperTrade(3 * HOUR, "sell", D(1), D(20), D(0), False),
+        PaperTrade(4 * HOUR, "buy", D(1), D(20), D(0), True),
+    )
+
+
+def test_intrabar_stop_wins_double_touch_after_funding_and_stays_flat() -> None:
+    candles = list(bars(["100"] * 5))
+    candles[1] = replace(candles[1], high=D(103), low=D(97))
+    result = simulate(
+        candles,
+        funding(5, ".01"),
+        [1, 1, -1, 0, 0],
+        sz_decimals=2,
+        fee_bps=D(0),
+        slippage_bps=D(0),
+        bracket=Bracket(D(".02"), D(".01")),
+    )
+    assert result == PaperResult(
+        equity=tuple(map(D, ["100", "100", "99.5", "99.5", "99.74", "99.74"])),
+        trades=(
+            PaperTrade(HOUR, "buy", D(".25"), D(100), D(0), False),
+            PaperTrade(2 * HOUR - 1, "sell", D(".25"), D(99), D(0), True),
+            PaperTrade(3 * HOUR, "sell", D(".24"), D(100), D(0), False),
+            PaperTrade(4 * HOUR, "buy", D(".24"), D(100), D(0), True),
+        ),
+        total_return=D("-.0026"),
+        max_drawdown=D("-.005"),
+        funding_paid=D(".01"),
+        skipped_entries=0,
+    )
+
+
+@pytest.mark.parametrize(
+    ("direction", "opening_mark", "exit_price", "closing_equity"),
+    [(1, "95", "95", "98.75"), (1, "105", "102", "100.50"), (-1, "105", "105", "98.75"), (-1, "95", "98", "100.50")],
+)
+def test_opening_gap_stops_fill_at_open_and_targets_fill_at_trigger(
+    direction: int, opening_mark: str, exit_price: str, closing_equity: str
+) -> None:
+    result = simulate(
+        bars(["100", "100", opening_mark, "100"]),
+        funding(4, ".01"),
+        [direction] * 4,
+        sz_decimals=2,
+        fee_bps=D(0),
+        slippage_bps=D(0),
+        bracket=Bracket(D(".02"), D(".01")),
+    )
+    entry, exit_trade = result.trades
+    assert (exit_trade.timestamp_ms, exit_trade.price, exit_trade.reduce_only) == (2 * HOUR, D(exit_price), True)
+    assert exit_trade.quantity == entry.quantity == D(".25")
+    assert result.funding_paid == D(direction) * D(".25")
+    assert result.equity[-1] == D(closing_equity) - result.funding_paid
+
+
+def test_rejects_combined_costs_at_full_notional() -> None:
+    with pytest.raises(ValueError, match="combined fees and slippage"):
+        simulate(bars(["100"] * 3), funding(3), [1, 0, 0], sz_decimals=2, fee_bps=D(4000), slippage_bps=D(6000))
 
 
 def test_quantity_rounds_down_and_exact_minimum_is_accepted() -> None:
