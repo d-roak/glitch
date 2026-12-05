@@ -1,0 +1,54 @@
+# Historical parity transcription. This is exploratory reused history.
+id = "replication-001"
+declared_trials = 42
+# Counts inherited by this historical comparison were not recorded.
+splitter = "five contiguous chronological blocks; reset capital per block"
+cost_cases = ["base: 4.5/9 bps native/RWA fees, 2 bps slippage", "stress: 9/27 bps native/RWA fees, 10 bps slippage, no funding receipts"]
+delays = ["next open", "additional one-bar delay"]
+controls = ["flat", "long", "short"]
+
+[[supplemental]]
+market = "BTC"
+candidate = "btc_session_reversal"
+
+[[supplemental]]
+market = "ETH"
+candidate = "eth_session_reversal"
+
+[[supplemental]]
+market = "BTC"
+candidate = "reversal_15m"
+
+[[supplemental]]
+market = "ETH"
+candidate = "reversal_15m"
+
+[[supplemental]]
+market = "SOL"
+candidate = "reversal_15m"
+
+[[supplemental]]
+market = "xyz:GOLD"
+candidate = "reversal_15m"
+
+[[supplemental]]
+market = "xyz:SILVER"
+candidate = "reversal_15m"
+
+[[supplemental]]
+market = "xyz:SP500"
+candidate = "reversal_15m"
+
+[[supplemental]]
+market = "xyz:XYZ100"
+candidate = "reversal_15m"
+
+[grid]
+market = ["BTC", "ETH", "SOL", "xyz:GOLD", "xyz:SILVER", "xyz:CL", "xyz:COPPER", "xyz:SP500", "xyz:XYZ100", "xyz:NVDA", "xyz:TSLA"]
+candidate = ["connors_r2_hourly", "alvarez_rsi5_hourly", "bollinger_squeeze_hourly"]
+
+[thresholds]
+market = "4/5 positive blocks in each case; both full returns positive; both drawdowns >= -5%; >=30 trades; PF>=1.2"
+delayed_return = "strictly positive"
+
+[layers]
