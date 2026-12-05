@@ -1,0 +1,4 @@
+# Review each exception in the PR that adds it. Use an exact workspace-relative
+# .rs path under crates/glitch-exec-* or crates/glitch-cli and enumerate only
+# the marker strings needed by that file. Keep CLI exceptions limited to wiring.
+[files]
