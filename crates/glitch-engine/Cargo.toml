@@ -10,6 +10,12 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+glitch-canon = { path = "../glitch-canon" }
 glitch-num = { path = "../glitch-num" }
+rustix = { version = "1.1", features = ["fs"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
+thiserror = "2"
+
+[dev-dependencies]
+tempfile = "3"

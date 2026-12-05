@@ -3,4 +3,6 @@
 #![forbid(unsafe_code)]
 
 pub mod carry_v1;
+#[cfg(unix)]
+pub mod forward;
 pub mod ibs;
