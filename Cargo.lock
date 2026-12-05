@@ -462,6 +462,7 @@ dependencies = [
  "glitch-canon",
  "glitch-data",
  "glitch-num",
+ "glitch-risk",
  "httpdate",
  "libc",
  "reqwest",
@@ -540,6 +541,9 @@ dependencies = [
 [[package]]
 name = "glitch-risk"
 version = "0.1.0"
+dependencies = [
+ "glitch-num",
+]
 
 [[package]]
 name = "glitch-stats"

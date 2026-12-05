@@ -2,6 +2,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod account;
 mod client;
 pub mod observe;
 mod pacing;
