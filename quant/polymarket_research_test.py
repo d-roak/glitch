@@ -20,10 +20,11 @@ def test_scenarios_label_assumptions_and_cover_assets_and_timeframes(tmp_path: P
     assert json.loads(target.read_text()) == result
     rows = result["cases"]
     assert isinstance(rows, list)
-    assert len(rows) == 60
+    assert len(rows) == 180
+    assert {row["regime"]["fee_rate"] for row in rows} == {"0.01", "0.05", "0.07"}
     assert all(row["checks_passed"] for row in rows)
     assert {row["kind"] for row in rows} == {
-        "fees_erase_gap",
+        "fee_sensitive_gap",
         "complete_set_discount",
         "ordered_thresholds",
         "basis_probability",
@@ -66,3 +67,14 @@ def test_cli_runs_offline_scenarios(tmp_path: Path, capsys: pytest.CaptureFixtur
 
     assert main(["research-polymarket", "--output", str(tmp_path / "report.json")]) == 0
     assert "synthetic" in capsys.readouterr().out
+
+
+def test_report_rejects_stale_sources_and_unknown_fields(tmp_path: Path) -> None:
+    from quant.polymarket_research import validate_scenario_report
+
+    report = run_scenarios(tmp_path / "scenarios.json")
+    validate_scenario_report(report)
+    with pytest.raises(ValueError, match="schema or source"):
+        validate_scenario_report({**report, "unexpected": True})
+    with pytest.raises(ValueError, match="schema or source"):
+        validate_scenario_report({**report, "source_sha256": {}})
