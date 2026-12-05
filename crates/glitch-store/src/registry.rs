@@ -1,0 +1,226 @@
+use std::fs;
+use std::path::Path;
+
+use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
+use serde_json::Value;
+
+use crate::{Error, sha256};
+
+const APPLICATION_ID: i32 = 0x474C4142; // GLAB
+const SCHEMA_VERSION: i32 = 1;
+
+#[derive(Debug, Clone, Copy)]
+pub enum Table {
+    Runs,
+    RunEvents,
+    Datasets,
+    Artifacts,
+    LedgerEntries,
+    Inspections,
+}
+
+impl Table {
+    const ALL: [Self; 6] = [
+        Self::Runs,
+        Self::RunEvents,
+        Self::Datasets,
+        Self::Artifacts,
+        Self::LedgerEntries,
+        Self::Inspections,
+    ];
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Runs => "runs",
+            Self::RunEvents => "run_events",
+            Self::Datasets => "datasets",
+            Self::Artifacts => "artifacts",
+            Self::LedgerEntries => "ledger_entries",
+            Self::Inspections => "inspections",
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Record {
+    pub id: i64,
+    pub created_at_ms: i64,
+    pub payload_json: String,
+    pub payload_sha256: String,
+}
+
+pub struct Registry {
+    db: Connection,
+    writable: bool,
+}
+
+impl Registry {
+    /// Open the lab runner's write connection and initialize an empty database.
+    pub fn open_rw(path: &Path) -> Result<Self, Error> {
+        let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE;
+        let mut db = Connection::open_with_flags(path, flags)?;
+        version(&db, true)?;
+        db.pragma_update(None, "synchronous", "FULL")?;
+        let journal_mode: String =
+            db.query_row("PRAGMA journal_mode=DELETE", [], |row| row.get(0))?;
+        if !journal_mode.eq_ignore_ascii_case("delete") {
+            return Err(rusqlite::Error::InvalidQuery.into());
+        }
+
+        let migration = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if version(&migration, true)? == 0 {
+            create_v1(&migration)?;
+        }
+        migration.commit()?;
+        Ok(Self { db, writable: true })
+    }
+
+    /// Open a settled snapshot. The caller must keep the file unchanged for
+    /// the reader's lifetime because SQLite disables locking in immutable mode.
+    pub fn open_ro(path: &Path) -> Result<Self, Error> {
+        let path = fs::canonicalize(path)?;
+        for suffix in ["-journal", "-wal", "-shm"] {
+            let mut sidecar = path.as_os_str().to_os_string();
+            sidecar.push(suffix);
+            if Path::new(&sidecar).try_exists()? {
+                return Err(Error::UnsettledSnapshot);
+            }
+        }
+        let uri = immutable_uri(&path)?;
+        let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI;
+        let db = Connection::open_with_flags(uri.as_str(), flags)?;
+        db.pragma_update(None, "query_only", true)?;
+        version(&db, false)?;
+        Ok(Self {
+            db,
+            writable: false,
+        })
+    }
+
+    /// Append a new record using RFC 8785 JSON. Exact decimals and integers
+    /// outside the interoperable range belong in JSON strings.
+    pub fn append(&self, table: Table, created_at_ms: i64, payload: &Value) -> Result<i64, Error> {
+        if !self.writable {
+            return Err(Error::ReadOnly);
+        }
+        validate_numbers(payload)?;
+        let payload = serde_json_canonicalizer::to_string(payload)?;
+        let digest = sha256(payload.as_bytes());
+        let sql = format!(
+            "INSERT INTO {} (created_at_ms, payload_json, payload_sha256)
+             VALUES (?1, ?2, ?3)",
+            table.name()
+        );
+        let id = self
+            .db
+            .prepare(&sql)?
+            .insert(params![created_at_ms, payload, digest])?;
+        Ok(id)
+    }
+
+    pub fn get(&self, table: Table, id: i64) -> Result<Option<Record>, Error> {
+        let sql = format!(
+            "SELECT id, created_at_ms, payload_json, payload_sha256 FROM {} WHERE id = ?1",
+            table.name()
+        );
+        let record = self
+            .db
+            .prepare(&sql)?
+            .query_row([id], |row| {
+                Ok(Record {
+                    id: row.get(0)?,
+                    created_at_ms: row.get(1)?,
+                    payload_json: row.get(2)?,
+                    payload_sha256: row.get(3)?,
+                })
+            })
+            .optional()?;
+        if let Some(record) = &record
+            && sha256(record.payload_json.as_bytes()) != record.payload_sha256
+        {
+            return Err(Error::DigestMismatch);
+        }
+        Ok(record)
+    }
+}
+
+fn version(db: &Connection, allow_initialization: bool) -> Result<i32, Error> {
+    let application_id: i32 = db.pragma_query_value(None, "application_id", |row| row.get(0))?;
+    let version: i32 = db.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if application_id == APPLICATION_ID {
+        return match version {
+            SCHEMA_VERSION => Ok(version),
+            _ => Err(Error::UnsupportedVersion(version)),
+        };
+    }
+    if allow_initialization && application_id == 0 && version == 0 {
+        let occupied: bool =
+            db.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_schema)", [], |row| {
+                row.get(0)
+            })?;
+        if !occupied {
+            return Ok(0);
+        }
+    }
+    Err(Error::ForeignRegistry(application_id))
+}
+
+fn create_v1(db: &Connection) -> Result<(), Error> {
+    for table in Table::ALL {
+        let table = table.name();
+        db.execute_batch(&format!(
+            "CREATE TABLE {table} (
+                id INTEGER PRIMARY KEY CHECK (id > 0),
+                created_at_ms INTEGER NOT NULL,
+                payload_json TEXT NOT NULL CHECK (json_valid(payload_json)),
+                payload_sha256 TEXT NOT NULL CHECK (
+                    length(payload_sha256) = 64 AND payload_sha256 NOT GLOB '*[^0-9a-f]*'
+                )
+             ) STRICT;
+             CREATE TRIGGER {table}_no_update BEFORE UPDATE ON {table}
+                BEGIN SELECT RAISE(ABORT, 'append-only registry'); END;
+             CREATE TRIGGER {table}_no_delete BEFORE DELETE ON {table}
+                BEGIN SELECT RAISE(ABORT, 'append-only registry'); END;
+             CREATE TRIGGER {table}_no_replace BEFORE INSERT ON {table}
+                WHEN EXISTS (SELECT 1 FROM {table} WHERE id = NEW.id)
+                BEGIN SELECT RAISE(ABORT, 'append-only registry'); END;"
+        ))?;
+    }
+    db.pragma_update(None, "application_id", APPLICATION_ID)?;
+    db.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+    Ok(())
+}
+
+fn validate_numbers(value: &Value) -> Result<(), Error> {
+    const MAX_SAFE: u64 = (1 << 53) - 1;
+    match value {
+        Value::Number(number)
+            if number.as_u64().is_some_and(|n| n > MAX_SAFE)
+                || number.as_i64().is_some_and(|n| n.unsigned_abs() > MAX_SAFE) =>
+        {
+            Err(Error::UnsafeInteger)
+        }
+        Value::Array(values) => values.iter().try_for_each(validate_numbers),
+        Value::Object(object) => object.values().try_for_each(validate_numbers),
+        _ => Ok(()),
+    }
+}
+
+#[cfg(unix)]
+fn immutable_uri(path: &Path) -> Result<String, Error> {
+    use std::os::unix::ffi::OsStrExt;
+
+    use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_encode};
+
+    if !path.is_absolute() {
+        return Err(Error::InvalidPath);
+    }
+    const PATH_ESCAPE: &AsciiSet = &NON_ALPHANUMERIC.remove(b'/');
+    let encoded = percent_encode(path.as_os_str().as_bytes(), PATH_ESCAPE);
+    Ok(format!("file:{encoded}?immutable=1"))
+}
+
+#[cfg(not(unix))]
+fn immutable_uri(_path: &Path) -> Result<String, Error> {
+    Err(Error::InvalidPath)
+}
