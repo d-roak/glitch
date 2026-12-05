@@ -6,6 +6,15 @@ yanked = "deny"
 allow = ["Apache-2.0", "MIT"]
 private = { ignore = true }
 
+# PyO3's build-time target detection and procedural macro dependencies.
+[[licenses.exceptions]]
+crate = "target-lexicon@0.13.6"
+allow = ["Apache-2.0 WITH LLVM-exception"]
+
+[[licenses.exceptions]]
+crate = "unicode-ident@1.0.27"
+allow = ["Unicode-3.0"]
+
 [bans]
 multiple-versions = "deny"
 wildcards = "deny"
