@@ -22,13 +22,19 @@ audit:
     uv run pip-audit
     cargo audit
 
+parity-manifest := "crates/glitch-parity/Cargo.toml"
+
 parity-verify:
+    cargo fmt --manifest-path {{parity-manifest}} --check
+    CARGO_TARGET_DIR="$PWD/target" cargo clippy --locked --manifest-path {{parity-manifest}} --all-targets -- -D warnings
+    CARGO_TARGET_DIR="$PWD/target" cargo nextest run --locked --manifest-path {{parity-manifest}} --offline -p glitch-parity
+    cargo deny --locked --manifest-path {{parity-manifest}} check
     python3 -m tools.parity.check
 
 parity:
     mkdir -p target/parity
     python3 -m tools.parity.gen polymarket > target/parity/generated.jsonl
-    GLITCH_PARITY_VECTORS="$PWD/target/parity/generated.jsonl" cargo nextest run --locked --offline -p glitch-parity --run-ignored only
+    CARGO_TARGET_DIR="$PWD/target" GLITCH_PARITY_VECTORS="$PWD/target/parity/generated.jsonl" cargo nextest run --locked --manifest-path {{parity-manifest}} --offline -p glitch-parity --run-ignored only
     python3 -m tools.parity.check --large target/parity/generated.jsonl
 
 parity-mutation:

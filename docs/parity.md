@@ -1,6 +1,7 @@
 # Python and Rust parity
 
-`glitch-parity` is an unpublished Rust test crate. The reference fixture runs
+`glitch-parity` is an unpublished test crate with its own lockfile. The binding source
+archive omits the parity crate, so the binding uses the root lockfile. The reference fixture runs
 the legacy `quant.polymarket.fee_for` function with synthetic market metadata.
 Its Rust adapter uses integer arithmetic for this bounded input domain. The
 adapter is a harness self-test. A migration must register its own production
@@ -9,7 +10,7 @@ implementation for comparison.
 ## Run the checks
 
 - `just verify` runs the committed vectors and determinism matrix alongside the
-  standard checks. Install Rust stable with rustfmt and clippy, cargo-nextest
+  standard checks. Install the repository’s pinned Rust toolchain with rustfmt and clippy, cargo-nextest
   0.9.152 and cargo-deny. Python 3.12 or later can generate vectors using only
   the standard library and the applicable legacy module.
 - `just parity` generates 100,000 cases per registered accounting function
@@ -64,7 +65,7 @@ API and Rust fixture CLI. Extend this matrix to production Rust entry points
 and Python bindings when those land.
 
 Use proptest for invariants and commit any generated `*.proptest-regressions`
-files alongside the adapter after triage. CI fixes `PROPTEST_RNG_SEED=167`.
+files alongside the adapter after triage. Run with `PROPTEST_RNG_SEED=167` for reproducibility.
 Use insta for readable diagnostic snapshots and commit reviewed snapshots.
-CI uses `INSTA_UPDATE=no`. Keep accounting equality in explicit byte
+Use `INSTA_UPDATE=no` for checks. Keep accounting equality in explicit byte
 comparisons.

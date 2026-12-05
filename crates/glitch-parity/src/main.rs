@@ -1,6 +1,6 @@
 //! Test-only CLI for the harness fixture. Uses integer arithmetic independently of Decimal.
 
-use glitch_parity::{assert_bit_exact, load_vectors, Vector};
+use glitch_parity::{Vector, assert_bit_exact, load_vectors};
 use serde::Deserialize;
 use std::io::{self, BufWriter, Write};
 use std::path::Path;
@@ -76,7 +76,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             })
             .collect();
         for batch in batches {
-            for line in batch.join().expect("parity fixture worker panicked")? {
+            for line in batch
+                .join()
+                .map_err(|_| "parity fixture worker panicked")??
+            {
                 writeln!(output, "{line}").map_err(|error| error.to_string())?;
             }
         }

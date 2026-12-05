@@ -1,4 +1,6 @@
-use glitch_parity::{assert_bit_exact, load_vectors, FieldKind, ToleranceSpec};
+#![allow(clippy::unwrap_used)]
+
+use glitch_parity::{FieldKind, ToleranceSpec, assert_bit_exact, load_vectors};
 use proptest::prelude::*;
 use std::path::Path;
 
@@ -9,6 +11,7 @@ fn rejects_one_fee_unit_difference() {
 }
 
 #[test]
+#[allow(clippy::disallowed_types)]
 fn rejects_tolerance_for_money_and_requires_a_function_name() {
     let schema = [
         ("fee", FieldKind::Money),
@@ -67,8 +70,9 @@ fn committed_accounting_vectors_match() {
 
 #[test]
 #[ignore = "generate 100,000 vectors with just parity"]
-fn generated_accounting_vectors_match() {
-    let path = std::env::var_os("GLITCH_PARITY_VECTORS").expect("run just parity");
+fn generated_accounting_vectors_match() -> Result<(), &'static str> {
+    let path = std::env::var_os("GLITCH_PARITY_VECTORS").ok_or("run just parity")?;
     assert_eq!(load_vectors(Path::new(&path)).unwrap().len(), 100_000);
     check_fixture(Path::new(&path));
+    Ok(())
 }

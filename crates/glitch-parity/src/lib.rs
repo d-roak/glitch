@@ -68,12 +68,14 @@ pub enum FieldKind {
 }
 
 /// Opt-in tolerance for one explicitly identified diagnostic of one function.
+#[allow(clippy::disallowed_types)]
 pub struct ToleranceSpec<'a> {
     function: &'a str,
     field: &'a str,
     absolute: f64,
 }
 
+#[allow(clippy::disallowed_types, clippy::float_arithmetic)]
 impl<'a> ToleranceSpec<'a> {
     pub fn diagnostic(
         function: &'a str,
@@ -88,7 +90,9 @@ impl<'a> ToleranceSpec<'a> {
             || !absolute.is_finite()
             || absolute < 0.0
         {
-            return Err("tolerance requires a named function, an allowlisted diagnostic and a finite nonnegative bound");
+            return Err(
+                "tolerance requires a named function, an allowlisted diagnostic and a finite nonnegative bound",
+            );
         }
         Ok(Self {
             function,

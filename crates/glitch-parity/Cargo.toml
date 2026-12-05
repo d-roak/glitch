@@ -1,11 +1,11 @@
 [package]
 name = "glitch-parity"
 version = "0.1.0"
-edition.workspace = true
+edition = "2021"
 publish = false
-license.workspace = true
-rust-version.workspace = true
+license = "MIT"
 
+[workspace]
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }

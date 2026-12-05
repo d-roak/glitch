@@ -17,6 +17,7 @@ state/
 *.key
 .DS_Store
 /target/
+/crates/glitch-parity/target/
 /python/src/glitch/_native*.so
 .feedback/
 *.snap.new
