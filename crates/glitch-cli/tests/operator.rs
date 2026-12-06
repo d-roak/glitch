@@ -94,3 +94,125 @@ fn invalid_arguments_exit_two_without_stdout() -> io::Result<()> {
     }
     Ok(())
 }
+
+fn replay_record(equity: &str, observed_ms: i64) -> serde_json::Value {
+    // Committed #39 regression vector: the first nine bars end at midnight.
+    let closes = std::iter::repeat_n(100, 479).chain([120, 110]);
+    let candles: Vec<_> = (0_i64..)
+        .zip(closes)
+        .map(|(i, close)| {
+            serde_json::json!({
+                "start_ms": i * 180_000,
+                "high": close.to_string(), "low": close.to_string(),
+                "close": close.to_string(), "volume": "1"
+            })
+        })
+        .collect();
+    serde_json::json!({
+        "market": "BTC", "decision_ms": 86_580_100,
+        "snapshot": {
+            "observed_ms": observed_ms, "positions": [], "open_orders": [],
+            "available": "1000.00001", "equity": equity, "entry_limit": "110",
+            "baseline": {"utc_day": 1, "opening_equity": "1000",
+                         "net_transfers": "51", "transfers_through_ms": observed_ms}
+        },
+        "candles": candles
+    })
+}
+
+fn replay(
+    dir: &tempfile::TempDir,
+    record: serde_json::Value,
+) -> Result<Output, Box<dyn std::error::Error>> {
+    let path = dir.path().join("record.json");
+    let journal = dir.path().join("replay.sqlite3");
+    std::fs::write(&path, serde_json::to_vec(&record)?)?;
+    Ok(invoke(&[
+        "replay-btc-ema-vwap",
+        "--record",
+        path.to_str().ok_or("record path")?,
+        "--journal",
+        journal.to_str().ok_or("journal path")?,
+    ])?)
+}
+
+#[test]
+fn recorded_crossing_plans_rounded_entry_and_conditional_reduce_only_triggers()
+-> Result<(), Box<dyn std::error::Error>> {
+    let dir = tempfile::tempdir()?;
+    let output = replay(&dir, replay_record("1060", 86_580_050))?;
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout)?;
+    assert_eq!(
+        report,
+        serde_json::json!({
+            "mode": "dry_run", "network": "testnet", "live_eligible": false,
+            "ema": "105.2", "utc_vwap": "110", "direction": "sell",
+            "entry": {"side": "sell", "limit_price": "110", "quantity": "0.90909",
+                      "reduce_only": false},
+            "conditional_bracket": {"side": "buy", "reduce_only": true,
+                                    "take_profit": "109.505", "stop_loss": "110.33"}
+        })
+    );
+    Ok(())
+}
+
+#[test]
+fn halts_durably_at_loss_boundary_and_on_stale_or_partial_input()
+-> Result<(), Box<dyn std::error::Error>> {
+    let mut partial = replay_record("1060", 86_580_050);
+    let positions = partial
+        .get_mut("snapshot")
+        .and_then(|snapshot| snapshot.get_mut("positions"))
+        .ok_or("missing fixture positions")?;
+    *positions = serde_json::json!(["BTC"]);
+    for (record, expected) in [
+        (replay_record("1001", 86_580_050), "UTC-day loss limit"),
+        (replay_record("1060", 86_570_000), "snapshot timestamp"),
+        (partial, "account is not flat"),
+    ] {
+        let dir = tempfile::tempdir()?;
+        for next in [record, replay_record("1060", 86_580_050)] {
+            let output = replay(&dir, next)?;
+            assert_eq!(output.status.code(), Some(1));
+            assert!(output.stdout.is_empty());
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(stderr.contains(expected), "{stderr}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn rejects_missing_baseline_evidence_and_candle_gaps() -> Result<(), Box<dyn std::error::Error>> {
+    let mut record = replay_record("1060", 86_580_050);
+    let candles = record
+        .get_mut("candles")
+        .and_then(serde_json::Value::as_array_mut)
+        .ok_or("missing fixture candles")?;
+    let last = candles.pop().ok_or("missing fixture candle")?;
+    let output = replay(&tempfile::tempdir()?, record.clone())?;
+    assert_eq!(output.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("latest completed"));
+
+    record
+        .get_mut("candles")
+        .and_then(serde_json::Value::as_array_mut)
+        .ok_or("missing fixture candles")?
+        .push(last);
+    let transfers = record
+        .get_mut("snapshot")
+        .and_then(|snapshot| snapshot.get_mut("baseline"))
+        .and_then(|baseline| baseline.get_mut("transfers_through_ms"))
+        .ok_or("missing fixture baseline")?;
+    *transfers = serde_json::json!(86_580_049);
+    let output = replay(&tempfile::tempdir()?, record)?;
+    assert_eq!(output.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("exactly the exchange snapshot"));
+    Ok(())
+}

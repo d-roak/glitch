@@ -1,6 +1,7 @@
 //! Offline operator commands implemented by the Rust workspace.
 
 use std::io::{self, Write};
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
@@ -21,6 +22,13 @@ struct Cli {
 enum OperatorCommand {
     /// List single-instrument signal rules.
     Strategies,
+    /// Plan a dry-run BTC EMA/VWAP decision from an offline recording.
+    ReplayBtcEmaVwap {
+        #[arg(long)]
+        record: PathBuf,
+        #[arg(long)]
+        journal: PathBuf,
+    },
 }
 
 #[derive(Serialize)]
@@ -50,7 +58,10 @@ fn write_strategies(mut output: impl Write) -> io::Result<()> {
 
 fn main() -> ExitCode {
     let result = match Cli::parse().command {
-        OperatorCommand::Strategies => write_strategies(io::stdout().lock()),
+        OperatorCommand::Strategies => write_strategies(io::stdout().lock()).map_err(Into::into),
+        OperatorCommand::ReplayBtcEmaVwap { record, journal } => {
+            glitch_exec_hl::btc_replay::run(&record, &journal, io::stdout().lock())
+        }
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
