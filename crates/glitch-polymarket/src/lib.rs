@@ -222,6 +222,35 @@ pub struct Book {
 }
 
 impl Book {
+    pub fn token_id(&self) -> &str {
+        &self.token
+    }
+
+    /// Check displayed depth at a limit on a two-sided book.
+    pub fn check_limit_depth(&self, buy: bool, limit: Decimal, shares: Decimal) -> Result<()> {
+        validate_decimal(limit, true)?;
+        validate_decimal(shares, true)?;
+        if limit >= one() {
+            return Err(Error::Decimal);
+        }
+        if self.bids.is_empty() || self.asks.is_empty() {
+            return Err(Error::Book);
+        }
+        let mut arithmetic = context(60);
+        let mut remaining = shares;
+        let levels = if buy { &self.asks } else { &self.bids };
+        for level in levels {
+            if (buy && level.price > limit) || (!buy && level.price < limit) {
+                break;
+            }
+            arithmetic.sub(&mut remaining, &level.size);
+            if remaining <= Decimal::from(0u8) {
+                return Ok(());
+            }
+        }
+        Err(Error::Depth)
+    }
+
     pub fn new(
         condition: String,
         token: String,

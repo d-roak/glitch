@@ -8,3 +8,7 @@ publish.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+dec = "=0.4.11"
+glitch-polymarket = { path = "../glitch-polymarket", version = "=0.1.0" }
