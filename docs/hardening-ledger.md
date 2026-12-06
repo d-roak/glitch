@@ -49,6 +49,18 @@ For a historical replay, export the revision's `quant/` into `legacy/` in a
 temporary directory, copy the property to `tools/tests/` there, and run it
 with the current checkout's installed pytest and Hypothesis.
 
+## Committed journal permit identity
+
+| Bug | Source | Property | Pre-fix failure | Passing revisions |
+| --- | --- | --- | --- | --- |
+| Recording an intent did not return a permit carrying its committed identity. | [PR #247](https://github.com/d-roak/glitch/pull/247), [tracking #376](https://github.com/d-roak/glitch/issues/376) | [`permit_binds_the_committed_intent_and_cannot_be_reissued`](../crates/glitch-journal/tests/permit_identity.rs) | [`793638e`](https://github.com/d-roak/glitch/commit/793638e2bf45495468c941fd874274c80805e7b4) returns unit and supplies no identity. | [`c6ad9f0`](https://github.com/d-roak/glitch/commit/c6ad9f05677fe803c3d65e1a6db17799d4eb2588) and current code return the exact committed identity and refuse reissue after reopening. |
+
+Export both revisions, copy the property to the journal crate and add
+`proptest = "1"` to its development dependencies. In the old export replace
+the body of the local `committed_identity` adapter with
+`journal.record(intent)?; Ok(None)` to reflect the old return type.
+Run `PROPTEST_RNG_SEED=20261206 cargo test --offline -p glitch-journal --test permit_identity`.
+
 ## Polymarket paper fee reserve
 
 | Revision | Result with the same generated property |
