@@ -501,6 +501,10 @@ version = "0.1.0"
 [[package]]
 name = "glitch-exec-pm"
 version = "0.1.0"
+dependencies = [
+ "dec",
+ "glitch-polymarket",
+]
 
 [[package]]
 name = "glitch-journal"

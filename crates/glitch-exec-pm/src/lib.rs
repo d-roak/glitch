@@ -1,1 +1,218 @@
-//! Polymarket execution boundary.
+//! Offline preparation of single-leg fill-or-kill Polymarket orders.
+#![forbid(unsafe_code)]
+
+use dec::{Context, Rounding};
+use glitch_polymarket::{Book, Decimal, Market, QuoteTime, Side, validate_book};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Direction {
+    Buy,
+    Sell,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct Order<'a> {
+    pub client_id: &'a str,
+    pub outcome: Side,
+    pub direction: Direction,
+    pub shares: Decimal,
+    pub limit_price: Decimal,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct Limits {
+    pub max_order_cash: Decimal,
+    /// Account-level cap for a later inventory check. Preparation has no account snapshot.
+    pub max_total_position_shares: Decimal,
+    pub max_fee_rate: Decimal,
+    pub max_age_ms: u64,
+    pub minimum_remaining_ms: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PrepareError {
+    ClientId,
+    Limits,
+    Timing,
+    FeeCeiling,
+    Outcome,
+    Book(glitch_polymarket::Error),
+    Precision,
+    CashCap,
+}
+
+impl std::fmt::Display for PrepareError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::ClientId => "invalid client order ID",
+            Self::Limits => "invalid order limits",
+            Self::Timing => "outside the permitted execution window",
+            Self::FeeCeiling => "market fee exceeds the ceiling",
+            Self::Outcome => "book token differs from the requested outcome",
+            Self::Book(error) => return write!(f, "invalid order book: {error}"),
+            Self::Precision => "invalid order size, tick, or cash precision",
+            Self::CashCap => "notional plus fee reserve exceeds the cash cap",
+        })
+    }
+}
+
+impl std::error::Error for PrepareError {}
+
+#[derive(Debug, Clone)]
+pub struct PreparedFok<'a> {
+    order: Order<'a>,
+    market: &'a Market,
+    cash_reserve: Decimal,
+    fee_reserve: Decimal,
+}
+
+impl<'a> PreparedFok<'a> {
+    pub fn order(&self) -> Order<'a> {
+        self.order
+    }
+
+    pub fn client_id(&self) -> &str {
+        self.order.client_id
+    }
+
+    pub fn token_id(&self) -> &str {
+        self.market.token_for(self.order.outcome)
+    }
+
+    pub fn market(&self) -> &Market {
+        self.market
+    }
+
+    pub fn rule_hash(&self) -> &str {
+        &self.market.spec().rule_hash
+    }
+
+    pub fn fee_reserve(&self) -> Decimal {
+        self.fee_reserve
+    }
+
+    pub fn cash_reserve(&self) -> Decimal {
+        self.cash_reserve
+    }
+
+    pub const fn live_eligible(&self) -> bool {
+        false
+    }
+}
+
+fn positive_decimal(value: Decimal) -> bool {
+    let adjusted = i64::from(value.exponent()) + i64::from(value.digits()) - 1;
+    value.is_finite()
+        && value.digits() <= 24
+        && (-18..=18).contains(&adjusted)
+        && value > Decimal::from(0u8)
+        && value <= Decimal::from(1_000_000_000_000u64)
+}
+
+fn aligned(context: &mut Context<Decimal>, mut amount: Decimal, quantum: &Decimal) -> bool {
+    context.rem(&mut amount, quantum);
+    amount.is_zero()
+}
+
+#[expect(clippy::expect_used, reason = "static decimal literal")]
+fn literal(value: &str) -> Decimal {
+    value.parse().expect("valid decimal literal")
+}
+
+/// Validate a quote and reserve worst-case cash for a single paper FOK order.
+pub fn prepare_order<'a>(
+    market: &'a Market,
+    book: &Book,
+    order: Order<'a>,
+    limits: Limits,
+    now_ms: u64,
+) -> Result<PreparedFok<'a>, PrepareError> {
+    if !(1..=64).contains(&order.client_id.len())
+        || !order
+            .client_id
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
+    {
+        return Err(PrepareError::ClientId);
+    }
+    if ![
+        limits.max_order_cash,
+        limits.max_total_position_shares,
+        limits.max_fee_rate,
+    ]
+    .into_iter()
+    .all(positive_decimal)
+        || !(1..=2_000).contains(&limits.max_age_ms)
+        || limits.minimum_remaining_ms < 30_000
+    {
+        return Err(PrepareError::Limits);
+    }
+    let spec = market.spec();
+    if now_ms < spec.start_ms
+        || !matches!(spec.end_ms.checked_sub(now_ms), Some(remaining) if remaining > limits.minimum_remaining_ms)
+    {
+        return Err(PrepareError::Timing);
+    }
+    if spec.fee_rate > limits.max_fee_rate {
+        return Err(PrepareError::FeeCeiling);
+    }
+    if book.token_id() != market.token_for(order.outcome) {
+        return Err(PrepareError::Outcome);
+    }
+    validate_book(
+        market,
+        book,
+        QuoteTime {
+            now_ms,
+            max_age_ms: limits.max_age_ms,
+        },
+    )
+    .map_err(PrepareError::Book)?;
+
+    let mut arithmetic = Context::default();
+    arithmetic
+        .set_precision(60)
+        .map_err(|_| PrepareError::Precision)?;
+    if !positive_decimal(order.shares)
+        || !positive_decimal(order.limit_price)
+        || order.limit_price >= Decimal::from(1u8)
+        || order.shares < spec.min_shares
+        || !aligned(&mut arithmetic, order.shares, &literal("0.01"))
+        || !aligned(&mut arithmetic, order.limit_price, &spec.tick_size)
+    {
+        return Err(PrepareError::Precision);
+    }
+
+    let buy = order.direction == Direction::Buy;
+    book.check_limit_depth(buy, order.limit_price, order.shares)
+        .map_err(PrepareError::Book)?;
+    let mut notional = order.shares;
+    arithmetic.mul(&mut notional, &order.limit_price);
+    if !aligned(&mut arithmetic, notional, &literal("0.000001")) {
+        return Err(PrepareError::Precision);
+    }
+
+    // The nonlinear fee peaks at 0.5. Reserve one rounding quantum per atomic
+    // share as well, since execution can fragment across makers.
+    let mut factor = literal("0.25");
+    arithmetic.pow(&mut factor, &Decimal::from(spec.fee_exponent));
+    let mut fee_reserve = order.shares;
+    arithmetic.mul(&mut fee_reserve, &limits.max_fee_rate);
+    arithmetic.mul(&mut fee_reserve, &factor);
+    arithmetic.set_rounding(Rounding::Ceiling);
+    arithmetic.quantize(&mut fee_reserve, &literal("0.00001"));
+    let mut rounding_reserve = order.shares;
+    arithmetic.mul(&mut rounding_reserve, &Decimal::from(10u8));
+    arithmetic.add(&mut fee_reserve, &rounding_reserve);
+    arithmetic.add(&mut notional, &fee_reserve);
+    if notional > limits.max_order_cash {
+        return Err(PrepareError::CashCap);
+    }
+
+    Ok(PreparedFok {
+        order,
+        market,
+        cash_reserve: if buy { notional } else { Decimal::from(0u8) },
+        fee_reserve,
+    })
+}
