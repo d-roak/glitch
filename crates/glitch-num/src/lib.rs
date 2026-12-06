@@ -178,10 +178,13 @@ impl Dec {
 
     fn widen(&self) -> Result<(Wide, Context<Wide>), NumError> {
         let mut ctx: Context<Wide> = Context::default();
-        // Width conversion through decimal text preserves negative zero.
-        let value = ctx
-            .parse(self.to_canonical_string())
-            .map_err(|_| NumError::InvalidOperation)?;
+        let value = if self.0.is_zero() {
+            // decNumber's unary-plus conversion can change the sign of zero.
+            ctx.parse(self.to_canonical_string())
+                .map_err(|_| NumError::InvalidOperation)?
+        } else {
+            ctx.to_width(self.0)
+        };
         ensure_exact(ctx.status())?;
         Ok((value, ctx))
     }
@@ -193,7 +196,17 @@ impl Dec {
         ctx.set_rounding(mode.into());
         ctx.quantize(&mut value, &quantum(exponent)?);
         check_fatal(ctx.status())?;
-        Self::parse(&value.to_string())
+        Self::narrow(value)
+    }
+
+    fn narrow(value: Wide) -> Result<Self, NumError> {
+        if value.is_zero() || !value.is_finite() {
+            return Self::parse(&value.to_string());
+        }
+        let mut ctx: Context<Backend> = Context::default();
+        let narrowed = ctx.to_width(value);
+        ensure_exact(ctx.status())?;
+        Ok(Self(narrowed))
     }
 
     pub fn quantize(&self, exponent: i32, mode: RoundingMode) -> Result<Self, NumError> {
@@ -240,4 +253,53 @@ fn ensure_exact(status: Status) -> Result<(), NumError> {
         return Err(NumError::Overflow);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod width_tests {
+    use super::*;
+
+    #[test]
+    #[allow(
+        clippy::unwrap_used,
+        reason = "test corpus contains valid finite decimals"
+    )]
+    fn native_width_conversion_matches_the_text_reference() {
+        let coefficients = [
+            "0",
+            "-0.000",
+            "1",
+            "-1",
+            "123.4500",
+            "-999999999999999999999999999999",
+            "0.000000040500000",
+        ];
+        let wide_only = format!("-1{}23", "0".repeat(115));
+        for coefficient in coefficients.into_iter().chain([wide_only.as_str()]) {
+            for exponent in [-1_000_000_094, -999_999_999, -97, -6, 0, 3, 95, 999_999_999] {
+                let text = format!("{coefficient}E{exponent:+}");
+                let mut wide_context: Context<Wide> = Context::default();
+                if let Ok(value) = wide_context.parse(text.as_str())
+                    && value.is_finite()
+                    && ensure_exact(wide_context.status()).is_ok()
+                {
+                    assert_eq!(
+                        Dec::narrow(value).map(|decimal| decimal.to_canonical_string()),
+                        Dec::parse(&value.to_string()).map(|decimal| decimal.to_canonical_string()),
+                        "narrowing {text}",
+                    );
+                }
+                if let Ok(value) = Dec::parse(&text) {
+                    let mut reference: Context<Wide> = Context::default();
+                    let reparsed = reference.parse(value.to_canonical_string()).unwrap();
+                    ensure_exact(reference.status()).unwrap();
+                    assert_eq!(
+                        value.widen().unwrap().0.to_string(),
+                        reparsed.to_string(),
+                        "widening {text}",
+                    );
+                }
+            }
+        }
+    }
 }
