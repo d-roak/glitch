@@ -150,3 +150,22 @@ fixed formatter redacts them.
 the empty-input regression that survives `ed481ce`. Reproduce with
 `sh tools/hardening/replay_retired_auth.sh ed481ce empty_key_is_rejected -- --ignored`.
 No client or request is created.
+
+## Retired health subcommand replay
+
+The [health property](../tools/hardening/retired_api_health_test.py) directs
+the standalone probe to a loopback-only fake endpoint. Generated successful
+responses produce exit 0 and generated HTTP errors produce exit 1.
+
+```sh
+snapshot=$(mktemp -d)
+git archive "$rev" api libs/core risk | tar -x -C "$snapshot"
+git show 201b0a7:infra/docker/Cargo.api.toml > "$snapshot/Cargo.toml"
+cargo build --manifest-path "$snapshot/Cargo.toml" --bin glitch-api
+GLITCH_HISTORICAL_API="$snapshot/target/debug/glitch-api" python -m pytest tools/hardening/retired_api_health_test.py
+```
+
+The small workspace manifest adapts both exports to a checkout without the
+retired private submodules. `d471421` exits 2 because it lacks the command.
+`3d69014` passes with the same test. No container or service deployment is
+started.
