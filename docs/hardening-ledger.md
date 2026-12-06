@@ -1,5 +1,18 @@
 # Hardening ledger
 
+## Installed synthetic lab report
+
+| Bug | Source | Property | Pre-fix failure | Passing revisions |
+| --- | --- | --- | --- | --- |
+| The installed Polymarket synthetic report required an unshipped research package. | [PR #252](https://github.com/d-roak/glitch/pull/252), [tracking #361](https://github.com/d-roak/glitch/issues/361) | [`test_installed_synthetic_report_runs_outside_checkout`](../python/tests/operator_cli_test.py) | [`44c601f`](https://github.com/d-roak/glitch/commit/44c601f1972523ea5a5aa879d24617e04e94cf9c) exits 2 and reports that it requires the research checkout. | [`32487f3`](https://github.com/d-roak/glitch/commit/32487f3c4c55656c12950f2518028dd5de70758b) writes a synthetic-only report to each generated local path without `quant`. |
+
+For historical replay, export each revision in isolation, build its installed
+wheel with `uv build --offline --wheel --package glitch`, and install the
+wheel with pytest 9.0.3 and Hypothesis 6.170.29 in a separate Python environment.
+Copy the test file outside the source checkout and run
+`python -I -m pytest -q operator_cli_test.py -k installed_synthetic_report`.
+The child interpreter blocks sockets and checks that `quant` is absent.
+
 ## Durable journal halt
 
 [Issue #41](https://github.com/d-roak/glitch/issues/41) and [PR #55](https://github.com/d-roak/glitch/pull/55)
