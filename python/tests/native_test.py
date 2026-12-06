@@ -1,3 +1,4 @@
+import json
 from importlib.metadata import version
 from pathlib import Path
 from subprocess import check_output
@@ -26,3 +27,31 @@ def test_native_library_contents() -> None:
         assert forbidden not in symbols
     assert (library.parent / "py.typed").is_file()
     assert (library.parent / "_native.pyi").is_file()
+
+
+def test_validation_plan_uses_frozen_configuration() -> None:
+    declaration, digest = glitch._native.freeze_study("""
+        id = "synthetic"
+        declared_trials = 1
+        splitter = "label_intervals"
+        cost_cases = ["fixture"]
+        delays = []
+        controls = []
+        [thresholds]
+        minimum = "1"
+        [grid]
+        candidate = ["example"]
+        [layers]
+        [validation]
+        groups = 3
+        test_groups = 1
+        initial_train_groups = 1
+        embargo_ms = 10
+        max_label_horizon_ms = 5
+    """)
+    actual, plan = glitch._native.plan_validation(declaration.encode(), [(0, 5), (5, 6), (50, 51)])
+    assert actual == digest
+    result = json.loads(plan)
+    assert result["walk_forward"][0]["train"] == []
+    assert result["cpcv"][0]["train"] == [2]
+    assert result["paths"] == [[0, 1, 2]]

@@ -1,6 +1,6 @@
 use std::{collections::BTreeMap, path::Path};
 
-use glitch_lab::{Cell, DatasetFiles, Outcome, run_new_study};
+use glitch_lab::{Cell, DatasetFiles, LabelInterval, Outcome, run_new_study};
 use pyo3::{exceptions::PyValueError, prelude::*, types::PyBytes};
 use serde_json::Value;
 
@@ -8,6 +8,24 @@ use serde_json::Value;
 pub(crate) fn freeze_study(toml: &str) -> PyResult<(String, String)> {
     let study = glitch_lab::study::StudyDeclaration::from_toml(toml).map_err(value_error)?;
     Ok((study.canonical_json().into(), study.sha256().into()))
+}
+
+#[pyfunction]
+pub(crate) fn plan_validation(
+    declaration_json: &[u8],
+    intervals_ms: Vec<(u64, u64)>,
+) -> PyResult<(String, String)> {
+    let study =
+        glitch_lab::study::StudyDeclaration::from_json(declaration_json).map_err(value_error)?;
+    let labels: Vec<_> = intervals_ms
+        .into_iter()
+        .map(|(start_ms, end_ms)| LabelInterval { start_ms, end_ms })
+        .collect();
+    let plan = study.validation_plan(&labels).map_err(value_error)?;
+    Ok((
+        study.sha256().into(),
+        serde_json::to_string(&plan).map_err(value_error)?,
+    ))
 }
 
 #[pyfunction]

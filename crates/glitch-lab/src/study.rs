@@ -1,6 +1,7 @@
 //! Frozen, content-addressed study declarations.
 
 use glitch_canon::{Jcs, Strict, sha256_hex};
+use glitch_stats::validation::{self, Config, Interval, Plan};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -26,6 +27,12 @@ pub enum StudyError {
     AccountingAlternatives,
     #[error("unsupported study declaration version {0}")]
     Version(u8),
+    #[error("the label_intervals splitter requires a validation configuration")]
+    MissingValidation,
+    #[error("validation configuration requires the label_intervals splitter")]
+    UnexpectedValidation,
+    #[error(transparent)]
+    Validation(#[from] validation::Error),
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -37,6 +44,8 @@ struct Fields {
     declared_trials: u32,
     inherited_trials: Option<u32>,
     splitter: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    validation: Option<Config>,
     cost_cases: Vec<String>,
     delays: Vec<String>,
     controls: Vec<String>,
@@ -96,6 +105,12 @@ impl StudyDeclaration {
         }
         validate_values("id", [&fields.id])?;
         validate_values("splitter", [&fields.splitter])?;
+        match (fields.splitter.as_str(), fields.validation) {
+            ("label_intervals", Some(config)) => config.validate()?,
+            ("label_intervals", None) => return Err(StudyError::MissingValidation),
+            (_, Some(_)) => return Err(StudyError::UnexpectedValidation),
+            (_, None) => {}
+        }
         if fields.cost_cases.is_empty() || fields.thresholds.is_empty() || fields.grid.is_empty() {
             return Err(StudyError::InvalidValues(
                 "cost_cases, thresholds or grid".into(),
@@ -178,6 +193,15 @@ impl StudyDeclaration {
             canonical,
             digest,
         })
+    }
+
+    /// Produce the research split plan using the configuration frozen in this declaration.
+    pub fn validation_plan(&self, labels: &[Interval]) -> Result<Plan, StudyError> {
+        let config = self
+            .fields
+            .validation
+            .ok_or(StudyError::MissingValidation)?;
+        Ok(validation::plan(config, labels)?)
     }
 
     pub fn cells(&self) -> &[Cell] {
