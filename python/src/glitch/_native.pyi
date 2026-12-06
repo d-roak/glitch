@@ -1,2 +1,13 @@
+from collections.abc import Callable
+
 def ping() -> str: ...
 def lab_main(argv: list[str]) -> str: ...
+def freeze_study(toml: str) -> tuple[str, str]: ...
+def run_offline_study(
+    registry_path: str,
+    cells_json: str,
+    files: dict[str, tuple[str, str]],
+    evaluator_sha256: str,
+    declared_at_ms: int,
+    evaluate: Callable[[str, bytes, str], str],
+) -> list[str]: ...

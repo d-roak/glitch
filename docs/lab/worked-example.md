@@ -1,55 +1,69 @@
-# Hourly breakout and funding signal example
+# Reproduce two hourly batch techniques
 
-The package exposes two fixed technique IDs through `glitch.techniques.TECHNIQUES`.
-Both accept a batch of validated hourly history and `None` for parameters.
-They return one signed byte per completed candle. Values `-1`, `0`, and `1`
-mean short, flat, and long target directions for the next open.
+The [study declaration](worked-example.toml) freezes 22 cells across 11 intended
+markets and two techniques. Each available cell evaluates the full window and
+five chronological blocks under base and stress costs. Each block starts with
+fresh capital. The experiment reuses inspected history and keeps live execution
+eligibility false.
 
 | Technique ID | Inputs at the decision | Rule |
 | --- | --- | --- |
 | `breakout_24_12` | Current close and earlier highs and lows | Enter beyond the preceding 24-bar channel. Exit beyond the opposite side of the preceding 12-bar channel. |
 | `funding_carry_24` | Funding timestamps strictly before the candle end | After 24 consecutive hourly observations, go against the sign of mean funding when its magnitude exceeds 0.00001. Funding at the next open is excluded. |
 
-Batch inputs expose decimal scalars through read-only field protocols. The
-caller owns dataset validation and must supply chronologically ordered hourly
-candles with consistent OHLC values. The test passes immutable tuples from a
-synthetic dataset. The package can import independently of the legacy research
-package, so the legacy signals remain an independent comparison.
+Both implementations are registered in `glitch.techniques.TECHNIQUES`. They
+take validated hourly history through read-only Decimal field protocols and
+return one signed byte per completed candle. Values `-1`, `0`, and `1`
+mean short, flat, and long target directions for the next open.
 
-## Run the synthetic check
+## Run the synthetic fixture
 
-From the checkout root, run the same suite as CI.
+From the checkout root, run the focused test that CI uses to exercise the
+console commands, including report rendering.
 
 ```sh
 uv sync --locked
-uv run pytest
+uv run --offline --locked pytest -v python/tests/batch_techniques_test.py python/tests/worked_example_test.py
 ```
 
-To inspect just the worked example, use the test file below.
+The test writes synthetic BTC and HIP-3 gold histories, runs the
+parity harness, and compares four trial files byte for byte. It
+also verifies the 18 unavailable cells, nonzero trade counts, fee and funding
+stress accounting, and rejection of an incompatible declaration.
+
+## Run on cached datasets
+
+Pass the local root containing the paths listed in `quant.batch.MARKETS`.
+Choose a fresh output directory for each run. These commands read local cache
+files only.
 
 ```sh
-uv run pytest -v python/tests/batch_techniques_test.py
+just parity-real . target/hourly-batch-parity
+uv run --offline --locked glitch-lab report target/hourly-batch-parity/comparison.json --format markdown
 ```
 
-For each signal, the test compares every direction with the legacy
-`quant.candidates.signals_for` output. The causality guard checks 64 reproducibly
-selected decision positions, including the first and last. It reports no
-mismatch when both truncating the batch and changing prices and rates after the
-selected decision preserve that direction. Rejection cases check nonfinite
-funding, an hourly gap and an invalid close.
+The checkout’s parity harness freezes the TOML through Rust, registers the cache
+with content and provenance hashes, and uses the Rust study runner to persist all
+terminal outcomes in `study.sqlite3`. The standalone lab wheel provides the runner
+and report renderer. The checkout owns the parity harness and its legacy dependencies.
+Both paths use the same Python simulator, statistics, and consistency gate. The
+harness declares the block boundaries and cost cases explicitly for the registered
+techniques. The stress case raises fees and slippage and excludes funding receipts.
+Identical trial JSON covers both cost cases, exact Decimal strings, every block,
+and consistency reasons. Missing markets remain
+unavailable in the ledger and report. The command fails if all markets are
+missing, any compared trial differs, or a causality check fails.
 
-The fixture also runs the legacy paper evaluator for native BTC and HIP-3
-`xyz:GOLD`, using each market's declared size precision. It checks that both
-cost cases have fills and exercise fees and funding across the full window and
-all five chronological blocks. The stress case uses higher fees and slippage
-and excludes funding receipts. This synthetic run establishes signal parity
-and exercises legacy costs. It carries no performance or live eligibility claim.
+Under `legacy/` and `lab/`, each available cell has its own JSON file.
+`summary.json` records how many cells were compared or unavailable. Each
+successful causality check includes 64 decision positions and
+`"failure": null`. At each position it checks that truncating the inputs and
+perturbing future candle prices and funding rates preserve the decision.
+The sampled check and synthetic fixture provide migration diagnostics.
 
 ## Remaining integration
 
-The Rust study runner in [#190](https://github.com/ziku-io/glitch/issues/190)
-is needed for the Arrow adapter, study TOML, runner report and byte comparison
-of complete trials. That comparison must include all five blocks, base and
-stress accounting, reasons and unavailable markets. Run it on the synthetic
-fixture in CI and on the owner's existing cached datasets via `just parity-real`
-once those entry points exist. Existing history is exploratory and reused.
+This example uses the existing JSON cache and the audited Python accounting
+engine. Arrow transport and independent Rust execution and accounting parity
+remain separate work. The original archived declarations and results retain
+their code hashes. Replay of a frozen old study requires its original sources.
