@@ -38,6 +38,15 @@ their test paths, and recovery instructions.
 | [#251](https://github.com/ziku-io/glitch/pull/251), `7d02cb7` | Reject malformed historical public depth query inputs. | [Generated depth-query property](hardening-ledger.md#polymarket-public-depth-queries) fails on the historical parent and passes on the fix. |
 | [#266](https://github.com/ziku-io/glitch/pull/266) | A duplicate binary reservation cannot debit cash twice, and verified no-fill cancellation releases it once. | [#296](https://github.com/d-roak/glitch/issues/296) adds generated retry and cancellation coverage and reruns the historical cash assertion. |
 
+## Study registry ownership
+
+The [source-boundary property](../tools/tests/historical_study_registry_test.py)
+checks that the Python study binding delegates registry operations to the lab.
+The test fails on `78e8a6c^`, which opens the registry directly and owns
+registration and event reading. It passes on `78e8a6c` and current main.
+To replay, export the revision's `crates/glitch-py/src/study.rs`, copy the
+property into `tools/tests/`, and run it using pytest and Hypothesis.
+
 ## Retired product, build, and documentation
 
 | Source | Behavior | Status |
