@@ -21,6 +21,17 @@ with the current checkout's installed pytest and Hypothesis.
 | Issue #273 coverage | Passes 512 seeded cases on current code. An integer oracle rounds the peak fee up before adding the per-share buffer, including fractional shares. |
 | [PR #275 cash-cap coverage](https://github.com/d-roak/glitch/pull/275) | In the same 512 cases, preparation accepts the exact cap for limit notional plus fees and returns `CashCap` when the cap is 0.0000001 USDC lower. |
 
+## Cached RWA report integrity
+
+| Bug | Source | Property | Pre-fix failure | Passing revisions |
+| --- | --- | --- | --- | --- |
+| Resume accepted a cached RWA report after its fields had been changed. | [Fix commit `9ca2d64`](https://github.com/d-roak/glitch/commit/9ca2d64e6b7a31108ab97c4c0acdcb38ecf2ad99), [tracking #292](https://github.com/d-roak/glitch/issues/292) | [`test_resume_preserves_files_when_cached_report_differs`](../tools/tests/legacy_rwa_resume_test.py) | [`6a74b19`](https://github.com/d-roak/glitch/commit/6a74b196e92b15c85ba7226a70e7fd3e9e69f14c) does not raise on altered report metadata. | `9ca2d64` and frozen legacy reject changed authorization or slippage values and preserve all artifacts byte-for-byte. |
+
+Run with `uv run --offline --no-sync pytest tools/tests/legacy_rwa_resume_test.py`.
+For a historical replay, export the revision's `quant/` into `legacy/` in a
+temporary directory, copy the property to `tools/tests/` there, and run it
+with the current checkout's installed pytest and Hypothesis.
+
 ## Malformed replication market input
 
 | Bug | Source | Property | Pre-fix failure | Passing revisions |
