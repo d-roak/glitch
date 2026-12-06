@@ -8,7 +8,7 @@ Keep a credential-free, offline paper or research command working at every merge
 
 ```sh
 out="$(mktemp -d)"
-uv run --offline glitch-lab research-polymarket --output "$out/scenarios.json"
+uv run --offline glitch research-polymarket --output "$out/scenarios.json"
 test -s "$out/scenarios.json"
 ```
 
