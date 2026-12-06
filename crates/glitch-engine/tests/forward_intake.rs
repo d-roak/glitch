@@ -14,7 +14,7 @@ const START: i64 = 7_200_123_456;
 const HOUR: i64 = 3_600_000;
 
 fn source() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../quant")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../legacy/quant")
 }
 
 fn study() -> TempDir {
