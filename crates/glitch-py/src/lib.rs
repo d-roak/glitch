@@ -1,3 +1,5 @@
+mod lab;
+
 use pyo3::prelude::*;
 use pyo3::wrap_pyfunction;
 
@@ -9,5 +11,6 @@ fn ping() -> &'static str {
 #[pymodule]
 fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(ping, module)?)?;
+    module.add_function(wrap_pyfunction!(lab::lab_main, module)?)?;
     Ok(())
 }

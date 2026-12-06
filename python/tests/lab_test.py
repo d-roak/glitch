@@ -1,0 +1,114 @@
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+from glitch import _native
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def comparison_input(tmp_path: Path) -> Path:
+    source = ROOT / "docs" / "experiments" / "ibs-001-results.json"
+    archived = json.loads(source.read_text(encoding="utf-8"))
+    rows = []
+    for case in ("base", "stress", "delay"):
+        statistics = archived[case]["statistics"]
+        rows.append(
+            {
+                "id": case,
+                "n": statistics["trades"],
+                "score": statistics["return_pct"],
+                "note": f"Study {archived['status']}. Previously inspected history.",
+            }
+        )
+    path = tmp_path / "comparison.json"
+    path.write_text(
+        json.dumps(
+            {"study": "Frozen IBS study", "metric": "Net return (%)", "sample_unit": "daily pairs", "rows": rows}
+        ),
+        encoding="utf-8",
+    )
+    return path
+
+
+def test_comparison_and_tear_sheets(tmp_path: Path) -> None:
+    path = comparison_input(tmp_path)
+    result = json.loads(_native.lab_main(["compare", str(path), "--json"]))
+    assert result["selection_adjustment"] == "unadjusted"
+    assert result["live_eligible"] is False
+    assert [(row["id"], row["n"]) for row in result["rows"]] == [("delay", 198), ("base", 198), ("stress", 198)]
+    for kind in ("html", "markdown"):
+        args = ["report", str(path), "--format", kind]
+        rendered = _native.lab_main(args)
+        assert rendered == _native.lab_main(args)
+        assert rendered == json.loads(_native.lab_main([*args, "--json"]))["content"]
+        assert "unadjusted" in rendered
+        assert "198" in rendered
+        assert "Study rejected. Previously inspected history." in rendered
+        assert "<script" not in rendered
+        assert "https://" not in rendered
+    assert "<svg" in _native.lab_main(["report", str(path)])
+
+
+def test_leaderboard_rejects_missing_n(tmp_path: Path) -> None:
+    path = comparison_input(tmp_path)
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    del payload["rows"][0]["n"]
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    with pytest.raises(ValueError, match="missing field `n`"):
+        _native.lab_main(["compare", str(path)])
+
+
+def test_python_entry_point_is_offline(tmp_path: Path) -> None:
+    path = comparison_input(tmp_path)
+    check = """
+import sys
+from glitch.lab.cli import main
+status = main()
+assert not any(name == 'quant' or name.startswith('quant.') for name in sys.modules)
+raise SystemExit(status)
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", check, "compare", str(path), "--json"],
+        capture_output=True,
+        check=True,
+        text=True,
+    )
+    assert json.loads(result.stdout)["selection_adjustment"] == "unadjusted"
+
+
+def test_exact_order_preserves_unavailable_results_and_escapes_text(tmp_path: Path) -> None:
+    path = comparison_input(tmp_path)
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    payload["study"] = "<script>alert(1)</script>"
+    payload["rows"] = [
+        {"id": "candidate", "n": 2, "score": "-1.0000000000000000000001"},
+        {"id": "baseline", "n": 2, "score": "-1"},
+        {"id": "ablation", "n": 0, "score": None, "note": "Missing | data\n<iframe>"},
+    ]
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    result = json.loads(_native.lab_main(["compare", str(path), "--json"]))
+    assert [row["id"] for row in result["rows"]] == ["baseline", "candidate", "ablation"]
+    html = _native.lab_main(["report", str(path)])
+    markdown = _native.lab_main(["report", str(path), "--format", "markdown"])
+    assert "<script>" not in html and "&lt;script&gt;" in html
+    assert "<iframe>" not in html and "&lt;iframe&gt;" in html
+    assert "| ablation | 0 | Unavailable | Missing &#124; data &#60;iframe&#62; |" in markdown
+
+
+@pytest.mark.parametrize("score,n", [("NaN", 1), ("1", 0), ("1", -1)])
+def test_invalid_scored_rows_are_rejected(tmp_path: Path, score: str, n: int) -> None:
+    path = comparison_input(tmp_path)
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    payload["rows"] = [{"id": "invalid", "n": n, "score": score}]
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    with pytest.raises(ValueError):
+        _native.lab_main(["compare", str(path)])
+
+
+def test_console_script_is_installed() -> None:
+    script = Path(sys.executable).with_name("glitch-lab")
+    result = subprocess.run([script, "--help"], capture_output=True, check=True, text=True)
+    assert "glitch-lab compare INPUT" in result.stdout
