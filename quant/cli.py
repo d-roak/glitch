@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import sys
 import time
 from collections.abc import Sequence
 from dataclasses import asdict
@@ -25,6 +27,7 @@ from quant.forward import evaluate_study
 from quant.ibs import run_ibs
 from quant.observe import collect_observation, collect_series
 from quant.pair_experiment import run_pairs
+from quant.parity import cutover_report
 from quant.polymarket_research import run_scenarios
 from quant.replication import run_replication
 from quant.screen import screen_rwa
@@ -51,6 +54,11 @@ def _milliseconds(value: str) -> int:
 def parser() -> argparse.ArgumentParser:
     result = argparse.ArgumentParser(prog="glitch", description="Hyperliquid and Polymarket research tools")
     commands = result.add_subparsers(dest="command", required=True)
+    parity = commands.add_parser("parity", help="Inspect offline migration evidence")
+    parity_commands = parity.add_subparsers(dest="parity_command", required=True)
+    report = parity_commands.add_parser("report", help="Print a module cut-over checklist from a source checkout")
+    report.add_argument("module")
+    report.add_argument("--root", type=Path, default=Path("."))
     commands.add_parser("strategies", help="List single-instrument signal rules")
     signals = commands.add_parser("strategy-signals", help="Export signals from a validated dataset")
     signals.add_argument("--dataset", type=Path, required=True)
@@ -163,6 +171,17 @@ def parser() -> argparse.ArgumentParser:
 
 def main(arguments: Sequence[str] | None = None) -> int:
     args = parser().parse_args(arguments)
+    if args.command == "parity":
+        try:
+            report = cutover_report(args.root, args.module)
+        except (OSError, ValueError) as error:
+            print(f"Parity report unavailable: {error}", file=sys.stderr)
+            return 2
+        print(json.dumps(report, indent=2))
+        return 0 if report["ready"] else 2
+    if os.environ.get("GLITCH_SHADOW") == "1":
+        print(f"Shadow mode is unavailable for {args.command}", file=sys.stderr)
+        return 2
     if args.command == "evaluate-ema3":
         signal = evaluate_ema3(load_dataset(args.dataset), as_of_ms=args.as_of_ms)
         print(json.dumps(asdict(signal), indent=2, default=str, allow_nan=False))

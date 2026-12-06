@@ -69,3 +69,22 @@ files alongside the adapter after triage. Run with `PROPTEST_RNG_SEED=167` for r
 Use insta for readable diagnostic snapshots and commit reviewed snapshots.
 Use `INSTA_UPDATE=no` for checks. Keep accounting equality in explicit byte
 comparisons.
+
+## Stage registry and cut-over checklist
+
+`parity/stages.toml` inventories the migration modules in the golden manifest.
+An empty `frozen_since` denotes a module without a declared Python source freeze.
+`parity/test-map.json` uses each module name to group pytest node IDs and their
+`golden:<manifest file>` or `rust:<test ID>` references. An empty map records
+that traceability is pending. Declared references alone do not prove coverage.
+
+From a source checkout, run `glitch parity report polymarket`. The JSON lists
+the evidence required for cut-over. It exits 2 while evidence is missing.
+Rust authority and retirement remain blocked pending evidence validation.
+A night of synthetic agreement does not count toward prospective shadow days
+or real-data study reproduction.
+
+`just verify-polymarket` runs the 100,000-case production Polymarket
+differential over synthetic inputs. `GLITCH_SHADOW=1` stops operator commands
+before dispatch until a supported native adapter is available. The read-only
+parity checklist remains available in that mode.

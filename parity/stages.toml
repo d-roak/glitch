@@ -1,0 +1,59 @@
+# Empty frozen_since means no Python source freeze has been declared.
+
+[modules.data]
+stage = "python-authoritative"
+frozen_since = ""
+golden = [
+    "data/0001-65eb6e9404b993d62dbdffabf15d642121a9911252ce5820179000ee91535519.json",
+]
+
+[modules.experiments]
+stage = "python-authoritative"
+frozen_since = ""
+golden = [
+    "experiments/0001-ed2df29e1da4cc28695a641c37e5924d680c3fd753f9130b77b746914c3c9f0e.json",
+]
+
+[modules.paper]
+stage = "python-authoritative"
+frozen_since = ""
+golden = [
+    "paper/0001-ee861bca920c8e9928bfaa11e93cd6129b8485e69b885eb7e54da521841e2c26.json",
+]
+
+[modules.polymarket]
+stage = "python-authoritative"
+frozen_since = ""
+golden = [
+    "polymarket/0001-2cc7dc828d5abccc5bdd0d9b777a252acdae61ab617cc937bfbc10ce8ec7a368.json",
+    "polymarket/0002-2cc7dc828d5abccc5bdd0d9b777a252acdae61ab617cc937bfbc10ce8ec7a368.json",
+]
+
+[modules.risk]
+stage = "python-authoritative"
+frozen_since = ""
+golden = [
+    "risk/0001-d40b2142c70adc976571423b2007986d3fc0d6296a60b2d592e91b22689eb624.json",
+]
+
+[modules.rounding-sites]
+stage = "python-authoritative"
+frozen_since = ""
+golden = [
+    "rounding-sites/0001-1a064f959d1d0f4f028bbf189ae26a3d7a8431351410800899cf6ea61468b299.json",
+    "rounding-sites/0002-037334efaa3fa451ff2e28c07f1c4cdfaf6801e20f79a9c4b121a36805bb7ae6.json",
+]
+
+[modules.statistics]
+stage = "python-authoritative"
+frozen_since = ""
+golden = [
+    "statistics/0001-2c8e011a3499bb60400eb25d53a825c0948b1ab2f97c75b40bd0f8458b792b47.json",
+]
+
+[modules.tick_schema]
+stage = "python-authoritative"
+frozen_since = ""
+golden = [
+    "tick_schema/0001-1a763c320c588cfcda37fb23eade3612754c17ba6965346720a8bb651d31c5d8.json",
+]
