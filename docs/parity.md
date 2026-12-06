@@ -13,3 +13,6 @@ preserved in [the archive](../legacy/tooling/parity).
 
 Preserve historical vectors with their source and parameters. Record useful
 comparisons with earlier research and document any numerical differences.
+
+The harness also checks the current paper fee reserve with generated inputs.
+See the [hardening ledger](hardening-ledger.md) for historical reproduction.
