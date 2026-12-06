@@ -41,3 +41,27 @@ makes no automatic retries.
 The Rust boundary validates JSON syntax, duplicate keys, and response size.
 Dataset construction, endpoint-specific validation, and research cache
 workflows still run through the Python collectors.
+
+## Perpetual dex registry
+
+```sh
+mkdir -p datasets
+uv run python -c 'from quant.cli import main; raise SystemExit(main())' \
+  fetch-perp-dexs --network mainnet --output datasets/perp-dexs-2026-12-06.json
+```
+
+This command makes one paced public `perpDexs` request and saves a separate,
+versioned JSON snapshot with the endpoint, network, and UTC observation date
+(`source_date`). Keep dated snapshots to track registry changes. The command
+requires a new output file and warns when a HIP-3 dex has neither a direct
+oracle updater nor a `setOracle` delegate.
+
+Use `quant.perp_dexs.load_perp_dexs(path)` to validate and read the snapshot
+offline. Tuple positions match the registry indices. Index zero is native,
+with oracle prices published by Hyperliquid validators. On HIP-3 dexes,
+`oracle_writers` reports the distinct configured writer addresses and
+`missing_oracle_writers` flags an empty set. `clamp(asset)` accepts the
+exact registry key, such as `para:10Y`, and returns a `Decimal` fraction
+or `UNKNOWN_CLAMP` (the string `"unknown"`). Treat the snapshot as evidence
+for its observation date. It does not identify a protocol default clamp,
+verify writer activity, or establish when a configuration took effect.

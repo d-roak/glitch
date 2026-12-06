@@ -24,7 +24,9 @@ MAX_RETRY_WAIT_SECONDS = 60.0
 _CHEAP = frozenset(
     {"l2Book", "allMids", "clearinghouseState", "spotClearinghouseState", "orderStatus", "exchangeStatus"}
 )
-_STANDARD = frozenset({"meta", "spotMeta", "metaAndAssetCtxs", "userAbstraction", "userFees", "frontendOpenOrders"})
+_STANDARD = frozenset(
+    {"meta", "spotMeta", "metaAndAssetCtxs", "userAbstraction", "userFees", "frontendOpenOrders", "perpDexs"}
+)
 _HISTORY = frozenset({"fundingHistory", "userFunding", "userFillsByTime"})
 
 
