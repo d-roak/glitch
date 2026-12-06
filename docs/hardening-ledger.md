@@ -184,6 +184,18 @@ python tools/hardening/reconstruct_spot_dust_defect.py "$mutation" \
 python -m pytest -q "$replay/$property" -k "$selection"  # Expected exit 1
 ```
 
+## Widening legacy paper-entry edge
+
+| Bug | Source | Property | Pre-fix failure | Passing revisions |
+| --- | --- | --- | --- | --- |
+| Another clip could clear the tranche floor while repeating or narrowing the prior edge. | [PR #51](https://github.com/d-roak/glitch/pull/51), [tracking #363](https://github.com/d-roak/glitch/issues/363) | [`test_repeat_paper_clip_requires_strictly_wider_edge`](../tools/tests/legacy_paper_widening_test.py) | [`c204d86`](https://github.com/d-roak/glitch/commit/c204d86406003a1f0d779c4c473b12c8c0456fa7) accepts the second clip with both conservative probabilities at 0.80 and identical costs. | [`8ec6083`](https://github.com/d-roak/glitch/commit/8ec6083d8961fddc0c73bda62670396fd029207c) and frozen legacy reject unchanged or narrower edge and accept wider edge in the generated cases. |
+| A legacy clip with no edge evidence could support a subsequent addition. | [PR #51](https://github.com/d-roak/glitch/pull/51), [tracking #363](https://github.com/d-roak/glitch/issues/363) | [`test_legacy_clip_without_edge_reserves_cash_but_blocks_a_followup`](../tools/tests/legacy_paper_widening_test.py) | `c204d86` accepts another clip after a legacy entry costing 2.00 USDC. | `8ec6083` and frozen legacy preserve the reserved cash and reject the follow-up. |
+
+For historical replay, export each revision's `quant/` tree into
+`legacy/` in a temporary directory, copy this property to `tools/tests/`
+there, and run `python -m pytest tools/tests/legacy_paper_widening_test.py`
+with pytest 9.0.3 and Hypothesis 6.170.29. The books and signals are synthetic.
+
 ## Paper fee reserve replay
 
 Run the property offline:
