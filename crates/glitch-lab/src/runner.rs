@@ -3,7 +3,7 @@ use std::fs;
 use std::io;
 use std::path::PathBuf;
 
-use glitch_store::{Registry, Table};
+use glitch_store::{Record, Registry, Table};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -74,11 +74,11 @@ impl Outcome {
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Declaration<C> {
+pub(crate) struct Declaration<C> {
     kind: String,
-    cells: C,
+    pub(crate) cells: C,
     declared_at_ms: i64,
-    evaluator_sha256: String,
+    pub(crate) evaluator_sha256: String,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -129,44 +129,15 @@ pub fn run_study(
     let run = registry
         .get(Table::Runs, study_id)?
         .ok_or(StudyError::UnknownStudy(study_id))?;
-    let payload: Value = serde_json::from_str(&run.payload_json)?;
-    if payload.get("kind").and_then(Value::as_str) != Some(DECLARATION) {
-        return Err(StudyError::UnknownStudy(study_id));
-    }
-    let declaration: Declaration<Vec<Cell>> = serde_json::from_value(payload)?;
-    validate_cells(&declaration.cells)?;
-    validate_evaluator_digest(evaluator_sha256)?;
+    let declaration = read_declaration(&run)?.ok_or(StudyError::UnknownStudy(study_id))?;
     if evaluator_sha256 != declaration.evaluator_sha256 {
         return Err(StudyError::EvaluatorMismatch);
     }
-    if declaration.declared_at_ms != run.created_at_ms {
-        return Err(StudyError::InvalidDeclarationTimestamp);
-    }
-    let study_id = study_id.to_string();
     let events = registry.records(Table::RunEvents)?;
     let mut tail = events.last().map(|row| row.id);
-    let mut pending = declaration.cells.iter();
-    for row in events {
-        let payload: Value = serde_json::from_str(&row.payload_json)?;
-        if payload.get("kind").and_then(Value::as_str) != Some(CELL_EVENT)
-            || payload.get("study_id").and_then(Value::as_str) != Some(&study_id)
-        {
-            continue;
-        }
-        let event: CellEvent = serde_json::from_value(payload)?;
-        let cell = pending
-            .next()
-            .ok_or(StudyError::InvalidCheckpoint(row.id))?;
-        if event.declaration_sha256 != run.payload_sha256
-            || event.cell_id != cell.id
-            || event.seed != seed(&run.payload_sha256, &cell.id)
-            || event.live_execution_eligible
-            || !event.outcome.valid()
-            || row.created_at_ms != run.created_at_ms
-        {
-            return Err(StudyError::InvalidCheckpoint(row.id));
-        }
-    }
+    let outcomes = read_outcomes(&run, &declaration, &events)?;
+    let pending = declaration.cells.iter().skip(outcomes.len());
+    let study_id = study_id.to_string();
 
     for cell in pending {
         let seed = seed(&run.payload_sha256, &cell.id);
@@ -201,6 +172,53 @@ pub fn run_study(
     Ok(())
 }
 
+pub(crate) fn read_declaration(run: &Record) -> Result<Option<Declaration<Vec<Cell>>>, StudyError> {
+    let payload: Value = serde_json::from_str(&run.payload_json)?;
+    if payload.get("kind").and_then(Value::as_str) != Some(DECLARATION) {
+        return Ok(None);
+    }
+    let declaration: Declaration<Vec<Cell>> = serde_json::from_value(payload)?;
+    validate_cells(&declaration.cells)?;
+    validate_evaluator_digest(&declaration.evaluator_sha256)?;
+    if declaration.declared_at_ms != run.created_at_ms {
+        return Err(StudyError::InvalidDeclarationTimestamp);
+    }
+    Ok(Some(declaration))
+}
+
+pub(crate) fn read_outcomes(
+    run: &Record,
+    declaration: &Declaration<Vec<Cell>>,
+    events: &[Record],
+) -> Result<Vec<Outcome>, StudyError> {
+    let study_id = run.id.to_string();
+    let mut pending = declaration.cells.iter();
+    let mut outcomes = Vec::new();
+    for row in events {
+        let payload: Value = serde_json::from_str(&row.payload_json)?;
+        if payload.get("kind").and_then(Value::as_str) != Some(CELL_EVENT)
+            || payload.get("study_id").and_then(Value::as_str) != Some(&study_id)
+        {
+            continue;
+        }
+        let event: CellEvent = serde_json::from_value(payload)?;
+        let cell = pending
+            .next()
+            .ok_or(StudyError::InvalidCheckpoint(row.id))?;
+        if event.declaration_sha256 != run.payload_sha256
+            || event.cell_id != cell.id
+            || event.seed != seed(&run.payload_sha256, &cell.id)
+            || event.live_execution_eligible
+            || !event.outcome.valid()
+            || row.created_at_ms != run.created_at_ms
+        {
+            return Err(StudyError::InvalidCheckpoint(row.id));
+        }
+        outcomes.push(event.outcome);
+    }
+    Ok(outcomes)
+}
+
 fn validate_cells(cells: &[Cell]) -> Result<(), StudyError> {
     let mut ids = BTreeSet::new();
     if cells.is_empty()
@@ -213,7 +231,7 @@ fn validate_cells(cells: &[Cell]) -> Result<(), StudyError> {
     Ok(())
 }
 
-fn validate_evaluator_digest(digest: &str) -> Result<(), StudyError> {
+pub(crate) fn validate_evaluator_digest(digest: &str) -> Result<(), StudyError> {
     if digest.len() == 64
         && digest
             .bytes()

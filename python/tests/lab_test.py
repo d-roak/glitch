@@ -112,3 +112,14 @@ def test_console_script_is_installed() -> None:
     script = Path(sys.executable).with_name("glitch-lab")
     result = subprocess.run([script, "--help"], capture_output=True, check=True, text=True)
     assert "glitch-lab compare INPUT" in result.stdout
+
+
+def test_serve_rejects_bad_options_without_opening_a_listener(tmp_path: Path) -> None:
+    registry = str(tmp_path / "missing.db")
+    with pytest.raises(ValueError, match="loopback"):
+        _native.lab_main(["serve", registry, "--bind", "0.0.0.0:8080"])
+    with pytest.raises(ValueError, match="Usage: glitch-lab"):
+        _native.lab_main(["serve", registry, "--bind", "127.0.0.1:8080", "--bind", "[::1]:8080"])
+    with pytest.raises(ValueError, match="No such file"):
+        _native.lab_main(["serve", registry])
+    assert not Path(registry).exists()

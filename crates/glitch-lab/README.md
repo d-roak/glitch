@@ -79,3 +79,40 @@ unavailable results last. Every report marks the selection adjustment
 `unadjusted` and live eligibility false. JSON output from `report` wraps the
 rendered text in a `content` field with its `format`. Reports contain no
 generation time or input path.
+
+## Browse a settled registry snapshot
+
+```sh
+uv run glitch-lab serve snapshot.db --code-sha256 HASH --comparison comparison.json
+```
+
+Open the numeric URL printed on startup. The default is
+`http://127.0.0.1:8080/`. To use an address assigned by Tailscale, pass its
+numeric IPv4 or IPv6 socket address with `--bind`. The process accepts only
+loopback and the Tailscale address ranges. Use only a tailnet address you
+control. Access is unauthenticated and any peer that can reach the listener
+can read the snapshot.
+
+Use a settled copy of the lab registry. The viewer opens it read-only,
+renders the pages at startup and closes SQLite before serving. Restart to
+load a newer copy. Run pages show each declared cell, its committed outcome
+or pending state, the trial count and the stored evaluator digest. Supply the
+current evaluator digest to distinguish exploratory runs from stale runs.
+A missing digest produces STALE. Inherited trials are unknown in runner v1.
+Inspection events are visible in the ledger. Runner v1 has no link to a
+specific recorded holdout read, so the viewer cannot establish PROSPECTIVE
+for those runs. All pages report or preserve live eligibility as false.
+
+The optional comparison input uses the same validated format and HTML renderer
+as `glitch-lab report`. Omit it when there is no comparable archive. A runner
+metric alone supplies neither a sample unit nor a verified comparable scope.
+
+### D11 · Local viewer transport
+
+Use a synchronous Rust listener over `std::net` without a new dependency.
+A single connection serves one GET. The listener bounds header reads and
+validates the Host against the bound address to reduce DNS rebinding exposure.
+Request paths select only pre-rendered pages, and the renderer escapes registry
+text. The transport opens only a listening socket. An HTTP crate would supply
+a broader protocol implementation, while this local viewer needs fixed routes
+and no request bodies.
