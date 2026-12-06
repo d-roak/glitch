@@ -59,6 +59,25 @@ with the current checkout's installed pytest and Hypothesis.
 | Issue #273 coverage | Passes 512 seeded cases on current code. An integer oracle rounds the peak fee up before adding the per-share buffer, including fractional shares. |
 | [PR #275 cash-cap coverage](https://github.com/d-roak/glitch/pull/275) | In the same 512 cases, preparation accepts the exact cap for limit notional plus fees and returns `CashCap` when the cap is 0.0000001 USDC lower. |
 
+## Additional historical Cargo path versions
+
+[The generated manifest property](../tools/tests/historical_dependency_constraints_test.py)
+covers six path dependencies repaired outside PR #250. [Tracking #367](https://github.com/d-roak/glitch/issues/367).
+
+| Source | Dependency paths | Pre-fix revision | Fixed revision |
+| --- | --- | --- | --- |
+| [PR #248](https://github.com/d-roak/glitch/pull/248) | `glitch-exec-hl` to `glitch-num` and `glitch-risk` | `8e12a8c` | `13638c3` |
+| [PR #252](https://github.com/d-roak/glitch/pull/252) | `glitch-cli` to `glitch-engine` | `44c601f` | `32487f3` |
+| [PR #253](https://github.com/d-roak/glitch/pull/253) | `glitch-journal` to `glitch-num` | `78e8a6c` | `8b723de` |
+| [PR #265](https://github.com/d-roak/glitch/pull/265) | `glitch-data` to `glitch-canon` and `glitch-polymarket` | `fc2dda2` | `b545318` |
+
+For each row, copy the historical root manifest and affected crate manifest
+into an isolated tree, along with this property. Run the property against the
+listed edge or edges using
+`test_historical_cargo_path_dependencies_have_version_constraints.hypothesis.inner_test(edge)`.
+Every listed edge fails with an unversioned path dependency on its parent
+and passes on the listed fix and current main.
+
 ## Cached RWA report integrity
 
 | Bug | Source | Property | Pre-fix failure | Passing revisions |
