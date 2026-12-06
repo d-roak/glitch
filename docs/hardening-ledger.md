@@ -123,6 +123,41 @@ The current [binary ledger integration tests](../crates/glitch-risk/tests/binary
 also cover duplicate rejection after finalization, bounded redemption, and
 unchanged reservations after invalid or overflowing credits.
 
+## Separate holdout fee stress
+
+[Issue #288](https://github.com/d-roak/glitch/issues/288) tracks generated
+coverage for the archived hourly evaluator under [#278](https://github.com/d-roak/glitch/issues/278).
+
+| Revision | Result with the same property |
+| --- | --- |
+| [Pre-fix parent `6a74b19`](https://github.com/d-roak/glitch/commit/6a74b196e92b15c85ba7226a70e7fd3e9e69f14c) | Both market cases select a trend and fail because the report is missing `fee_stress_bps_per_fill`. The explicit 500-hour examples use base fees of 0 bps (BTC) and 9 bps (RWA). |
+| [Fix `9ca2d64`](https://github.com/d-roak/glitch/commit/9ca2d64e6b7a31108ab97c4c0acdcb38ecf2ad99) and the frozen evaluator | Both market cases pass 64 generated examples and two explicit examples each. BTC uses twice the base fee with a 9 bps floor. RWA uses three times the base fee, starting at 27 bps for the minimum valid base fee. |
+
+The [property](../tools/tests/legacy_fee_stress_test.py) generates hourly prices,
+holdout lengths, base fees, and lot precision. It checks exact simulated fees
+and ending cash for the baseline, the 10 bps slippage-only stress, and the
+higher-fee stress at 2 bps slippage. Each synthetic holdout completes a round
+trip with zero funding. These results establish the cost accounting on the
+generated paths.
+
+With the locked development environment installed, run the archived evaluator:
+
+```sh
+uv run --locked --offline --no-sync pytest -q tools/tests/legacy_fee_stress_test.py
+```
+
+Replay each historical revision using its original sources:
+
+```sh
+replay=$(mktemp -d)
+for rev in 6a74b19 9ca2d64; do
+    mkdir -p "$replay/$rev/legacy" "$replay/$rev/tools/tests"
+    git archive "$rev" quant | tar -x -C "$replay/$rev/legacy"
+    cp tools/tests/legacy_fee_stress_test.py "$replay/$rev/tools/tests/"
+    uv run --locked --offline --no-sync pytest -q -c pyproject.toml "$replay/$rev/tools/tests/legacy_fee_stress_test.py"
+done
+```
+
 ## Open historical evidence
 
 | Source | Property to check | Evidence still needed |
