@@ -77,7 +77,7 @@ uv run --offline --no-sync pytest -q -c pyproject.toml "$replay/tools/tests/ema3
 
 | Bug | Source | Property | Pre-fix failure | Passing revisions |
 | --- | --- | --- | --- | --- |
-| The cash budget tracked only a total, so a retry could charge the same unresolved leg twice. | [Issue #90](https://github.com/d-roak/glitch/issues/90), [PR #266](https://github.com/d-roak/glitch/pull/266) | Once a leg has reserved its cost and fees, a duplicate admission leaves the remaining cash unchanged. | [`ae18d4f`](https://github.com/d-roak/glitch/commit/ae18d4f37c53e800f7810b1dee5756c60552da1b) accepts the second reservation. Two charges of 600,000 atoms reduce a balance of 1,200,000 atoms to zero. | [`5fbf38b`](https://github.com/d-roak/glitch/commit/5fbf38b4aabbdc806ba34d7c5e62ff7db417589e) and [`2d5d101`](https://github.com/d-roak/glitch/commit/2d5d101ed6acb0911cd72a8b6061775b9458c0c5) reject the second reservation and leave 600,000 atoms available. |
+| The cash budget tracked only a total, so a retry could charge the same unresolved leg twice. | [Issue #90](https://github.com/d-roak/glitch/issues/90), [PR #266](https://github.com/d-roak/glitch/pull/266) | Once a leg has reserved its cost and fees, a duplicate admission leaves the remaining cash unchanged. | [`ae18d4f`](https://github.com/d-roak/glitch/commit/ae18d4f37c53e800f7810b1dee5756c60552da1b) accepts the second reservation. Two charges of 600,000 atoms reduce a balance of 1,200,000 atoms to zero. | [`5fbf38b`](https://github.com/d-roak/glitch/commit/5fbf38b4aabbdc806ba34d7c5e62ff7db417589e) and [`22fbaa6`](https://github.com/d-roak/glitch/commit/22fbaa66618d2b36f6ed74fb96f24f825da58ae0) reject the second reservation and leave 600,000 atoms available. |
 
 The probe below runs the same cash assertion against each original module.
 The adapter supplies a stable leg ID where the API accepts one. On the old
@@ -87,7 +87,7 @@ storage are caller responsibilities.
 
 ```sh
 replay=$(mktemp -d)
-for rev in ae18d4f 5fbf38b 2d5d101; do
+for rev in ae18d4f 5fbf38b 22fbaa6; do
     git show "$rev:crates/glitch-risk/src/binary.rs" > "$replay/binary.rs" || break
     case "$rev" in
         ae18d4f)
@@ -128,7 +128,6 @@ unchanged reservations after invalid or overflowing credits.
 | Source | Property to check | Evidence still needed |
 | --- | --- | --- |
 | [Issue #26](https://github.com/d-roak/glitch/issues/26) | A benchmark control becoming insolvent leaves the candidate trials in the report. | [`690ae57`](https://github.com/d-roak/glitch/commit/690ae57f6863c224ebbb1e3eade9a527b378292b) already contains the fix and its parent has no runner. Recover the pre-fix `replication.py` from the archive documented in [replication-001](experiments/replication-001.md). Its frozen SHA-256 is `1ef4ab06dc943c622067e07e19643282aa86dd3637f493b17bc67906daa74ad7`. The [#278 status update](https://github.com/d-roak/glitch/issues/278) reports that the snapshot directory was missing and the file was absent from the local blob search. |
-| [PR #283](https://github.com/d-roak/glitch/pull/283) | A malformed cache leaves affected trials untestable and preserves valid trials. | The open PR reports red on `0de7402` and green on `c0fc95a` plus the archived runner. Its test and full ledger entry are pending review. |
 
 The historical bug census remains open. The initial inventory in #278 counts
 94 closed issues and 90 merged PRs. Issue and PR metadata need to be checked
