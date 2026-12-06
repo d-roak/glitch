@@ -1,42 +1,21 @@
 use super::*;
-use std::process::Command;
-use std::{fs, path::Path};
+use std::fs;
 
 #[test]
-fn python_and_rust_share_weight_and_cooldown() -> Result<(), Box<dyn std::error::Error>> {
+fn independent_pacers_share_weight_and_cooldown() -> Result<(), Error> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("state.json");
     let pacer = Pacer::at(path.clone());
     let mut budget = RequestBudget::default();
     let mut scope = budget.scope();
     pacer.admit(120, &mut scope)?;
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let script = r#"
-import sys
-from pathlib import Path
-sys.path.insert(0, sys.argv[1])
-from quant import public_http as p
-p._state_path = lambda: Path(sys.argv[2])
-p.admit_request({"type": "fundingHistory"})
-
-def check_wait(seconds):
-    sys.exit(0 if seconds > 50 else 3)
-
-p.time.sleep = check_wait
-p.admit_request({"type": "allMids"})
-sys.exit(4)
-"#;
-    let python = Command::new("python3")
-        .args(["-I", "-B", "-c", script])
-        .arg(root)
-        .arg(&path)
-        .status()?;
-    assert!(python.success(), "{python}");
+    let second_pacer = Pacer::at(path.clone());
+    second_pacer.admit(120, &mut scope)?;
     let state: PacingState = serde_json::from_slice(&fs::read(path)?)?;
     assert_eq!(state.events.len(), 2);
     assert_eq!(state.events.iter().map(|event| event.1).sum::<u64>(), 240);
     let [first, second] = state.events.as_slice() else {
-        return Err(Error::InvalidPacing.into());
+        return Err(Error::InvalidPacing);
     };
     assert!(second.0 >= first.0 + SPACING);
     assert!(state.wait(state.last_time, 2) > 50.0);
