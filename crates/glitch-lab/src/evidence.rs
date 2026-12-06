@@ -1,6 +1,7 @@
 //! Evidence records for offline research.
 
 mod inspection;
+mod sharpe;
 mod trials;
 
 pub use inspection::{Access, InspectionLedger, Window};
@@ -34,6 +35,10 @@ pub enum EvidenceError {
     DuplicateCell,
     #[error("{0} declared trial cells have no result")]
     MissingCells(usize),
+    #[error(
+        "expected a nonempty contiguous return series and exact round-trippable net return decimals at or above -1"
+    )]
+    InvalidDailyReturns,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
