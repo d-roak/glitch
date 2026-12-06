@@ -110,3 +110,20 @@ and select `-k cargo_path_dependencies`. The parent fails with an
 unversioned `glitch-collect` → `glitch-data` path. Both replays copy
 the same test to `tools/tests/` in the export and use the current
 test environment. They do not install the historical dependencies.
+
+## Frozen input and wheel CLI repairs
+
+The [frozen source and wheel properties](../tools/tests/historical_freeze_and_wheel_test.py)
+cover these fixes embedded in the Rust transition PRs. Each property reads
+the original exported files, with no package build or dependency imports.
+
+| Source | Historical failure | Passing revision |
+| --- | --- | --- |
+| [#253](https://github.com/d-roak/glitch/pull/253), frozen `data.py` and `batch.py` | `ab609cf` changed bytes covered by the original replication provenance. Its `batch.py` hash differs from the frozen digest. | `f4a68e5` and the archived files match both original hashes. |
+| [#253](https://github.com/d-roak/glitch/pull/253), parity entry point | `f608b6b` directly imports `quant.lab_batch` from the wheel CLI. | `ab609cf` removes the checkout-only module import. |
+| [#252](https://github.com/d-roak/glitch/pull/252), synthetic scenarios | `44c601f` directly imports `quant.polymarket_research` from the wheel CLI. | `32487f3` routes scenarios through the native binding. |
+
+For a historical replay, export the revision with `git archive`, copy
+the test to `tools/tests/`, and run it in the current test environment.
+Select `-k historical_input_source_hashes` for the first row and
+`-k wheel_cli` for the other two. Current main passes both properties.
