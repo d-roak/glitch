@@ -48,9 +48,9 @@ their test paths, and recovery instructions.
 | `3309c2f` | An already-verified upstream user takes the verified branch without another signup. | Retired waitlist. Historical tests use a local upstream stub. Generated verification pending. |
 | `afa6f96` | Forward referral identifiers and preserve verification state without showing the already-verified prompt. | Retired API and frontend. Historical output coverage pending. |
 | `3d69014` | The health subcommand runs independently of the API startup path. | Retired Docker/API path. Historical offline verification pending. |
-| `d471421` | An empty web public directory is present in the clean Docker build context. | Historical tree file added. Clean-tree replay/property pending. |
+| `d471421` | An empty web public directory is present in the clean Docker build context. | Same clean-context property failed on `201b0a7` and passed on `d471421`. See [retired build replay](#retired-build-replay). |
 | `201b0a7` | Docker build context excludes unavailable strategy crates and pins build tools. | Historical Dockerfile and Cargo manifest available. Offline build/manifest checks pending. |
-| `6b43477` | Bootstrap supplies the domain default and preserves explicit configuration. | Retired Docker bootstrap. Generated configuration replay pending. |
+| `6b43477` | Bootstrap supplies the domain default and preserves explicit configuration. | Same synthetic bootstrap property failed on `fe083e6` and passed on `6b43477`. See [retired build replay](#retired-build-replay). |
 | `4f3c874` | Remove broken Optiver course references. | Historical Markdown paths available. Property for local link targets across both revisions pending. |
 | [#56](https://github.com/ziku-io/glitch/pull/56), `01a5796` | Documentation uses stable references for unavailable artifacts. Four flagged dependency versions were updated. | Original PR records red/green documentation and an advisory scan. Generated link-check coverage and dependency-specific historical evidence pending. |
 | [#250](https://github.com/ziku-io/glitch/pull/250) | Existing workspace path dependencies satisfy Cargo deny's version requirement. | Historical workflow check recorded. Generated manifest check pending. |
@@ -76,3 +76,22 @@ Cargo exits 101 because `data` has a path dependency on
 `strategies/contrarian-close/Cargo.toml`. That file is absent in an export
 without the private submodule. This reproduction concerns the retired
 workspace and leaves the current workspace untouched.
+
+## Retired build replay
+
+The [archived Docker setup properties](../tools/hardening/retired_docker_bootstrap_test.py)
+need pytest and Hypothesis. Run against the historical export rather than a
+live deployment directory.
+
+```sh
+snapshot=$(mktemp -d)
+git archive "$rev" infra/docker webapp | tar -x -C "$snapshot"
+GLITCH_HISTORICAL_ROOT="$snapshot" python -m pytest tools/hardening/retired_docker_bootstrap_test.py -k "$case"
+```
+
+For `case=bootstrap_creates`, use `6b43477^` or `6b43477`.
+The historical parent lacks the bootstrap. The fix copies the synthetic
+defaults, leaves generated existing domains intact, and declares a Compose
+fallback. For `case=web_build_copy`, use `d471421^` or `d471421`.
+The parent lacks the source directory of the Dockerfile copy step in a
+clean export. The fix includes it. These tests do not start Docker.
