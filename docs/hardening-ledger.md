@@ -365,3 +365,38 @@ for rev in 0893b09 7d02cb7; do
     )
 done
 ```
+
+## Exploratory replication classification
+
+| Source | Property | Pre-fix behavior | Fixed behavior |
+| --- | --- | --- | --- |
+| [PR #48](https://github.com/d-roak/glitch/pull/48), [issue #308](https://github.com/d-roak/glitch/issues/308) | [Generated cached trials](../tools/tests/legacy_replication_classification_test.py) keep a completed 15-minute baseline exploratory whether its numerical gate passes or fails. Unavailable and untestable markets remain in the breadth denominator. | `0de7402` labels a passing baseline `historical_lead_only`. | `c0fc95a` and frozen `legacy/quant` report both gate outcomes as `exploratory_only` and exclude the baseline from historical leads. |
+
+The property varies candle price moves, run length and which of BTC or ETH
+receives the passing history. The runner aggregates generated five-minute
+candles, applies its original base, stress and delayed evaluations, and writes
+the resulting gate reasons and classifications. The other completed trial
+fails the cost and delay gates. SOL has candles but lacks verified precision.
+The other four baseline markets have no cached candles. All seven markets
+count toward intended coverage, with two completed and zero historical leads.
+
+Reproduce with Python 3.12+ from the repository root:
+
+```sh
+replay=$(mktemp -d)
+property=tools/tests/legacy_replication_classification_test.py
+run_property() {
+    uv run --no-project --python 3.12 --with pytest==9.0.3 \
+        --with hypothesis==6.170.29 pytest -q --tb=short "$1"
+}
+for revision in 0de7402 c0fc95a; do
+    mkdir -p "$replay/$revision/legacy" "$replay/$revision/tools/tests"
+    git archive "$revision" quant | tar -x -C "$replay/$revision/legacy"
+    cp "$property" "$replay/$revision/$property"
+    run_property "$replay/$revision/$property"
+done
+run_property "$property"
+```
+
+These synthetic inputs exercise reporting and gate handling on archived source.
+The original market caches and frozen research results are outside this comparison.
