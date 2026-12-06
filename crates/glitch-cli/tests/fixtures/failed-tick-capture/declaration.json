@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "classification": "public_tick_capture_not_strategy_validation",
+  "declared_at_ms": 1000,
+  "live_eligible": false,
+  "coins": [
+    "BTC"
+  ],
+  "channels": [
+    "bbo",
+    "l2Book",
+    "trades"
+  ],
+  "requested_seconds": 1,
+  "max_raw_bytes": 1048576,
+  "max_records": 10,
+  "code_sha256": {
+    "ticks.py": "a25bbcbd9fdfc6994be22ec65aa2bf110c0ecc63f99ef85b61fa191934f77bbb"
+  }
+}

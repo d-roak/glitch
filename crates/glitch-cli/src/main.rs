@@ -1,10 +1,11 @@
 //! Offline operator commands implemented by the Rust workspace.
 
 use std::io::{self, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
+use glitch_collect::ticks::verify_archive;
 use glitch_engine::catalog::{Coverage, STRATEGIES};
 use serde::Serialize;
 
@@ -22,6 +23,12 @@ struct Cli {
 enum OperatorCommand {
     /// List single-instrument signal rules.
     Strategies,
+    /// Verify a finalized tick archive and print its integrity summary as JSON.
+    SummarizeTicks {
+        /// Directory containing the capture declaration, summary, source and chunks.
+        #[arg(long)]
+        capture: PathBuf,
+    },
     /// Plan a dry-run BTC EMA/VWAP decision from an offline recording.
     ReplayBtcEmaVwap {
         #[arg(long)]
@@ -56,9 +63,22 @@ fn write_strategies(mut output: impl Write) -> io::Result<()> {
     writeln!(output)
 }
 
+fn write_tick_summary(
+    capture: &Path,
+    mut output: impl Write,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let report = verify_archive(capture)?;
+    serde_json::to_writer_pretty(&mut output, &report)?;
+    writeln!(output)?;
+    Ok(())
+}
+
 fn main() -> ExitCode {
     let result = match Cli::parse().command {
         OperatorCommand::Strategies => write_strategies(io::stdout().lock()).map_err(Into::into),
+        OperatorCommand::SummarizeTicks { capture } => {
+            write_tick_summary(&capture, io::stdout().lock())
+        }
         OperatorCommand::ReplayBtcEmaVwap { record, journal } => {
             glitch_exec_hl::btc_replay::run(&record, &journal, io::stdout().lock())
         }

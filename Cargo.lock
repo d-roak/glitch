@@ -499,6 +499,7 @@ name = "glitch-cli"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "glitch-collect",
  "glitch-engine",
  "glitch-exec-hl",
  "libc",

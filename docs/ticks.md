@@ -63,11 +63,20 @@ The [first recording and results](experiments/ticks-001.md) retain acquisition g
 
 ## Offline Rust archive integrity
 
-Run `cargo run --locked -p glitch-collect --bin verify-tick-archive -- PATH`
-against a finalized schema 1 capture from the Python collector. The verifier
+Run the Rust operator command against a finalized schema 1 capture from the
+Python collector.
+
+```sh
+cargo run --locked --offline -p glitch-cli -- summarize-ticks --capture reports/ticks-001
+```
+
+The verifier
 checks the frozen Python source archive, declaration and chunk hashes, gzip
-records, redaction, resource bounds, and summary totals. Its JSON output
+records, redaction, resource bounds, and summary totals. Its JSON on stdout
 preserves the original completion flags, including for finalized failed
 recordings. The command only reads the archive and makes no network requests
-during verification. The Python quality report and delayed-imbalance probe
-remain the tools for coverage metrics and diagnostic replay.
+during verification. A finalized but incomplete capture can pass integrity
+verification. Check `complete` and `continuous_connection` in the report.
+The Python quality report and delayed-imbalance probe remain the tools for
+coverage metrics and diagnostic replay. The standalone
+`verify-tick-archive` binary remains available in `glitch-collect`.

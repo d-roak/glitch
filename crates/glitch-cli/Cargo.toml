@@ -15,6 +15,7 @@ path = "src/main.rs"
 
 [dependencies]
 clap = { version = "4.6.4", default-features = false, features = ["derive", "error-context", "help", "std", "usage"] }
+glitch-collect = { version = "0.1.0", path = "../glitch-collect" }
 glitch-engine = { version = "0.1.0", path = "../glitch-engine" }
 glitch-exec-hl = { version = "0.1.0", path = "../glitch-exec-hl" }
 serde = { version = "1.0", features = ["derive"] }

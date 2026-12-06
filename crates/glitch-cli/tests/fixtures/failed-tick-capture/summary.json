@@ -1,0 +1,16 @@
+{
+  "declaration_sha256": "1dcd470dd926a10e6e62cb4531efbaf838cb37ec9ca5627e4cf199b58931c705",
+  "ended_at_ms": 1001,
+  "live_eligible": false,
+  "complete": false,
+  "continuous_connection": false,
+  "records": 1,
+  "raw_bytes": 105,
+  "trade_events": 0,
+  "files": {
+    "events-0000.jsonl.gz": {
+      "sha256": "3240b132abfa95f6747edca4e755552273f66c3bae7d45635069f726fc93e1eb",
+      "bytes": 105
+    }
+  }
+}
