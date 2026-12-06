@@ -132,3 +132,20 @@ unchanged reservations after invalid or overflowing credits.
 The historical bug census remains open. The initial inventory in #278 counts
 94 closed issues and 90 merged PRs. Issue and PR metadata need to be checked
 against fix diffs and runnable historical evidence before marking a bug covered.
+
+## Durable legacy journal halt
+
+| Bug | Source | Property | Pre-fix failure | Passing revisions |
+| --- | --- | --- | --- | --- |
+| A persisted halt did not block exposure admission after restart. | [Issue #41](https://github.com/d-roak/glitch/issues/41), [PR #55](https://github.com/d-roak/glitch/pull/55), [tracking #290](https://github.com/d-roak/glitch/issues/290) | [`test_persisted_halt_rejects_exposure_after_restart`](../tools/hardening/legacy_journal_halt_test.py) | [`0e780e7`](https://github.com/d-roak/glitch/commit/0e780e787f722b82998174a70b193743889aecd4) admits exposure despite the persisted halt. | [`ab929dc`](https://github.com/d-roak/glitch/commit/ab929dc44bdf9978165b35b95dbdc3bd797876b9) and frozen legacy reject exposure at each generated reopen and retain the reduce-only bypass. |
+
+The probe seeds the same SQLite row on both revisions because the old writer
+had no halt API. It calls journal admission directly with a synthetic
+binding. It does not evaluate orders or create an execution client.
+
+Use Python 3.12+ with pytest 9.0.3, Hypothesis 6.170.29 and the legacy SDK pin
+`hyperliquid-python-sdk==0.22.0`. Run
+`python -m pytest tools/hardening/legacy_journal_halt_test.py` in that
+environment. For historical replay, export the revision's `quant/` into
+`legacy/` in a temporary directory, copy the property to `tools/hardening/`
+there, and run the same command against that path.
