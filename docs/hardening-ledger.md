@@ -21,3 +21,14 @@ To replay the historical comparison, export each original revision with
 `Cargo.toml`, `Cargo.lock`, and `tests/paper_fee_reserve.rs` to the same paths
 inside each export and run the command there. The path dependencies then
 compile against each export's original paper preparation and market code.
+
+## Frozen EMA(3) cutoff
+
+| Bug | Source | Property | Pre-fix failure | Passing revisions |
+| --- | --- | --- | --- | --- |
+| A minute-aligned JSON float passed cutoff alignment and reached candle slicing. | [Issue #46](https://github.com/d-roak/glitch/issues/46), [PR #60](https://github.com/d-roak/glitch/pull/60), [regression tracking #276](https://github.com/d-roak/glitch/issues/276) | [`test_ema_requires_integer_milliseconds_even_at_valid_cutoffs`](../tools/tests/legacy_ema_cutoff_test.py) | [`68e8cdd`](https://github.com/d-roak/glitch/commit/68e8cdd9df88cdaedc0a38aac05352295013cc9b) raises a slicing `TypeError` at 1,800,000.0 ms in place of the required validation error. | [`d07cb6d`](https://github.com/d-roak/glitch/commit/d07cb6dd4b950d1c82584703c0a2f5a184cabe6e) and the frozen evaluator reject the float and accept the corresponding integer. |
+
+Run with `uv run --locked pytest tools/tests/legacy_ema_cutoff_test.py`.
+For a historical replay, export the revision's `quant/` into `legacy/` in a
+temporary directory, copy the property to `tools/tests/` there, and run it
+with the current checkout's installed pytest and Hypothesis.
