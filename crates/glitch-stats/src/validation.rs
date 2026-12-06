@@ -113,22 +113,34 @@ pub fn plan(config: Config, labels: &[Interval]) -> Result<Plan, Error> {
             },
         })
         .collect();
-    let embargoes = blocks
+    let exclusions = blocks
         .iter()
         .map(|block| {
-            let start_ms = labels[block.rows.clone()]
-                .iter()
-                .fold(0, |end, label| end.max(label.end_ms));
-            let end_ms = start_ms
+            let mut merged: Vec<Interval> = Vec::new();
+            for &label in &labels[block.rows.clone()] {
+                if let Some(last) = merged.last_mut()
+                    && label.start_ms <= last.end_ms
+                {
+                    last.end_ms = last.end_ms.max(label.end_ms);
+                } else {
+                    merged.push(label);
+                }
+            }
+            // The embargo begins at the maximum end in the block. That
+            // endpoint belongs to the final merged interval, so extending it
+            // preserves both the union and the ordering of interval starts.
+            let last = merged.last_mut().ok_or(Error::TooFewLabels)?;
+            last.end_ms = last
+                .end_ms
                 .checked_add(embargo_ms)
                 .ok_or(Error::EmbargoOverflow)?;
-            Ok(Interval { start_ms, end_ms })
+            Ok(merged)
         })
         .collect::<Result<Vec<_>, Error>>()?;
 
     let walk_forward = blocks[initial_train_groups..]
         .iter()
-        .map(|block| split(labels, vec![block.clone()], &embargoes, block.rows.start))
+        .map(|block| split(labels, vec![block.clone()], &exclusions, block.rows.start))
         .collect();
 
     let mut cpcv = Vec::with_capacity(split_count);
@@ -142,7 +154,7 @@ pub fn plan(config: Config, labels: &[Interval]) -> Result<Plan, Error> {
             .iter()
             .map(|&group| blocks[group].clone())
             .collect();
-        cpcv.push(split(labels, test, &embargoes, labels.len()));
+        cpcv.push(split(labels, test, &exclusions, labels.len()));
 
         let next = held_out
             .iter()
@@ -178,33 +190,31 @@ fn combinations_count(groups: usize, test_groups: usize, budget: usize) -> Resul
 }
 
 #[allow(clippy::indexing_slicing)] // All block ranges and IDs come from plan.
-fn split(labels: &[Interval], test: Vec<Block>, embargoes: &[Interval], limit: usize) -> Split {
-    let mut excluded = Vec::new();
-    for block in &test {
-        excluded.extend_from_slice(&labels[block.rows.clone()]);
-        // Any candidate starting before this extension but touching it also
-        // intersects the held-out label ending at the extension's start.
-        excluded.push(embargoes[block.group]);
-    }
-    excluded.sort_unstable_by_key(|label| label.start_ms);
-    let mut union: Vec<Interval> = Vec::new();
-    for label in excluded {
-        if let Some(last) = union.last_mut()
-            && label.start_ms <= last.end_ms
-        {
-            last.end_ms = last.end_ms.max(label.end_ms);
-        } else {
-            union.push(label);
-        }
-    }
+fn split(
+    labels: &[Interval],
+    test: Vec<Block>,
+    exclusions: &[Vec<Interval>],
+    limit: usize,
+) -> Split {
+    // Test blocks are in group order, so interval starts stay sorted across
+    // blocks even when a block's embargo overlaps the next block.
+    let mut excluded = test
+        .iter()
+        .flat_map(|block| &exclusions[block.group])
+        .peekable();
     let train = labels[..limit]
         .iter()
         .enumerate()
         .filter_map(|(row, label)| {
-            let next = union.partition_point(|test| test.end_ms < label.start_ms);
-            union
-                .get(next)
-                .is_none_or(|test| label.end_ms < test.start_ms)
+            // A past interval cannot intersect any later label. The first
+            // remaining interval is also the earliest-starting candidate.
+            while excluded
+                .next_if(|interval| interval.end_ms < label.start_ms)
+                .is_some()
+            {}
+            excluded
+                .peek()
+                .is_none_or(|interval| label.end_ms < interval.start_ms)
                 .then_some(row)
         })
         .collect();

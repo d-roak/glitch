@@ -633,6 +633,7 @@ dependencies = [
 name = "glitch-stats"
 version = "0.1.0"
 dependencies = [
+ "proptest",
  "rand_chacha",
  "serde",
  "serde_json",
