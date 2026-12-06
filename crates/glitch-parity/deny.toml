@@ -4,8 +4,3 @@ allow = ["Apache-2.0", "MIT", "Unicode-3.0"]
 [bans]
 multiple-versions = "warn"
 wildcards = "deny"
-
-# The pinned decimal backend used by the paper preparation crates bundles decNumber.
-[[licenses.exceptions]]
-crate = "decnumber-sys@0.1.6"
-allow = ["ICU"]
