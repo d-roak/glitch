@@ -68,6 +68,16 @@ To replay the historical comparison, export each original revision with
 inside each export and run the command there. The path dependencies then
 compile against each export's original paper preparation and market code.
 
+## Whale report artifact links
+
+| Bug | Source | Property | Pre-fix failure | Passing revisions |
+| --- | --- | --- | --- | --- |
+| The whale report linked to artifact files absent from a clean checkout. | [PR #56](https://github.com/d-roak/glitch/pull/56), [`01a5796`](https://github.com/d-roak/glitch/commit/01a5796caaf5dc27d4cc8b05e96e3f1275f6862f), [tracking #301](https://github.com/d-roak/glitch/issues/301) | [`test_legacy_whale_report_does_not_link_to_an_unavailable_artifact`](../tools/tests/whale_report_links_test.py) | [`0de7402`](https://github.com/d-roak/glitch/commit/0de740246f343fabdc5c62d77ae5362584906298) links to the missing `whales-polymarket-001-evidence.json`. | `01a5796` and current main keep all four artifact names available to readers and contain no local link to an unavailable artifact. |
+
+For a historical replay, export the revision's `docs/experiments/` into a
+temporary directory, copy the property to `tools/tests/` there, and run it
+with the current checkout's installed pytest and Hypothesis.
+
 ## Frozen EMA(3) cutoff
 
 | Revision | Result with the same Hypothesis property |
