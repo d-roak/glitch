@@ -171,6 +171,47 @@ impl PaperPortfolio {
     }
 }
 
+/// Conservative probability minus executable collateral cost and an explicit per-share buffer.
+pub fn net_buy_edge(
+    market: &Market,
+    book: &Book,
+    bounds: &ProbabilityBounds,
+    side: Side,
+    shares: Decimal,
+    buffer: Decimal,
+    time: QuoteTime,
+) -> Result<Decimal> {
+    time.check(bounds.as_of_ms)?;
+    if bounds.condition != market.spec().condition_id
+        || bounds.rule_hash != market.spec().rule_hash
+        || book.token != market.token_for(side)
+    {
+        return Err(Error::Identity);
+    }
+    super::costs::validate_buffer(buffer)?;
+    let estimate = estimate_buy(market, book, shares, time)?;
+    Ok(edge_after_cost(bounds, side, &estimate, buffer))
+}
+
+fn edge_after_cost(
+    bounds: &ProbabilityBounds,
+    side: Side,
+    estimate: &BuyEstimate,
+    buffer: Decimal,
+) -> Decimal {
+    let mut arithmetic = context(28);
+    let mut edge = bounds.lower;
+    if side == Side::Down {
+        edge = one();
+        arithmetic.sub(&mut edge, &bounds.upper);
+    }
+    let mut cost_per_share = estimate.total_cost;
+    arithmetic.div(&mut cost_per_share, &estimate.shares);
+    arithmetic.add(&mut cost_per_share, &buffer);
+    arithmetic.sub(&mut edge, &cost_per_share);
+    edge
+}
+
 /// Reserve the full worst-case collateral for a five-share paper tranche.
 pub fn incremental_entry(
     market: &Market,
@@ -220,15 +261,8 @@ pub fn incremental_entry(
     }
 
     let estimate = estimate_buy(market, book, clip(), time)?;
+    let edge = edge_after_cost(bounds, side, &estimate, Decimal::from(0u8));
     let mut arithmetic = context(28);
-    let mut edge = bounds.lower;
-    if side == Side::Down {
-        edge = one();
-        arithmetic.sub(&mut edge, &bounds.upper);
-    }
-    let mut cost_per_share = estimate.total_cost;
-    arithmetic.div(&mut cost_per_share, &clip());
-    arithmetic.sub(&mut edge, &cost_per_share);
     let mut spent = portfolio.spent;
     arithmetic.add(&mut spent, &estimate.total_cost);
     if edge < literal(minimum)
