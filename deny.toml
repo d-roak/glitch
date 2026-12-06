@@ -120,8 +120,10 @@ allow = ["Unicode-3.0"]
 [bans]
 multiple-versions = "deny"
 wildcards = "deny"
-# Android's platform trust verifier brings JNI macros on syn 2.
-skip = [{ crate = "syn@2.0.119", reason = "Android JNI macro dependencies" }]
+skip = [
+    { crate = "syn@2.0.119", reason = "Android JNI macro dependencies" },
+    { crate = "rand_core@0.9.5", reason = "rand_chacha 0.9 requires rand_core 0.9 for deterministic statistics" },
+]
 
 [sources]
 unknown-registry = "deny"

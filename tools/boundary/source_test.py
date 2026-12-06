@@ -71,18 +71,19 @@ def test_python_wheel_source_boundary() -> None:
 
 def test_lab_console_dependency_boundary() -> None:
     # Build dependencies are included, and Cargo must use the existing local cache.
+    # glitch-stats uses rand_chacha for deterministic permutation tests.
     allowed = set(
         """
         glitch-py glitch-lab glitch-num glitch-canon glitch-store glitch-polymarket glitch-stats glitch-engine
         bitflags block-buffer cc cfg-if const-oid cpufeatures crypto-common dec
         decnumber-sys digest fallible-iterator fallible-streaming-iterator fastrand
         find-msvc-tools getrandom heck hex hybrid-array itoa libc libsqlite3-sys
-        linux-raw-sys memchr once_cell paste percent-encoding pkg-config proc-macro2
+        linux-raw-sys memchr once_cell paste percent-encoding pkg-config ppv-lite86 proc-macro2
         pyo3 pyo3-build-config pyo3-ffi pyo3-macros pyo3-macros-backend quote
-        rusqlite rustix ryu ryu-js serde serde_core serde_derive serde_json
+        rand_chacha rand_core rusqlite rustix ryu ryu-js serde serde_core serde_derive serde_json
         serde_json_canonicalizer serde_spanned sha2 shlex smallvec static_assertions
         syn target-lexicon tempfile thiserror thiserror-impl toml toml_datetime
-        toml_parser typenum unicode-ident vcpkg winnow zmij
+        toml_parser typenum unicode-ident vcpkg winnow zerocopy zmij
         """.split()
     )
     tree = subprocess.run(
