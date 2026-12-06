@@ -103,6 +103,12 @@ impl Dec {
         Ok(Self(value))
     }
 
+    /// Coefficient digit count and exponent of its most significant digit.
+    pub fn digit_bounds(&self) -> (u32, i64) {
+        let digits = self.0.digits();
+        (digits, i64::from(self.0.exponent()) + i64::from(digits) - 1)
+    }
+
     pub fn to_canonical_string(&self) -> String {
         self.0.to_string()
     }
