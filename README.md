@@ -60,3 +60,14 @@ public candles + funding → validated dataset → causal strategy + backtest
 ```
 
 Read [documentation](docs/README.md) and [operator rules](AGENTS.md) before using the CLI. Current CLI commands read public exchange data or run offline research; none sign orders. The Hyperliquid execution library supports native perps. Polymarket has a separate single-leg boundary with no default live market verifier and no automatic fund transfers.
+
+### Rust CLI dual run
+
+Install the native binary from this checkout with
+`cargo install --locked --path crates/glitch-cli`. Run `glitch-rs strategies`
+to list the fixed strategy catalog. The `glitch` Python command remains
+available for the existing operator commands.
+
+Use `uv run glitch-lab research-polymarket --output scenarios.json` to run
+the synthetic Polymarket diagnostics offline. The output path must be a new
+file in an existing directory. The report stays ineligible for live use.

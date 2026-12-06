@@ -1,0 +1,128 @@
+[
+  {
+    "name": "trend_8_32",
+    "interval": "1h",
+    "coin": null,
+    "coverage": "series"
+  },
+  {
+    "name": "trend_16_64",
+    "interval": "1h",
+    "coin": null,
+    "coverage": "series"
+  },
+  {
+    "name": "trend_24_96",
+    "interval": "1h",
+    "coin": null,
+    "coverage": "series"
+  },
+  {
+    "name": "reversion_24_1pct",
+    "interval": "1h",
+    "coin": null,
+    "coverage": "series"
+  },
+  {
+    "name": "reversion_48_2pct",
+    "interval": "1h",
+    "coin": null,
+    "coverage": "series"
+  },
+  {
+    "name": "breakout_24_12",
+    "interval": "1h",
+    "coin": null,
+    "coverage": "series"
+  },
+  {
+    "name": "breakout_72_24",
+    "interval": "1h",
+    "coin": null,
+    "coverage": "series"
+  },
+  {
+    "name": "breakout_168_48",
+    "interval": "1h",
+    "coin": null,
+    "coverage": "series"
+  },
+  {
+    "name": "trend_filter_24_96",
+    "interval": "1h",
+    "coin": null,
+    "coverage": "series"
+  },
+  {
+    "name": "momentum_24_1pct",
+    "interval": "1h",
+    "coin": null,
+    "coverage": "series"
+  },
+  {
+    "name": "momentum_72_2pct",
+    "interval": "1h",
+    "coin": null,
+    "coverage": "series"
+  },
+  {
+    "name": "zscore_48_2",
+    "interval": "1h",
+    "coin": null,
+    "coverage": "series"
+  },
+  {
+    "name": "zscore_168_2",
+    "interval": "1h",
+    "coin": null,
+    "coverage": "series"
+  },
+  {
+    "name": "funding_carry_24",
+    "interval": "1h",
+    "coin": null,
+    "coverage": "series"
+  },
+  {
+    "name": "connors_r2_hourly",
+    "interval": "1h",
+    "coin": null,
+    "coverage": "series"
+  },
+  {
+    "name": "alvarez_rsi5_hourly",
+    "interval": "1h",
+    "coin": null,
+    "coverage": "series"
+  },
+  {
+    "name": "bollinger_squeeze_hourly",
+    "interval": "1h",
+    "coin": null,
+    "coverage": "series"
+  },
+  {
+    "name": "btc_session_reversal",
+    "interval": "1h",
+    "coin": "BTC",
+    "coverage": "series"
+  },
+  {
+    "name": "eth_session_reversal",
+    "interval": "1h",
+    "coin": "ETH",
+    "coverage": "series"
+  },
+  {
+    "name": "reversal_15m",
+    "interval": "15m",
+    "coin": null,
+    "coverage": "series"
+  },
+  {
+    "name": "ema_vwap_3",
+    "interval": "3m",
+    "coin": "BTC",
+    "coverage": "latest"
+  }
+]

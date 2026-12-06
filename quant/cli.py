@@ -23,9 +23,9 @@ from quant.execution import OrderJournal, SubmissionError
 from quant.experiment import write_experiment
 from quant.forward import evaluate_study
 from quant.ibs import run_ibs
+from quant.lab_cli import add_polymarket_command, research_polymarket
 from quant.observe import collect_observation, collect_series
 from quant.pair_experiment import run_pairs
-from quant.polymarket_research import run_scenarios
 from quant.replication import run_replication
 from quant.screen import screen_rwa
 from quant.session_baseline import session_baseline
@@ -67,8 +67,7 @@ def parser() -> argparse.ArgumentParser:
     whales = commands.add_parser("research-whales", help="Analyze a verified public-wallet capture offline")
     whales.add_argument("--capture", type=Path, required=True)
     whales.add_argument("--output", type=Path, required=True)
-    polymarket = commands.add_parser("research-polymarket", help="Run synthetic Polymarket accounting checks offline")
-    polymarket.add_argument("--output", type=Path, required=True)
+    add_polymarket_command(commands)
     ticks = commands.add_parser("capture-ticks", help="Record bounded public WebSocket ticks without wallet access")
     ticks.add_argument("--output", type=Path, required=True)
     ticks.add_argument("--seconds", type=int, default=3600)
@@ -218,9 +217,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
         print(json.dumps(report, indent=2, allow_nan=False))
         return 0 if report["analysis_complete"] else 2
     if args.command == "research-polymarket":
-        report = run_scenarios(args.output)
-        print(f"Saved synthetic Polymarket scenarios to {args.output}; live_eligible=false")
-        return 0 if report["checks_passed"] else 2
+        return research_polymarket(args.output)
     if args.command == "capture-ticks":
         summary = capture_ticks(args.output, seconds=args.seconds)
         print(json.dumps(summary, indent=2, allow_nan=False))
