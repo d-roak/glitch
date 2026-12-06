@@ -62,7 +62,7 @@ fn order() -> Order<'static> {
 
 fn limits() -> Limits {
     Limits {
-        max_order_cash: d("22"),
+        max_order_cash: d("1.07"),
         max_total_position_shares: d("2"),
         max_fee_rate: d("0.09"),
         max_age_ms: 2_000,
@@ -78,8 +78,8 @@ fn reserves_limit_notional_and_conservative_fee_for_both_sides() {
     assert_eq!(buy.client_id(), "paper_001");
     assert_eq!(buy.token_id(), "123");
     assert_eq!(buy.rule_hash(), market.spec().rule_hash);
-    assert_eq!(buy.fee_reserve(), d("20.045"));
-    assert_eq!(buy.cash_reserve(), d("21.065"));
+    assert_eq!(buy.fee_reserve(), d("0.04502"));
+    assert_eq!(buy.cash_reserve(), d("1.06502"));
     assert!(!buy.live_eligible());
 
     let sell = prepare_order(
@@ -157,7 +157,7 @@ fn rejects_insufficient_reserves_and_expiry_boundary() {
             &book,
             order(),
             Limits {
-                max_order_cash: d("21.06499"),
+                max_order_cash: d("1.06501"),
                 ..limits()
             },
             NOW
@@ -217,12 +217,12 @@ fn rounds_peak_fee_up_before_adding_fragmentation_reserve() {
             ..order()
         },
         Limits {
-            max_order_cash: d("10.63783"),
+            max_order_cash: d("0.5378401"),
             ..limits()
         },
         NOW,
     )
     .unwrap();
-    assert_eq!(buy.fee_reserve(), d("10.12273"));
-    assert_eq!(buy.cash_reserve(), d("10.63783"));
+    assert_eq!(buy.fee_reserve(), d("0.0227401"));
+    assert_eq!(buy.cash_reserve(), d("0.5378401"));
 }

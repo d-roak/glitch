@@ -192,17 +192,18 @@ pub fn prepare_order<'a>(
         return Err(PrepareError::Precision);
     }
 
-    // The nonlinear fee peaks at 0.5. Reserve one rounding quantum per atomic
-    // share as well, since execution can fragment across makers.
+    // The nonlinear fee peaks at 0.5. Add one cash rounding quantum per
+    // share as a paper buffer for fragmentation across makers.
     let mut factor = literal("0.25");
     arithmetic.pow(&mut factor, &Decimal::from(spec.fee_exponent));
     let mut fee_reserve = order.shares;
     arithmetic.mul(&mut fee_reserve, &limits.max_fee_rate);
     arithmetic.mul(&mut fee_reserve, &factor);
     arithmetic.set_rounding(Rounding::Ceiling);
-    arithmetic.quantize(&mut fee_reserve, &literal("0.00001"));
+    let fee_quantum = literal("0.00001");
+    arithmetic.quantize(&mut fee_reserve, &fee_quantum);
     let mut rounding_reserve = order.shares;
-    arithmetic.mul(&mut rounding_reserve, &Decimal::from(10u8));
+    arithmetic.mul(&mut rounding_reserve, &fee_quantum);
     arithmetic.add(&mut fee_reserve, &rounding_reserve);
     arithmetic.add(&mut notional, &fee_reserve);
     if notional > limits.max_order_cash {
