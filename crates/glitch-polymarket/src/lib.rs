@@ -267,6 +267,18 @@ impl Book {
         if source_ms > received_ms || received_ms > MAX_TIME {
             return Err(Error::Timing);
         }
+        Self::check_levels(&bids, &asks)?;
+        Ok(Self {
+            condition,
+            token,
+            source_ms,
+            received_ms,
+            bids,
+            asks,
+        })
+    }
+
+    fn check_levels(bids: &[Level], asks: &[Level]) -> Result<()> {
         if bids.len() > MAX_LEVELS
             || asks.len() > MAX_LEVELS
             || bids
@@ -284,14 +296,7 @@ impl Book {
         {
             return Err(Error::Book);
         }
-        Ok(Self {
-            condition,
-            token,
-            source_ms,
-            received_ms,
-            bids,
-            asks,
-        })
+        Ok(())
     }
 }
 
@@ -319,24 +324,58 @@ fn aligned(value: Decimal, quantum: Decimal) -> bool {
     remainder.is_zero()
 }
 
+impl Market {
+    /// Validate historical depth without requiring a receipt time or applying live freshness.
+    pub fn validate_historical_book(
+        &self,
+        token: &str,
+        source_ms: u64,
+        bids: &[Level],
+        asks: &[Level],
+    ) -> Result<()> {
+        self.check_open(source_ms)?;
+        self.check_token(token)?;
+        Book::check_levels(bids, asks)?;
+        self.check_book_ticks(bids, asks)
+    }
+
+    fn check_book_ticks(&self, bids: &[Level], asks: &[Level]) -> Result<()> {
+        if bids
+            .iter()
+            .chain(asks)
+            .any(|level| !aligned(level.price, self.0.tick_size))
+        {
+            return Err(Error::Tick);
+        }
+        Ok(())
+    }
+
+    pub fn validate_observation(&self, token: &str, source_ms: u64, level: Level) -> Result<()> {
+        self.check_open(source_ms)?;
+        self.check_token(token)?;
+        if !aligned(level.price, self.0.tick_size) {
+            return Err(Error::Tick);
+        }
+        Ok(())
+    }
+
+    fn check_token(&self, token: &str) -> Result<()> {
+        if token != self.0.up_token && token != self.0.down_token {
+            return Err(Error::Identity);
+        }
+        Ok(())
+    }
+}
+
 pub fn validate_book(market: &Market, book: &Book, time: QuoteTime) -> Result<()> {
     market.check_open(time.now_ms)?;
-    if book.condition != market.0.condition_id
-        || (book.token != market.0.up_token && book.token != market.0.down_token)
-    {
+    if book.condition != market.0.condition_id {
         return Err(Error::Identity);
     }
+    market.check_token(&book.token)?;
     time.check(book.source_ms)?;
     time.check(book.received_ms)?;
-    if book
-        .bids
-        .iter()
-        .chain(&book.asks)
-        .any(|level| !aligned(level.price, market.0.tick_size))
-    {
-        return Err(Error::Tick);
-    }
-    Ok(())
+    market.check_book_ticks(&book.bids, &book.asks)
 }
 
 fn round_up(mut value: Decimal, quantum: Decimal) -> Decimal {

@@ -1,0 +1,188 @@
+#![allow(clippy::expect_used, clippy::indexing_slicing)]
+
+use glitch_data::pm_archive::{Archive, PoolingDeclaration, load};
+use serde_json::{Value, json};
+use std::fs;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+fn fixture() -> (Value, Value) {
+    let condition = format!("0x{}", "a".repeat(64));
+    let payload = json!({
+        "contracts": [{
+            "condition_id": condition, "up_token": "1", "down_token": "2",
+            "asset": "BTC", "interval_seconds": 300, "start_ms": 1000, "end_ms": 301000,
+            "strike": "65000.123456789012345678", "strike_source": "authoritative",
+            "oracle": "chainlink_twap60", "twap_seconds": 60, "up_inclusive": true,
+            "tick_size": "0.01", "min_shares": "5", "fee_rate": "0.05", "fee_exponent": 1,
+            "rule_hash": "b".repeat(64), "regime": "current"
+        }],
+        "books": [{
+            "kind": "snapshot", "token": "1", "source_ms": 2000, "received_ms": 2010,
+            "sequence": {"kind":"sequence","value":4},
+            "bids": [{"price":"0.49","size":"7.123456"}],
+            "asks": [{"price":"0.51","size":"8"}]
+        }, {
+            "kind":"gap","token":"1","source_ms":2050,"received_ms":2060
+        }],
+        "fills": [{
+            "tx_hash": format!("0x{}", "c".repeat(64)), "log_index": 1,
+            "block_ms": 2100, "token":"1", "price":"0.51", "size":"7.123456",
+            "taker_side":"buy", "maker":format!("0x{}", "d".repeat(40)),
+            "taker":format!("0x{}", "e".repeat(40)), "match_kind":"direct"
+        }],
+        "outcomes": [{"condition_id":condition,"side":"up","resolution_ms":301100,
+                      "redemption_ms":301200}],
+        "twap": [{"asset":"BTC","source_ms":2100,"value_e18":"65000123456789012345678"}]
+    });
+    let manifest = json!({
+        "schema_version":1,"source_url":"https://example.test/fixture","licence":"CC0-1.0",
+        "retrieved_on":"2026-12-03","byte_count":0,"sha256":"",
+        "coverage":{"start_ms":0,"end_ms":400000},
+        "regimes":[
+            {"id":"previous","window":{"start_ms":0,"end_ms":1000},
+             "twap":"pre_twap","tag":{"kind":"unavailable"}},
+            {"id":"current","window":{"start_ms":1000,"end_ms":400000},
+             "twap":"prospective","tag":{
+                "kind":"documented","maker_fee_rate":"0","fee_rate":"0.05","fee_exponent":1,
+                "rebate_schedule_id":"test","settlement_rule":"chainlink_twap60",
+                "up_inclusive":true,"taker_delay_ms":150,"exchange_generation":"test",
+                "effective_from_ms":1000,"source_urls":["https://example.test/regime"],
+                "retrieved_on":"2026-12-03","evidence":"synthetic"
+             }}
+        ],
+        "book_resolution":"coarse",
+        "known_gaps":{"kind":"documented","windows":[{"start_ms":2050,"end_ms":2100}]}
+    });
+    (payload, manifest)
+}
+
+fn files(
+    payload: &Value,
+    mut manifest: Value,
+    corrupt: bool,
+) -> Result<Archive, glitch_data::pm_archive::Error> {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let directory = std::env::temp_dir().join(format!(
+        "pm-archive-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    fs::create_dir(&directory).expect("fixture directory");
+    let payload_path = directory.join("payload.json");
+    let manifest_path = directory.join("manifest.json");
+    let bytes = serde_json::to_vec(payload).expect("fixture bytes");
+    manifest["byte_count"] = json!(bytes.len());
+    manifest["sha256"] = json!(glitch_canon::sha256_hex(&bytes));
+    let manifest_bytes = serde_json::to_vec(&manifest).expect("manifest bytes");
+    fs::write(
+        &payload_path,
+        if corrupt {
+            b"corrupt".as_slice()
+        } else {
+            &bytes
+        },
+    )
+    .expect("payload file");
+    fs::write(&manifest_path, &manifest_bytes).expect("manifest file");
+    let result = load(
+        &payload_path,
+        &manifest_path,
+        &glitch_canon::sha256_hex(&manifest_bytes),
+    );
+    fs::remove_dir_all(directory).expect("remove fixture files");
+    result
+}
+
+#[test]
+fn round_trips_every_record_and_preserves_exact_values() {
+    let (payload, manifest) = fixture();
+    let archive = files(&payload, manifest, false).expect("valid fixture");
+    assert_eq!(
+        serde_json::to_value(archive.records()).expect("encode"),
+        payload
+    );
+    assert_eq!(archive.provenance().regimes.len(), 2);
+    assert!(archive.mixed_regimes());
+    assert!(archive.require_pooling(None).is_err());
+    let partial = serde_json::from_value::<PoolingDeclaration>(
+        json!({"regimes":["current"],"covariates":["regime"]}),
+    )
+    .expect("declaration");
+    assert!(archive.require_pooling(Some(&partial)).is_err());
+    let declaration = serde_json::from_value::<PoolingDeclaration>(
+        json!({"regimes":["previous","current"],"covariates":["regime"]}),
+    )
+    .expect("declaration");
+    assert!(archive.require_pooling(Some(&declaration)).is_ok());
+}
+
+#[test]
+fn rejects_bad_hash_and_unknown_keys() {
+    let (mut payload, mut manifest) = fixture();
+    assert!(files(&payload, manifest.clone(), true).is_err());
+    manifest["unexpected"] = json!(1);
+    assert!(files(&payload, manifest, false).is_err());
+    let (_, manifest) = fixture();
+    payload["books"][0]["bids"][0]["unexpected"] = json!(1);
+    assert!(files(&payload, manifest, false).is_err());
+}
+
+#[test]
+fn rejects_invalid_observations_and_unverified_strike() {
+    for (pointer, value) in [
+        ("/contracts/0/strike_source", json!("unavailable")),
+        (
+            "/contracts/0/strike",
+            json!("65000.1234567890123456780000000001"),
+        ),
+        ("/books/0/received_ms", json!(1999)),
+        ("/books/1/source_ms", json!(1999)),
+        ("/fills/0/price", json!("0.511")),
+        ("/fills/0/taker_side", Value::Null),
+        ("/outcomes/0/redemption_ms", json!(301099)),
+        ("/twap/0/source_ms", json!(999)),
+    ] {
+        let (mut payload, manifest) = fixture();
+        *payload.pointer_mut(pointer).expect("fixture field") = value;
+        assert!(files(&payload, manifest, false).is_err(), "{pointer}");
+    }
+    let (mut payload, manifest) = fixture();
+    let duplicate = payload["fills"][0].clone();
+    payload["fills"]
+        .as_array_mut()
+        .expect("fills")
+        .push(duplicate);
+    assert!(files(&payload, manifest, false).is_err());
+}
+
+#[test]
+fn unavailable_timing_stays_explicit() {
+    let (mut payload, manifest) = fixture();
+    payload["books"][0]["received_ms"] = Value::Null;
+    payload["outcomes"][0]["redemption_ms"] = Value::Null;
+    let archive = files(&payload, manifest.clone(), false).expect("explicitly unavailable");
+    assert_eq!(
+        serde_json::to_value(archive.records()).expect("encode"),
+        payload
+    );
+    payload["books"][0]
+        .as_object_mut()
+        .expect("book")
+        .remove("received_ms");
+    assert!(files(&payload, manifest, false).is_err());
+}
+
+#[test]
+fn rejects_uncovered_timing_and_inconsistent_regime_evidence() {
+    let (payload, mut manifest) = fixture();
+    manifest["regimes"][1]["window"]["start_ms"] = json!(1001);
+    assert!(files(&payload, manifest, false).is_err());
+
+    let (payload, mut manifest) = fixture();
+    manifest["regimes"][1]["tag"]["fee_rate"] = json!("0.01");
+    assert!(files(&payload, manifest, false).is_err());
+
+    let (payload, mut manifest) = fixture();
+    manifest["regimes"][1]["twap"] = json!("unavailable");
+    assert!(files(&payload, manifest, false).is_err());
+}
