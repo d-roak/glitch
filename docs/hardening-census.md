@@ -44,7 +44,7 @@ their test paths, and recovery instructions.
 | --- | --- | --- |
 | [#5](https://github.com/ziku-io/glitch/pull/5), [#6](https://github.com/ziku-io/glitch/pull/6), `ed481ce` | Auth input validation returns an error on malformed input and credential diagnostics omit key material. | Retired Rust path. Offline builds of historical source and generated coverage pending. |
 | `1ac96c2` | Preserve heartbeat request fields and reject incomplete execution configuration at startup. | Retired Rust path. Historical offline coverage pending. The strategy pointer targets a separate submodule. |
-| [#11](https://github.com/ziku-io/glitch/pull/11), `56e045a` | Repository CI selects only public packages on a checkout without the private strategy submodule. | Workflow diff available. Historical Cargo verification and a generated package selection check remain open. |
+| [#11](https://github.com/ziku-io/glitch/pull/11), `56e045a` | Repository CI selects only public packages on a checkout without the private strategy submodule. | The generated package coverage remains pending. Offline counterexample [#306](https://github.com/ziku-io/glitch/issues/306): on the fix commit, Cargo still loads the missing private path dependency before running the selected package. |
 | `3309c2f` | An already-verified upstream user takes the verified branch without another signup. | Retired waitlist. Historical tests use a local upstream stub. Generated verification pending. |
 | `afa6f96` | Forward referral identifiers and preserve verification state without showing the already-verified prompt. | Retired API and frontend. Historical output coverage pending. |
 | `3d69014` | The health subcommand runs independently of the API startup path. | Retired Docker/API path. Historical offline verification pending. |
@@ -58,3 +58,21 @@ their test paths, and recovery instructions.
 This is a work ledger. Rows that cover multiple behaviors still need separate
 property assertions where they represent separate bugs. Feature-title PRs and
 the large direct commits need continued diff review for embedded fixes.
+
+## Retired CI package selection counterexample
+
+The original fix changes the Cargo package selection without removing Cargo's
+dependency on the missing private strategy manifest. The same workspace
+loading error occurs on the parent and on `56e045a`, including when the
+test command selects just one public package.
+
+```sh
+snapshot=$(mktemp -d)
+git archive 56e045ab96b940b5ba69f3a8b1e4133c573470cf | tar -x -C "$snapshot"
+(cd "$snapshot" && cargo test --offline --package glitch-core --no-run)
+```
+
+Cargo exits 101 because `data` has a path dependency on
+`strategies/contrarian-close/Cargo.toml`. That file is absent in an export
+without the private submodule. This reproduction concerns the retired
+workspace and leaves the current workspace untouched.
