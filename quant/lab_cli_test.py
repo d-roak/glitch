@@ -55,5 +55,5 @@ def test_lab_entrypoint_offline(tmp_path: Path, capsys: pytest.CaptureFixture[st
 
 def test_native_catalog_golden_matches_legacy(capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["strategies"]) == 0
-    golden = Path(__file__).resolve().parents[1] / "golden" / "cli" / "strategies.json"
+    golden = Path(__file__).resolve().parents[1] / "crates/glitch-cli/tests/fixtures/strategies.json"
     assert capsys.readouterr().out.encode() == golden.read_bytes()

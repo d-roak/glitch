@@ -12,10 +12,7 @@ fn invoke(args: &[&str]) -> io::Result<Output> {
 fn strategies_matches_python_stdout_and_status() -> io::Result<()> {
     let output = invoke(&["strategies"])?;
     assert_eq!(output.status.code(), Some(0));
-    assert_eq!(
-        output.stdout,
-        include_bytes!("../../../golden/cli/strategies.json")
-    );
+    assert_eq!(output.stdout, include_bytes!("fixtures/strategies.json"));
     assert!(output.stderr.is_empty());
     Ok(())
 }
