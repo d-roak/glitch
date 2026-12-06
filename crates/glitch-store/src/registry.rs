@@ -103,19 +103,32 @@ impl Registry {
         if !self.writable {
             return Err(Error::ReadOnly);
         }
-        validate_numbers(payload)?;
-        let payload = serde_json_canonicalizer::to_string(payload)?;
-        let digest = sha256(payload.as_bytes());
-        let sql = format!(
-            "INSERT INTO {} (created_at_ms, payload_json, payload_sha256)
-             VALUES (?1, ?2, ?3)",
-            table.name()
-        );
-        let id = self
+        append(&self.db, table, created_at_ms, payload)
+    }
+
+    /// Inspect and append under one SQLite write lock. Returning an error from
+    /// the callback rolls back the operation. Record domain rejections as
+    /// payloads if they must survive the transaction.
+    pub fn append_checked(
+        &mut self,
+        table: Table,
+        created_at_ms: i64,
+        prepare: impl FnOnce(Vec<Record>) -> Result<Value, Error>,
+    ) -> Result<Value, Error> {
+        if !self.writable {
+            return Err(Error::ReadOnly);
+        }
+        let tx = self
             .db
-            .prepare(&sql)?
-            .insert(params![created_at_ms, payload, digest])?;
-        Ok(id)
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let payload = prepare(records(&tx, table)?)?;
+        append(&tx, table, created_at_ms, &payload)?;
+        tx.commit()?;
+        Ok(payload)
+    }
+
+    pub fn records(&self, table: Table) -> Result<Vec<Record>, Error> {
+        records(&self.db, table)
     }
 
     pub fn get(&self, table: Table, id: i64) -> Result<Option<Record>, Error> {
@@ -142,6 +155,51 @@ impl Registry {
         }
         Ok(record)
     }
+}
+
+fn append(
+    db: &Connection,
+    table: Table,
+    created_at_ms: i64,
+    payload: &Value,
+) -> Result<i64, Error> {
+    validate_numbers(payload)?;
+    let payload = serde_json_canonicalizer::to_string(payload)?;
+    let digest = sha256(payload.as_bytes());
+    let sql = format!(
+        "INSERT INTO {} (created_at_ms, payload_json, payload_sha256)
+             VALUES (?1, ?2, ?3)",
+        table.name()
+    );
+    let id = db
+        .prepare(&sql)?
+        .insert(params![created_at_ms, payload, digest])?;
+    Ok(id)
+}
+
+fn records(db: &Connection, table: Table) -> Result<Vec<Record>, Error> {
+    let sql = format!(
+        "SELECT id, created_at_ms, payload_json, payload_sha256 FROM {} ORDER BY id",
+        table.name()
+    );
+    let mut statement = db.prepare(&sql)?;
+    let records = statement.query_map([], |row| {
+        Ok(Record {
+            id: row.get(0)?,
+            created_at_ms: row.get(1)?,
+            payload_json: row.get(2)?,
+            payload_sha256: row.get(3)?,
+        })
+    })?;
+    records
+        .map(|record| {
+            let record = record?;
+            if sha256(record.payload_json.as_bytes()) != record.payload_sha256 {
+                return Err(Error::DigestMismatch);
+            }
+            Ok(record)
+        })
+        .collect()
 }
 
 fn version(db: &Connection, allow_initialization: bool) -> Result<i32, Error> {

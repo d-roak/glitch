@@ -7,6 +7,9 @@ use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
+pub mod evidence;
+pub mod study;
+
 #[cfg(test)]
 mod tests;
 
