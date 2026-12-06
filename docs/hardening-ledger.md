@@ -1,5 +1,16 @@
 # Hardening ledger
 
+## Independent holdout fee stress
+
+| Bug | Source | Property | Pre-fix failure | Passing revisions |
+| --- | --- | --- | --- | --- |
+| The holdout report had no independent higher-fee stress case. | [Fix commit `9ca2d64`](https://github.com/d-roak/glitch/commit/9ca2d64e6b7a31108ab97c4c0acdcb38ecf2ad99), [tracking #288](https://github.com/d-roak/glitch/issues/288) | [`test_holdout_reports_independent_fee_stress`](../tools/tests/legacy_holdout_fees_test.py) | [`6a74b19`](https://github.com/d-roak/glitch/commit/6a74b196e92b15c85ba7226a70e7fd3e9e69f14c) raises `KeyError` on the missing fee-stress field. | `9ca2d64` and frozen legacy report the venue-specific stress floor and multiplier, increasing fees and reducing ending equity on a synthetic trading holdout. |
+
+Run with `uv run --offline --no-sync pytest tools/tests/legacy_holdout_fees_test.py`.
+For a historical replay, export the revision's `quant/` into `legacy/` in a
+temporary directory, copy the property to `tools/tests/` there, and run it
+with the current checkout's installed pytest and Hypothesis.
+
 ## Terminal paper funding
 
 | Bug | Source | Property | Pre-fix failure | Passing revisions |
