@@ -12,6 +12,7 @@ workspace = true
 [dependencies]
 glitch-canon = { version = "0.1.0", path = "../glitch-canon" }
 glitch-num = { version = "0.1.0", path = "../glitch-num" }
+glitch-stats = { version = "0.1.0", path = "../glitch-stats" }
 glitch-store = { version = "0.1.0", path = "../glitch-store" }
 glitch-stats = { version = "0.1.0", path = "../glitch-stats" }
 toml = { version = "1.1", default-features = false, features = ["parse", "serde"] }

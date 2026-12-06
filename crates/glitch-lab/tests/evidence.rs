@@ -254,3 +254,114 @@ fn concurrent_holdout_reads_grant_at_most_one_access() {
         1
     );
 }
+
+fn field<'a>(report: &'a serde_json::Value, pointer: &str) -> &'a serde_json::Value {
+    report.pointer(pointer).expect("report field")
+}
+
+#[test]
+fn sharpe_report_retains_legacy_and_pending_cells() {
+    let study = StudyDeclaration::from_toml(STUDY).expect("declaration");
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("lab.sqlite3");
+    let artifacts = glitch_store::ArtifactStore::new(dir.path());
+    let mut ledger = TrialLedger::open(&path, &artifacts, &study).expect("ledger");
+    let [btc, _] = study.cells() else {
+        unreachable!("two cells");
+    };
+    ledger
+        .record(btc, TrialOutcome::Rejected, 1)
+        .expect("legacy");
+    let report: serde_json::Value =
+        serde_json::from_str(&ledger.sharpe_report().expect("report")).expect("json");
+    assert_eq!(field(&report, "/raw_n"), &serde_json::json!(2));
+    assert_eq!(field(&report, "/inherited_trials"), &serde_json::json!(3));
+    assert_eq!(field(&report, "/report_only"), &serde_json::json!(true));
+    assert!(field(&report, "/effective_n").is_null());
+    assert_eq!(
+        field(&report, "/rows/0/deflation_status"),
+        &serde_json::json!("not_deflatable")
+    );
+    assert_eq!(
+        field(&report, "/rows/0/outcome"),
+        &serde_json::json!("rejected")
+    );
+    assert_eq!(
+        field(&report, "/rows/1/deflation_status"),
+        &serde_json::json!("not_deflatable")
+    );
+    assert!(field(&report, "/rows/1/outcome").is_null());
+}
+
+#[test]
+fn persisted_returns_include_rejected_trials_in_the_sharpe_family() {
+    let study = StudyDeclaration::from_toml(&STUDY.replace("inherited_trials = 3", ""))
+        .expect("declaration");
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("lab.sqlite3");
+    let artifacts = glitch_store::ArtifactStore::new(dir.path());
+    let [btc, eth] = study.cells() else {
+        unreachable!("two cells");
+    };
+    let mut ledger = TrialLedger::open(&path, &artifacts, &study).expect("ledger");
+    let returns = ["0.01", "-0.02", "0.03", "0.04"];
+    assert!(matches!(
+        ledger.record_daily_returns(btc, TrialOutcome::Passed, 1, &["0.0100000000000000001"], 1),
+        Err(EvidenceError::InvalidDailyReturns)
+    ));
+
+    assert!(
+        ledger
+            .record_daily_returns(btc, TrialOutcome::Passed, 1, &["-1.01"], 1)
+            .is_err()
+    );
+    ledger
+        .record_daily_returns(btc, TrialOutcome::Passed, 1, &returns, 2)
+        .expect("BTC");
+    ledger
+        .record_daily_returns(eth, TrialOutcome::Rejected, 1, &returns, 3)
+        .expect("ETH");
+    drop(ledger);
+    let ledger = TrialLedger::read_only(&path, &study).expect("reopen");
+    let report: serde_json::Value =
+        serde_json::from_str(&ledger.sharpe_report().expect("report")).expect("json");
+    assert_eq!(field(&report, "/raw_n"), &serde_json::json!(2));
+    assert_eq!(field(&report, "/effective_n").as_f64(), Some(1.0));
+    assert_eq!(
+        field(&report, "/rows/1/outcome"),
+        &serde_json::json!("rejected")
+    );
+    assert_eq!(
+        field(&report, "/rows/1/deflation_status"),
+        &serde_json::json!("deflatable")
+    );
+    assert_eq!(
+        field(&report, "/rows/1/dsr"),
+        field(&report, "/rows/1/psr_zero")
+    );
+}
+
+#[test]
+fn different_daily_windows_keep_psr_but_block_family_deflation() {
+    let study = StudyDeclaration::from_toml(&STUDY.replace("inherited_trials = 3", ""))
+        .expect("declaration");
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("lab.sqlite3");
+    let artifacts = glitch_store::ArtifactStore::new(dir.path());
+    let mut ledger = TrialLedger::open(&path, &artifacts, &study).expect("ledger");
+    let returns = ["0.01", "-0.02", "0.03", "0.04"];
+    for (day, cell) in (1..).zip(study.cells()) {
+        ledger
+            .record_daily_returns(cell, TrialOutcome::Rejected, day, &returns, i64::from(day))
+            .expect("record");
+    }
+    let report: serde_json::Value =
+        serde_json::from_str(&ledger.sharpe_report().expect("report")).expect("json");
+    assert!(field(&report, "/effective_n").is_null());
+    assert!(field(&report, "/rows/0/dsr_raw_n").is_null());
+    assert!(field(&report, "/rows/0/psr_zero").is_number());
+    assert_eq!(
+        field(&report, "/rows/0/reason"),
+        &serde_json::json!("misaligned_daily_windows")
+    );
+}

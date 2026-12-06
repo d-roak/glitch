@@ -3,7 +3,10 @@ use std::{collections::BTreeMap, path::Path};
 use glitch_store::{ArtifactStore, Record, Registry, Table};
 use serde::{Deserialize, Serialize};
 
-use super::EvidenceError;
+use super::{
+    EvidenceError,
+    sharpe::{DailyReturns, report},
+};
 use crate::study::{Cell, StudyDeclaration, canonical_json};
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -19,10 +22,21 @@ pub enum TrialOutcome {
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(tag = "event", rename_all = "snake_case", deny_unknown_fields)]
 enum Event {
-    Recorded { cell: Cell, outcome: TrialOutcome },
-    UnknownCell { cell: Cell },
-    DuplicateCell { cell: Cell },
-    MissingCells { cells: Vec<Cell> },
+    Recorded {
+        cell: Cell,
+        outcome: TrialOutcome,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        daily_returns: Option<DailyReturns>,
+    },
+    UnknownCell {
+        cell: Cell,
+    },
+    DuplicateCell {
+        cell: Cell,
+    },
+    MissingCells {
+        cells: Vec<Cell>,
+    },
     Complete,
 }
 
@@ -57,6 +71,31 @@ impl<'a> TrialLedger<'a> {
         outcome: TrialOutcome,
         at_ms: i64,
     ) -> Result<(), EvidenceError> {
+        self.record_result(cell, outcome, None, at_ms)
+    }
+
+    /// Append the outcome and its exact, contiguous UTC-day net returns together.
+    /// The first day is an integer offset from 1970-01-01. Use a single declared
+    /// return window and cost case for the whole family.
+    pub fn record_daily_returns(
+        &mut self,
+        cell: &Cell,
+        outcome: TrialOutcome,
+        first_utc_day: u32,
+        net_returns: &[&str],
+        at_ms: i64,
+    ) -> Result<(), EvidenceError> {
+        let series = DailyReturns::new(first_utc_day, net_returns)?;
+        self.record_result(cell, outcome, Some(series), at_ms)
+    }
+
+    fn record_result(
+        &mut self,
+        cell: &Cell,
+        outcome: TrialOutcome,
+        daily_returns: Option<DailyReturns>,
+        at_ms: i64,
+    ) -> Result<(), EvidenceError> {
         let event = self.append(at_ms, |entries| {
             if self.study.cells().binary_search(cell).is_err() {
                 Event::UnknownCell { cell: cell.clone() }
@@ -70,6 +109,7 @@ impl<'a> TrialLedger<'a> {
                 Event::Recorded {
                     cell: cell.clone(),
                     outcome,
+                    daily_returns,
                 }
             }
         })?;
@@ -149,6 +189,35 @@ impl<'a> TrialLedger<'a> {
         })?)
     }
 
+    /// Compute diagnostics from all declared cells, preserving all outcomes.
+    pub fn sharpe_report(&self) -> Result<String, EvidenceError> {
+        let entries = entries(
+            self.registry.records(Table::LedgerEntries)?,
+            self.study.sha256(),
+        )
+        .map_err(glitch_store::Error::from)?;
+        let results: BTreeMap<_, _> = entries
+            .iter()
+            .filter_map(|entry| match &entry.event {
+                Event::Recorded {
+                    cell,
+                    outcome,
+                    daily_returns,
+                } => Some((cell, (*outcome, daily_returns.as_ref()))),
+                _ => None,
+            })
+            .collect();
+        report(self.study, results)
+    }
+
+    /// Open an existing registry without changing its ledger or artifacts.
+    pub fn read_only(path: &Path, study: &'a StudyDeclaration) -> Result<Self, EvidenceError> {
+        Ok(Self {
+            study,
+            registry: Registry::open_ro(path)?,
+        })
+    }
+
     fn append(
         &mut self,
         at_ms: i64,
@@ -184,7 +253,7 @@ fn outcomes(entries: &[Entry]) -> BTreeMap<&Cell, TrialOutcome> {
     entries
         .iter()
         .filter_map(|entry| match &entry.event {
-            Event::Recorded { cell, outcome } => Some((cell, *outcome)),
+            Event::Recorded { cell, outcome, .. } => Some((cell, *outcome)),
             _ => None,
         })
         .collect()

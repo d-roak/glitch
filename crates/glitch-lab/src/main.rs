@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use glitch_lab::viewer::{SERVE_USAGE, serve_command};
+use glitch_lab::{evidence::TrialLedger, study::StudyDeclaration};
 
 fn main() -> ExitCode {
     let mut args = std::env::args_os().skip(1).peekable();
@@ -18,6 +19,22 @@ fn main() -> ExitCode {
             },
             Err(_) => {
                 eprintln!("glitch-lab: serve arguments must be UTF-8");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    if args
+        .peek()
+        .is_some_and(|command| command == "sharpe-report")
+    {
+        let paths: Vec<_> = args.skip(1).map(PathBuf::from).collect();
+        return match sharpe_report(&paths) {
+            Ok(report) => {
+                println!("{report}");
+                ExitCode::SUCCESS
+            }
+            Err(error) => {
+                eprintln!("glitch-lab: {error}");
                 ExitCode::FAILURE
             }
         };
@@ -43,6 +60,15 @@ fn main() -> ExitCode {
     }
 
     eprintln!("Usage: glitch-lab import-legacy <checkout> <registry-directory>");
+    eprintln!("       glitch-lab sharpe-report <declaration.toml> <registry.sqlite3>");
     eprintln!("       {SERVE_USAGE}");
     ExitCode::FAILURE
+}
+
+fn sharpe_report(paths: &[PathBuf]) -> Result<String, Box<dyn std::error::Error>> {
+    let [declaration, registry] = paths else {
+        return Err("Usage: glitch-lab sharpe-report <declaration.toml> <registry.sqlite3>".into());
+    };
+    let study = StudyDeclaration::from_toml(&std::fs::read_to_string(declaration)?)?;
+    Ok(TrialLedger::read_only(registry, &study)?.sharpe_report()?)
 }
