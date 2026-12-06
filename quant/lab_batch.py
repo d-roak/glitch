@@ -1,5 +1,7 @@
 """Offline worked example comparing registered signals with the fixed legacy batch."""
 
+from __future__ import annotations
+
 import hashlib
 import json
 import time

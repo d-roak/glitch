@@ -26,7 +26,8 @@ def test_worked_example_command(tmp_path: Path) -> None:
     assert result["compared_trials"] == 4
     assert result["unavailable_trials"] == 18
     assert result["live_eligible"] is False
-    assert all(len(check["positions"]) == 64 for check in result["causality"])
+    assert len(result["causality"]) == 4
+    assert all(len(check["positions"]) == 64 and check["failure"] is None for check in result["causality"])
     legacy_batch = tmp_path / "legacy-batch"
     run_batch(cache, legacy_batch)
     trials = list((output / "legacy").glob("*.json"))
