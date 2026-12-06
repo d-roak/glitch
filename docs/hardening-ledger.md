@@ -1,5 +1,16 @@
 # Hardening ledger
 
+## Terminal paper funding
+
+| Bug | Source | Property | Pre-fix failure | Passing revisions |
+| --- | --- | --- | --- | --- |
+| The terminal position stayed open beyond the final covered open. | [Issue #23](https://github.com/d-roak/glitch/issues/23), [regression tracking #277](https://github.com/d-roak/glitch/issues/277) | [`test_terminal_exit_charges_funding_only_while_position_is_open`](../tools/tests/legacy_terminal_funding_test.py) | [`ac4b4b5`](https://github.com/d-roak/glitch/commit/ac4b4b586452adc39c3f295fe32f03ee1a2c497d) charges 0.0025 USDC one millisecond after the terminal open, and liquidates at the uncovered candle end even with funding at the open. | [`690ae57`](https://github.com/d-roak/glitch/commit/690ae57) and the frozen evaluator settle funding at the final open, liquidate there, and charge nothing for the later event. |
+
+Run with `uv run --locked pytest tools/tests/legacy_terminal_funding_test.py`.
+For a historical replay, export the revision's `quant/` into `legacy/` in a
+temporary directory, copy the property to `tools/tests/` there, and run it
+with the current checkout's installed pytest and Hypothesis.
+
 ## Polymarket paper fee reserve
 
 | Revision | Result with the same generated property |
