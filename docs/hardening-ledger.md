@@ -95,6 +95,31 @@ cp tools/tests/ema3_cutoff_test.py "$replay/tools/tests/"
 uv run --offline --no-sync pytest -q -c pyproject.toml "$replay/tools/tests/ema3_cutoff_test.py"
 ```
 
+## Tick capture wall deadline
+
+[Historical issue #33](https://github.com/d-roak/glitch/issues/33) describes a
+capture that exceeded its wall budget while monotonic time paused.
+[Tracking issue #294](https://github.com/d-roak/glitch/issues/294) adds an
+[offline property](../tools/hardening/legacy_tick_wall_deadline_test.py) that
+varies the requested budget and simulated wall elapsed time. It covers the
+exact cutoff and overshoot, rejects socket creation, and checks the reported
+elapsed clocks, signed divergence, and incomplete status.
+
+The [historical capture declaration](experiments/ticks-001-provenance.json)
+records the missing pre-fix `ticks.py` SHA-256 as
+`dfcf9fa1555796e418c2bf16a51d4ed9970795345d757a13c53b08191c122328`.
+A historical failing replay needs that original source. Disabling the wall
+term in a temporary export of `690ae57` makes the exact-cutoff case fail at
+the socket guard. The unmodified export and frozen collector both pass.
+
+Run the property with the frozen collector's WebSocket dependency in an
+isolated Python environment:
+
+```sh
+uv run --no-project --python 3.12 --with pytest==9.0.3 --with hypothesis==6.170.29 \
+    --with websocket-client==1.9.2 pytest -q tools/hardening/legacy_tick_wall_deadline_test.py
+```
+
 ## Polymarket paper collateral reservations
 
 | Bug | Source | Property | Pre-fix failure | Passing revisions |
