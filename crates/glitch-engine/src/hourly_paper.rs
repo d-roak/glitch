@@ -51,6 +51,7 @@ pub struct Replay {
     /// Positive values are net debits.
     pub funding_paid: Dec,
     pub skipped_entries: usize,
+    pub closed_pnl: Vec<Dec>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -67,6 +68,7 @@ struct Position {
     direction: i8,
     quantity: Dec,
     entry: Dec,
+    cash_before_entry: Dec,
 }
 
 struct Account {
@@ -157,6 +159,9 @@ impl Account {
                 .checked_add(&self.pnl(&position, price)?)?
                 .checked_sub(&fee)?;
             self.equity(bar.open)?;
+            result
+                .closed_pnl
+                .push(self.cash.checked_sub(&position.cash_before_entry)?);
             result.fills.push(Fill {
                 time_ms: bar.start_ms,
                 direction,
@@ -189,11 +194,13 @@ impl Account {
             return Ok(());
         }
         let fee = product(notional, self.fee)?;
+        let cash_before_entry = self.cash;
         self.cash = self.cash.checked_sub(&fee)?;
         self.position = Some(Position {
             direction: desired,
             quantity,
             entry: price,
+            cash_before_entry,
         });
         self.equity(bar.open)?;
         result.fills.push(Fill {
@@ -289,6 +296,7 @@ pub fn simulate(
         fills: Vec::new(),
         funding_paid: zero,
         skipped_entries: 0,
+        closed_pnl: Vec::new(),
     };
     let mut previous = 0;
     let mut prior_signal = 0;

@@ -27,8 +27,7 @@ direct dependencies.
 
 Python packages numpy, pyarrow, polars, and duckdb are permitted only in the
 optional `glitch[research]` extra, outside money paths and the core wheel.
-The extra is a policy boundary for future dependencies. The current package
-does not declare it. Use minimal venue-specific Rust signers under the
+The hourly study uses PyArrow through this extra. Use minimal venue-specific Rust signers under the
 approved execution design. The Polymarket SDK is outside the allowlist.
 
 [Cargo deny](../deny.toml) checks crate advisories, licenses, sources, and
