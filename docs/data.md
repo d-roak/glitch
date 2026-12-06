@@ -27,3 +27,17 @@ This layer never caches responses: books, account state and fee metadata remain 
 The workspace crate `crates/glitch-data` exposes `tick::schema::parse_message` for offline validation of public BBO, L2, trade, acknowledgement and heartbeat frames. Pass the exact declared market allowlist and persist only the returned payload, which excludes trade user addresses. The caller still compares acknowledged speed with its subscription declaration. The parser compares book prices as decimals and preserves their original strings.
 
 The Python collector still uses `quant.tick_schema`. Rust parity currently covers the public Python tick-schema test cases and additional exact-ordering cases. JSON counters use Rust's `u64` bounds, input must already be UTF-8, and decimal text uses ASCII digits. Rust returns typed rejection categories. Dataset models, saved-dataset compatibility and Arrow export remain pending.
+
+### Rust public HTTP transport
+
+`glitch-collect` exposes a blocking, typed public client for the Hyperliquid
+collection requests. Each run uses a client with a mutable request budget
+(default 40). Nested scopes spend one attempt from every enclosing budget.
+Mainnet, testnet, and Python share the same POSIX-locked pacing file and
+weighted allowance. A 429 persists a shared cooldown and stops the client.
+A 451 stops the client immediately. The client follows no redirects and
+makes no automatic retries.
+
+The Rust boundary validates JSON syntax, duplicate keys, and response size.
+Dataset construction, endpoint-specific validation, and research cache
+workflows still run through the Python collectors.
