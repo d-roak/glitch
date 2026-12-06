@@ -497,6 +497,12 @@ dependencies = [
 [[package]]
 name = "glitch-exec-hl"
 version = "0.1.0"
+dependencies = [
+ "glitch-num",
+ "glitch-risk",
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "glitch-exec-pm"

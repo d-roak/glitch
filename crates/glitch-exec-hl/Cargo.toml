@@ -8,3 +8,9 @@ publish.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+glitch-num = { path = "../glitch-num" }
+glitch-risk = { path = "../glitch-risk" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
