@@ -47,7 +47,7 @@ their test paths, and recovery instructions.
 | [#11](https://github.com/ziku-io/glitch/pull/11), `56e045a` | Repository CI selects only public packages on a checkout without the private strategy submodule. | The generated package coverage remains pending. Offline counterexample [#306](https://github.com/ziku-io/glitch/issues/306): on the fix commit, Cargo still loads the missing private path dependency before running the selected package. |
 | `3309c2f` | An already-verified upstream user takes the verified branch without another signup. | Retired waitlist. Historical tests use a local upstream stub. Generated verification pending. |
 | `afa6f96` | Forward referral identifiers and preserve verification state without showing the already-verified prompt. | Retired API and frontend. Historical output coverage pending. |
-| `3d69014` | The health subcommand runs independently of the API startup path. | Retired Docker/API path. Historical offline verification pending. |
+| `3d69014`, [#322](https://github.com/d-roak/glitch/issues/322) | The standalone health command returns 0 for HTTP 2xx and 1 for other final statuses. | Parent `d471421` rejected the command with exit 2. Fix `3d69014` passed the same generated property. See [retired healthcheck replay](#retired-healthcheck-replay). |
 | `d471421` | An empty web public directory is present in the clean Docker build context. | Same clean-context property failed on `201b0a7` and passed on `d471421`. See [retired build replay](#retired-build-replay). |
 | `201b0a7` | Docker build context excludes unavailable strategy crates and pins build tools. | Historical Dockerfile and Cargo manifest available. Offline build/manifest checks pending. |
 | `6b43477` | Bootstrap supplies the domain default and preserves explicit configuration. | Same synthetic bootstrap property failed on `fe083e6` and passed on `6b43477`. See [retired build replay](#retired-build-replay). |
@@ -95,6 +95,43 @@ defaults, leaves generated existing domains intact, and declares a Compose
 fallback. For `case=web_build_copy`, use `d471421^` or `d471421`.
 The parent lacks the source directory of the Dockerfile copy step in a
 clean export. The fix includes it. These tests do not start Docker.
+
+## Retired healthcheck replay
+
+The [healthcheck property](../tools/hardening/retired_healthcheck_test.py)
+builds the original `glitch-api` binary at each pinned revision. It exports
+the API and its two local dependencies into a temporary directory, limits
+the Cargo workspace to those three packages, and uses an isolated target
+directory. The historical Rust sources and package manifests are unchanged.
+The historical tree has no Cargo lockfile, so the build resolves dependencies
+from the local Cargo cache. The recorded replay used Cargo/Rust 1.100.1
+and reqwest 0.12.28.
+
+Each invocation gives the binary a fake `/health` endpoint on a dynamically
+allocated IPv4 loopback port and verifies the request path and exact exit
+code. Hypothesis generates final statuses from 200 through 599, with explicit
+examples for the 2xx boundary, redirects without a Location header, and
+client and server errors. Interim 1xx responses require a subsequent final
+response and are outside the property.
+
+| Revision | Result |
+| --- | --- |
+| `d4714216250a5b0fe04dba3a200fe1453ca8c105` | Red. HTTP 200 expected exit 0. Clap rejected the unrecognized `health` subcommand with exit 2. |
+| `3d69014ea391cc911c51b81ebf956a7b56ea374b` | Green. All property cases passed. The fake endpoint received `GET /health` and the exit status matched the response class. |
+
+From the repository root, use Python 3.12 and a Cargo cache populated with
+the archived API's dependencies. The property is an explicit replay outside
+routine CI.
+
+```sh
+replay_health() {
+    uv run --no-project --python 3.12 --with pytest==9.0.3 \
+        --with hypothesis==6.170.29 pytest -q --tb=short \
+        tools/hardening/retired_healthcheck_test.py
+}
+GLITCH_HEALTH_REVISION=d4714216250a5b0fe04dba3a200fe1453ca8c105 replay_health
+GLITCH_HEALTH_REVISION=3d69014ea391cc911c51b81ebf956a7b56ea374b replay_health
+```
 
 ## Dependency replay
 
