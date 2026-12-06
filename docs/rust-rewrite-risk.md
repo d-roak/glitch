@@ -8,8 +8,8 @@ Keep a credential-free, offline paper or research command working at every merge
 
 ```sh
 out="$(mktemp -d)"
-uv run --offline glitch research-polymarket --output "$out/scenarios.json"
-test -s "$out/scenarios.json"
+uv run --offline python -c 'from quant.cli import main; raise SystemExit(main())' \
+  research-polymarket --output "$out/scenarios.json" && test -s "$out/scenarios.json"
 ```
 
 Record the exact Rust replacement command, fixture and expected output in the retirement PR before removing the Python fallback from the active tree. Synthetic output checks accounting and operability only. Keep live eligibility false, omit live-submit builds from CI, and use no credentials or funded accounts in verification. Commands default to paper or read-only. Tests, recovery checks and verification never submit orders.
