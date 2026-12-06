@@ -70,6 +70,17 @@ For a historical replay, export the revision's `quant/` into `legacy/` in a
 temporary directory, copy the property to `tools/tests/` there, and run it
 with the current checkout's installed pytest and Hypothesis.
 
+## Archived reconciliation completion clock
+
+| Bug | Source | Property | Pre-fix failure | Passing revisions |
+| --- | --- | --- | --- | --- |
+| The journal marked reconciliation using request start, so an account snapshot taken during a slow lookup could appear newer than reconciliation. | [Issue #15](https://github.com/d-roak/glitch/issues/15), [PR #55](https://github.com/d-roak/glitch/pull/55), [tracking #383](https://github.com/d-roak/glitch/issues/383) | [`test_reconciliation_marker_uses_completion_time`](../tools/tests/legacy_reconciliation_completion_test.py) | [`0e780e7`](https://github.com/d-roak/glitch/commit/0e780e787f722b82998174a70b193743889aecd4) persists the start time with even a one millisecond response delay. | [`ab929dc`](https://github.com/d-roak/glitch/commit/ab929dc44bdf9978165b35b95dbdc3bd797876b9) and frozen legacy persist the later of request start and response completion. |
+
+Export each revision's `quant/` to `legacy/` in a temporary directory, copy
+the property under `tools/tests/`, and run it using pytest 9.0.3,
+Hypothesis 6.170.29 and the archived Hyperliquid SDK pin 0.22.0. The order
+status fixture is an in-process stub and the only persistent state is SQLite.
+
 ## Venue-qualified public account reads
 
 | Bug | Source | Property | Pre-fix failure | Passing revisions |
