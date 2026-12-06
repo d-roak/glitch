@@ -37,6 +37,9 @@ pub(crate) fn lab_main(py: Python<'_>, argv: Vec<String>) -> PyResult<String> {
 }
 
 fn run(argv: &[String]) -> Result<String, Box<dyn std::error::Error>> {
+    if matches!(argv, [command] if command == "research-polymarket") {
+        return crate::binary_scenarios::report();
+    }
     let args: Vec<_> = argv.iter().map(String::as_str).collect();
     let (args, json_output) = match args.as_slice() {
         [rest @ .., "--json"] => (rest, true),

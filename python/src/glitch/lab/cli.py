@@ -1,6 +1,7 @@
 """Offline console entry point for research tools."""
 
 import argparse
+import json
 import sys
 from collections.abc import Sequence
 from pathlib import Path
@@ -19,16 +20,16 @@ def _research_polymarket(arguments: Sequence[str]) -> int:
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args(arguments)
 
-    # The scenario generator is part of the research checkout, not the native wheel.
+    output: Path = args.output
     try:
-        from quant.polymarket_research import run_scenarios
-    except ModuleNotFoundError as error:
-        if error.name not in {"quant", "quant.polymarket_research"}:
-            raise
-        parser.error("this command requires the Glitch research checkout (run with uv run glitch-lab)")
-
-    try:
-        report = run_scenarios(args.output)
+        if any(path.is_symlink() for path in (output, *output.parents)):
+            raise ValueError("Scenario output must not use symlinks")
+        if output.exists() or not output.parent.is_dir():
+            raise ValueError("Scenario output must be a new file in an existing directory")
+        encoded = _native.lab_main([_SCENARIO_COMMAND])
+        with output.open("x", encoding="utf-8") as handle:
+            handle.write(encoded)
+        report = json.loads(encoded)
     except (OSError, ValueError) as error:
         parser.error(str(error))
     print(f"Saved synthetic Polymarket scenarios to {args.output}; live_eligible=false")
@@ -45,6 +46,6 @@ def main(arguments: Sequence[str] | None = None) -> int:
         print(f"glitch-lab: {error}", file=sys.stderr)
         return 2
     if not argv or argv in (["--help"], ["-h"]):
-        output += f"       glitch-lab {_SCENARIO_COMMAND} --output PATH (research checkout)\n"
+        output += f"       glitch-lab {_SCENARIO_COMMAND} --output PATH\n"
     sys.stdout.buffer.write(output.encode("utf-8"))
     return 0

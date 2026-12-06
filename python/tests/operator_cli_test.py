@@ -28,7 +28,9 @@ def test_lab_entrypoint_offline(tmp_path: Path) -> None:
 
     root_help = invoke("--help")
     assert root_help.returncode == 0, root_help.stderr
-    commands = {line.split()[1] for line in root_help.stdout.splitlines() if "glitch-lab " in line}
+    commands = {
+        line.split("glitch-lab ", 1)[1].split()[0] for line in root_help.stdout.splitlines() if "glitch-lab " in line
+    }
     assert commands == {"compare", "report", "serve", "research-polymarket"}
     for command in sorted(commands):
         help_args = (command, "--help")
@@ -52,6 +54,15 @@ def test_lab_entrypoint_offline(tmp_path: Path) -> None:
     assert report["evidence"] == "synthetic_accounting_only"
     assert report["realized_pnl"] is None
     assert report["observed_market_opportunities"] is None
+    assert len(report["cases"]) == 36
+    btc_5m = [case for case in report["cases"] if (case["asset"], case["interval_seconds"]) == ("BTC", 300)]
+    assert [(case["fee_per_leg"], case["plan_accepted"]) for case in btc_5m] == [
+        ("0.08747", False),
+        ("0.06248", False),
+        ("0.01250", True),
+    ]
+    assert all(case["atomic"] is False and case["live_eligible"] is False for case in report["cases"])
+    assert all(case["insufficient_depth_rejected"] is True for case in report["cases"])
 
     existing = invoke(*args)
     assert existing.returncode == 2

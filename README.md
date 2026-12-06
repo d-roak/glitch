@@ -4,7 +4,7 @@
 
 Run `cargo run --locked -p glitch-cli -- strategies` to print the fixed strategy catalog as JSON.
 Install the `glitch` executable with `cargo install --locked --path crates/glitch-cli`.
-From the research checkout, run `uv run glitch-lab --help` for lab commands and
+Run `uv run glitch-lab --help` for lab commands and
 `uv run glitch-lab research-polymarket --output reports/polymarket-scenarios.json`
 to generate synthetic diagnostics in an existing output directory.
 
