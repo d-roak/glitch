@@ -613,7 +613,9 @@ dependencies = [
 name = "glitch-py"
 version = "0.1.0"
 dependencies = [
+ "glitch-engine",
  "glitch-lab",
+ "glitch-num",
  "glitch-polymarket",
  "pyo3",
  "serde_json",

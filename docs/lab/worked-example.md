@@ -61,24 +61,39 @@ successful causality check includes 64 decision positions and
 perturbing future candle prices and funding rates preserve the decision.
 The sampled check and synthetic fixture provide migration diagnostics.
 
-## Remaining integration
+## Replay Python signals with Rust
 
-The worked example still uses the JSON cache and the Python accounting engine.
-The Rust core now provides a separate `hourly-paper-v1` replay for hourly
-three-direction signals. Run its offline regression fixture from the checkout.
+The public wheel exposes `glitch.engine.replay_hourly` for direct offline
+replay. From the checkout root, run the same synthetic example CI uses against
+both the editable install and the built wheel.
 
 ```sh
-cargo test --locked --offline -p glitch-engine --test hourly_paper
+uv sync --locked
+uv run --offline --locked pytest -v python/tests/hourly_replay_test.py
 ```
+
+The [fixture](../../python/tests/hourly_replay_test.py) calls each registered
+technique with a `Batch` and passes its signed directions to the Rust replay.
+The replay takes a list of candle rows `(start_ms, open, high, low, close)`,
+a list of funding rows `(time_ms, rate)`, and a list of directions. All prices,
+rates, and money inputs are decimal strings. Pass initial cash, exposure,
+minimum notional, lot precision, fee and slippage in basis points, and the
+funding credit policy explicitly as keyword arguments.
+
+The returned JSON names the engine `hourly-paper-v1` and sets
+`live_eligible` to false. It includes fills with fees, initial cash followed by
+one marked equity value per candle, net funding debits, and skipped entries.
+Money values are decimal strings. Invalid replay inputs raise an exception.
 
 The replay rounds decimal products to 24 fractional places with half-even
 rounding. It rounds the entry budget down, unit cost up, and the final order
 size down to the declared lot precision. Funding at the open applies to the
 position carried into that open, including the terminal exit. Intrabar funding
-uses the candle open as a mark proxy. The replay returns fills, marked equity,
-net funding debits, and skipped entries. It rejects insolvent paths.
+uses the candle open as a mark proxy. The replay rejects insolvent paths.
 
-Connecting the Rust replay to the TOML study, Arrow inputs, statistics and
-consistency reports remains separate work. The original archived declarations
-and results retain their code hashes. Replay of a frozen old study requires
-its original sources.
+The TOML workflow above continues to run the original Python accounting.
+A native declaration still needs Arrow inputs, chronological blocks, trial
+statistics and consistency reports. The owner decision in #161 permits the
+new engine to use its explicit rounding policy. Comparisons with historical
+runs should document meaningful differences. Existing declarations and results
+retain their original code hashes.
