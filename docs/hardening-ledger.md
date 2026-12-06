@@ -227,7 +227,7 @@ there, and run the same command against that path.
 ## Rust journal halt confirmation
 
 | Bug | Source | Property | Pre-fix failure | Passing revisions |
-| --- | --- | --- | --- |
+| --- | --- | --- | --- | --- |
 | The journal could clear an active halt without identifying the halt reviewed. | [PR #247](https://github.com/d-roak/glitch/pull/247), [`c6ad9f0`](https://github.com/d-roak/glitch/commit/c6ad9f05677fe803c3d65e1a6db17799d4eb2588), [tracking #314](https://github.com/d-roak/glitch/issues/314) | [`mismatched_review_preserves_the_active_halt`](../crates/glitch-journal/tests/halt_confirmation.rs) | [`793638e`](https://github.com/d-roak/glitch/commit/793638e2bf45495468c941fd874274c80805e7b4) clears the halt when presented with only an audit reason. Reopening returns no active halt. | `c6ad9f0` and current code reject a mismatched review, persist the active halt across reopen, and release it after matching confirmation. |
 
 For a historical replay, export the revision, copy the test to the
