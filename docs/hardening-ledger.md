@@ -136,6 +136,16 @@ For a historical replay, export the revision's `docs/experiments/` into a
 temporary directory, copy the property to `tools/tests/` there, and run it
 with the current checkout's installed pytest and Hypothesis.
 
+## Duplicate lab dependency key
+
+| Bug | Source | Property | Pre-fix failure | Passing revisions |
+| --- | --- | --- | --- | --- |
+| The lab manifest declared `glitch-stats` twice, preventing Cargo from reading it. | [PR #269](https://github.com/d-roak/glitch/pull/269), [tracking #371](https://github.com/d-roak/glitch/issues/371) | [`test_crate_manifest_keeps_unique_dependency_keys`](../tools/tests/historical_manifest_keys_test.py) | [`f77655b`](https://github.com/d-roak/glitch/commit/f77655be11455f09a1d9630c061003a2763e9448) raises `TOMLDecodeError: Cannot overwrite a value` on the explicit lab case. | [`325ac7f`](https://github.com/d-roak/glitch/commit/325ac7f60af526c89f98d892f1376de31c142075) parses the lab manifest and current main passes the generated crate manifest property. |
+
+For a historical replay, export the revision's lab manifest into
+`crates/glitch-lab/` in a scratch directory. Copy the property to
+`tools/tests/` there and run it with pytest 9.0.3 and Hypothesis 6.170.29.
+
 ## Frozen EMA(3) cutoff
 
 | Revision | Result with the same Hypothesis property |
