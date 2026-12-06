@@ -52,8 +52,8 @@ their test paths, and recovery instructions.
 | `201b0a7` | Docker build context excludes unavailable strategy crates and pins build tools. | Historical Dockerfile and Cargo manifest available. Offline build/manifest checks pending. |
 | `6b43477` | Bootstrap supplies the domain default and preserves explicit configuration. | Same synthetic bootstrap property failed on `fe083e6` and passed on `6b43477`. See [retired build replay](#retired-build-replay). |
 | `4f3c874` | Remove broken Optiver course references. | Historical Markdown paths available. Property for local link targets across both revisions pending. |
-| [#56](https://github.com/ziku-io/glitch/pull/56), `01a5796` | Documentation uses stable references for unavailable artifacts. Four flagged dependency versions were updated. | Original PR records red/green documentation and an advisory scan. Generated link-check coverage and dependency-specific historical evidence pending. |
-| [#250](https://github.com/ziku-io/glitch/pull/250) | Existing workspace path dependencies satisfy Cargo deny's version requirement. | Historical workflow check recorded. Generated manifest check pending. |
+| [#56](https://github.com/ziku-io/glitch/pull/56), `01a5796` | Documentation uses stable references for unavailable artifacts. Four flagged dependency versions were updated. | The file-based lock-floor property failed on `0de7402` and passed on `01a5796`. See [dependency replay](#dependency-replay). The report-link property is tracked separately. |
+| [#250](https://github.com/ziku-io/glitch/pull/250) | Existing workspace path dependencies satisfy Cargo deny's version requirement. | Generated checks failed on `65f3b0e` and passed on `b8198a9`. See [dependency replay](#dependency-replay). |
 
 This is a work ledger. Rows that cover multiple behaviors still need separate
 property assertions where they represent separate bugs. Feature-title PRs and
@@ -95,3 +95,18 @@ defaults, leaves generated existing domains intact, and declares a Compose
 fallback. For `case=web_build_copy`, use `d471421^` or `d471421`.
 The parent lacks the source directory of the Dockerfile copy step in a
 clean export. The fix includes it. These tests do not start Docker.
+
+## Dependency replay
+
+The [dependency constraints properties](../tools/tests/historical_dependency_constraints_test.py)
+read lockfile and manifest data directly. For Python, export `uv.lock` at
+`01a5796^` or `01a5796` and run the test selected by `-k locked_versions`.
+The historical parent fails the first repaired version floor. These floors
+only record the versions from the historical repair. They make no claim
+about current advisories.
+
+For Rust, export `Cargo.toml` and `crates/` at `b8198a9^` or `b8198a9`
+and select `-k cargo_path_dependencies`. The parent fails with an
+unversioned `glitch-collect` → `glitch-data` path. Both replays copy
+the same test to `tools/tests/` in the export and use the current
+test environment. They do not install the historical dependencies.
