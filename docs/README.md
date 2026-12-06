@@ -13,6 +13,7 @@
 - [EMA(3) offline verification](ema3.md)
 - [Execution](execution.md): testnet, paper and live controls.
 - [Migration inventory](migration.md): retired systems and retained assets.
+- [Rust rewrite risks and rollback](rust-rewrite-risk.md)
 - [Wallet checks](wallet.md): public balances and observed cost reporting.
 - [Initial strategy screen](experiments/initial-screen.md): parameters and measured paper results.
 - [RWA strategy screen](experiments/rwa-screen.md): stock, index and commodity results, with limits on interpretation.
