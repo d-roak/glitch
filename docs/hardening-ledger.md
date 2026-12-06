@@ -174,6 +174,19 @@ run `python -m pytest tools/hardening/legacy_tick_wall_deadline_test.py`.
 The property isolates the capture clock and rejects any attempted socket
 creation.
 
+## Archived Polymarket journal checkpoint
+
+| Bug | Source | Property | Pre-fix failure | Passing revisions |
+| --- | --- | --- | --- | --- |
+| The local journal accepted acknowledgment evidence without a persisted submission checkpoint. | [PR #50](https://github.com/d-roak/glitch/pull/50), [tracking #366](https://github.com/d-roak/glitch/issues/366) | [`test_acknowledgment_requires_a_durable_checkpoint`](../tools/hardening/legacy_polymarket_checkpoint_test.py) | [`68944e1`](https://github.com/d-roak/glitch/commit/68944e1c5ebad4b2152c8862364db1aac544ba16) accepts the generated acknowledgment immediately after preparation. | [`c204d86`](https://github.com/d-roak/glitch/commit/c204d86406003a1f0d779c4c473b12c8c0456fa7) and frozen legacy reject it before the checkpoint and persist it after the checkpoint. |
+
+Use Python 3.12+ with pytest 9.0.3, Hypothesis 6.170.29 and the archived
+import dependency `polymarket-client==0.10.0`. Run
+`python -m pytest tools/hardening/legacy_polymarket_checkpoint_test.py`.
+For a historical replay, export the revision's `quant/` tree into `legacy/`
+in a temporary directory, copy the property to `tools/hardening/`, and run
+the same command there. The property uses the SQLite journal directly.
+
 ## Polymarket paper collateral reservations
 
 | Bug | Source | Property | Pre-fix failure | Passing revisions |
