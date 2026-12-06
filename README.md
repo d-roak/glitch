@@ -1,5 +1,16 @@
 # Glitch quant
 
+## Operator commands
+
+Run `cargo run --locked -p glitch-cli -- strategies` to print the fixed strategy catalog as JSON.
+Install the `glitch` executable with `cargo install --locked --path crates/glitch-cli`.
+Run `uv run glitch-lab --help` for lab commands and
+`uv run glitch-lab research-polymarket --output reports/polymarket-scenarios.json`
+to generate synthetic diagnostics in an existing output directory.
+
+Older command examples below document historical studies. The Python `glitch` console
+script has been retired. The remaining operator command ports and helper script migration are pending.
+
 ![Glitch](glitch.gif)
 
 Hyperliquid perpetual and international Polymarket research with cost-aware tests and controlled execution libraries.
@@ -47,7 +58,7 @@ For one hour of public crypto and RWA ticks, run `uv run glitch capture-ticks --
 
 The [first recording](docs/experiments/ticks-001.md) saved 328,156 records across 8 markets, including 2 acquisition gaps. Its fixed 1-second-delayed imbalance diagnostic produced negative average markouts after the 9-bps cost stress on every market. No tick strategy is validated for trading.
 
-[Polymarket research](docs/polymarket.md) adds BTC/ETH/SOL complementary-outcome checks and capped futures-relative paper entries. Run `uv run glitch research-polymarket --output reports/polymarket-scenarios.json` for deterministic synthetic accounting diagnostics. These are not historical or live strategy returns. International market access returned HTTP 451 here; live integration remains blocked.
+[Polymarket research](docs/polymarket.md) adds BTC/ETH/SOL complementary-outcome checks and capped futures-relative paper entries. Run `uv run glitch-lab research-polymarket --output reports/polymarket-scenarios.json` for deterministic synthetic accounting diagnostics. These are not historical or live strategy returns. International market access returned HTTP 451 here; live integration remains blocked.
 
 ## Operating model
 
