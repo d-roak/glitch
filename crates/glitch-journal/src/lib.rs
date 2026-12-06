@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 //! Offline SQLite intent journal. Venue adapters supply validated evidence.
 //! The journal does not authorize or send orders.
 
@@ -94,6 +96,30 @@ impl Intent {
             quantity,
             reduce_only,
         })
+    }
+
+    pub fn client_id(&self) -> &str {
+        &self.client_id
+    }
+
+    pub fn instrument(&self) -> &str {
+        &self.instrument
+    }
+
+    pub fn side(&self) -> Side {
+        self.side
+    }
+
+    pub fn price(&self) -> Dec {
+        self.price
+    }
+
+    pub fn quantity(&self) -> Dec {
+        self.quantity
+    }
+
+    pub fn reduce_only(&self) -> bool {
+        self.reduce_only
     }
 
     fn matches(&self, other: &Self) -> bool {
@@ -215,6 +241,8 @@ pub enum Error {
     Transition,
     #[error("journal is halted")]
     Halted,
+    #[error("halt release confirmation does not match an active halt")]
+    HaltConfirmation,
     #[error("order still needs reconciliation")]
     Unresolved,
     #[error("venue evidence disagrees with expected state")]
@@ -232,6 +260,41 @@ pub struct Journal {
     db: Connection,
     binding: Binding,
     _lock: File,
+}
+
+/// Proof that this exact intent was committed in the bound journal. Keep the
+/// permit alive through submission so the journal stays locked. Future venue
+/// submission APIs should take the permit by value and use its order fields.
+/// Risk and venue readiness checks are the adapter's responsibility.
+#[must_use = "submission must consume the permit returned by the journal"]
+pub struct SendPermit<'journal> {
+    binding: &'journal Binding,
+    intent: &'journal Intent,
+}
+
+impl SendPermit<'_> {
+    pub fn binding(&self) -> &Binding {
+        self.binding
+    }
+
+    pub fn intent(&self) -> &Intent {
+        self.intent
+    }
+}
+
+/// Explicit operator confirmation for the active halt in one journal.
+/// Holds the journal exclusively until the confirmation is used or dropped.
+/// Operator identity and authorization belong to the calling operator interface.
+#[must_use = "a halt stays active until its release is committed"]
+pub struct HaltRelease<'journal> {
+    journal: &'journal mut Journal,
+    reason: String,
+}
+
+impl HaltRelease<'_> {
+    pub fn release_halt(self) -> Result<(), Error> {
+        self.journal.halt_event(false, &self.reason)
+    }
 }
 
 impl Journal {
@@ -321,13 +384,40 @@ impl Journal {
         })
     }
 
-    /// Commit the intent and its initial event together before transmission.
-    /// A caller must separately establish venue readiness and pass order risk.
-    pub fn record(&mut self, intent: &Intent) -> Result<(), Error> {
+    /// Commit the intent and its initial event together before issuing a permit.
+    ///
+    /// An adapter cannot construct a permit on its own.
+    /// ```compile_fail
+    /// use glitch_journal::{Binding, Intent, SendPermit};
+    /// fn forge<'a>(binding: &'a Binding, intent: &'a Intent) -> SendPermit<'a> {
+    ///     SendPermit { binding, intent }
+    /// }
+    /// ```
+    ///
+    /// A permit can be consumed only once.
+    /// ```compile_fail
+    /// use glitch_journal::SendPermit;
+    /// fn submit(_permit: SendPermit<'_>) {}
+    /// fn retry(permit: SendPermit<'_>) {
+    ///     submit(permit);
+    ///     submit(permit);
+    /// }
+    /// ```
+    ///
+    /// The journal cannot change state while a caller still holds a usable permit.
+    /// ```compile_fail
+    /// use glitch_journal::{Error, Intent, Journal, SendPermit};
+    /// fn submit(_permit: SendPermit<'_>) {}
+    /// fn halt_then_submit(journal: &mut Journal, intent: &Intent) -> Result<(), Error> {
+    ///     let permit = journal.record_intent(intent)?;
+    ///     journal.halt("venue mismatch")?;
+    ///     submit(permit);
+    ///     Ok(())
+    /// }
+    /// ```
+    pub fn record_intent<'a>(&'a mut self, intent: &'a Intent) -> Result<SendPermit<'a>, Error> {
         let tx = self.db.transaction()?;
-        if current_halt(&tx)?.is_some() {
-            return Err(Error::Halted);
-        }
+        require_running(&tx)?;
         if current_state(&tx, &intent.client_id)?.is_some() {
             return Err(Error::Duplicate);
         }
@@ -347,7 +437,10 @@ impl Journal {
         )?;
         append(&tx, &intent.client_id, State::Pending)?;
         tx.commit()?;
-        Ok(())
+        Ok(SendPermit {
+            binding: &self.binding,
+            intent,
+        })
     }
 
     pub fn mark(&mut self, id: &str, outcome: Outcome) -> Result<(), Error> {
@@ -379,6 +472,7 @@ impl Journal {
     }
 
     pub fn reconcile(&mut self, id: &str, observation: Observation) -> Result<(), Error> {
+        require_running(&self.db)?;
         let (instrument, buy, price, quantity, reduce_only): (String, bool, String, String, bool) =
             self.db.query_row(
                 "SELECT instrument, buy, price, quantity, reduce_only FROM intents WHERE client_id = ?1",
@@ -408,9 +502,7 @@ impl Journal {
         expected: &T,
         snapshot: impl FnOnce(&Binding) -> Option<(Binding, T)>,
     ) -> Result<(), Error> {
-        if self.halt_reason()?.is_some() {
-            return Err(Error::Halted);
-        }
+        require_running(&self.db)?;
         for id in self.unresolved()? {
             let observation = lookup(&self.binding, &id).ok_or(Error::Unresolved)?;
             self.reconcile(&id, observation)?;
@@ -429,8 +521,20 @@ impl Journal {
         self.halt_event(true, reason)
     }
 
-    pub fn release_halt(&mut self, reason: &str) -> Result<(), Error> {
-        self.halt_event(false, reason)
+    /// Require the operator to identify the active halt and supply an audit reason.
+    pub fn confirm_halt_release(
+        &mut self,
+        reviewed_halt: &str,
+        release_reason: &str,
+    ) -> Result<HaltRelease<'_>, Error> {
+        validate_text(release_reason)?;
+        if self.halt_reason()?.as_deref() != Some(reviewed_halt) {
+            return Err(Error::HaltConfirmation);
+        }
+        Ok(HaltRelease {
+            journal: self,
+            reason: release_reason.into(),
+        })
     }
 
     fn halt_event(&mut self, active: bool, reason: &str) -> Result<(), Error> {
@@ -449,6 +553,7 @@ impl Journal {
 
     fn transition(&mut self, id: &str, next: State) -> Result<(), Error> {
         let tx = self.db.transaction()?;
+        require_running(&tx)?;
         let current = current_state(&tx, id)?.ok_or(Error::Missing)?;
         if !current.permits(next) {
             return Err(Error::Transition);
@@ -487,6 +592,13 @@ fn lookup_ids(db: &Connection) -> Result<Vec<String>, Error> {
     Ok(query
         .query_map([], |r| r.get(0))?
         .collect::<Result<_, _>>()?)
+}
+
+fn require_running(db: &Connection) -> Result<(), Error> {
+    if current_halt(db)?.is_some() {
+        return Err(Error::Halted);
+    }
+    Ok(())
 }
 
 fn current_halt(db: &Connection) -> Result<Option<String>, Error> {

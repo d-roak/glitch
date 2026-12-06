@@ -32,7 +32,8 @@ fn order() -> Intent {
 fn crash_child() {
     let path = PathBuf::from(env::var_os("GLITCH_JOURNAL_CRASH_PATH").expect("test path"));
     let mut journal = Journal::open(&path, &binding()).expect("open");
-    journal.record(&order()).expect("commit intent");
+    let intent = order();
+    let _permit = journal.record_intent(&intent).expect("commit intent");
     std::fs::write(path.with_extension("ready"), []).expect("notify parent");
     loop {
         std::thread::park();
@@ -63,7 +64,7 @@ fn kill_recovery() -> Result<(), Box<dyn std::error::Error>> {
     assert!(ready && locked && !status.success());
     let mut journal = Journal::open(&path, &binding())?;
     assert_eq!(journal.state("client-1")?, State::Pending);
-    assert!(journal.record(&order()).is_err());
+    assert!(journal.record_intent(&order()).is_err());
     assert_eq!(journal.history("client-1")?, [State::Pending]);
     Ok(())
 }
@@ -75,7 +76,8 @@ fn restart_reconciles_before_snapshot_and_persists_mismatch()
     let path = dir.path().join("orders.db");
     let bound = binding();
     let mut journal = Journal::open(&path, &bound)?;
-    journal.record(&order())?;
+    let intent = order();
+    let _permit = journal.record_intent(&intent)?;
     journal.mark("client-1", Outcome::Unknown)?;
     assert!(matches!(
         journal.recover(
@@ -113,12 +115,22 @@ fn restart_reconciles_before_snapshot_and_persists_mismatch()
         ]
     );
     assert!(journal.halt_reason()?.is_some());
-    assert!(matches!(journal.record(&order()), Err(Error::Halted)));
+    assert!(matches!(
+        journal.record_intent(&order()),
+        Err(Error::Halted)
+    ));
     assert!(matches!(
         journal.recover(|_, _| None, &true, |_| Some((bound.clone(), true))),
         Err(Error::Halted)
     ));
-    journal.release_halt("operator reviewed evidence")?;
+    let halt = journal.halt_reason()?.expect("persisted halt");
+    assert!(matches!(
+        journal.confirm_halt_release("different halt", "operator reviewed evidence"),
+        Err(Error::HaltConfirmation)
+    ));
+    journal
+        .confirm_halt_release(&halt, "operator reviewed evidence")?
+        .release_halt()?;
     journal.recover(|_, _| None, &true, |_| Some((bound.clone(), true)))?;
     assert!(journal.halt_reason()?.is_none());
     Ok(())
@@ -129,7 +141,8 @@ fn changed_order_evidence_halts_without_resolving() -> Result<(), Box<dyn std::e
     let dir = tempdir()?;
     let path = dir.path().join("orders.db");
     let mut journal = Journal::open(&path, &binding())?;
-    journal.record(&order())?;
+    let intent = order();
+    let _permit = journal.record_intent(&intent)?;
     let wrong = Intent::new(
         "client-1",
         "BTC",
@@ -179,10 +192,14 @@ fn unknown_and_open_orders_block_new_intents() -> Result<(), Box<dyn std::error:
         Dec::parse("0.001")?,
         false,
     )?;
-    journal.record(&order())?;
+    let intent = order();
+    let _permit = journal.record_intent(&intent)?;
     journal.mark("client-1", Outcome::Accepted)?;
     journal.mark("client-1", Outcome::Unknown)?;
-    assert!(matches!(journal.record(&another), Err(Error::Unresolved)));
+    assert!(matches!(
+        journal.record_intent(&another),
+        Err(Error::Unresolved)
+    ));
     let same_order = Intent::new(
         "client-1",
         "BTC",
@@ -195,16 +212,22 @@ fn unknown_and_open_orders_block_new_intents() -> Result<(), Box<dyn std::error:
         "client-1",
         Observation::new(binding(), same_order, VenueStatus::Open),
     )?;
-    assert!(matches!(journal.record(&another), Err(Error::Unresolved)));
+    assert!(matches!(
+        journal.record_intent(&another),
+        Err(Error::Unresolved)
+    ));
     journal.reconcile(
         "client-1",
         Observation::new(binding(), order(), VenueStatus::Canceled),
     )?;
-    assert!(matches!(journal.record(&order()), Err(Error::Duplicate)));
+    assert!(matches!(
+        journal.record_intent(&order()),
+        Err(Error::Duplicate)
+    ));
     assert!(matches!(
         journal.mark("client-1", Outcome::Unknown),
         Err(Error::Transition)
     ));
-    journal.record(&another)?;
+    let _permit = journal.record_intent(&another)?;
     Ok(())
 }

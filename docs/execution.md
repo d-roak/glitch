@@ -103,13 +103,19 @@ local storage that supports SQLite and exclusive file locks. Separate copies
 of a database have separate locks, so the operator must still run one writer
 per account. Existing Python databases are refused and preserved.
 
-An adapter must validate order precision and risk before calling `record`.
-A successful return means SQLite committed both the immutable intent and its
-pending event with full synchronization. A missing lookup leaves the
-client ID unresolved. On restart `recover` requests each outstanding client ID
+An adapter must validate order precision and risk before calling
+`record_intent`. The journal issues an opaque, single-use `SendPermit` only
+after SQLite commits the intent and its pending event with full synchronization.
+Future submission APIs should consume the permit and send the exact order it
+references. The permit borrows the journal, keeping its writer lock in place
+through submission. A missing lookup leaves the client ID unresolved. On restart `recover` requests each outstanding client ID
 before invoking a fresh snapshot callback, compares the returned binding and
 normalized state with the caller's expected state, and commits a halt on
-disagreement or missing snapshot evidence. A caller must treat any recovery or
+disagreement or missing snapshot evidence. While halted, the journal blocks
+submission outcomes and reconciliation. Clearing a halt consumes an explicit
+operator confirmation that matches the active halt and records a release
+reason. The operator interface is responsible for authenticating the operator.
+A caller must treat any recovery or
 database error as a stop. A venue order still reported open blocks new intents.
 The adapter is responsible for freshness and for translating venue-specific
 statuses. A Polymarket match alone cannot be mapped to terminal fill evidence.
