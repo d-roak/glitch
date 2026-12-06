@@ -505,6 +505,12 @@ version = "0.1.0"
 [[package]]
 name = "glitch-journal"
 version = "0.1.0"
+dependencies = [
+ "glitch-num",
+ "rusqlite",
+ "tempfile",
+ "thiserror",
+]
 
 [[package]]
 name = "glitch-lab"

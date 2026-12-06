@@ -1,1 +1,613 @@
-//! Durable order intents and reconciliation state.
+#![forbid(unsafe_code)]
+
+//! Offline SQLite intent journal. Venue adapters supply validated evidence.
+//! The journal does not authorize or send orders.
+
+use glitch_num::Dec;
+use rusqlite::{Connection, OptionalExtension, params};
+use std::cmp::Ordering;
+use std::fs::{File, OpenOptions, TryLockError};
+use std::path::Path;
+
+#[cfg(test)]
+mod tests;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Market {
+    Hyperliquid,
+    Polymarket,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Binding {
+    market: Market,
+    network: String,
+    account: String,
+}
+
+impl Binding {
+    pub fn new(market: Market, network: &str, account: &str) -> Result<Self, Error> {
+        validate_text(network)?;
+        validate_text(account)?;
+        Ok(Self {
+            market,
+            network: network.into(),
+            account: account.into(),
+        })
+    }
+
+    pub fn market(&self) -> Market {
+        self.market
+    }
+    pub fn network(&self) -> &str {
+        &self.network
+    }
+    pub fn account(&self) -> &str {
+        &self.account
+    }
+
+    fn market_key(&self) -> &'static str {
+        match self.market {
+            Market::Hyperliquid => "hyperliquid",
+            Market::Polymarket => "polymarket",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Side {
+    Buy,
+    Sell,
+}
+
+#[derive(Clone, Debug)]
+pub struct Intent {
+    client_id: String,
+    instrument: String,
+    side: Side,
+    price: Dec,
+    quantity: Dec,
+    reduce_only: bool,
+}
+
+impl Intent {
+    /// Build a journal identity from an order validated by its venue/risk adapter.
+    /// For binary contracts, use the exact outcome token as the instrument.
+    pub fn new(
+        client_id: &str,
+        instrument: &str,
+        side: Side,
+        price: Dec,
+        quantity: Dec,
+        reduce_only: bool,
+    ) -> Result<Self, Error> {
+        validate_text(client_id)?;
+        validate_text(instrument)?;
+        let zero = Dec::parse("0")?;
+        if price.compare(&zero) != Ordering::Greater || quantity.compare(&zero) != Ordering::Greater
+        {
+            return Err(Error::InvalidInput);
+        }
+        Ok(Self {
+            client_id: client_id.into(),
+            instrument: instrument.into(),
+            side,
+            price,
+            quantity,
+            reduce_only,
+        })
+    }
+
+    pub fn client_id(&self) -> &str {
+        &self.client_id
+    }
+
+    pub fn instrument(&self) -> &str {
+        &self.instrument
+    }
+
+    pub fn side(&self) -> Side {
+        self.side
+    }
+
+    pub fn price(&self) -> Dec {
+        self.price
+    }
+
+    pub fn quantity(&self) -> Dec {
+        self.quantity
+    }
+
+    pub fn reduce_only(&self) -> bool {
+        self.reduce_only
+    }
+
+    fn matches(&self, other: &Self) -> bool {
+        self.client_id == other.client_id
+            && self.instrument == other.instrument
+            && self.side == other.side
+            && self.reduce_only == other.reduce_only
+            && self.price.compare(&other.price) == Ordering::Equal
+            && self.quantity.compare(&other.quantity) == Ordering::Equal
+    }
+}
+
+fn validate_text(value: &str) -> Result<(), Error> {
+    if value.is_empty() || value.trim() != value || value.chars().any(char::is_control) {
+        return Err(Error::InvalidInput);
+    }
+    Ok(())
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Outcome {
+    Accepted,
+    Rejected,
+    Unknown,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum VenueStatus {
+    Open,
+    /// The venue adapter has verified terminal fill status under its own rules.
+    Filled,
+    Canceled,
+    Rejected,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum State {
+    Pending,
+    Accepted,
+    Rejected,
+    Unknown,
+    Reconciled(VenueStatus),
+}
+
+impl State {
+    fn permits(self, next: Self) -> bool {
+        use State::{Accepted, Pending, Reconciled, Rejected, Unknown};
+        match self {
+            Pending => matches!(next, Accepted | Rejected | Unknown | Reconciled(_)),
+            Accepted | Reconciled(VenueStatus::Open) => matches!(next, Unknown | Reconciled(_)),
+            Unknown => matches!(next, Reconciled(_)),
+            Rejected
+            | Reconciled(VenueStatus::Filled | VenueStatus::Canceled | VenueStatus::Rejected) => {
+                false
+            }
+        }
+    }
+
+    fn key(self) -> &'static str {
+        match self {
+            Self::Pending => "pending",
+            Self::Accepted => "accepted",
+            Self::Rejected => "rejected",
+            Self::Unknown => "unknown",
+            Self::Reconciled(VenueStatus::Open) => "open",
+            Self::Reconciled(VenueStatus::Filled) => "filled",
+            Self::Reconciled(VenueStatus::Canceled) => "canceled",
+            Self::Reconciled(VenueStatus::Rejected) => "venue_rejected",
+        }
+    }
+
+    fn from_key(key: &str) -> Result<Self, Error> {
+        match key {
+            "pending" => Ok(Self::Pending),
+            "accepted" => Ok(Self::Accepted),
+            "rejected" => Ok(Self::Rejected),
+            "unknown" => Ok(Self::Unknown),
+            "open" => Ok(Self::Reconciled(VenueStatus::Open)),
+            "filled" => Ok(Self::Reconciled(VenueStatus::Filled)),
+            "canceled" => Ok(Self::Reconciled(VenueStatus::Canceled)),
+            "venue_rejected" => Ok(Self::Reconciled(VenueStatus::Rejected)),
+            _ => Err(Error::Format),
+        }
+    }
+}
+
+/// Validated venue evidence for a client-ID lookup.
+pub struct Observation {
+    binding: Binding,
+    intent: Intent,
+    status: VenueStatus,
+}
+
+impl Observation {
+    pub fn new(binding: Binding, intent: Intent, status: VenueStatus) -> Self {
+        Self {
+            binding,
+            intent,
+            status,
+        }
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("invalid journal input")]
+    InvalidInput,
+    #[error("journal is held by another writer")]
+    Locked,
+    #[error("journal has a different venue, network or account binding")]
+    Binding,
+    #[error("unrecognized journal format")]
+    Format,
+    #[error("client ID is already recorded")]
+    Duplicate,
+    #[error("client ID is absent from the journal")]
+    Missing,
+    #[error("invalid intent state transition")]
+    Transition,
+    #[error("journal is halted")]
+    Halted,
+    #[error("halt release confirmation does not match an active halt")]
+    HaltConfirmation,
+    #[error("order still needs reconciliation")]
+    Unresolved,
+    #[error("venue evidence disagrees with expected state")]
+    Mismatch,
+    #[error("journal I/O failed")]
+    Io(#[from] std::io::Error),
+    #[error("journal database operation failed")]
+    Database(#[from] rusqlite::Error),
+    #[error("journal decimal operation failed")]
+    Decimal(#[from] glitch_num::NumError),
+}
+
+// The connection drops before the lock so it cannot outlive exclusive ownership.
+pub struct Journal {
+    db: Connection,
+    binding: Binding,
+    _lock: File,
+}
+
+/// Proof that this exact intent was committed in the bound journal. Keep the
+/// permit alive through submission so the journal stays locked. Future venue
+/// submission APIs should take the permit by value and use its order fields.
+/// Risk and venue readiness checks are the adapter's responsibility.
+#[must_use = "submission must consume the permit returned by the journal"]
+pub struct SendPermit<'journal> {
+    binding: &'journal Binding,
+    intent: &'journal Intent,
+}
+
+impl SendPermit<'_> {
+    pub fn binding(&self) -> &Binding {
+        self.binding
+    }
+
+    pub fn intent(&self) -> &Intent {
+        self.intent
+    }
+}
+
+/// Explicit operator confirmation for the active halt in one journal.
+/// Holds the journal exclusively until the confirmation is used or dropped.
+/// Operator identity and authorization belong to the calling operator interface.
+#[must_use = "a halt stays active until its release is committed"]
+pub struct HaltRelease<'journal> {
+    journal: &'journal mut Journal,
+    reason: String,
+}
+
+impl HaltRelease<'_> {
+    pub fn release_halt(self) -> Result<(), Error> {
+        self.journal.halt_event(false, &self.reason)
+    }
+}
+
+impl Journal {
+    pub fn open(path: &Path, binding: &Binding) -> Result<Self, Error> {
+        let path = match path.canonicalize() {
+            Ok(path) => path,
+            Err(error)
+                if error.kind() == std::io::ErrorKind::NotFound
+                    && path
+                        .symlink_metadata()
+                        .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound) =>
+            {
+                let parent = path
+                    .parent()
+                    .filter(|p| !p.as_os_str().is_empty())
+                    .unwrap_or(Path::new("."));
+                parent
+                    .canonicalize()?
+                    .join(path.file_name().ok_or(Error::InvalidInput)?)
+            }
+            Err(error) => return Err(error.into()),
+        };
+        let mut lock_path = path.as_os_str().to_os_string();
+        lock_path.push(".glitch-journal.lock");
+        let lock = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(lock_path)?;
+        match lock.try_lock() {
+            Ok(()) => {}
+            Err(TryLockError::WouldBlock) => return Err(Error::Locked),
+            Err(TryLockError::Error(error)) => return Err(error.into()),
+        }
+        if let Ok(metadata) = path.metadata() {
+            if !metadata.is_file() {
+                return Err(Error::Format);
+            }
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::MetadataExt;
+                if metadata.nlink() != 1 {
+                    return Err(Error::Format);
+                }
+            }
+        }
+        let mut db = Connection::open(path)?;
+        db.pragma_update(None, "synchronous", "FULL")?;
+        db.pragma_update(None, "foreign_keys", true)?;
+        let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let application: i64 = tx.pragma_query_value(None, "application_id", |r| r.get(0))?;
+        let version: i64 = tx.pragma_query_value(None, "user_version", |r| r.get(0))?;
+        match (application, version) {
+            (0, 0) => {
+                let objects: i64 =
+                    tx.query_row("SELECT count(*) FROM sqlite_schema", [], |r| r.get(0))?;
+                if objects != 0 {
+                    return Err(Error::Format);
+                }
+                tx.execute_batch(include_str!("schema.sql"))?;
+                tx.execute(
+                    "INSERT INTO binding VALUES (1, ?1, ?2, ?3)",
+                    params![binding.market_key(), binding.network, binding.account],
+                )?;
+            }
+            (0x474C4A52, 1) => {
+                let saved: (String, String, String) = tx.query_row(
+                    "SELECT market, network, account FROM binding WHERE id = 1",
+                    [],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                )?;
+                if saved.0 != binding.market_key()
+                    || saved.1 != binding.network
+                    || saved.2 != binding.account
+                {
+                    return Err(Error::Binding);
+                }
+            }
+            _ => return Err(Error::Format),
+        }
+        tx.commit()?;
+        Ok(Self {
+            db,
+            binding: binding.clone(),
+            _lock: lock,
+        })
+    }
+
+    /// Commit the intent and its initial event together before issuing a permit.
+    ///
+    /// An adapter cannot construct a permit on its own.
+    /// ```compile_fail
+    /// use glitch_journal::{Binding, Intent, SendPermit};
+    /// fn forge<'a>(binding: &'a Binding, intent: &'a Intent) -> SendPermit<'a> {
+    ///     SendPermit { binding, intent }
+    /// }
+    /// ```
+    ///
+    /// A permit can be consumed only once.
+    /// ```compile_fail
+    /// use glitch_journal::SendPermit;
+    /// fn submit(_permit: SendPermit<'_>) {}
+    /// fn retry(permit: SendPermit<'_>) {
+    ///     submit(permit);
+    ///     submit(permit);
+    /// }
+    /// ```
+    ///
+    /// The journal cannot change state while a caller still holds a usable permit.
+    /// ```compile_fail
+    /// use glitch_journal::{Error, Intent, Journal, SendPermit};
+    /// fn submit(_permit: SendPermit<'_>) {}
+    /// fn halt_then_submit(journal: &mut Journal, intent: &Intent) -> Result<(), Error> {
+    ///     let permit = journal.record_intent(intent)?;
+    ///     journal.halt("venue mismatch")?;
+    ///     submit(permit);
+    ///     Ok(())
+    /// }
+    /// ```
+    pub fn record_intent<'a>(&'a mut self, intent: &'a Intent) -> Result<SendPermit<'a>, Error> {
+        let tx = self.db.transaction()?;
+        require_running(&tx)?;
+        if current_state(&tx, &intent.client_id)?.is_some() {
+            return Err(Error::Duplicate);
+        }
+        if !lookup_ids(&tx)?.is_empty() {
+            return Err(Error::Unresolved);
+        }
+        tx.execute(
+            "INSERT INTO intents VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                intent.client_id,
+                intent.instrument,
+                intent.side == Side::Buy,
+                intent.price.to_canonical_string(),
+                intent.quantity.to_canonical_string(),
+                intent.reduce_only
+            ],
+        )?;
+        append(&tx, &intent.client_id, State::Pending)?;
+        tx.commit()?;
+        Ok(SendPermit {
+            binding: &self.binding,
+            intent,
+        })
+    }
+
+    pub fn mark(&mut self, id: &str, outcome: Outcome) -> Result<(), Error> {
+        let next = match outcome {
+            Outcome::Accepted => State::Accepted,
+            Outcome::Rejected => State::Rejected,
+            Outcome::Unknown => State::Unknown,
+        };
+        self.transition(id, next)
+    }
+
+    pub fn state(&self, id: &str) -> Result<State, Error> {
+        current_state(&self.db, id)?.ok_or(Error::Missing)
+    }
+
+    pub fn history(&self, id: &str) -> Result<Vec<State>, Error> {
+        self.state(id)?;
+        let mut query = self
+            .db
+            .prepare("SELECT state FROM events WHERE client_id = ?1 ORDER BY seq")?;
+        query
+            .query_map([id], |r| r.get::<_, String>(0))?
+            .map(|state| State::from_key(&state?))
+            .collect()
+    }
+
+    pub fn unresolved(&self) -> Result<Vec<String>, Error> {
+        lookup_ids(&self.db)
+    }
+
+    pub fn reconcile(&mut self, id: &str, observation: Observation) -> Result<(), Error> {
+        require_running(&self.db)?;
+        let (instrument, buy, price, quantity, reduce_only): (String, bool, String, String, bool) =
+            self.db.query_row(
+                "SELECT instrument, buy, price, quantity, reduce_only FROM intents WHERE client_id = ?1",
+                [id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
+            ).optional()?.ok_or(Error::Missing)?;
+        let saved = Intent::new(
+            id,
+            &instrument,
+            if buy { Side::Buy } else { Side::Sell },
+            Dec::parse(&price)?,
+            Dec::parse(&quantity)?,
+            reduce_only,
+        )?;
+        if observation.binding != self.binding || !saved.matches(&observation.intent) {
+            return self.mismatch("venue order differs from journal intent");
+        }
+        self.transition(id, State::Reconciled(observation.status))
+    }
+
+    /// Reconcile every outstanding client ID, then obtain a fresh venue snapshot.
+    /// The caller supplies the expected state and the venue adapter checks snapshot
+    /// freshness before returning its binding and normalized state. Missing lookup
+    /// evidence leaves the intent unresolved and prevents snapshot acquisition.
+    pub fn recover<T: Eq>(
+        &mut self,
+        mut lookup: impl FnMut(&Binding, &str) -> Option<Observation>,
+        expected: &T,
+        snapshot: impl FnOnce(&Binding) -> Option<(Binding, T)>,
+    ) -> Result<(), Error> {
+        require_running(&self.db)?;
+        for id in self.unresolved()? {
+            let observation = lookup(&self.binding, &id).ok_or(Error::Unresolved)?;
+            self.reconcile(&id, observation)?;
+        }
+        match snapshot(&self.binding) {
+            Some((binding, state)) if binding == self.binding && &state == expected => Ok(()),
+            _ => self.mismatch("venue snapshot differs from expected state or is unavailable"),
+        }
+    }
+
+    pub fn halt_reason(&self) -> Result<Option<String>, Error> {
+        current_halt(&self.db)
+    }
+
+    pub fn halt(&mut self, reason: &str) -> Result<(), Error> {
+        self.halt_event(true, reason)
+    }
+
+    /// Require the operator to identify the active halt and supply an audit reason.
+    pub fn confirm_halt_release(
+        &mut self,
+        reviewed_halt: &str,
+        release_reason: &str,
+    ) -> Result<HaltRelease<'_>, Error> {
+        validate_text(release_reason)?;
+        if self.halt_reason()?.as_deref() != Some(reviewed_halt) {
+            return Err(Error::HaltConfirmation);
+        }
+        Ok(HaltRelease {
+            journal: self,
+            reason: release_reason.into(),
+        })
+    }
+
+    fn halt_event(&mut self, active: bool, reason: &str) -> Result<(), Error> {
+        validate_text(reason)?;
+        self.db.execute(
+            "INSERT INTO halt_events (active, reason) VALUES (?1, ?2)",
+            params![active, reason],
+        )?;
+        Ok(())
+    }
+
+    fn mismatch(&mut self, reason: &str) -> Result<(), Error> {
+        self.halt(reason)?;
+        Err(Error::Mismatch)
+    }
+
+    fn transition(&mut self, id: &str, next: State) -> Result<(), Error> {
+        let tx = self.db.transaction()?;
+        require_running(&tx)?;
+        let current = current_state(&tx, id)?.ok_or(Error::Missing)?;
+        if !current.permits(next) {
+            return Err(Error::Transition);
+        }
+        append(&tx, id, next)?;
+        tx.commit()?;
+        Ok(())
+    }
+}
+
+fn append(db: &Connection, id: &str, state: State) -> Result<(), Error> {
+    db.execute(
+        "INSERT INTO events (client_id, state) VALUES (?1, ?2)",
+        params![id, state.key()],
+    )?;
+    Ok(())
+}
+
+fn current_state(db: &Connection, id: &str) -> Result<Option<State>, Error> {
+    let key: Option<String> = db
+        .query_row(
+            "SELECT state FROM events WHERE client_id = ?1 ORDER BY seq DESC LIMIT 1",
+            [id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    key.as_deref().map(State::from_key).transpose()
+}
+
+fn lookup_ids(db: &Connection) -> Result<Vec<String>, Error> {
+    let mut query = db.prepare(
+        "SELECT client_id FROM intents AS intent WHERE (
+            SELECT state FROM events WHERE client_id = intent.client_id ORDER BY seq DESC LIMIT 1
+        ) IN ('pending', 'accepted', 'unknown', 'open') ORDER BY client_id",
+    )?;
+    Ok(query
+        .query_map([], |r| r.get(0))?
+        .collect::<Result<_, _>>()?)
+}
+
+fn require_running(db: &Connection) -> Result<(), Error> {
+    if current_halt(db)?.is_some() {
+        return Err(Error::Halted);
+    }
+    Ok(())
+}
+
+fn current_halt(db: &Connection) -> Result<Option<String>, Error> {
+    Ok(db
+        .query_row(
+            "SELECT CASE WHEN active THEN reason END FROM halt_events ORDER BY seq DESC LIMIT 1",
+            [],
+            |r| r.get(0),
+        )
+        .optional()?
+        .flatten())
+}
