@@ -1,5 +1,38 @@
 # Hardening ledger
 
+## Active halt confirmation
+
+[PR #247](https://github.com/d-roak/glitch/pull/247) bound release to the
+active halt. For [#314](https://github.com/d-roak/glitch/issues/314), the
+[journal property](../crates/glitch-journal/tests/halt_confirmation.rs)
+generates 72 cases from six ASCII and Unicode symbols, four lengths, and
+three punctuation marks. Each case records two distinct halts. Confirming
+the superseded reason with a separate review reason must return
+`HaltConfirmation` and preserve the exact active reason after reopening
+SQLite. Confirming the active reason then clears the halt across reopening.
+
+| Revision | Result |
+| --- | --- |
+| [Parent `793638e`](https://github.com/d-roak/glitch/commit/793638e) | The historical API compiles and accepts the review reason alone. Reopening returns `None` instead of `Some("a..")` after the stale `"a."` confirmation attempt. |
+| [Fix `c6ad9f0`](https://github.com/d-roak/glitch/commit/c6ad9f0) and current journal | All 72 cases pass. |
+
+Run the property with
+`cargo test --locked --offline -p glitch-journal --test halt_confirmation`.
+To replay the parent, export it into a temporary directory and adapt only
+the call to the release API. The setup and assertions stay identical.
+
+```sh
+replay=$(mktemp -d)
+property=crates/glitch-journal/tests/halt_confirmation.rs
+git archive 793638e | tar -x -C "$replay"
+sed '/^    match journal.confirm_halt_release/,/^    }/c\    let _ = reviewed_halt;\n    journal.release_halt(review_reason)?;\n    Ok(true)' \
+    "$property" > "$replay/$property"
+(cd "$replay" && CARGO_TARGET_DIR="$replay/target" \
+    cargo test --locked --offline -p glitch-journal --test halt_confirmation)
+```
+
+To replay the fix, archive `c6ad9f0` and copy the property without adapting it.
+
 ## Durable journal halt
 
 [Issue #41](https://github.com/d-roak/glitch/issues/41) and [PR #55](https://github.com/d-roak/glitch/pull/55)
