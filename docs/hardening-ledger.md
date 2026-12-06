@@ -73,6 +73,17 @@ cp tools/tests/ema3_cutoff_test.py "$replay/tools/tests/"
 uv run --offline --no-sync pytest -q -c pyproject.toml "$replay/tools/tests/ema3_cutoff_test.py"
 ```
 
+## Tick capture wall deadline
+
+| Bug | Source | Property | Historical evidence |
+| --- | --- | --- | --- |
+| A paused monotonic clock can leave the collector running beyond its wall budget. | [Issue #33](https://github.com/d-roak/glitch/issues/33), [tracking #294](https://github.com/d-roak/glitch/issues/294) | [`test_wall_deadline_stops_capture_while_monotonic_clock_is_paused`](../tools/hardening/legacy_tick_wall_deadline_test.py) | Passes on `690ae57` and frozen legacy. Removing the wall-time term in a temporary copy makes the test fail at the socket guard. This mutation is supplemental evidence. The original pre-fix `ticks.py` is absent from local Git objects and is required for a historical red run. The [capture declaration](experiments/ticks-001-provenance.json) records its SHA-256 as `dfcf9fa1555796e418c2bf16a51d4ed9970795345d757a13c53b08191c122328`. |
+
+Use Python 3.12+ with pytest, Hypothesis and `websocket-client==1.9.2`, then
+run `python -m pytest tools/hardening/legacy_tick_wall_deadline_test.py`.
+The property isolates the capture clock and rejects any attempted socket
+creation.
+
 ## Polymarket paper collateral reservations
 
 | Bug | Source | Property | Pre-fix failure | Passing revisions |
