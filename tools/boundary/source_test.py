@@ -73,13 +73,16 @@ def test_lab_console_dependency_boundary() -> None:
     # Build dependencies are included, and Cargo must use the existing local cache.
     allowed = set(
         """
-        glitch-py glitch-lab glitch-num
-        block-buffer cc cfg-if const-oid cpufeatures crypto-common dec decnumber-sys
-        digest find-msvc-tools heck hybrid-array itoa libc memchr once_cell paste
-        portable-atomic proc-macro2 pyo3 pyo3-build-config pyo3-ffi pyo3-macros
-        pyo3-macros-backend quote serde serde_core serde_derive serde_json sha2
-        shlex static_assertions syn target-lexicon thiserror thiserror-impl typenum
-        unicode-ident zmij
+        glitch-py glitch-lab glitch-num glitch-canon glitch-store
+        bitflags block-buffer cc cfg-if const-oid cpufeatures crypto-common dec
+        decnumber-sys digest fallible-iterator fallible-streaming-iterator fastrand
+        find-msvc-tools getrandom heck hex hybrid-array itoa libc libsqlite3-sys
+        linux-raw-sys memchr once_cell paste percent-encoding pkg-config proc-macro2
+        pyo3 pyo3-build-config pyo3-ffi pyo3-macros pyo3-macros-backend quote
+        rusqlite rustix ryu ryu-js serde serde_core serde_derive serde_json
+        serde_json_canonicalizer serde_spanned sha2 shlex smallvec static_assertions
+        syn target-lexicon tempfile thiserror thiserror-impl toml toml_datetime
+        toml_parser typenum unicode-ident vcpkg winnow zmij
         """.split()
     )
     tree = subprocess.run(
