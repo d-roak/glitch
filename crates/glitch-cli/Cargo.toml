@@ -16,8 +16,10 @@ path = "src/main.rs"
 [dependencies]
 clap = { version = "4.6.4", default-features = false, features = ["derive", "error-context", "help", "std", "usage"] }
 glitch-engine = { version = "0.1.0", path = "../glitch-engine" }
+glitch-exec-hl = { version = "0.1.0", path = "../glitch-exec-hl" }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 
 [target.'cfg(all(target_os = "linux", target_pointer_width = "64"))'.dev-dependencies]
 libc = "0.2"
+tempfile = "3"
