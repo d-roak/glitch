@@ -530,6 +530,8 @@ name = "glitch-data"
 version = "0.1.0"
 dependencies = [
  "bigdecimal",
+ "glitch-canon",
+ "glitch-polymarket",
  "serde",
  "serde_json",
 ]
