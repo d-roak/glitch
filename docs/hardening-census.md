@@ -5,16 +5,23 @@ and from a missing revision. Passing a property on current code establishes
 current coverage. Historical verification also needs the same assertion to
 fail at an identified pre-fix revision.
 
-The GitHub snapshot included 98 closed issues and 94 merged PRs through #285.
-The inventory reads closed issues and merged PR bodies without a label filter,
-and cross-references first-party main history and commits inside merged PRs.
-Re-run the source queries from the current checkout to include later entries.
+The GitHub snapshot through merged PR #327 includes 116 closed issues,
+114 merged PRs and 180 PR commit entries. The counts exclude closed,
+unmerged PRs. The inventory reads issue and PR bodies without a label
+filter, checks commit subjects inside merged PRs, and cross-references
+first-parent history for fixes made directly on main. The tables track
+identified defects, including fixes embedded in feature PRs.
 
 ```sh
-gh api --paginate 'repos/ziku-io/glitch/issues?state=closed&per_page=100'
-gh api --paginate 'repos/ziku-io/glitch/pulls?state=closed&per_page=100'
-git log origin/main --oneline --regexp-ignore-case --grep='fix\|regression\|incorrect\|repair'
+repo=ziku-io/glitch
+gh api --paginate "repos/$repo/issues?state=closed&per_page=100" --jq '.[] | select(.pull_request == null)'
+gh api --paginate "repos/$repo/pulls?state=closed&per_page=100" --jq '.[] | select(.merged_at != null) | .number'
+gh api --paginate "repos/$repo/pulls/$pr/commits" --jq '.[] | [.sha, .commit.message]'
+git log origin/main --first-parent --oneline --regexp-ignore-case --grep='fix\|regression\|incorrect\|repair'
 ```
+
+Set `pr` to each merged PR number for the commit query. The links below also
+include regression PRs opened after that snapshot.
 
 [Hardening ledger](hardening-ledger.md) holds individual red/green runs,
 their test paths, and recovery instructions.
@@ -26,14 +33,14 @@ their test paths, and recovery instructions.
 | [#13](https://github.com/ziku-io/glitch/issues/13), `fb2ba88` | Backtest input alignment, invalid prices/signals, insolvent-equity recovery, short-history metrics, fill timing and costs. | The generated replacement properties pass on `fb2ba88` and frozen legacy. [Seven mutation reconstructions](hardening-ledger.md#archived-backtest-replacement) fail their targeted checks. Exact pre-fix replay is unverified because the original research gitlink is unavailable. |
 | [#23](https://github.com/ziku-io/glitch/issues/23), `690ae57` | Final covered open settles funding before exit. Later funding sees a flat position. | Same property red and green in #282. |
 | [#26](https://github.com/ziku-io/glitch/issues/26), `690ae57` | An insolvent control cannot discard candidate evidence. | Property passes on the fixed runner in #287. Pre-fix runner unavailable in Git history. The ledger records its frozen source hash. |
-| [#33](https://github.com/ziku-io/glitch/issues/33), `690ae57` | Wall and monotonic durations both bound tick capture, and gaps remain visible. | Commit introducing the collector already includes the fix. The pre-fix source hash is recorded in [the capture provenance](experiments/ticks-001-provenance.json). Original source and generated historical replay remain open. |
-| [#41](https://github.com/ziku-io/glitch/issues/41), [#55](https://github.com/ziku-io/glitch/pull/55) | A journal halt survives restart and blocks exposure increases until an eligible release. | Existing frozen example tests. Generated historical admission and release coverage remain open in this snapshot. |
-| [#42](https://github.com/ziku-io/glitch/issues/42), [#56](https://github.com/ziku-io/glitch/pull/56) | Public snapshot reads use venue-qualified assets and the matching venue baseline. | Existing frozen example tests. Generated historical verification pending. |
+| [#33](https://github.com/ziku-io/glitch/issues/33), `690ae57` | Wall and monotonic durations both bound tick capture, and gaps remain visible. | Commit introducing the collector already includes the fix. The pre-fix source hash is recorded in [the capture provenance](experiments/ticks-001-provenance.json). The generated wall deadline property passes in #297 and detects the missing wall clock under mutation. Exact historical replay still requires the source archive. |
+| [#41](https://github.com/ziku-io/glitch/issues/41), [#55](https://github.com/ziku-io/glitch/pull/55) | A journal halt survives restart and blocks exposure increases until an eligible release. | Historical failure and passing generated admission property in #295 and #309. |
+| [#42](https://github.com/ziku-io/glitch/issues/42), [#56](https://github.com/ziku-io/glitch/pull/56) | Public snapshot reads use venue-qualified assets and the matching venue baseline. | Historical failure and passing venue-qualified property in #310. |
 | [#46](https://github.com/ziku-io/glitch/issues/46), [#60](https://github.com/ziku-io/glitch/pull/60), `d07cb6d` | EMA(3) cutoffs must be integer milliseconds, including values that align exactly as floats or decimals. | Same property red and green in #281. |
 | [#48](https://github.com/ziku-io/glitch/pull/48) | A malformed market must preserve other replication trials. | Same property red and green in #283. |
 | [#48](https://github.com/ziku-io/glitch/pull/48) | The short-window baseline remains exploratory even after a numerical pass. Coverage and market breadth remain in the denominator. | [Generated pre-fix and fixed comparison](hardening-ledger.md#exploratory-replication-classification). |
 | `9ca2d64` | Apply an independent higher-fee stress case to each holdout. | Same property red and green in #291. |
-| `9ca2d64` | Reject changed report inputs and unsupported declarations when resuming RWA reports. | Existing frozen example tests. Generated historical verification pending. |
+| `9ca2d64` | Reject changed report inputs and unsupported declarations when resuming RWA reports. | Historical red and green in #298 for changed cached report inputs. |
 | [#251](https://github.com/ziku-io/glitch/pull/251), `747e0f6` | A paper FOK reserves one rounding quantum per share and honors the exact cash cap. | Same property red and green in #274. Boundary extension landed in #275. |
 | [#251](https://github.com/ziku-io/glitch/pull/251), `7d02cb7` | Reject malformed historical public depth query inputs. | [Generated depth-query property](hardening-ledger.md#polymarket-public-depth-queries) fails on the historical parent and passes on the fix. |
 | [#266](https://github.com/ziku-io/glitch/pull/266) | A duplicate binary reservation cannot debit cash twice, and verified no-fill cancellation releases it once. | [#296](https://github.com/d-roak/glitch/issues/296) adds generated retry and cancellation coverage and reruns the historical cash assertion. |
@@ -59,22 +66,53 @@ the first committed analyzer already includes the correction.
 
 | Source | Behavior | Status |
 | --- | --- | --- |
-| [#5](https://github.com/ziku-io/glitch/pull/5), [#6](https://github.com/ziku-io/glitch/pull/6), `ed481ce` | Auth input validation returns an error on malformed input and credential diagnostics omit key material. | Retired Rust path. Offline builds of historical source and generated coverage pending. |
+| [#5](https://github.com/ziku-io/glitch/pull/5), [#6](https://github.com/ziku-io/glitch/pull/6), `ed481ce` | Auth input validation returns an error on malformed input and credential diagnostics omit key material. | Historical failure and passing parsing and redaction properties in #326. Empty input remains a separate counterexample in #325. |
 | `1ac96c2` | The heartbeat address header must carry the funder address, separate from the API-key header. | [Generated source-binding check](../tools/hardening/retired_heartbeat_headers_test.py) fails on `1ac96c2^` and passes on `1ac96c2`. Set `GLITCH_HISTORICAL_ROOT` to the archive and run the test with pytest and Hypothesis. The companion config change added disabled-by-default settings, and the strategy pointer targets a separate submodule. |
 | [#11](https://github.com/ziku-io/glitch/pull/11), `56e045a` | Repository CI selects only public packages on a checkout without the private strategy submodule. | The generated package coverage remains pending. Offline counterexample [#306](https://github.com/ziku-io/glitch/issues/306): on the fix commit, Cargo still loads the missing private path dependency before running the selected package. |
 | `3309c2f` | An already-verified upstream user takes the verified branch without another signup. | Same generated route property failed on `afa6f96` and passed on `3309c2f`. See [retired waitlist replay](#retired-waitlist-replay). |
-| `afa6f96` | Forward referral identifiers and preserve verification state without showing the already-verified prompt. | Generated API property failed on `7a26b9d` and passed on `afa6f96`. The browser prompt and local storage are outside the API replay. See [retired waitlist replay](#retired-waitlist-replay). |
-| `3d69014` | The health subcommand runs independently of the API startup path. | Retired Docker/API path. Historical offline verification pending. |
+| `afa6f96` | Forward referral identifiers and preserve verification state without showing the already-verified prompt. | Generated API property failed on `7a26b9d` and passed on `afa6f96`. Historical browser-state red and green in #397 for storage and panel choice. See [retired waitlist replay](#retired-waitlist-replay). |
+| `3d69014` | The health subcommand runs independently of the API startup path. | Historical red and green in #327 for the standalone health subcommand. |
 | `d471421` | An empty web public directory is present in the clean Docker build context. | Same clean-context property failed on `201b0a7` and passed on `d471421`. See [retired build replay](#retired-build-replay). |
 | `201b0a7` | Docker build context excludes unavailable strategy crates and pins build tools. | [Generated planner and builder checks](../tools/hardening/retired_api_workspace_test.py) fail on `201b0a7^` because private members are missing and pass on `201b0a7` with the scoped manifest and pinned cargo-chef. Set `GLITCH_HISTORICAL_ROOT` to a clean archive and run the test with pytest and Hypothesis. This checks build inputs without starting Docker. |
 | `6b43477` | Bootstrap supplies the domain default and preserves explicit configuration. | Same synthetic bootstrap property failed on `fe083e6` and passed on `6b43477`. See [retired build replay](#retired-build-replay). |
 | `4f3c874` | Remove broken Optiver course references. | [The source property](../tools/hardening/retired_course_links_test.py) fails on `4f3c874^` and passes on `4f3c874`. It checks removal of the archived video and cross-references, without asserting a historical HTTP response. Set `GLITCH_HISTORICAL_ROOT` to an export of the selected revision and run with pytest and Hypothesis. |
-| [#56](https://github.com/ziku-io/glitch/pull/56), `01a5796` | Documentation uses stable references for unavailable artifacts. Four flagged dependency versions were updated. | The file-based lock-floor property failed on `0de7402` and passed on `01a5796`. See [dependency replay](#dependency-replay). The report-link property is tracked separately. |
+| [#60](https://github.com/ziku-io/glitch/pull/60), `01a5796` | Documentation uses stable references for unavailable artifacts. Four flagged dependency versions were updated. | The file-based lock-floor property failed on `0de7402` and passed on `01a5796`. See [dependency replay](#dependency-replay). The report-link property has historical red and green in #303. |
 | [#250](https://github.com/ziku-io/glitch/pull/250) | Existing workspace path dependencies satisfy Cargo deny's version requirement. | Generated checks failed on `65f3b0e` and passed on `b8198a9`. See [dependency replay](#dependency-replay). |
 
-This is a work ledger. Rows that cover multiple behaviors still need separate
-property assertions where they represent separate bugs. Feature-title PRs and
-the large direct commits need continued diff review for embedded fixes.
+## Additional fixes found in merged PR commits
+
+| Source | Behavior | Historical evidence |
+| --- | --- | --- |
+| [#50](https://github.com/d-roak/glitch/pull/50), `c204d86` | Persist the Polymarket journal checkpoint before recording synthetic acknowledgment evidence. | `68944e1` fails and `c204d86` passes in #368. |
+| [#51](https://github.com/d-roak/glitch/pull/51), `8ec6083` | Require increasing edge for each new paper clip and block an addition when prior edge evidence is absent. | Both properties fail on `c204d86` and pass on `8ec6083` in #365. |
+| [#247](https://github.com/d-roak/glitch/pull/247), `c6ad9f0` | Identify the reviewed halt before clearing it. | Historical failure and passing confirmation property in #321. |
+| [#247](https://github.com/d-roak/glitch/pull/247), `c6ad9f0` | Reject acknowledgment and reconciliation while halted. | `793638e` fails and `c6ad9f0` passes in #364. |
+| [#247](https://github.com/d-roak/glitch/pull/247), `c6ad9f0` | Tie the single-use send permit to the committed intent. | `793638e` returns unit and `c6ad9f0` passes the exact-identity property in #378. |
+| [#248](https://github.com/d-roak/glitch/pull/248), [#252](https://github.com/d-roak/glitch/pull/252), [#253](https://github.com/d-roak/glitch/pull/253), [#265](https://github.com/d-roak/glitch/pull/265) | Version six local Cargo dependencies missed by the #250 check. | All six exact historical edges fail before and pass after in #369. |
+| [#252](https://github.com/d-roak/glitch/pull/252), `32487f3` | Run synthetic research outside the source checkout from an installed wheel. | `44c601f` exits 2 and `32487f3` writes the report in #372. |
+| [#253](https://github.com/d-roak/glitch/pull/253), `78e8a6c` | Route Rust lab bindings through the lab-owned study registry. | Ownership property and historical replay in #339. |
+| [#269](https://github.com/d-roak/glitch/pull/269), `325ac7f` | Remove the duplicate statistics dependency that prevented Cargo from parsing the lab manifest. | `f77655b` fails and `325ac7f` passes with the same manifest property in #373. |
+
+## Remaining historical source and coverage gaps
+
+- [#13](https://github.com/d-roak/glitch/issues/13) needs the original
+  `research` submodule revision to establish a pre-fix failure. [#15](https://github.com/d-roak/glitch/issues/15)
+  has historical P&L replay in #393, percentage sizing in #395, and the
+  overlapping reconciliation completion fix in #386. The no-op graph exit
+  in `4acb192:engine/src/runtime.rs` was retired at `fb2ba88` along with the
+  graph interpreter. There is no equivalent graph entry point on the fixed
+  side to use for a historical red/green replay.
+- [#26](https://github.com/d-roak/glitch/issues/26) and [#33](https://github.com/d-roak/glitch/issues/33)
+  need the pre-fix `replication.py` and `ticks.py` listed with SHA-256
+  fingerprints in the ledger. Mutation failures provide supplemental evidence.
+- The [#11](https://github.com/d-roak/glitch/pull/11) clean-checkout build
+  still fails at the claimed fix. See the counterexample below.
+- The [#212](https://github.com/d-roak/glitch/pull/212) follow-up separated
+  the locked parity workspace from the binding build and restored Python
+  parity discovery. Both historical properties are in #377.
+- Review remaining feature-only diffs for behavior changes beyond their
+  commit descriptions. A feature lacking a previously existing entry point
+  does not by itself establish a historical defect.
 
 ## Retired CI package selection counterexample
 
