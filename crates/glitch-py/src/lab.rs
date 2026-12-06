@@ -8,11 +8,26 @@ use glitch_lab::{
 use pyo3::{exceptions::PyValueError, prelude::*};
 use serde_json::json;
 
-const USAGE: &str = "Usage: glitch-lab compare INPUT [--json]\n\
-                     \x20      glitch-lab report INPUT [--format html|markdown] [--json]\n";
+const COMPARE_USAGE: &str = "glitch-lab compare INPUT [--json]";
+const REPORT_USAGE: &str = "glitch-lab report INPUT [--format html|markdown] [--json]";
+
+fn usage() -> String {
+    format!("Usage: {COMPARE_USAGE}\n       {REPORT_USAGE}\n       {SERVE_USAGE}\n")
+}
 
 #[pyfunction]
 pub(crate) fn lab_main(py: Python<'_>, argv: Vec<String>) -> PyResult<String> {
+    if let [command, flag] = argv.as_slice()
+        && matches!(flag.as_str(), "--help" | "-h")
+        && let Some(help) = match command.as_str() {
+            "compare" => Some(COMPARE_USAGE),
+            "report" => Some(REPORT_USAGE),
+            "serve" => Some(SERVE_USAGE),
+            _ => None,
+        }
+    {
+        return Ok(format!("Usage: {help}\n"));
+    }
     if let Some((command, args)) = argv.split_first()
         && command == "serve"
     {
@@ -29,12 +44,12 @@ fn run(argv: &[String]) -> Result<String, Box<dyn std::error::Error>> {
     };
     let (path, report_format) = match args {
         [] | ["--help" | "-h"] if !json_output => {
-            return Ok(format!("{USAGE}       {SERVE_USAGE}\n"));
+            return Ok(usage());
         }
         ["compare", path] => (path, None),
         ["report", path] => (path, Some("html")),
         ["report", path, "--format", format @ ("html" | "markdown")] => (path, Some(*format)),
-        _ => return Err(USAGE.trim_end().into()),
+        _ => return Err(usage().trim_end().into()),
     };
     if path.starts_with('-') {
         return Err(

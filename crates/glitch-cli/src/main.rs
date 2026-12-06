@@ -1,0 +1,62 @@
+//! Offline operator commands implemented by the Rust workspace.
+
+use std::io::{self, Write};
+use std::process::ExitCode;
+
+use clap::{Parser, Subcommand};
+use glitch_engine::catalog::{Coverage, STRATEGIES};
+use serde::Serialize;
+
+#[derive(Parser)]
+#[command(
+    about = "Hyperliquid and Polymarket research tools",
+    disable_help_subcommand = true
+)]
+struct Cli {
+    #[command(subcommand)]
+    command: OperatorCommand,
+}
+
+#[derive(Subcommand)]
+enum OperatorCommand {
+    /// List single-instrument signal rules.
+    Strategies,
+}
+
+#[derive(Serialize)]
+struct StrategyRow {
+    name: &'static str,
+    interval: &'static str,
+    coin: Option<&'static str>,
+    coverage: &'static str,
+}
+
+fn write_strategies(mut output: impl Write) -> io::Result<()> {
+    let rows: Vec<_> = STRATEGIES
+        .iter()
+        .map(|rule| StrategyRow {
+            name: rule.name,
+            interval: rule.interval,
+            coin: rule.coin,
+            coverage: match rule.coverage {
+                Coverage::Series => "series",
+                Coverage::Latest => "latest",
+            },
+        })
+        .collect();
+    serde_json::to_writer_pretty(&mut output, &rows)?;
+    writeln!(output)
+}
+
+fn main() -> ExitCode {
+    let result = match Cli::parse().command {
+        OperatorCommand::Strategies => write_strategies(io::stdout().lock()),
+    };
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("{error}");
+            ExitCode::FAILURE
+        }
+    }
+}
