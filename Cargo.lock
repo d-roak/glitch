@@ -271,9 +271,13 @@ dependencies = [
 name = "glitch-engine"
 version = "0.1.0"
 dependencies = [
+ "glitch-canon",
  "glitch-num",
+ "rustix",
  "serde",
  "serde_json",
+ "tempfile",
+ "thiserror",
 ]
 
 [[package]]
