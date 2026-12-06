@@ -4,13 +4,12 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass
 from decimal import Decimal
 from pathlib import Path
 
 from quant.candidates import ALL_CANDIDATES, signals_for
-from quant.data import Candle, Dataset, Funding, load_dataset, validate_dataset
+from quant.data import Dataset, load_dataset, validate_dataset
 from quant.paper import simulate
 from quant.statistics import Statistics, trade_statistics
 
@@ -67,19 +66,13 @@ class Trial:
         return not self.reasons
 
 
-def evaluate_trial(
-    dataset: Dataset,
-    candidate: str,
-    *,
-    sz_decimals: int,
-    signal: Callable[[tuple[Candle, ...], tuple[Funding, ...], str], Sequence[float]] = signals_for,
-) -> Trial:
+def evaluate_trial(dataset: Dataset, candidate: str, *, sz_decimals: int) -> Trial:
     validate_dataset(dataset)
     if dataset.interval != "1h" or len(dataset.candles) < 1000:
         raise ValueError("Batch requires at least 1000 contiguous hourly candles")
     if any(bar.volume == 0 or bar.trades == 0 for bar in dataset.candles):
         raise ValueError("Unobserved liquidity: zero-volume or zero-trade candle")
-    signals = signal(dataset.candles, dataset.funding, candidate)
+    signals = signals_for(dataset.candles, dataset.funding, candidate)
     rwa = ":" in dataset.coin
 
     def run(start: int, end: int, *, stress: bool) -> Statistics:

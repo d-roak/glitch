@@ -7,17 +7,20 @@ import hashlib
 import json
 import sys
 import time
-from array import array
 from bisect import bisect_left
 from dataclasses import asdict, replace
+from decimal import Decimal
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any
 
 from glitch import _native, techniques
 from glitch.techniques import TECHNIQUES, Batch
 
-from quant.batch import MARKETS, Market, Trial, evaluate_trial
-from quant.data import MAX_BYTES, Candle, Dataset, Funding, decode_dataset
+from quant.batch import MARKETS, Block, Market, Trial, consistency_reasons, evaluate_trial
+from quant.data import MAX_BYTES, Dataset, load_dataset
+from quant.paper import simulate
+from quant.statistics import Statistics, trade_statistics
 from quant.technique import CausalityReport, check_batch_causality
 
 UNAVAILABLE = "Declared dataset unavailable; no shortened-window substitute"
@@ -58,8 +61,47 @@ def _causality(dataset: Dataset, candidate: str, seed: int) -> CausalityReport:
     )
 
 
-def _signal(candles: tuple[Candle, ...], funding: tuple[Funding, ...], candidate: str) -> array[int]:
-    return TECHNIQUES[candidate].signal(Batch(candles, funding), None)
+def _evaluate_registered(dataset: Dataset, market: Market, candidate: str) -> Trial:
+    # Freeze this candidate-independent wiring against the legacy batch artifacts.
+    if dataset.interval != "1h" or len(dataset.candles) < 1000:
+        raise ValueError("Batch requires at least 1000 contiguous hourly candles")
+    if any(bar.volume == 0 or bar.trades == 0 for bar in dataset.candles):
+        raise ValueError("Unobserved liquidity: zero-volume or zero-trade candle")
+    signals = TECHNIQUES[candidate].signal(Batch(dataset.candles, dataset.funding), None)
+    if signals.typecode != "b" or len(signals) != len(dataset.candles) or set(signals) - {-1, 0, 1}:
+        raise ValueError("Expected one signed-byte direction per bar, in {-1, 0, 1}")
+    rwa = ":" in market.coin
+    cost_cases = (
+        (Decimal(9) if rwa else Decimal("4.5"), Decimal(2), True),
+        (Decimal(27 if rwa else 9), Decimal(10), False),
+    )
+
+    def evaluate(start: int, end: int) -> Block:
+        bars = dataset.candles[start:end]
+        start_ms, end_ms = bars[0].start_ms, bars[-1].end_ms
+        events = tuple(event for event in dataset.funding if start_ms <= event.time_ms < end_ms)
+
+        def stats(fee: Decimal, slippage: Decimal, credit: bool) -> Statistics:
+            result = simulate(
+                bars,
+                events,
+                signals[start:end],
+                sz_decimals=market.sz_decimals,
+                fee_bps=fee,
+                slippage_bps=slippage,
+                credit_funding=credit,
+            )
+            return trade_statistics(result, bars, events, credit_funding=credit)
+
+        base_case, stress_case = cost_cases
+        return Block(start_ms, end_ms, stats(*base_case), stats(*stress_case))
+
+    count = len(dataset.candles)
+    full = evaluate(0, count)
+    blocks = tuple(evaluate(count * i // 5, count * (i + 1) // 5) for i in range(5))
+    return Trial(
+        market.coin, candidate, full.base, full.stress, blocks, consistency_reasons(full.base, full.stress, blocks)
+    )
 
 
 def _plan(path: Path) -> tuple[str, str]:
@@ -86,8 +128,12 @@ def _plan(path: Path) -> tuple[str, str]:
     return frozen, digest
 
 
-def _dataset(content: bytes, market: Market) -> Dataset:
-    dataset = decode_dataset(content)
+def _dataset(content: bytes, market: Market, output: Path) -> Dataset:
+    # The frozen loader accepts a path. Decode exactly the bytes used for the manifest hash.
+    with TemporaryDirectory(dir=output) as directory:
+        snapshot = Path(directory) / "dataset.json"
+        snapshot.write_bytes(content)
+        dataset = load_dataset(snapshot)
     if dataset.coin != market.coin or dataset.network != "mainnet":
         raise ValueError("Dataset market/network differs from declared input")
     return dataset
@@ -132,6 +178,7 @@ def run_parity(plan: Path, cache: Path, output: Path) -> str:
     inputs: dict[str, tuple[Market, str]] = {}
     files: dict[str, tuple[str, str]] = {}
     datasets: dict[str, Dataset] = {}
+    dataset_hashes: dict[str, str] = {}
     common_window: tuple[int, int] | None = None
     for market in MARKETS:
         market_id = market.coin.replace(":", "-")
@@ -149,7 +196,7 @@ def run_parity(plan: Path, cache: Path, output: Path) -> str:
         except FileNotFoundError:
             pass  # The runner records all cells for this absent dataset as unavailable.
         else:
-            dataset = _dataset(content, market)
+            dataset = _dataset(content, market, output)
             window = (dataset.start_ms, dataset.end_ms)
             if common_window is not None and window != common_window:
                 raise ValueError("All datasets must cover the same declared window")
@@ -168,6 +215,7 @@ def run_parity(plan: Path, cache: Path, output: Path) -> str:
             )
             files[market_id] = (str(source), str(provenance))
             datasets[market.coin] = dataset
+            dataset_hashes[market.coin] = digest
 
         for candidate in TECHNIQUES:
             cell_id = f"{market_id}-{candidate}"
@@ -182,8 +230,11 @@ def run_parity(plan: Path, cache: Path, output: Path) -> str:
 
     def evaluate(cell_id: str, content: bytes, seed: str) -> str:
         market, candidate = inputs[cell_id]
-        dataset = _dataset(content, market)
-        trial = evaluate_trial(dataset, candidate, sz_decimals=market.sz_decimals, signal=_signal)
+        # Rust supplies the same bytes from which the cached Dataset was decoded.
+        dataset = datasets[market.coin]
+        if hashlib.sha256(content).hexdigest() != dataset_hashes[market.coin]:
+            raise ValueError("Verified dataset differs from the decoded snapshot")
+        trial = _evaluate_registered(dataset, market, candidate)
         causality = _causality(dataset, candidate, int(seed, 16))
         return _encode({"trial": _trial_bytes(trial), "causality": asdict(causality)})
 
