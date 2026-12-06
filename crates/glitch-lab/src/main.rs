@@ -2,8 +2,26 @@ use std::io;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+use glitch_lab::viewer::{SERVE_USAGE, serve_command};
+
 fn main() -> ExitCode {
-    let mut args = std::env::args_os().skip(1);
+    let mut args = std::env::args_os().skip(1).peekable();
+    if args.peek().is_some_and(|command| command == "serve") {
+        let options: Result<Vec<_>, _> = args.skip(1).map(|arg| arg.into_string()).collect();
+        return match options {
+            Ok(options) => match serve_command(&options, || true) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("glitch-lab: {error}");
+                    ExitCode::FAILURE
+                }
+            },
+            Err(_) => {
+                eprintln!("glitch-lab: serve arguments must be UTF-8");
+                ExitCode::FAILURE
+            }
+        };
+    }
     if let (Some(command), Some(source), Some(destination), None) =
         (args.next(), args.next(), args.next(), args.next())
         && command == "import-legacy"
@@ -25,5 +43,6 @@ fn main() -> ExitCode {
     }
 
     eprintln!("Usage: glitch-lab import-legacy <checkout> <registry-directory>");
+    eprintln!("       {SERVE_USAGE}");
     ExitCode::FAILURE
 }

@@ -60,7 +60,7 @@ fn summary(comparison: &Comparison) -> String {
     )
 }
 
-fn html_text(text: &str) -> String {
+pub(crate) fn html_text(text: &str) -> String {
     text.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")

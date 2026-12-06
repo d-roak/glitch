@@ -107,3 +107,28 @@ def test_lab_console_dependency_boundary() -> None:
     )
     packages = {line.split(maxsplit=1)[0] for line in tree.stdout.splitlines() if line}
     assert not packages - allowed
+
+
+def test_lab_viewer_transport_only_accepts_inbound_connections() -> None:
+    lab = ROOT / "crates" / "glitch-lab" / "src"
+    transport = lab / "viewer" / "http.rs"
+    for source in lab.rglob("*.rs"):
+        text = source.read_text(encoding="utf-8")
+        for marker in (
+            "glitch_collect",
+            "glitch_journal",
+            "glitch_exec",
+            "UdpSocket",
+            "ToSocketAddrs",
+            "TcpStream::",
+            ".connect(",
+            "std::os::",
+            "unsafe {",
+        ):
+            assert marker not in text, (source, marker)
+        if source.is_relative_to(lab / "viewer"):
+            assert "std::process" not in text
+        if source != transport:
+            assert "TcpListener" not in text
+            assert "TcpStream" not in text
+    assert "TcpListener::bind(bind)" in transport.read_text(encoding="utf-8")
