@@ -6,6 +6,7 @@ dev = [
     "pip-audit==2.9.0",
     "glitch[research]",
     "hypothesis==6.170.29",
+    "hyperliquid-python-sdk==0.22.0", # Import dependency of the archived journal regression.
 ]
 
 [tool.pytest.ini_options]
