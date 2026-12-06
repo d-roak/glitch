@@ -63,7 +63,22 @@ The sampled check and synthetic fixture provide migration diagnostics.
 
 ## Remaining integration
 
-This example uses the existing JSON cache and the audited Python accounting
-engine. Arrow transport and independent Rust execution and accounting parity
-remain separate work. The original archived declarations and results retain
-their code hashes. Replay of a frozen old study requires its original sources.
+The worked example still uses the JSON cache and the Python accounting engine.
+The Rust core now provides a separate `hourly-paper-v1` replay for hourly
+three-direction signals. Run its offline regression fixture from the checkout.
+
+```sh
+cargo test --locked --offline -p glitch-engine --test hourly_paper
+```
+
+The replay rounds decimal products to 24 fractional places with half-even
+rounding. It rounds the entry budget down, unit cost up, and the final order
+size down to the declared lot precision. Funding at the open applies to the
+position carried into that open, including the terminal exit. Intrabar funding
+uses the candle open as a mark proxy. The replay returns fills, marked equity,
+net funding debits, and skipped entries. It rejects insolvent paths.
+
+Connecting the Rust replay to the TOML study, Arrow inputs, statistics and
+consistency reports remains separate work. The original archived declarations
+and results retain their code hashes. Replay of a frozen old study requires
+its original sources.
