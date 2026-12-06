@@ -24,7 +24,14 @@ uv sync --locked
 just verify
 ```
 
-`just verify` includes the local [Rust parity checks](docs/parity.md). GitHub Actions runs the Python verification commands and `just audit` equivalent on pull requests and pushes to `main`, with pinned action commits and read-only repository permissions.
+Use the [Rust development guide](docs/rust.md) to install the pinned toolchain and
+run the pre-push checks. Start with the [architecture](docs/architecture.md)
+and [offline lab walkthrough](docs/lab/worked-example.md) for new research.
+
+## Legacy Python commands
+
+The commands below use the historical Python implementation, which remains
+in the tree pending [#201](https://github.com/ziku-io/glitch/issues/201).
 
 With `uv` and `just` installed and the local wallet config present, double-click `run.command` on macOS or run:
 

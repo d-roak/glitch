@@ -1,18 +1,31 @@
 # Documentation
 
+## Rust core and research lab
+
+- [Architecture](architecture.md) covers the Rust core, Python research layer, and venue boundaries.
+- [Rust development](rust.md) covers the toolchain, dependency allowlist, and checks.
+- [Lab worked example](lab/worked-example.md) shows the offline study workflow.
+- [Golden fixtures](golden-fixtures.md) documents the committed verification inputs.
+- [Legacy source snapshot](../legacy/FREEZE.md) records the Python freeze and archive status.
+- [Migration inventory](migration.md) records the retired product and retained assets.
+
+## Research and historical operations
+
+The research protocols and reports below preserve their original assumptions and
+results. Commands using the legacy Python operator CLI remain relevant to that
+implementation while [#201](https://github.com/ziku-io/glitch/issues/201) is open.
+
 - [International Polymarket](polymarket.md): contract rules, fee-aware paired outcomes, capped entries, synthetic tests and the HTTP 451 live-access blocker.
 - [Polymarket synthetic results](experiments/polymarket-scenarios-001.md): 60 deterministic accounting checks, with no market-profit claim.
 - [Public-wallet and copy-trading research](polymarket-copy-trading.md): screening hypotheses, delayed-copy protocol and reasons wallet profits may not be reproducible.
 - [Internet research ledger](experiments/internet-research-001.md): published ideas, all attempted comparisons and source-quality remarks.
 
-- [Architecture](architecture.md): component boundaries and safety properties.
 - [Research protocol](research.md): causal evaluation and promotion criteria.
 - [Market data](data.md): source, dataset schema and coverage checks.
 - [Strategy catalog and BTC preview](strategy-catalog.md)
 - [Risk](risk.md): account exposure, accounting and rejection rules.
 - [EMA(3) offline verification](ema3.md)
 - [Execution](execution.md): testnet, paper and live controls.
-- [Migration inventory](migration.md): retired systems and retained assets.
 - [Rust rewrite risks and rollback](rust-rewrite-risk.md)
 - [Wallet checks](wallet.md): public balances and observed cost reporting.
 - [Initial strategy screen](experiments/initial-screen.md): parameters and measured paper results.
@@ -36,7 +49,7 @@
 - [Daily relative reversal](ibs.md): fixed BTC/ETH/SOL IBS ranks, paired cash accounting and delayed execution.
 - [First daily reversal result](experiments/ibs-001.md): 198 daily pairs, rejected under both costs and delayed execution.
 
-## Default-venue session equity
+## Legacy default-venue session equity
 
 Run `uv run glitch daily-baseline --network testnet --account-address <public-address> --journal <daemon.sqlite3> --session-baseline` to establish first-seen equity for the current UTC day. The journal binds to the account and network and records the establishment and its session scope together. After a restart, run the same command without the flag to read against the stored baseline. At UTC rollover the command requires a current-day observation and a new explicit opt-in if the day has no baseline.
 

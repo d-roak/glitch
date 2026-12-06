@@ -6,33 +6,27 @@ Research Hyperliquid crypto/RWA perpetual algorithms and Polymarket BTC/ETH/SOL 
 
 ## Repository map
 
-- `quant/data.py`: validated public market history and dataset provenance.
-- `quant/backtest.py`, `quant/strategy.py`: causal evaluation and baseline algorithms.
-- `quant/risk.py`: decimal order validation, account exposure and fill accounting.
-- `quant/execution.py`: official SDK boundary, SQLite order journal and reconciliation.
-- `quant/cli.py`: explicit operator commands. Imports never contact the exchange.
-- `docs/`: architecture, research assumptions, data contracts and operating procedures.
-- `quant/paper.py`: offline next-open fills with lot precision, fees and funding.
-- `quant/experiment.py`: fixed candidates, chronological selection and sealed holdout reports.
-- `quant/wallet.py`: public account balances and observed costs; no signing.
-- `quant/candidates.py`, `quant/batch.py`: fixed exploratory comparisons across crypto and RWA markets.
-- `quant/statistics.py`: net round-trip accounting, win rates and trade-risk metrics.
-- `quant/observe.py`: public prospective market snapshots; no wallet access, fills or performance claims.
-- `quant/forward.py`: offline continuous-state study replay; old declarations cannot become prospective performance evidence.
-- `quant/account.py`: native account-state validation and exchange-clock evidence for the execution boundary.
-- `quant/relative.py`, `quant/pair_experiment.py`: frozen five-minute pair research, two-leg paper costs and immutable offline replay.
-- `quant/public_http.py`: shared weighted pacing and scoped request-attempt budgets for public reads.
-- `quant/published.py`, `quant/replication.py`: source-backed fixed-rule adaptations and a complete cached-data trial ledger.
-- `quant/carry.py`, `quant/carry_data.py`, `quant/carry_experiment.py`: HYPE spot/perpetual carry research only, with separate collateral accounting; no spot execution support.
-- `quant/unit_carry.py`: fixed BTC/ETH or separately declared SOL carry studies with verified Unit token IDs and cached perpetual histories.
-- `quant/ibs.py`: fixed daily BTC/ETH/SOL relative-reversal research with two cash sleeves and paired-trade accounting.
-- `quant/ticks.py`, `quant/tick_schema.py`, `quant/tick_transport.py`: bounded public WebSocket recordings with archived source, redacted trade addresses and explicit gap events.
-- `quant/tick_quality.py`, `quant/tick_probe.py`: offline integrity/coverage checks and a fixed delayed top-of-book imbalance diagnostic; no inferred fills or strategy passes.
-- `quant/polymarket.py`: validated binary contracts, depth/fee accounting and fixed paper hypotheses.
-- `quant/polymarket_research.py`: deterministic synthetic diagnostics; no observed opportunities or profit claims.
-- `python/src/glitch/models/binary_fair_value.py`: the versioned offline normal-price scenario technique. The legacy scenario generator remains the CLI implementation.
-- `quant/polymarket_execution.py`: separate paper-first single-leg SDK boundary and durable intent journal; live setup requires an independently verified market reader that is not included.
-- `quant/whale_data.py`, `quant/whale_analysis.py`, `quant/whale_study.py`: bounded public-wallet archives and offline inventory reconstruction; no signing or copy-order execution.
+- `crates/glitch-num/`: exact decimals, explicit rounding, and integer ticks and lots.
+- `crates/glitch-canon/`: strict canonical JSON, SHA-256, and provenance manifests.
+- `crates/glitch-risk/`: account and order validation, exposure, and binary risk limits.
+- `crates/glitch-data/`: market data types and validation, including public tick archives.
+- `crates/glitch-polymarket/`: binary contracts, depth, fees, and paper accounting.
+- `crates/glitch-engine/`: deterministic carry, daily reversal, forward replay, and inventory accounting.
+- `crates/glitch-stats/`: trade statistics and research diagnostics.
+- `crates/glitch-store/`: append-only SQLite registry and content-addressed artifacts.
+- `crates/glitch-lab/`: study declarations, runner, evidence ledgers, reports, and read-only viewer.
+- `crates/glitch-collect/`: bounded public market, tick, and account reads.
+- `crates/glitch-journal/`: durable order intents, send permits, and reconciliation.
+- `crates/glitch-exec-hl/`: reserved for the Hyperliquid execution boundary.
+- `crates/glitch-exec-pm/`: reserved for the Polymarket execution boundary.
+- `crates/glitch-cli/`: reserved for shared operator command wiring.
+- `crates/glitch-py/`: PyO3 bindings for the Python research layer.
+- `crates/glitch-parity/`: standalone fixture diagnostics outside the main Cargo workspace.
+- `python/`: strategy techniques, research API, and lab launcher.
+- `quant/`: legacy Python implementation awaiting archival under #201. The current Python operator command still uses it.
+- `legacy/`: source freeze manifest and archive status. The read-only Python source archive belongs here after #201.
+- `golden/`: committed fixtures and their append-only manifest.
+- `docs/`: architecture, research assumptions, data contracts, and operating procedures.
 
 ## Workflow
 
@@ -40,7 +34,8 @@ Research Hyperliquid crypto/RWA perpetual algorithms and Polymarket BTC/ETH/SOL 
 2. Open a GitHub issue in `ziku-io/glitch` before a fix or feature. Record the failure and verification.
 3. Write rejection and accounting regression tests before financial behavior changes.
 4. Review signing, orders, risk and credentials with the audit skill.
-5. Run `just verify`. Commit, push, deploy and remote repository changes require explicit instructions.
+5. Update regression tests and relevant golden fixtures in the same PR as Rust accounting or risk changes. Assign a new engine ID for an accounting behavior change.
+6. Run `just verify`. Commit, push, deploy and remote repository changes require explicit instructions. Use `just verify` as the pre-push check and `just audit` for dependency advisories.
 
 ### Direct-to-main exception
 
@@ -75,13 +70,19 @@ For `ziku-io/glitch`, direct commits and non-force pushes to `main` are permitte
 - Bind every outcome token to its exact condition and rules. Current 5m/15m/4h Chainlink TWAP contracts and hourly Binance-candle contracts are different payoff definitions. A perpetual price is not a binary probability or a guaranteed hedge.
 - Complete-set and cross-contract candidates require executable depth, current nonlinear fees and matched payoff rules. Separate orders are not atomic. Pending/unknown legs consume risk budget. Never equate matched status with final settlement.
 - Incremental entries use capped equal-size tranches after a fresh conservative probability edge. No martingale or adding merely because a position lost value. Synthetic scenarios prove accounting only, never profitability.
+- Money paths use exact decimals and explicit rounding. No `f32` or `f64` in money paths. Validate integer ticks and lots at venue boundaries.
+- The study registry and evidence ledgers are append-only.
+- Frozen legacy code is never edited.
+- Research, bindings and the viewer must stay independent of execution, signing, order journals and outbound network code. Public collectors must stay independent of execution, signing and credentials.
 
 ## Code and tests
 
-Python 3.12+, `uv`, Ruff, strict mypy and pytest. Typed signatures; small dataclasses; stdlib before dependencies. Co-locate tests as `*_test.py`. Mock only network edges. JSON/config schemas reject unknown fields. No silent exception handlers or implicit financial defaults.
+Use Rust for the deterministic core, accounting, risk, data, evidence storage, runner, public collection, operator CLI, and execution. Use Python for strategy testing, research techniques, notebooks, plotting, and thin bindings. Use the rustup pin in `rust-toolchain.toml` and Python 3.12+ with the CI-pinned `uv`, Ruff, strict mypy, and pytest. Prefer the standard libraries and workspace crates. Follow the [approved dependency allowlist](docs/rust.md#dependency-allowlist-v1) and record an owner decision in an issue before adding an unlisted dependency or a new dependency to a money-path crate.
+
+Use typed Python signatures and small dataclasses. Co-locate Python tests as `*_test.py`. Mock only network edges. JSON/config schemas reject unknown fields. No silent exception handlers or implicit financial defaults.
 
 ## Scope boundaries
 
 No public webapp, customer auth, billing, waitlist, visual strategy graph or generic multi-venue router. Polymarket crypto up/down execution is the explicit exception added by the owner, not permission to restore the retired product.
 
-Research results viewer: the owner allows a local, read-only viewer and static reports for the research framework (issues #128 and #157). It binds to loopback or an explicitly chosen tailnet address and has no authentication, accounts, order submission, wallet access, signing or outbound calls. It must never import the execution or wallet modules. It is not the retired webapp and is not permission to restore it. Do not restore archived code without a concrete need and a GitHub issue.
+Research results viewer: the owner allows a local, read-only viewer and static reports for the research framework (issues #128 and #157). It binds to loopback or an explicitly chosen tailnet address and has no authentication, accounts, order submission, wallet access, signing or outbound calls. The Rust viewer must stay isolated from execution, signing, and wallet reads. Only the owner may unseal holdouts, which remain permanently ineligible for reuse as unseen evidence. It is not the retired webapp and is not permission to restore it. Do not restore archived code without a concrete need and a GitHub issue.
