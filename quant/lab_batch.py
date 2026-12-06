@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
+import sys
 import time
 from array import array
 from bisect import bisect_left
@@ -262,3 +264,22 @@ def _compare_results(
     if not counts["compared_trials"]:
         raise ValueError("No cached markets available for parity")
     return summary
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("plan", type=Path)
+    parser.add_argument("cache", type=Path)
+    parser.add_argument("output", type=Path)
+    args = parser.parse_args()
+    try:
+        summary = run_parity(args.plan, args.cache, args.output)
+    except (ValueError, OSError) as error:
+        print(f"batch-parity: {error}", file=sys.stderr)
+        return 2
+    sys.stdout.write(summary)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

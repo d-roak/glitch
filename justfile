@@ -45,4 +45,4 @@ verify-polymarket:
 
 # Compare against the owner's local cache; use a new output directory per run.
 parity-real cache output:
-    uv run --offline --locked glitch-lab batch-parity docs/lab/worked-example.toml "{{cache}}" "{{output}}"
+    uv run --offline --locked python -m quant.lab_batch docs/lab/worked-example.toml "{{cache}}" "{{output}}"

@@ -1,5 +1,6 @@
 import json
 import subprocess
+import sys
 from decimal import Decimal
 from pathlib import Path
 
@@ -10,6 +11,7 @@ from quant.batch import run_batch
 from quant.data import save_dataset
 
 PLAN = Path("docs/lab/worked-example.toml")
+PARITY = [sys.executable, "-m", "quant.lab_batch"]
 
 
 def test_worked_example_command(tmp_path: Path) -> None:
@@ -19,7 +21,7 @@ def test_worked_example_command(tmp_path: Path) -> None:
     save_dataset(synthetic_dataset("BTC"), cache / "datasets/btc-initial-4800h.json")
     save_dataset(synthetic_dataset("xyz:GOLD"), cache / "reports/rwa-initial/xyz-GOLD-dataset.json")
     output = tmp_path / "study"
-    command = ["glitch-lab", "batch-parity", str(PLAN), str(cache), str(output)]
+    command = [*PARITY, str(PLAN), str(cache), str(output)]
     run = subprocess.run(command, capture_output=True, text=True)
     assert run.returncode == 0, run.stderr
     result = json.loads(run.stdout)
@@ -57,7 +59,7 @@ def test_worked_example_command(tmp_path: Path) -> None:
 def test_empty_cache_fails_but_retains_unavailable_trials(tmp_path: Path) -> None:
     output = tmp_path / "study"
     run = subprocess.run(
-        ["glitch-lab", "batch-parity", str(PLAN), str(tmp_path), str(output)],
+        [*PARITY, str(PLAN), str(tmp_path), str(output)],
         capture_output=True,
         text=True,
     )
@@ -76,7 +78,7 @@ def test_nonmatching_plan_rejected(tmp_path: Path, changes: str) -> None:
     plan.write_text("\n".join(changes if line.startswith(f"{key} = ") else line for line in content.splitlines()))
     output = tmp_path / "study"
     run = subprocess.run(
-        ["glitch-lab", "batch-parity", str(plan), str(tmp_path), str(output)],
+        [*PARITY, str(plan), str(tmp_path), str(output)],
         capture_output=True,
         text=True,
     )
@@ -90,7 +92,7 @@ def test_mislabeled_cached_market_rejected(tmp_path: Path) -> None:
     (cache / "datasets").mkdir(parents=True)
     save_dataset(synthetic_dataset("ETH"), cache / "datasets/btc-initial-4800h.json")
     run = subprocess.run(
-        ["glitch-lab", "batch-parity", str(PLAN), str(cache), str(tmp_path / "study")],
+        [*PARITY, str(PLAN), str(cache), str(tmp_path / "study")],
         capture_output=True,
         text=True,
     )

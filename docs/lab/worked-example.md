@@ -26,8 +26,8 @@ uv sync --locked
 uv run --offline --locked pytest -v python/tests/batch_techniques_test.py python/tests/worked_example_test.py
 ```
 
-The test writes synthetic BTC and HIP-3 gold histories, runs
-`glitch-lab batch-parity`, and compares four trial files byte for byte. It
+The test writes synthetic BTC and HIP-3 gold histories, runs the
+parity harness, and compares four trial files byte for byte. It
 also verifies the 18 unavailable cells, nonzero trade counts, fee and funding
 stress accounting, and rejection of an incompatible declaration.
 
@@ -42,9 +42,10 @@ just parity-real . target/hourly-batch-parity
 uv run --offline --locked glitch-lab report target/hourly-batch-parity/comparison.json --format markdown
 ```
 
-The CLI freezes the TOML through Rust, registers the cache with content and
+The checkout’s parity harness freezes the TOML through Rust, registers the cache with content and
 provenance hashes, and uses the Rust study runner to persist all terminal
-outcomes in `study.sqlite3`. The registered technique and legacy signal each
+outcomes in `study.sqlite3`. The standalone lab wheel provides the runner and report renderer. The checkout
+owns the parity harness and its legacy dependencies. The registered technique and legacy signal each
 feed the same Python evaluator. The stress case raises fees and slippage and
 excludes funding receipts. Identical trial JSON covers both cost cases, exact
 Decimal strings, every block, and consistency reasons. Missing markets remain
