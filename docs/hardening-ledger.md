@@ -21,3 +21,30 @@ To replay the historical comparison, export each original revision with
 `Cargo.toml`, `Cargo.lock`, and `tests/paper_fee_reserve.rs` to the same paths
 inside each export and run the command there. The path dependencies then
 compile against each export's original paper preparation and market code.
+
+## Frozen EMA(3) cutoff
+
+| Revision | Result with the same Hypothesis property |
+| --- | --- |
+| [Pre-fix commit](https://github.com/d-roak/glitch/commit/68e8cdd9df88cdaedc0a38aac05352295013cc9b) | 3 failed. At minute 30, the aligned float `1800000.0` and `Decimal('1800000')` both fail the exception-type assertion because slicing raises `TypeError`. The fractional float `1800000.5` fails the message assertion because the alignment check rejects it. |
+| [Type-check fix](https://github.com/d-roak/glitch/commit/d07cb6dd4b950d1c82584703c0a2f5a184cabe6e) | 3 passed. The evaluator raises the integer-timestamp `ValueError` for all three representations. |
+| Frozen evaluator on current main ([fix shipped in PR #60](https://github.com/d-roak/glitch/pull/60)) | 3 passed. The generated examples also verify that the corresponding integer cutoffs select a window starting 30 minutes earlier. |
+
+The property uses a synthetic hour of candles and makes no exchange requests.
+With the locked development environment already installed, run it offline:
+
+```sh
+uv run --offline --no-sync pytest -q tools/tests/ema3_cutoff_test.py
+```
+
+To replay the historical comparison, run this from the repository root with
+`rev` set to either historical commit above. The same test imports the original
+`quant` sources from the temporary export.
+
+```sh
+replay=$(mktemp -d)
+mkdir -p "$replay/legacy" "$replay/tools/tests"
+git archive "$rev" quant | tar -x -C "$replay/legacy"
+cp tools/tests/ema3_cutoff_test.py "$replay/tools/tests/"
+uv run --offline --no-sync pytest -q -c pyproject.toml "$replay/tools/tests/ema3_cutoff_test.py"
+```
