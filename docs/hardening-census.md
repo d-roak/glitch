@@ -1,0 +1,60 @@
+# Historical regression census
+
+The census distinguishes an observed historical failure from existing coverage
+and from a missing revision. Passing a property on current code establishes
+current coverage. Historical verification also needs the same assertion to
+fail at an identified pre-fix revision.
+
+The GitHub snapshot included 98 closed issues and 94 merged PRs through #285.
+The inventory reads closed issues and merged PR bodies without a label filter,
+and cross-references first-party main history and commits inside merged PRs.
+Re-run the source queries from the current checkout to include later entries.
+
+```sh
+gh api --paginate 'repos/ziku-io/glitch/issues?state=closed&per_page=100'
+gh api --paginate 'repos/ziku-io/glitch/pulls?state=closed&per_page=100'
+git log origin/main --oneline --regexp-ignore-case --grep='fix\|regression\|incorrect\|repair'
+```
+
+[Hardening ledger](hardening-ledger.md) holds individual red/green runs,
+their test paths, and recovery instructions.
+
+## Research, accounting, and journal
+
+| Source | Behavior | Status |
+| --- | --- | --- |
+| [#13](https://github.com/ziku-io/glitch/issues/13), `fb2ba88` | Backtest input alignment, invalid prices/signals, insolvent-equity recovery, short-history metrics, fill timing and costs. | The original backtest lived in the `research` submodule at `98eeff84f265e4ad50db83511a66fe805a691820`. The current checkout contains the replacement in `legacy/quant/backtest.py` and its deterministic tests. The GitHub API returned 404 for the original gitlink revision at the historical submodule destination. Historical baseline and generated coverage remain open. |
+| [#23](https://github.com/ziku-io/glitch/issues/23), `690ae57` | Final covered open settles funding before exit. Later funding sees a flat position. | Same property red and green in #282. |
+| [#26](https://github.com/ziku-io/glitch/issues/26), `690ae57` | An insolvent control cannot discard candidate evidence. | Property passes on the fixed runner in #287. Pre-fix runner unavailable in Git history. The ledger records its frozen source hash. |
+| [#33](https://github.com/ziku-io/glitch/issues/33), `690ae57` | Wall and monotonic durations both bound tick capture, and gaps remain visible. | Commit introducing the collector already includes the fix. The pre-fix source hash is recorded in [the capture provenance](experiments/ticks-001-provenance.json). Original source and generated historical replay remain open. |
+| [#41](https://github.com/ziku-io/glitch/issues/41), [#55](https://github.com/ziku-io/glitch/pull/55) | A journal halt survives restart and blocks exposure increases until an eligible release. | Existing frozen example tests. Generated historical admission and release coverage remain open in this snapshot. |
+| [#42](https://github.com/ziku-io/glitch/issues/42), [#56](https://github.com/ziku-io/glitch/pull/56) | Public snapshot reads use venue-qualified assets and the matching venue baseline. | Existing frozen example tests. Generated historical verification pending. |
+| [#46](https://github.com/ziku-io/glitch/issues/46), [#60](https://github.com/ziku-io/glitch/pull/60), `d07cb6d` | EMA(3) cutoffs must be integer milliseconds, including values that align exactly as floats or decimals. | Same property red and green in #281. |
+| [#48](https://github.com/ziku-io/glitch/pull/48) | A malformed market must preserve other replication trials. | Same property red and green in #283. |
+| [#48](https://github.com/ziku-io/glitch/pull/48) | The short-window baseline remains exploratory even after a numerical pass. Coverage and market breadth remain in the denominator. | Existing frozen example tests. Generated historical verification pending. |
+| `9ca2d64` | Apply an independent higher-fee stress case to each holdout. | Same property red and green in #291. |
+| `9ca2d64` | Reject changed report inputs and unsupported declarations when resuming RWA reports. | Existing frozen example tests. Generated historical verification pending. |
+| [#251](https://github.com/ziku-io/glitch/pull/251), `747e0f6` | A paper FOK reserves one rounding quantum per share and honors the exact cash cap. | Same property red and green in #274. Boundary extension landed in #275. |
+| [#251](https://github.com/ziku-io/glitch/pull/251), `7d02cb7` | Reject malformed historical public depth query inputs. | Fix revision located. Offline generated request validation pending. |
+| [#266](https://github.com/ziku-io/glitch/pull/266) | A duplicate binary reservation cannot debit cash twice. | Historical replay recorded in #285. Generated retry and finality properties remain pending. |
+
+## Retired product, build, and documentation
+
+| Source | Behavior | Status |
+| --- | --- | --- |
+| [#5](https://github.com/ziku-io/glitch/pull/5), [#6](https://github.com/ziku-io/glitch/pull/6), `ed481ce` | Auth input validation returns an error on malformed input and credential diagnostics omit key material. | Retired Rust path. Offline builds of historical source and generated coverage pending. |
+| `1ac96c2` | Preserve heartbeat request fields and reject incomplete execution configuration at startup. | Retired Rust path. Historical offline coverage pending. The strategy pointer targets a separate submodule. |
+| [#11](https://github.com/ziku-io/glitch/pull/11), `56e045a` | Repository CI selects only public packages on a checkout without the private strategy submodule. | Workflow diff available. Historical Cargo verification and a generated package selection check remain open. |
+| `3309c2f` | An already-verified upstream user takes the verified branch without another signup. | Retired waitlist. Historical tests use a local upstream stub. Generated verification pending. |
+| `afa6f96` | Forward referral identifiers and preserve verification state without showing the already-verified prompt. | Retired API and frontend. Historical output coverage pending. |
+| `3d69014` | The health subcommand runs independently of the API startup path. | Retired Docker/API path. Historical offline verification pending. |
+| `d471421` | An empty web public directory is present in the clean Docker build context. | Historical tree file added. Clean-tree replay/property pending. |
+| `201b0a7` | Docker build context excludes unavailable strategy crates and pins build tools. | Historical Dockerfile and Cargo manifest available. Offline build/manifest checks pending. |
+| `6b43477` | Bootstrap supplies the domain default and preserves explicit configuration. | Retired Docker bootstrap. Generated configuration replay pending. |
+| `4f3c874` | Remove broken Optiver course references. | Historical Markdown paths available. Property for local link targets across both revisions pending. |
+| [#56](https://github.com/ziku-io/glitch/pull/56), `01a5796` | Documentation uses stable references for unavailable artifacts. Four flagged dependency versions were updated. | Original PR records red/green documentation and an advisory scan. Generated link-check coverage and dependency-specific historical evidence pending. |
+| [#250](https://github.com/ziku-io/glitch/pull/250) | Existing workspace path dependencies satisfy Cargo deny's version requirement. | Historical workflow check recorded. Generated manifest check pending. |
+
+This is a work ledger. Rows that cover multiple behaviors still need separate
+property assertions where they represent separate bugs. Feature-title PRs and
+the large direct commits need continued diff review for embedded fixes.
