@@ -12,8 +12,9 @@ from hypothesis import strategies as st
 LEGACY_ROOT = Path(__file__).resolve().parents[2] / "legacy"
 
 
-@settings(derandomize=True, database=None, max_examples=16, deadline=None)
-@given(control=st.sampled_from(("long", "short")), severity=st.integers(min_value=1, max_value=5))
+@pytest.mark.parametrize("control", ["long", "short"])
+@settings(derandomize=True, database=None, max_examples=5, deadline=None)
+@given(severity=st.integers(min_value=1, max_value=5))
 def test_insolvent_control_preserves_candidate_results(control: str, severity: int) -> None:
     with pytest.MonkeyPatch.context() as patch:
         patch.syspath_prepend(str(LEGACY_ROOT))

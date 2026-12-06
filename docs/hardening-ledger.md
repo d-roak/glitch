@@ -123,11 +123,63 @@ The current [binary ledger integration tests](../crates/glitch-risk/tests/binary
 also cover duplicate rejection after finalization, bounded redemption, and
 unchanged reservations after invalid or overflowing credits.
 
-## Open historical evidence
+## Insolvent replication controls
 
-| Source | Property to check | Evidence still needed |
+| Source | Property | Historical evidence |
 | --- | --- | --- |
-| [Issue #26](https://github.com/d-roak/glitch/issues/26) | [`test_insolvent_control_preserves_candidate_results`](../tools/tests/legacy_replication_controls_test.py) passes on the original fixed revision `690ae57` and frozen legacy code. Generated price trends and funding rates exercise both short and long control failures. The flat candidate retains its return, block statistics, and rejection reasons. | [`690ae57`](https://github.com/d-roak/glitch/commit/690ae57f6863c224ebbb1e3eade9a527b378292b) already contains the fix and its parent has no runner. Recover the pre-fix `replication.py` from the archive documented in [replication-001](experiments/replication-001.md). Its frozen SHA-256 is `1ef4ab06dc943c622067e07e19643282aa86dd3637f493b17bc67906daa74ad7`. The [#278 status update](https://github.com/d-roak/glitch/issues/278) reports that the snapshot directory was missing and the file was absent from the local blob search. |
+| [Issue #26](https://github.com/d-roak/glitch/issues/26), [#286](https://github.com/d-roak/glitch/issues/286) | [Generated long and short cases](../tools/tests/legacy_replication_controls_test.py) preserve the candidate's return, block statistics and rejection reasons when a control becomes insolvent. | Both cases passed on the first fixed runner and on frozen legacy. Both failed under the mutation below. Exact pre-fix replay remains unverified. |
+
+The expected pre-fix `replication.py` SHA-256 is
+`1ef4ab06dc943c622067e07e19643282aa86dd3637f493b17bc67906daa74ad7`, from the
+[original provenance](experiments/replication-001-provenance.json). The file
+was unrecoverable from the available history and local archive. The parent of
+[`690ae57`](https://github.com/d-roak/glitch/commit/690ae57f6863c224ebbb1e3eade9a527b378292b)
+has no runner, and the versions in reachable history have different hashes.
+The [#278 status update](https://github.com/d-roak/glitch/issues/278) also
+records the missing snapshot directory and unsuccessful local blob search.
+
+### Mutation run
+
+The mutation adds one bare `raise` to the control-specific `ValueError`
+handler in a temporary copy of `690ae57`. This reconstructs the known failure
+mode: insolvency escapes the evaluator before it returns the candidate
+results. The mutation uses the fixed runner as its base.
+
+| Runner | Result with Python 3.12, pytest 9.0.3 and Hypothesis 6.170.29 |
+| --- | --- |
+| Fixed `690ae57` | 2 passed |
+| Frozen `legacy/quant` | 2 passed |
+| Mutated `690ae57` | 2 failed, pytest exit 1. Both minimized to severity 1 and raised `ValueError: insolvent paper account; simulation rejected` at control evaluation before returning the candidate. The long failed during funding settlement and the short during price marking. |
+
+Reproduce from the repository root:
+
+```sh
+replay=$(mktemp -d)
+mkdir -p "$replay/legacy" "$replay/tools/tests"
+git archive 690ae57 quant | tar -x -C "$replay/legacy"
+property=tools/tests/legacy_replication_controls_test.py
+cp "$property" "$replay/$property"
+run_property() {
+    uv run --no-project --python 3.12 --with pytest==9.0.3 \
+        --with hypothesis==6.170.29 pytest -q --tb=short "$1"
+}
+run_property "$property"
+run_property "$replay/$property"
+python3 - "$replay/legacy/quant/replication.py" <<'PYTHON'
+from pathlib import Path
+import sys
+
+runner = Path(sys.argv[1])
+source = runner.read_text()
+handler = (
+    "        except ValueError as error:\n"
+    "            # Baseline failure must not erase the candidate's completed evidence.\n"
+)
+assert source.count(handler) == 1
+runner.write_text(source.replace(handler, handler + "            raise  # Mutation: propagate the failed control.\n"))
+PYTHON
+run_property "$replay/$property"  # Expected exit 1, with both cases failing.
+```
 
 The historical bug census remains open. The initial inventory in #278 counts
 94 closed issues and 90 merged PRs. Issue and PR metadata need to be checked
