@@ -47,6 +47,19 @@ registration and event reading. It passes on `78e8a6c` and current main.
 To replay, export the revision's `crates/glitch-py/src/study.rs`, copy the
 property into `tools/tests/`, and run it using pytest and Hypothesis.
 
+## Archived spot dust exclusion
+
+The historical [whale report](experiments/whales-001.md) records that the
+first analysis rejected a spot dust conversion row. The [generated dust
+property](../tools/tests/legacy_spot_dust_test.py) now verifies that explicit
+spot rows are excluded without changing native totals and that spot dust
+marked as native activity is rejected.
+
+The property passes on the original tracked analyzer at `0de7402` and on
+frozen legacy. The parent lacks the analyzer and the report describes a
+failed runtime artifact. A verified pre-fix source copy is still needed
+for historical red evidence.
+
 ## Retired product, build, and documentation
 
 | Source | Behavior | Status |
