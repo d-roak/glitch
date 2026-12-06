@@ -2,8 +2,8 @@ verify: verify-py verify-rs parity-verify verify-binding-wheel verify-polymarket
 
 verify-py:
     uv sync --locked
-    uv run ruff format --config pyproject.toml --check .
-    uv run ruff check --config pyproject.toml .
+    uv run ruff format --check .
+    uv run ruff check .
     uv run mypy
     uv run pytest
     uv build
