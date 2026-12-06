@@ -188,7 +188,7 @@ storage are caller responsibilities.
 
 ```sh
 replay=$(mktemp -d)
-for rev in ae18d4f 5fbf38b 22fbaa6; do
+for rev in ae18d4f 5fbf38b 22fbaa6 4a67639; do
     git show "$rev:crates/glitch-risk/src/binary.rs" > "$replay/binary.rs" || break
     case "$rev" in
         ae18d4f)
@@ -229,9 +229,16 @@ The retry leaves zero instead of one cash atom. On `5fbf38b` and current code,
 the rejection preserves the first debit. The current finality API also passes
 the property that repeated unfilled finality releases the cash only once.
 
-The current [binary ledger integration tests](../crates/glitch-risk/tests/binary_ledger.rs)
-also cover duplicate rejection after finalization, bounded redemption, and
-unchanged reservations after invalid or overflowing credits.
+For [#296](https://github.com/d-roak/glitch/issues/296), the replay reproduced
+the 600,000-atom second debit on `ae18d4f`. The cash assertion passed on
+`5fbf38b`, `22fbaa6`, and the issue branch base `4a67639`.
+
+The [binary ledger integration tests](../crates/glitch-risk/tests/binary_ledger.rs)
+generate exact amounts, stable leg IDs, and retry counts. Each case funds a
+second debit to expose a duplicate charge. The property checks that verified
+no-fill cancellation restores the original balance once and keeps the leg ID
+closed. Fixed cases cover bounded redemption and unchanged reservations after
+invalid or overflowing credits.
 
 ## Insolvent replication controls
 
