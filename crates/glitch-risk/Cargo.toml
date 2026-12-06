@@ -11,3 +11,6 @@ workspace = true
 
 [dependencies]
 glitch-num = { version = "0.1.0", path = "../glitch-num" }
+
+[dev-dependencies]
+proptest = "1"

@@ -119,6 +119,15 @@ RS
 done
 ```
 
+The [generated collateral tests](../crates/glitch-risk/tests/binary_retry.rs)
+extend the retry check across leg IDs and exact cash, share and fee amounts.
+With the old two-argument exposure constructor and unkeyed reservation
+adapter, the same retry assertion fails on `ae18d4f`. Proptest shrank it to
+one share atom priced at one cash atom, zero fees and two starting cash atoms.
+The retry leaves zero instead of one cash atom. On `5fbf38b` and current code,
+the rejection preserves the first debit. The current finality API also passes
+the property that repeated unfilled finality releases the cash only once.
+
 The current [binary ledger integration tests](../crates/glitch-risk/tests/binary_ledger.rs)
 also cover duplicate rejection after finalization, bounded redemption, and
 unchanged reservations after invalid or overflowing credits.
