@@ -60,10 +60,24 @@ impl<'de> Visitor<'de> for ObjectVisitor {
     }
 
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Value, A::Error> {
-        let mut keys = HashSet::new();
-        let mut entries = Vec::new();
+        // Scan small objects directly. Promote once to keep large objects linear.
+        const INLINE_KEY_LIMIT: usize = 8;
+        let mut keys = None;
+        let mut entries: Vec<(String, Value)> = Vec::new();
         while let Some((key, raw)) = map.next_entry::<String, &RawValue>()? {
-            if !keys.insert(key.clone()) {
+            if entries.len() == INLINE_KEY_LIMIT {
+                keys = Some(
+                    entries
+                        .iter()
+                        .map(|(key, _)| key.clone())
+                        .collect::<HashSet<_>>(),
+                );
+            }
+            let duplicate = match &mut keys {
+                Some(keys) => !keys.insert(key.clone()),
+                None => entries.iter().any(|(seen, _)| seen == &key),
+            };
+            if duplicate {
                 return Err(de::Error::custom(format_args!(
                     "duplicate JSON key {key:?}"
                 )));

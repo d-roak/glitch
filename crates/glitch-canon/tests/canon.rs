@@ -7,7 +7,8 @@
 )]
 
 use glitch_canon::{
-    Clock, DecimalString, FixedClock, Indent, Jcs, PyJson, Strict, Value, sha256_file, sha256_hex,
+    Clock, DecimalString, EncodeError, FixedClock, Indent, Jcs, PyJson, Strict, Value, sha256_file,
+    sha256_hex,
 };
 use serde::Deserialize;
 
@@ -79,6 +80,43 @@ fn jcs_uses_utf16_order_and_ecmascript_number_thresholds() {
     );
     assert!(Jcs::encode(&Value::Float(f64::INFINITY)).is_err());
     assert!(Jcs::encode(&Value::Integer(i64::MAX)).is_err());
+}
+
+#[test]
+fn rejects_aliases_across_the_large_object_key_check() {
+    let keys = r#""a":0,"b":1,"c":2,"d":3,"e":4,"f":5,"g":6,"h":7"#;
+    let valid = format!(r#"{{{keys},"i":8,"j":9}}"#);
+    assert!(matches!(
+        Strict::value(valid.as_bytes()).unwrap(),
+        Value::Object(entries) if entries.len() == 10
+    ));
+    for tail in [
+        r#""\u0061":8"#,
+        r#""i":8,"\u0061":9"#,
+        r#""i":8,"\u0069":9"#,
+    ] {
+        let input = format!("{{{keys},{tail}}}");
+        let error = Strict::value(input.as_bytes()).unwrap_err();
+        assert!(error.to_string().contains("duplicate JSON key"));
+    }
+}
+
+#[test]
+fn rejects_duplicate_keys_before_encoding_children() {
+    for keys in [["z", "a", "z"], ["\u{e000}", "😀", "\u{e000}"]] {
+        let value = Value::Object(vec![
+            (keys[0].to_owned(), Value::Float(f64::NAN)),
+            (keys[1].to_owned(), Value::Null),
+            (keys[2].to_owned(), Value::Null),
+        ]);
+        assert_eq!(Jcs::encode(&value), Err(EncodeError::DuplicateKey));
+        for sort_keys in [true, false] {
+            assert_eq!(
+                PyJson::new(Indent::Compact, sort_keys).encode(&value),
+                Err(EncodeError::DuplicateKey),
+            );
+        }
+    }
 }
 
 #[test]

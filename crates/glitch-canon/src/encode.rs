@@ -186,19 +186,32 @@ fn write_value(
             output.push(']');
         }
         Value::Object(entries) => {
-            let mut keys = HashSet::with_capacity(entries.len());
-            if entries.iter().any(|(key, _)| !keys.insert(key)) {
-                return Err(EncodeError::DuplicateKey);
+            let sorts_keys = !matches!(mode, Mode::Python(config) if !config.sort_keys);
+            if !sorts_keys {
+                let mut keys = HashSet::with_capacity(entries.len());
+                if entries.iter().any(|(key, _)| !keys.insert(key)) {
+                    return Err(EncodeError::DuplicateKey);
+                }
             }
             let mut sorted: Vec<_> = entries.iter().collect();
             match mode {
                 Mode::Python(config) if config.sort_keys => {
                     sorted.sort_unstable_by(|a, b| a.0.cmp(&b.0))
                 }
+                Mode::Jcs if entries.iter().all(|(key, _)| key.is_ascii()) => {
+                    sorted.sort_unstable_by(|a, b| a.0.cmp(&b.0))
+                }
                 Mode::Jcs => {
                     sorted.sort_unstable_by(|a, b| a.0.encode_utf16().cmp(b.0.encode_utf16()))
                 }
                 Mode::Python(_) => {}
+            }
+            if sorts_keys
+                && sorted
+                    .windows(2)
+                    .any(|pair| matches!(pair, [left, right] if left.0 == right.0))
+            {
+                return Err(EncodeError::DuplicateKey);
             }
             output.push('{');
             for (index, (key, child)) in sorted.into_iter().enumerate() {
