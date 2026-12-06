@@ -122,11 +122,12 @@ def test_lab_viewer_transport_only_accepts_inbound_connections() -> None:
             "ToSocketAddrs",
             "TcpStream::",
             ".connect(",
-            "std::process",
             "std::os::",
             "unsafe {",
         ):
             assert marker not in text, (source, marker)
+        if source.is_relative_to(lab / "viewer"):
+            assert "std::process" not in text
         if source != transport:
             assert "TcpListener" not in text
             assert "TcpStream" not in text

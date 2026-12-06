@@ -80,6 +80,35 @@ unavailable results last. Every report marks the selection adjustment
 rendered text in a `content` field with its `format`. Reports contain no
 generation time or input path.
 
+## Archive legacy studies
+
+```sh
+cargo run --locked -p glitch-lab -- import-legacy . /path/to/lab-registry
+```
+
+The importer scans `docs/experiments/` and the immediate child study
+directories of `reports/`. Committed declarations, provenance, results,
+ledgers and study notes are grouped by stem. Local study outputs are grouped
+by directory name and include named declarations, provenance, collections,
+data hash records, summaries, results, trial reports and ledgers. Raw
+datasets, capture streams and nested inputs are outside this archive.
+
+The destination receives `registry.sqlite` and an `artifacts/` content
+store. Each run links to the original files and freeze manifest by SHA-256.
+Markdown indexes contain heading text and one-based table line locations.
+The command emits deterministic JSON for a fixed input and registry. A
+changed artifact set is a new immutable run. Committed provenance and
+declaration files have a pinned byte baseline. Local provenance is checked
+against the first bytes archived at that relative path, so edits before the
+first import can only be detected when the recorded source digests disagree
+with the freeze. A malformed provenance file, an absent code map, a digest
+disagreement, or a changed provenance baseline yields `mismatch`.
+
+All imported runs have `STALE` and `live_eligible: false`, even when the
+recorded source digests match the freeze. `replay` identifies the study for
+the future replay command in #194. Import reads the archive and writes the
+registry without running any study.
+
 ## Browse a settled registry snapshot
 
 ```sh
@@ -92,6 +121,10 @@ numeric IPv4 or IPv6 socket address with `--bind`. The process accepts only
 loopback and the Tailscale address ranges. Use only a tailnet address you
 control. Access is unauthenticated and any peer that can reach the listener
 can read the snapshot.
+
+The native binary also supports `cargo run -p glitch-lab -- serve snapshot.db`.
+Imported legacy runs retain STALE and show their archived artifact and ledger
+references.
 
 Use a settled copy of the lab registry. The viewer opens it read-only,
 renders the pages at startup and closes SQLite before serving. Restart to

@@ -142,11 +142,27 @@ fn committed_ibs_study_matches_the_static_tear_sheet() {
     }))
     .unwrap();
     let dir = tempfile::tempdir().unwrap();
-    let db = dir.path().join("registry.db");
-    drop(Registry::open_rw(&db).unwrap());
+    let checkout = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let imports = crate::legacy::import(&checkout, dir.path()).unwrap();
+    let ibs = imports
+        .iter()
+        .find(|row| row["run"]["study_id"] == "ibs-001")
+        .unwrap();
+    let id = ibs["id"].as_i64().unwrap();
+    let db = dir.path().join("registry.sqlite");
     let comparison = dir.path().join("comparison.json");
     std::fs::write(&comparison, &bytes).unwrap();
     let viewer = Viewer::open(&db, None, Some(&comparison)).unwrap();
+    let legacy = response(&viewer, "GET", &format!("/run/{id}"), HOST);
+    for marker in [
+        "ibs-001",
+        "STALE",
+        "Trials",
+        "freeze_manifest_sha256",
+        "Live eligible: false",
+    ] {
+        assert!(legacy.contains(marker), "missing {marker}");
+    }
     let served = response(&viewer, "GET", "/compare", HOST);
     let (_, body) = served.split_once("\r\n\r\n").unwrap();
     assert_eq!(

@@ -129,6 +129,42 @@ impl Registry {
         Ok(id)
     }
 
+    /// Return the first record for an application-defined identity, or insert it.
+    /// The immediate transaction serializes identity checks across writers.
+    pub fn get_or_append(
+        &mut self,
+        table: Table,
+        created_at_ms: i64,
+        identity: &str,
+        payload: &Value,
+    ) -> Result<Record, Error> {
+        if !self.writable {
+            return Err(Error::ReadOnly);
+        }
+        let transaction = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let sql = format!(
+            "SELECT id FROM {} WHERE json_extract(payload_json, '$.identity') = ?1 ORDER BY id LIMIT 1",
+            table.name()
+        );
+        let id = transaction
+            .query_row(&sql, [identity], |row| row.get(0))
+            .optional()?;
+        let id = match id {
+            Some(id) => id,
+            None => {
+                let mut payload = payload.clone();
+                let fields = payload.as_object_mut().ok_or(Error::InvalidIdentity)?;
+                fields.insert("identity".into(), Value::String(identity.into()));
+                append(&transaction, table, created_at_ms, &payload)?
+            }
+        };
+        let record = get(&transaction, table, id)?.ok_or(rusqlite::Error::QueryReturnedNoRows)?;
+        transaction.commit()?;
+        Ok(record)
+    }
+
     /// Inspect and append under one SQLite write lock. Returning an error from
     /// the callback rolls back the operation. Record domain rejections as
     /// payloads if they must survive the transaction.
@@ -155,28 +191,7 @@ impl Registry {
     }
 
     pub fn get(&self, table: Table, id: i64) -> Result<Option<Record>, Error> {
-        let sql = format!(
-            "SELECT id, created_at_ms, payload_json, payload_sha256 FROM {} WHERE id = ?1",
-            table.name()
-        );
-        let record = self
-            .db
-            .prepare(&sql)?
-            .query_row([id], |row| {
-                Ok(Record {
-                    id: row.get(0)?,
-                    created_at_ms: row.get(1)?,
-                    payload_json: row.get(2)?,
-                    payload_sha256: row.get(3)?,
-                })
-            })
-            .optional()?;
-        if let Some(record) = &record
-            && sha256(record.payload_json.as_bytes()) != record.payload_sha256
-        {
-            return Err(Error::DigestMismatch);
-        }
-        Ok(record)
+        get(&self.db, table, id)
     }
 }
 
@@ -198,6 +213,30 @@ fn append(
         .prepare(&sql)?
         .insert(params![created_at_ms, payload, digest])?;
     Ok(id)
+}
+
+fn get(db: &Connection, table: Table, id: i64) -> Result<Option<Record>, Error> {
+    let sql = format!(
+        "SELECT id, created_at_ms, payload_json, payload_sha256 FROM {} WHERE id = ?1",
+        table.name()
+    );
+    let record = db
+        .prepare(&sql)?
+        .query_row([id], |row| {
+            Ok(Record {
+                id: row.get(0)?,
+                created_at_ms: row.get(1)?,
+                payload_json: row.get(2)?,
+                payload_sha256: row.get(3)?,
+            })
+        })
+        .optional()?;
+    if let Some(record) = &record
+        && sha256(record.payload_json.as_bytes()) != record.payload_sha256
+    {
+        return Err(Error::DigestMismatch);
+    }
+    Ok(record)
 }
 
 fn records(db: &Connection, table: Table) -> Result<Vec<Record>, Error> {

@@ -35,6 +35,8 @@ pub enum Error {
     DigestMismatch,
     #[error("JSON integer exceeds the interoperable JCS range; encode exact values as strings")]
     UnsafeInteger,
+    #[error("registry identities require a JSON object")]
+    InvalidIdentity,
 }
 
 fn sha256(bytes: &[u8]) -> String {

@@ -38,7 +38,57 @@ For verified strikes K_low < K_high, Up(K_low) plus Down(K_high) has a payout fl
 
 ### Futures-relative incremental entry
 
-An uncalibrated normal-price scenario converts distance to the opening strike into a probability interval. Volatility is in underlying-price units per square-root second, not annualized percentage returns. Futures/oracle basis uncertainty, TWAP uncertainty and a probability haircut are explicit inputs. The observed basis must fit inside the declared allowance. The final TWAP window is excluded because partial-window conditioning is not implemented.
+An uncalibrated normal-price scenario converts distance to the opening strike into a probability interval. Volatility is in underlying-price units per square-root second, not annualized percentage returns. Futures/oracle basis uncertainty, TWAP uncertainty and a probability haircut are explicit inputs. The observed basis must fit inside the declared allowance. The point-price scenario excludes the final TWAP window and remains available as a comparison benchmark.
+
+`quant.polymarket_fair_value.twap_scenario_up` freezes an arithmetic, continuous,
+zero-drift Brownian benchmark in price units. It returns paper-only
+`uncalibrated_twap_scenario` bounds with the same basis allowance, TWAP allowance
+and probability haircut as the point-price scenario. Before the closing window,
+the futures point is a settlement-price proxy. Inside an observed opening or
+closing window, conditioning uses the oracle point at the exact decision timestamp.
+The caller must independently verify each opening strike and partial average.
+Evidence binds the condition, rule hash, oracle, exact covered interval and
+receipt time. The verifier and historical source are outside this model.
+
+For standard Brownian motion, [independent increments give covariance
+`min(s,t)`](https://ocw.mit.edu/courses/15-070j-advanced-stochastic-processes-fall-2013/6774cb366bae388320c0c8a251ee8daf_MIT15_070JF13_Lec6.pdf).
+The variance of a weighted sum of future increments is the integral of the
+squared increment weight. Divide variance by sigma squared to express it in
+effective seconds:
+
+- Before the closing average, increments have weight 1 until the window starts,
+  then weight that falls linearly from 1 to 0 across its width `w`. The result
+  is `time_to_window + w/3 = time_to_expiry - 2w/3`.
+- After `s` observed seconds, the conditional closing mean is the weighted sum
+  of the observed prefix average and current oracle point. Only the remaining
+  `r = w - s` seconds contribute noise, with weight falling from `r/w` to 0.
+  This gives `r^3/(3w^2)`.
+- During the opening lookback, an increment with `u` seconds left until the
+  opening strike moves the closing average by 1 and the opening average by
+  `u/w`. Integrating `(1 - u/w)^2` for `r` seconds, then adding the gap and
+  closing contribution, gives `r - r^2/w + r^3/(3w^2) + gap + w/3`.
+  The conditional spread mean is the observed opening fraction times the
+  difference between the current oracle point and observed opening average.
+  The eventual strike does not enter this calculation.
+- The hourly Binance model compares the terminal point to the verified candle
+  open. Its effective time is time to expiry. A positive-variance continuous
+  model assigns zero probability to equality for either configured tie rule.
+
+Prices, allowances, bounds and paper accounting remain Decimal. Time ratios,
+the effective time, volatility, the allowance-adjusted displacement entering
+the normal CDF and the CDF itself use float. Decimal estimator inputs must
+round-trip through the float's shortest decimal representation. CDF outputs use
+the same representation before the Decimal haircut. Partial means keep the
+price-times-millisecond numerator in Decimal until that boundary.
+
+Seeded synthetic tests check continuous variance within 3.5% and post-haircut
+probability bounds within 0.012 against discretized Brownian paths, with a
+geometric control variate. They also check unchanged five-share tranche and fee
+accounting before the closing window. This analytical model does not reconstruct
+the venue's sampling or missing-data rules. Prospective model scoring awaits
+verified observations, the lagged sigma estimator and the walk-forward ledger.
+A null result against the market is acceptable.
+
 
 The entry ladder requires a conservative probability minus all-in acquisition cost edge of 4, 6 and 8 percentage points. Each increment is 5 shares, at least 60 seconds apart, with a maximum of 3 clips. One aggregate cash budget covers BTC/ETH/SOL together. Pending exposure blocks new entries. A falling mark price alone is never a reason to add; there is no size doubling.
 

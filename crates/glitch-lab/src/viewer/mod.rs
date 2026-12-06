@@ -17,8 +17,48 @@ use crate::{
 
 pub use http::parse_bind;
 
+pub const SERVE_USAGE: &str =
+    "glitch-lab serve REGISTRY [--bind IP:PORT] [--code-sha256 HASH] [--comparison INPUT]";
+
+pub fn serve_command(
+    args: &[String],
+    keep_running: impl FnMut() -> bool,
+) -> Result<(), ViewerError> {
+    let Some((registry, options)) = args
+        .split_first()
+        .filter(|(path, _)| !path.starts_with('-'))
+    else {
+        return Err(ViewerError::Usage);
+    };
+    let mut bind = None;
+    let mut code = None;
+    let mut comparison = None;
+    for option in options.chunks(2) {
+        let [key, value] = option else {
+            return Err(ViewerError::Usage);
+        };
+        if value.starts_with('-') {
+            return Err(ViewerError::Usage);
+        }
+        let slot = match key.as_str() {
+            "--bind" => &mut bind,
+            "--code-sha256" => &mut code,
+            "--comparison" => &mut comparison,
+            _ => return Err(ViewerError::Usage),
+        };
+        if slot.replace(value.as_str()).is_some() {
+            return Err(ViewerError::Usage);
+        }
+    }
+    let bind = parse_bind(bind.unwrap_or("127.0.0.1:8080"))?;
+    let viewer = Viewer::open(Path::new(registry), code, comparison.map(Path::new))?;
+    Ok(viewer.serve(bind, keep_running)?)
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum ViewerError {
+    #[error("Usage: {SERVE_USAGE}")]
+    Usage,
     #[error(transparent)]
     Io(#[from] io::Error),
     #[error(transparent)]
@@ -57,6 +97,34 @@ impl Viewer {
         let mut list = String::new();
         for row in registry.records(Table::Runs)? {
             let Some(declaration) = read_declaration(&row)? else {
+                let payload: serde_json::Value = serde_json::from_str(&row.payload_json)?;
+                if payload
+                    .get("provenance")
+                    .and_then(serde_json::Value::as_str)
+                    == Some("imported_legacy")
+                    && payload
+                        .get("schema_version")
+                        .and_then(serde_json::Value::as_u64)
+                        == Some(1)
+                    && payload
+                        .get("live_eligible")
+                        .and_then(serde_json::Value::as_bool)
+                        == Some(false)
+                    && let Some(study) = payload.get("study_id").and_then(serde_json::Value::as_str)
+                {
+                    let id = row.id;
+                    let study = html_text(study);
+                    let trials = "Trials: see archived ledger index. Inherited trials: unknown. Live eligible: false.";
+                    write!(
+                        list,
+                        r#"<li><a href="/run/{id}">{study} · Run {id}</a> <strong>STALE</strong><p>{trials}</p></li>"#
+                    )?;
+                    let body = format!(
+                        "<p><strong>STALE</strong> · Imported legacy study</p><p>{trials}</p><pre>{}</pre>",
+                        html_text(&serde_json::to_string_pretty(&payload)?)
+                    );
+                    runs.insert(id, page(&format!("{study} · Run {id}"), &body));
+                }
                 continue;
             };
             let outcomes = read_outcomes(&row, &declaration, &events)?;

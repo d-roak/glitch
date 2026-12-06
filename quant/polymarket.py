@@ -199,7 +199,11 @@ class ProbabilityBounds:
         _decimal(self.upper, "upper")
         if not self.lower <= self.upper <= ONE:
             raise ValueError("Probability bounds must satisfy 0 <= lower <= upper <= 1")
-        if self.label not in ("supplied_probability_bounds", "uncalibrated_normal_scenario"):
+        if self.label not in (
+            "supplied_probability_bounds",
+            "uncalibrated_normal_scenario",
+            "uncalibrated_twap_scenario",
+        ):
             raise ValueError("Probability bounds require an explicit supported provenance label")
         if self.live_eligible is not False:
             raise ValueError("Paper probability bounds are never live eligible")
@@ -384,6 +388,42 @@ def threshold_dominance(
     )
 
 
+def _validate_scenario_inputs(
+    *,
+    futures_price: Decimal,
+    oracle_price: Decimal,
+    futures_source_ms: int,
+    oracle_source_ms: int,
+    now_ms: int,
+    volatility_per_sqrt_second: Decimal,
+    basis_uncertainty: Decimal,
+    twap_uncertainty: Decimal,
+    probability_uncertainty: Decimal,
+) -> None:
+    _fresh(futures_source_ms, now_ms, 2000)
+    _fresh(oracle_source_ms, now_ms, 2000)
+    for value, name in (
+        (futures_price, "futures_price"),
+        (oracle_price, "oracle_price"),
+        (volatility_per_sqrt_second, "volatility_per_sqrt_second"),
+    ):
+        _decimal(value, name, positive=True)
+    _decimal(basis_uncertainty, "basis_uncertainty")
+    _decimal(twap_uncertainty, "twap_uncertainty")
+    _decimal(probability_uncertainty, "probability_uncertainty", positive=True)
+    if probability_uncertainty >= ONE:
+        raise ValueError("probability_uncertainty must be strictly between zero and one")
+    if basis_uncertainty < abs(futures_price - oracle_price):
+        raise ValueError("Basis uncertainty must cover the observed futures/oracle price difference")
+
+
+def _estimator_input(value: Decimal) -> float:
+    converted = float(value)
+    if not math.isfinite(converted) or Decimal(str(converted)) != value:
+        raise ValueError("Estimator input must round-trip through float")
+    return converted
+
+
 def scenario_up(
     market: Market,
     *,
@@ -404,45 +444,56 @@ def scenario_up(
     This cannot reproduce Chainlink's unpublished TWAP calculation or hedge a binary.
     """
     _open(market, now_ms)
-    _fresh(futures_source_ms, now_ms, 2000)
-    _fresh(oracle_source_ms, now_ms, 2000)
-    for value, name in (
-        (futures_price, "futures_price"),
-        (oracle_price, "oracle_price"),
-        (volatility_per_sqrt_second, "volatility_per_sqrt_second"),
-    ):
-        _decimal(value, name, positive=True)
-    _decimal(basis_uncertainty, "basis_uncertainty")
-    _decimal(twap_uncertainty, "twap_uncertainty")
-    _decimal(probability_uncertainty, "probability_uncertainty", positive=True)
-    if probability_uncertainty >= ONE:
-        raise ValueError("probability_uncertainty must be strictly between zero and one")
-    if basis_uncertainty < abs(futures_price - oracle_price):
-        raise ValueError("Basis uncertainty must cover the observed futures/oracle price difference")
-
-    def estimator_input(value: Decimal) -> float:
-        converted = float(value)
-        if not math.isfinite(converted) or Decimal(str(converted)) != value:
-            raise ValueError("Estimator input must round-trip through float")
-        return converted
-
-    horizon = estimator_input(Decimal(market.end_ms - now_ms) / 1000)
+    _validate_scenario_inputs(
+        futures_price=futures_price,
+        oracle_price=oracle_price,
+        futures_source_ms=futures_source_ms,
+        oracle_source_ms=oracle_source_ms,
+        now_ms=now_ms,
+        volatility_per_sqrt_second=volatility_per_sqrt_second,
+        basis_uncertainty=basis_uncertainty,
+        twap_uncertainty=twap_uncertainty,
+        probability_uncertainty=probability_uncertainty,
+    )
+    horizon = _estimator_input(Decimal(market.end_ms - now_ms) / 1000)
     if horizon <= market.twap_seconds:
         raise ValueError("The final averaging window requires unavailable verified partial-TWAP state")
     if market.twap_seconds and twap_uncertainty <= 0:
         raise ValueError("TWAP scenarios require an explicit positive averaging uncertainty allowance")
-    scale = estimator_input(volatility_per_sqrt_second) * math.sqrt(horizon)
-    displacement = futures_price - market.strike
-    allowance = basis_uncertainty + twap_uncertainty
-    normal = NormalDist()
-    lower_cdf = normal.cdf(estimator_input(displacement - allowance) / scale)
-    upper_cdf = normal.cdf(estimator_input(displacement + allowance) / scale)
-    # The shortest decimal representation preserves each float on conversion back.
-    lower = max(ZERO, Decimal(str(lower_cdf)) - probability_uncertainty)
-    upper = min(ONE, Decimal(str(upper_cdf)) + probability_uncertainty)
-    return ProbabilityBounds(
-        market.condition_id, market.rule_hash, now_ms, lower, upper, "uncalibrated_normal_scenario"
+    return _normal_bounds(
+        market,
+        now_ms,
+        displacement=futures_price - market.strike,
+        displacement_divisor=1,
+        effective_seconds=horizon,
+        volatility=volatility_per_sqrt_second,
+        allowance=basis_uncertainty + twap_uncertainty,
+        haircut=probability_uncertainty,
+        label="uncalibrated_normal_scenario",
     )
+
+
+def _normal_bounds(
+    market: Market,
+    now_ms: int,
+    *,
+    displacement: Decimal,
+    displacement_divisor: int,
+    effective_seconds: float,
+    volatility: Decimal,
+    allowance: Decimal,
+    haircut: Decimal,
+    label: str,
+) -> ProbabilityBounds:
+    scale = _estimator_input(volatility) * math.sqrt(effective_seconds) * displacement_divisor
+    normal = NormalDist()
+    allowance *= displacement_divisor
+    lower_cdf = normal.cdf(_estimator_input(displacement - allowance) / scale)
+    upper_cdf = normal.cdf(_estimator_input(displacement + allowance) / scale)
+    # The shortest decimal representation preserves each float on conversion back.
+    lower = max(ZERO, Decimal(str(lower_cdf)) - haircut)
+    upper = min(ONE, Decimal(str(upper_cdf)) + haircut)
+    return ProbabilityBounds(market.condition_id, market.rule_hash, now_ms, lower, upper, label)
 
 
 def incremental_entry(
