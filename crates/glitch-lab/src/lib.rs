@@ -1,10 +1,10 @@
 //! Local dataset registration and immutable research snapshot manifests.
 
+use glitch_canon::{sha256_hex, sha256_reader};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
-use std::io::{self, Read};
+use std::io;
 use std::path::{Path, PathBuf};
 
 pub mod compare;
@@ -198,7 +198,7 @@ impl DatasetSnapshot {
     }
 
     pub fn sha256(&self) -> String {
-        hex_digest(Sha256::digest(self.canonical_json()).as_slice())
+        sha256_hex(&self.canonical_json())
     }
 }
 
@@ -213,17 +213,8 @@ fn verify_file(path: &Path, expected: &str) -> Result<(), CatalogError> {
     if !fs::metadata(path).map_err(read_error)?.is_file() {
         return Err(CatalogError::NotRegularFile(path.to_owned()));
     }
-    let mut file = File::open(path).map_err(read_error)?;
-    let mut digest = Sha256::new();
-    let mut buffer = [0; 8192];
-    loop {
-        let count = file.read(&mut buffer).map_err(read_error)?;
-        if count == 0 {
-            break;
-        }
-        digest.update(buffer.split_at(count).0);
-    }
-    let actual = hex_digest(digest.finalize().as_slice());
+    let file = File::open(path).map_err(read_error)?;
+    let (actual, _) = sha256_reader(file).map_err(read_error)?;
     if actual != expected {
         return Err(CatalogError::HashMismatch {
             path: path.to_owned(),
@@ -232,17 +223,6 @@ fn verify_file(path: &Path, expected: &str) -> Result<(), CatalogError> {
         });
     }
     Ok(())
-}
-
-#[allow(clippy::expect_used)]
-fn hex_digest(digest: &[u8]) -> String {
-    use std::fmt::Write as _;
-
-    let mut hex = String::with_capacity(64);
-    for byte in digest {
-        write!(hex, "{byte:02x}").expect("writing to a String is infallible");
-    }
-    hex
 }
 
 pub mod viewer;

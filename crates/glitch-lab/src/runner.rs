@@ -3,12 +3,12 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use glitch_canon::{sha256_hex, sha256_parts};
 use glitch_store::{Record, Registry, Table};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 
-use crate::{CatalogError, DatasetCatalog, DatasetRecord, hex_digest, verify_file};
+use crate::{CatalogError, DatasetCatalog, DatasetRecord, verify_file};
 
 const DECLARATION: &str = "study_declaration_v1";
 const CELL_EVENT: &str = "study_cell_v1";
@@ -279,11 +279,11 @@ pub(crate) fn validate_evaluator_digest(digest: &str) -> Result<(), StudyError> 
 }
 
 fn seed(declaration_digest: &str, cell_id: &str) -> String {
-    let mut digest = Sha256::new();
-    digest.update(b"glitch-study-cell-v1\0");
-    digest.update(declaration_digest.as_bytes());
-    digest.update(cell_id.as_bytes());
-    hex_digest(digest.finalize().as_slice())
+    sha256_parts([
+        b"glitch-study-cell-v1\0".as_slice(),
+        declaration_digest.as_bytes(),
+        cell_id.as_bytes(),
+    ])
 }
 
 fn verified_data(
@@ -315,7 +315,7 @@ fn verified_data(
         return Err(untestable("content_not_regular_file"));
     }
     let bytes = fs::read(data).map_err(read_error)?;
-    if hex_digest(Sha256::digest(&bytes).as_slice()) != record.content_sha256() {
+    if sha256_hex(&bytes) != record.content_sha256() {
         return Err(untestable("content_hash_mismatch"));
     }
     verify_file(provenance, record.provenance_sha256()).map_err(|error| match error {
