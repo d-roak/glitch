@@ -6,5 +6,6 @@ pub mod carry_v1;
 pub mod catalog;
 #[cfg(unix)]
 pub mod forward;
+pub mod hourly_paper;
 pub mod ibs;
 pub mod inventory;
