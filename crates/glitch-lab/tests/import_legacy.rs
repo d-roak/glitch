@@ -31,7 +31,7 @@ fn archives_bytes_and_flags_changed_provenance_without_replacing_the_first_impor
     fs::create_dir(root.join("legacy")).unwrap();
     let digest = "a".repeat(64);
     fs::write(
-        root.join("legacy/MANIFEST.sha256"),
+        root.join("legacy/INITIAL-MANIFEST.sha256"),
         format!("{digest}  quant/study.py\n"),
     )
     .unwrap();
@@ -108,8 +108,8 @@ fn archives_committed_studies_without_mutating_sources() {
         fs::copy(entry.path(), &destination).unwrap();
         paths.push(destination);
     }
-    let manifest = root.join("legacy/MANIFEST.sha256");
-    fs::copy(checkout.join("legacy/MANIFEST.sha256"), &manifest).unwrap();
+    let manifest = root.join("legacy/INITIAL-MANIFEST.sha256");
+    fs::copy(checkout.join("legacy/INITIAL-MANIFEST.sha256"), &manifest).unwrap();
     paths.push(manifest);
     let hashes = || {
         paths

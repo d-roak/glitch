@@ -42,7 +42,7 @@ file-specific exceptions to the source checks for execution and CLI wiring.
 | --- | --- | --- |
 | Local pre-push | `just verify` | Locked Python sync, Ruff, strict mypy, pytest and package build. Rust formatting, Clippy with warnings denied, offline nextest and doctests, cargo-deny, fixture checks, binding-wheel audit and the Polymarket accounting check. |
 | Local dependency audit | `just audit` | pip-audit and cargo-audit. |
-| Optional fixture diagnostics | `just parity` | Generates a larger set of synthetic accounting vectors under `target/` and runs the standalone fixture checks. See [fixture diagnostics](parity.md). |
+| Standalone fixture checks | `just parity-verify` | Checks the Rust adapter against committed synthetic vectors. See [fixture diagnostics](parity.md). |
 | Hosted CI | [CI / verify](../.github/workflows/ci.yml) | Python checks, package build, and pip-audit on pull requests and pushes to main. Run the full Rust checks locally. |
 
 The repository documents `just verify` as a pre-push check. It does not install

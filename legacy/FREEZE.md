@@ -1,26 +1,27 @@
-# Legacy Python source snapshot
+# Python core archive
 
-Freeze commit: `c707bbf76ceeef3ef63773a4710e65250b799619`
+Freeze commit: `73216fdd75689333687c485496b00b00ea130e8a`
 
-`MANIFEST.sha256` records SHA-256 digests of the raw Git blobs at this commit
-for the top-level `quant/*.py` files (including tests), any tracked `tests/`
-files, and the Python project metadata and lockfile. The snapshot contains
-neither a top-level `tests/` tree nor a `.python-version`.
+`python-final` identifies the last commit with the active Python core.
+`quant/`, `pyproject.toml`, and `uv.lock` here retain their original bytes.
+The Python SDK pins and setup instructions are historical documentation.
+The active workspace builds the `glitch` research wheel in `python/`.
 
-`STATUS.toml` classifies every snapshot path. The Python implementation is
-still authoritative, so every path starts active. A cut-over must move its
-paths into `[frozen]` after verifying that the bytes match the snapshot,
-or recovering the original bytes from the named commit. If a cut-over
-relocates files into `legacy/`, it must teach the guard where to find their
-original bytes. Keep the snapshot paths and their hashes fixed.
+| Archived | Active |
+| --- | --- |
+| Python engine, venue integrations, operator CLI and tests | Rust replay, accounting, risk, data, registry and operator commands |
+| Python reference strategies and cross-engine comparison tools | Existing Rust signal catalog and Python research techniques in `python/src/glitch` |
+| Legacy fixture generators and checks that import the retired core | Committed golden fixtures and Rust checks against committed vectors |
+| Historical metadata and SDK dependencies | Workspace lock for the research wheel and development tools |
 
-The tests pin the manifest's checksum and compare the checked-out bytes of
-every frozen file with its recorded digest. This works in the shallow CI
-checkout. To verify the manifest directly against the original blobs, run
-`python tools/check_provenance.py --verify-blobs` in a checkout that contains
-the named commit.
+CI verifies `MANIFEST.sha256` through the archive tests. From the repository
+root, `python3 tools/check_provenance.py --verify-blobs` also compares that
+manifest with the Git blobs at the freeze commit. The provenance report shows
+which study digests correspond to this snapshot. Earlier study digests can
+refer to different source bytes. Preserve those digests and their reports.
+`INITIAL-MANIFEST.sha256` preserves the earlier snapshot at
+`c707bbf76ceeef3ef63773a4710e65250b799619`. The Rust study importer continues
+to use the earlier manifest to retain existing import identities.
 
-Run `python tools/check_provenance.py` to compare committed study digests with
-the snapshot. Each study is marked as a match only when every recorded
-digest matches. This checks source correspondence. It does not replay the
-study. Leave stale provenance intact.
+The tools and comparisons under `tooling/` are retained for inspection.
+Their historical invocation context is the freeze commit.

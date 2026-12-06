@@ -7,12 +7,9 @@ from the legacy Python fee calculation. They document the behavior of that
 harness. Current Rust accounting and risk changes require their own
 regression coverage and relevant [golden fixtures](golden-fixtures.md).
 
-- `just verify` includes the committed vectors and determinism checks.
-- `just parity` generates 100,000 synthetic cases per registered function in
-  `target/parity/` and runs the larger fixture checks.
-- `just parity-mutation` changes the fee rounding in an isolated copy of the
-  legacy source and checks that the harness detects the known discrepancy.
-  Build the fixture CLI with `just parity-verify` first.
+Run `just parity-verify` to check the Rust adapter against committed vectors.
+The former Python generator, determinism matrix, and mutation harness are
+preserved in [the archive](../legacy/tooling/parity).
 
 Preserve historical vectors with their source and parameters. Record useful
 comparisons with earlier research and document any numerical differences.

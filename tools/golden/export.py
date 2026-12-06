@@ -1,4 +1,4 @@
-"""Export language-neutral Python behavior snapshots from the repository root."""
+"""Verify the committed language-neutral golden snapshots."""
 
 from __future__ import annotations
 
@@ -19,13 +19,6 @@ from tempfile import NamedTemporaryFile
 ROOT = Path(__file__).resolve().parents[2]
 CAP = 5_000_000
 MODULES = ("data", "paper", "polymarket", "risk", "statistics", "tick_schema", "experiments")
-REPORTS = {
-    "carry-001": "carry",
-    "ibs-001": "ibs",
-    "ticks-001": "tick_probe",
-    "unit-carry-001": "unit_carry",
-    "unit-sol-001": "unit_carry",
-}
 
 
 def encode(value: object) -> object:
@@ -180,50 +173,15 @@ def append_snapshot(root: Path, module: str, blob: bytes, source: str, commit: s
     verify(root)
 
 
-def source_revision(paths: list[str]) -> tuple[str, str]:
-    commit = git("rev-parse", "HEAD").decode().strip()
-    sources = {}
-    for path in sorted(set(paths)):
-        blob = git("show", f"{commit}:{path}")
-        if (ROOT / path).read_bytes() != blob:
-            raise ValueError(f"Commit changes to {path} before exporting golden fixtures")
-        sources[path] = digest(blob)
-    return digest(canonical(sources)), commit
-
-
-def frozen_reports() -> object:
-    reports = []
-    for name in sorted(REPORTS):
-        path = f"docs/experiments/{name}-results.json"
-        blob = (ROOT / path).read_bytes()
-        reports.append({"path": path, "sha256": digest(blob), "expected": json.loads(blob)})
-    return {"schema_version": 1, "reports": reports}
-
-
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("module", choices=(*MODULES, "verify"))
-    parser.add_argument("--reason")
+    parser.add_argument("module", choices=("verify",))
     parser.add_argument("--base", help="Git revision containing the prior manifest")
     args = parser.parse_args()
-    root = ROOT / "golden"
-    if args.module == "verify":
-        base = b"[]\n"
-        if args.base and git("ls-tree", args.base, "--", "golden/MANIFEST.json"):
-            base = git("show", f"{args.base}:golden/MANIFEST.json")
-        verify(root, base)
-        return
-
-    from tools.golden.record import SOURCE_MODULES, vectors
-
-    if args.module == "experiments":
-        source, commit = source_revision([f"quant/{name}.py" for name in REPORTS.values()])
-        # Reports preserve their original provenance. Do not equate these hashes with a replay.
-        output = frozen_reports()
-    else:
-        source, commit = source_revision([f"quant/{name}.py" for name in SOURCE_MODULES[args.module]])
-        output = vectors(args.module)
-    write_snapshot(root, args.module, canonical(output), source, commit, args.reason)
+    base = b"[]\n"
+    if args.base and git("ls-tree", args.base, "--", "golden/MANIFEST.json"):
+        base = git("show", f"{args.base}:golden/MANIFEST.json")
+    verify(ROOT / "golden", base)
 
 
 if __name__ == "__main__":

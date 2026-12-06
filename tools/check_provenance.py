@@ -5,7 +5,6 @@ import hashlib
 import json
 import re
 import subprocess
-import tomllib
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -39,7 +38,7 @@ def snapshot(root: Path, commit: str) -> dict[str, str]:
         path
         for path in paths
         if path.startswith("tests/")
-        or (Path(path).parent == Path("quant") and path.endswith(".py"))
+        or path.startswith("quant/")
         or path in {"pyproject.toml", "uv.lock", ".python-version"}
     )
     return {path: hashlib.sha256(git(root, "cat-file", "blob", f"{commit}:{path}")).hexdigest() for path in selected}
@@ -65,28 +64,12 @@ def check_snapshot(root: Path) -> None:
 
 def check_frozen(root: Path) -> None:
     manifest = read_manifest(root)
-    status = tomllib.loads((root / "legacy/STATUS.toml").read_text(encoding="utf-8"))
-    if status.keys() != {"active", "frozen"}:
-        raise ValueError("STATUS.toml requires active and frozen sections")
-    groups: dict[str, list[str]] = {}
-    for name, section in status.items():
-        if not isinstance(section, dict) or section.keys() != {"paths"}:
-            raise ValueError(f"{name}: expected a paths array")
-        paths = section["paths"]
-        if not isinstance(paths, list) or not all(isinstance(path, str) for path in paths):
-            raise ValueError(f"{name}: expected a paths array of strings")
-        groups[name] = paths
-
-    listed = groups["active"] + groups["frozen"]
-    if len(listed) != len(set(listed)) or set(listed) != manifest.keys():
-        raise ValueError("Every manifest path must be classified exactly once")
-
     problems = []
-    for path in sorted(groups["frozen"]):
-        source = root / path
+    for path, digest in manifest.items():
+        source = root / "legacy" / path
         if not source.is_file():
             problems.append(f"{path}: missing frozen file")
-        elif source.is_symlink() or hashlib.sha256(source.read_bytes()).hexdigest() != manifest[path]:
+        elif source.is_symlink() or hashlib.sha256(source.read_bytes()).hexdigest() != digest:
             problems.append(f"{path}: SHA-256 mismatch or symlink")
     if problems:
         raise ValueError("\n".join(problems))
@@ -132,6 +115,7 @@ if __name__ == "__main__":
     parser.add_argument("--verify-blobs", action="store_true", help="also verify against the original Git blobs")
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
+    check_frozen(root)
     if args.verify_blobs:
         check_snapshot(root)
     print(provenance_report(root))

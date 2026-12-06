@@ -272,7 +272,8 @@ pub fn import(root: &Path, destination: &Path) -> Result<Vec<Value>, Error> {
             }
         }
     }
-    let manifest = read(&root.join("legacy/MANIFEST.sha256"))?;
+    // The original manifest is part of the imported run identity.
+    let manifest = read(&root.join("legacy/INITIAL-MANIFEST.sha256"))?;
     let text = std::str::from_utf8(&manifest).map_err(|error| Error::Invalid(error.to_string()))?;
     let frozen = parse_manifest(text)?;
     let baselines = parse_manifest(BASELINES)?;
