@@ -360,3 +360,176 @@ fn depth_net_edge_matches_paper_entry_for_both_sides() {
         }
     }
 }
+
+fn terms(lag_ms: u64, rate: &str, haircut: &str) -> glitch_polymarket::SettlementTerms {
+    glitch_polymarket::SettlementTerms {
+        annual_rate: d(rate),
+        redemption_lag_ms: lag_ms,
+        dispute_tail_ms: 20_000,
+        oracle_haircut: d(haircut),
+    }
+}
+
+fn policy(lag_ms: u64, rate: &str) -> glitch_polymarket::SettlementPolicy {
+    use glitch_polymarket::SettlementPolicy;
+    let chainlink = terms(lag_ms, rate, "0");
+    SettlementPolicy::new(chainlink, chainlink, terms(lag_ms, rate, "0.02"), chainlink).unwrap()
+}
+
+#[test]
+fn settlement_edge_includes_expiry_lag_tail_and_family_haircut() {
+    let market = Market::new(spec()).unwrap();
+    let score = |lag, rate| {
+        policy(lag, rate)
+            .score(&market, 10_000, d("0.70"), d("0.50"))
+            .unwrap()
+    };
+    let neutral = score(0, "0");
+    assert_eq!(neutral.raw_edge, d("0.20"));
+    assert_eq!(neutral.adjusted_edge, neutral.raw_edge);
+    let base = score(10_000, "0.1");
+    assert_eq!(base.lock_ms, 320_000);
+    assert!(score(20_000, "0.1").adjusted_edge < base.adjusted_edge);
+    assert!(score(10_000, "0.2").adjusted_edge < base.adjusted_edge);
+
+    let hourly = Market::new(MarketSpec {
+        end_ms: 3_600_000,
+        oracle: "binance_candle".into(),
+        twap_seconds: 0,
+        ..spec()
+    })
+    .unwrap();
+    let hourly_score = policy(0, "0")
+        .score(&hourly, 10_000, d("0.01"), d("0.5"))
+        .unwrap();
+    assert_eq!(hourly_score.adjusted_edge, d("-0.50"));
+    assert_eq!(hourly_score.oracle_haircut, d("0.02"));
+    let neutral_terms = terms(0, "0", "0");
+    assert!(
+        glitch_polymarket::SettlementPolicy::new(
+            neutral_terms,
+            neutral_terms,
+            neutral_terms,
+            neutral_terms
+        )
+        .is_err()
+    );
+    assert!(
+        glitch_polymarket::SettlementPolicy::new(
+            terms(0, "NaN", "0"),
+            neutral_terms,
+            terms(0, "0", "0.02"),
+            neutral_terms
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn settlement_reserves_cash_across_conditions_until_final_full_redemption() {
+    use glitch_polymarket::{
+        Error, LiabilityStatus, PaperPortfolio, ProbabilityBounds, SettlementEvent, Side,
+        settlement_entry,
+    };
+
+    let first = Market::new(spec()).unwrap();
+    let second = Market::new(MarketSpec {
+        condition_id: format!("0x{}", "c".repeat(64)),
+        up_token: "3".into(),
+        down_token: "4".into(),
+        start_ms: 300_000,
+        end_ms: 600_000,
+        ..spec()
+    })
+    .unwrap();
+    let policy = policy(10_000, "0");
+    let decide = |market: &Market, ledger: &PaperPortfolio, at| {
+        let quote = book(market, market.token_for(Side::Up), at, &[("0.50", "5")]);
+        let bounds = ProbabilityBounds::new(
+            market.spec().condition_id.clone(),
+            market.spec().rule_hash.clone(),
+            at,
+            d("0.65"),
+            d("0.90"),
+        )
+        .unwrap();
+        settlement_entry(market, &quote, &bounds, ledger, Side::Up, at, &policy)
+    };
+    let empty = PaperPortfolio::new(d("3"), vec![], false).unwrap();
+    let (mut ledger, accepted) = decide(&first, &empty, 10_000).unwrap();
+    assert!(accepted.is_some());
+    assert!(decide(&second, &ledger, 300_000).unwrap().1.is_none());
+    assert_eq!(
+        ledger.apply_settlement(&first, 300_000, SettlementEvent::Redeemed(d("5"))),
+        Err(Error::Settlement)
+    );
+    ledger
+        .apply_settlement(&first, 300_000, SettlementEvent::Proposed)
+        .unwrap();
+    ledger
+        .apply_settlement(&first, 301_000, SettlementEvent::Disputed)
+        .unwrap();
+    let liabilities = ledger.liabilities_at(301_000).unwrap();
+    let liability = liabilities.first().unwrap();
+    assert_eq!(liability.status, LiabilityStatus::Disputed);
+    assert_eq!(liability.cost, d("2.5875"));
+    assert!(decide(&second, &ledger, 331_000).unwrap().1.is_none());
+
+    ledger
+        .apply_settlement(
+            &first,
+            302_000,
+            SettlementEvent::ProtocolFinal { up_payout: d("1") },
+        )
+        .unwrap();
+    ledger
+        .apply_settlement(&first, 303_000, SettlementEvent::Redeemed(d("2")))
+        .unwrap();
+    assert!(decide(&second, &ledger, 329_999).unwrap().1.is_none());
+    ledger
+        .apply_settlement(&first, 304_000, SettlementEvent::Redeemed(d("5")))
+        .unwrap();
+    assert!(decide(&second, &ledger, 329_999).unwrap().1.is_none());
+    assert!(decide(&second, &ledger, 330_000).unwrap().1.is_some());
+    assert!(matches!(
+        decide(&second, &ledger, 303_999),
+        Err(Error::Timing)
+    ));
+    assert_eq!(
+        ledger.apply_settlement(&first, 330_000, SettlementEvent::Redeemed(d("6"))),
+        Err(Error::Settlement)
+    );
+    assert_eq!(
+        ledger
+            .liabilities_at(304_000)
+            .unwrap()
+            .first()
+            .unwrap()
+            .cost,
+        d("2.5875")
+    );
+    assert!(ledger.liabilities_at(330_000).unwrap().is_empty());
+}
+
+#[test]
+fn settlement_entry_applies_lock_charge_before_admitting_a_tranche() {
+    use glitch_polymarket::{PaperPortfolio, ProbabilityBounds, Side, settlement_entry};
+
+    let market = Market::new(spec()).unwrap();
+    let now = 10_000;
+    let quote = book(&market, "1", now, &[("0.50", "5")]);
+    let bounds = ProbabilityBounds::new(
+        market.spec().condition_id.clone(),
+        market.spec().rule_hash.clone(),
+        now,
+        d("0.558"),
+        d("0.9"),
+    )
+    .unwrap();
+    let portfolio = PaperPortfolio::new(d("3"), vec![], false).unwrap();
+    let decide = |policy| {
+        settlement_entry(&market, &quote, &bounds, &portfolio, Side::Up, now, &policy).unwrap()
+    };
+    assert!(decide(policy(0, "0")).1.is_some());
+    assert!(decide(policy(31_536_000_000, "0.01")).1.is_none());
+}

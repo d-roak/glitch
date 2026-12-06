@@ -5,6 +5,9 @@ use super::{
     Side, condition_id, context, estimate_buy, hex_hash, literal, one, validate_decimal,
 };
 
+use super::settlement::{Position, SettlementLedger};
+use super::{LiabilityStatus, OpenLiability, SettlementEvent, SettlementPolicy};
+
 const COOLDOWN_MS: u64 = 60_000;
 const MINIMUM_EDGE: [&str; 3] = ["0.04", "0.06", "0.08"];
 
@@ -116,6 +119,7 @@ pub struct PaperPortfolio {
     entries: Vec<PaperEntry>,
     pending: bool,
     spent: Decimal,
+    settlement: SettlementLedger,
 }
 
 impl PaperPortfolio {
@@ -159,9 +163,40 @@ impl PaperPortfolio {
             entries,
             pending,
             spent,
+            settlement: SettlementLedger::default(),
         })
     }
 
+    /// Record a paper observation in chronological order.
+    pub fn apply_settlement(
+        &mut self,
+        market: &Market,
+        at_ms: u64,
+        event: SettlementEvent,
+    ) -> Result<()> {
+        self.check_time(at_ms)?;
+        self.settlement.observe(market, at_ms, event)
+    }
+
+    pub fn liabilities_at(&self, as_of_ms: u64) -> Result<Vec<OpenLiability>> {
+        self.check_time(as_of_ms)?;
+        Ok(self.settlement.liabilities(as_of_ms))
+    }
+
+    fn check_time(&self, at_ms: u64) -> Result<()> {
+        if at_ms > MAX_TIME
+            || at_ms < self.settlement.last_event_ms
+            || self
+                .entries
+                .last()
+                .is_some_and(|entry| at_ms < entry.entered_ms)
+        {
+            return Err(Error::Timing);
+        }
+        Ok(())
+    }
+
+    /// Gross entry costs, including closed positions.
     pub fn spent(&self) -> Decimal {
         self.spent
     }
@@ -221,7 +256,44 @@ pub fn incremental_entry(
     side: Side,
     now_ms: u64,
 ) -> Result<(PaperPortfolio, Option<BuyEstimate>)> {
+    if portfolio.settlement.policy.is_some() {
+        return Err(Error::Settlement);
+    }
+    decide_entry(market, book, bounds, portfolio, side, now_ms, None)
+}
+
+/// Apply declared settlement costs and track the accepted tranche through redemption.
+pub fn settlement_entry(
+    market: &Market,
+    book: &Book,
+    bounds: &ProbabilityBounds,
+    portfolio: &PaperPortfolio,
+    side: Side,
+    now_ms: u64,
+    policy: &SettlementPolicy,
+) -> Result<(PaperPortfolio, Option<BuyEstimate>)> {
+    if portfolio
+        .settlement
+        .policy
+        .is_some_and(|prior| prior != *policy)
+        || (portfolio.settlement.policy.is_none() && !portfolio.entries.is_empty())
+    {
+        return Err(Error::Settlement);
+    }
+    decide_entry(market, book, bounds, portfolio, side, now_ms, Some(*policy))
+}
+
+fn decide_entry(
+    market: &Market,
+    book: &Book,
+    bounds: &ProbabilityBounds,
+    portfolio: &PaperPortfolio,
+    side: Side,
+    now_ms: u64,
+    policy: Option<SettlementPolicy>,
+) -> Result<(PaperPortfolio, Option<BuyEstimate>)> {
     market.check_open(now_ms)?;
+    portfolio.check_time(now_ms)?;
     let time = QuoteTime {
         now_ms,
         max_age_ms: MAX_AGE_MS,
@@ -234,6 +306,14 @@ pub fn incremental_entry(
     {
         return Err(Error::Identity);
     }
+    if portfolio
+        .settlement
+        .positions
+        .get(&spec.condition_id)
+        .is_some_and(|position| &position.spec != spec)
+    {
+        return Err(Error::Identity);
+    }
     let mut previous = portfolio
         .entries
         .iter()
@@ -242,13 +322,6 @@ pub fn incremental_entry(
     let prior = previous.next_back();
     if prior.is_some_and(|entry| entry.side != side || entry.rule_hash != spec.rule_hash) {
         return Err(Error::Identity);
-    }
-    if portfolio
-        .entries
-        .last()
-        .is_some_and(|entry| now_ms < entry.entered_ms)
-    {
-        return Err(Error::Timing);
     }
     let Some(minimum) = MINIMUM_EDGE.get(count) else {
         return Ok((portfolio.clone(), None));
@@ -261,13 +334,31 @@ pub fn incremental_entry(
     }
 
     let estimate = estimate_buy(market, book, clip(), time)?;
-    let edge = edge_after_cost(bounds, side, &estimate, Decimal::from(0u8));
+    let mut edge = edge_after_cost(bounds, side, &estimate, Decimal::from(0u8));
     let mut arithmetic = context(28);
+    let settlement_edge = policy
+        .map(|policy| {
+            let mut probability = bounds.lower;
+            if side == Side::Down {
+                probability = one();
+                arithmetic.sub(&mut probability, &bounds.upper);
+            }
+            let mut cost_per_share = estimate.total_cost;
+            arithmetic.div(&mut cost_per_share, &estimate.shares);
+            policy.score(market, now_ms, probability, cost_per_share)
+        })
+        .transpose()?;
+    if let Some(score) = settlement_edge {
+        edge = score.adjusted_edge;
+        let mut edge_context = context(60);
+        edge_context.set_rounding(dec::Rounding::Floor);
+        edge_context.quantize(&mut edge, &literal("1E-18"));
+    }
     let mut spent = portfolio.spent;
     arithmetic.add(&mut spent, &estimate.total_cost);
-    if edge < literal(minimum)
-        || prior.is_some_and(|entry| !widens(edge, entry))
-        || spent > portfolio.cash_budget
+    let mut budget = portfolio.cash_budget;
+    arithmetic.add(&mut budget, &portfolio.settlement.released_cash(now_ms));
+    if edge < literal(minimum) || prior.is_some_and(|entry| !widens(edge, entry)) || spent > budget
     {
         return Ok((portfolio.clone(), None));
     }
@@ -287,5 +378,24 @@ pub fn incremental_entry(
     }
     updated.entries.push(entry);
     updated.spent = spent;
+    if let Some(score) = settlement_edge {
+        updated.settlement.policy = policy;
+        let position = updated
+            .settlement
+            .positions
+            .entry(spec.condition_id.clone())
+            .or_insert_with(|| Position {
+                cost: Decimal::from(0u8),
+                shares: Decimal::from(0u8),
+                side,
+                spec: spec.clone(),
+                earliest_release_ms: score.earliest_release_ms,
+                status: LiabilityStatus::Unresolved,
+                entitlement: None,
+                redeemed: None,
+            });
+        arithmetic.add(&mut position.cost, &estimate.total_cost);
+        arithmetic.add(&mut position.shares, &estimate.shares);
+    }
     Ok((updated, Some(estimate)))
 }

@@ -5,7 +5,15 @@ use dec::{Context, Rounding};
 mod costs;
 mod paper;
 pub use costs::{COST_GRID_ENGINE_ID, CostGrid, CostMetrics, CostReport, CostRole, CostRow};
-pub use paper::{PaperEntry, PaperPortfolio, ProbabilityBounds, incremental_entry, net_buy_edge};
+mod settlement;
+pub use paper::{
+    PaperEntry, PaperPortfolio, ProbabilityBounds, incremental_entry, net_buy_edge,
+    settlement_entry,
+};
+pub use settlement::{
+    LiabilityStatus, OpenLiability, SettlementEdge, SettlementEvent, SettlementPolicy,
+    SettlementTerms,
+};
 
 pub type Decimal = dec::Decimal<32>;
 
@@ -22,6 +30,7 @@ pub enum Error {
     Buffer,
     Portfolio,
     Probability,
+    Settlement,
 }
 
 impl std::fmt::Display for Error {
@@ -37,6 +46,7 @@ impl std::fmt::Display for Error {
             Self::Depth => "insufficient ask depth for the requested shares",
             Self::Buffer => "buffer per share exceeds one collateral unit",
             Self::Portfolio => "paper entries violate tranche, chronology, or cash limits",
+            Self::Settlement => "invalid settlement terms, lifecycle event, or redemption amount",
             Self::Probability => "invalid paper probability bounds",
         })
     }
@@ -111,7 +121,7 @@ pub enum Side {
     Down,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct MarketSpec {
     pub asset: String,
     pub condition_id: String,

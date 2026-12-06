@@ -135,3 +135,42 @@ Execution reservation is more conservative than the research fee estimate. Unkno
 An authoritative live snapshot verifier is still required. The accessible SDK metadata does not provide a verified mapping for the opening strike, and HTTP 451 prevented checking the live discovery contract. The default factory must refuse live setup without this verifier. Supplying credentials does not remove the blocker.
 
 Read [pUSD collateral documentation](https://docs.polymarket.com/concepts/pusd) before funding a separate account. No setup step here authorizes moving the user's Hyperliquid funds. Never reuse the private key previously pasted into chat; treat it as exposed.
+
+## Rust paper settlement accounting
+
+Use `glitch_polymarket::settlement_entry` with an empty `PaperPortfolio` and
+one declared `SettlementPolicy` per replay. Declare annual rate, expected
+redemption lag, dispute-tail allowance, and probability haircut separately for
+5m, 15m, and 4h Chainlink TWAP and 1h Binance candle contracts. The hourly
+haircut must exceed the Chainlink haircuts. Parameters have no defaults.
+The existing fixed-scenario entry point uses its original nonrecycling budget.
+
+Gebele and Matthes §4.3 derive the implied rate from
+`D(tau) = exp(-r * tau)` and annualize the frontier in their empirical
+estimate. For a one-unit payout, the first-order expansion around zero gives
+`1 - D(tau) ≈ r * tau`. This paper engine uses that linear term with a
+declared annual rate, as a required-edge add-on. The horizon is remaining time
+to expiry plus both declared delays, divided by a 365-day year. First subtract
+the family haircut from the conservative side probability, floored at zero,
+then subtract the all-in cost per share and the lock-up charge. The engine
+rounds the charge upward and the decision edge downward at 18 decimal places.
+The scorer returns the horizon and both edges for descriptive comparisons.
+All fixture and accounting arithmetic uses decimal amounts and integer
+milliseconds. There are no float fields.
+[Capital Lock-Up and Settlement Discounting, §4.3 and §9.9](https://arxiv.org/html/2605.31431).
+
+Replay settlement observations in availability order. Proposals and disputes
+keep the full entry cost open. Protocol finality gives the payout per share.
+The portfolio derives entitlement from those payout terms and its own shares.
+A cumulative cash observation may be partial, and repeated snapshots never
+credit cash twice. Proceeds become available at the later of full observed redemption and
+the declared release time. A zero-entitlement position needs
+an explicit zero closeout. The liability snapshot lists status and cost by
+condition, including disputed positions. The paper clock never infers
+redemption from expiry or from the passage of the declared delay.
+[Protocol Finality and Observed Redemption, §4.6](https://arxiv.org/html/2609.15373).
+
+The fixtures exercise accounting with synthetic inputs. They contain no
+measured redemption delays or market results. Historical survival counts,
+Python bindings, and frozen study declarations and trial-ledger integration
+remain separate work. Any replay of inspected history is exploratory.
