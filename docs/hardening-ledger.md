@@ -92,6 +92,15 @@ parity manifest, lockfile, and test at their original paths, and run
 `cargo test --locked --offline --manifest-path crates/glitch-parity/Cargo.toml --test depth_input`.
 Use a separate Cargo target directory for each historical revision.
 
+## Exploratory replication classification
+
+| Bug | Source | Property | Pre-fix failure | Passing revisions |
+| --- | --- | --- | --- | --- |
+| The fifteen-minute baseline had no separate exploratory classification when it met the numerical gate. | [PR #48](https://github.com/d-roak/glitch/pull/48), [tracking #308](https://github.com/d-roak/glitch/issues/308) | [`test_exploratory_baseline_cannot_be_promoted_on_gate_status`](../tools/tests/legacy_exploratory_classification_test.py) | [`0de7402`](https://github.com/d-roak/glitch/commit/0de740246f343fabdc5c62d77ae5362584906298) has no evaluation classification field. Its reporting path inferred lead status solely from the numerical gate. | [`c0fc95a`](https://github.com/d-roak/glitch/commit/c0fc95a585cade17f011e0c413bc87129ba851e9) and frozen legacy give the synthetic exploratory trial the same classification for passing and failing gate outcomes. |
+
+Historical replay uses the same archived `quant/` export into `legacy/`
+and a copy of the test to `tools/tests/`, run with pytest and Hypothesis.
+
 ## Paper fee reserve replay
 
 Run the property offline:
