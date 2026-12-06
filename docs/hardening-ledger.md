@@ -54,6 +54,17 @@ For a historical replay, export the revision's `quant/` into `legacy/` in a
 temporary directory, copy the property to `tools/tests/` there, and run it
 with the current checkout's installed pytest and Hypothesis.
 
+## Public Polymarket depth query validation
+
+| Bug | Source | Property | Pre-fix failure | Passing revisions |
+| --- | --- | --- | --- | --- |
+| Public book depth queries could accept invalid limits and nonpositive sizes. | [PR #251](https://github.com/d-roak/glitch/pull/251), [`7d02cb7`](https://github.com/d-roak/glitch/commit/7d02cb77c2c99e283abe584880d22afb227371a8), [tracking #299](https://github.com/d-roak/glitch/issues/299) | [`public_depth_rejects_prices_and_sizes_outside_their_domains`](../crates/glitch-parity/tests/depth_input.rs) | [`0893b09`](https://github.com/d-roak/glitch/commit/0893b09f80b0c399152b67c59aa9ce7f6b094dd1) accepts a sell limit of zero on a two-sided book. | `7d02cb7` and current code reject invalid prices and sizes and accept executable valid queries. |
+
+To replay, export the revision with `git archive`, overlay the current
+parity manifest, lockfile, and test at their original paths, and run
+`cargo test --locked --offline --manifest-path crates/glitch-parity/Cargo.toml --test depth_input`.
+Use a separate Cargo target directory for each historical revision.
+
 ## Paper fee reserve replay
 
 Run the property offline:
