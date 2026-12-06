@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use glitch_store::{Record, Registry, Table};
 use serde::{Deserialize, Serialize};
@@ -15,6 +15,10 @@ const CELL_EVENT: &str = "study_cell_v1";
 
 #[derive(Debug, thiserror::Error)]
 pub enum StudyError {
+    #[error(transparent)]
+    Catalog(#[from] CatalogError),
+    #[error("expected a fresh study registry")]
+    ExistingRegistry,
     #[error(transparent)]
     Registry(#[from] glitch_store::Error),
     #[error(transparent)]
@@ -113,6 +117,37 @@ pub fn declare_study(
         declared_at_ms,
         &serde_json::to_value(declaration)?,
     )?)
+}
+
+/// Register local inputs, execute a new study and return the persisted event payloads.
+pub fn run_new_study(
+    registry_path: &Path,
+    declared_at_ms: i64,
+    evaluator_sha256: &str,
+    cells: &[Cell],
+    files: &BTreeMap<String, DatasetFiles>,
+    evaluate: impl FnMut(CellInput<'_>) -> Outcome,
+) -> Result<Vec<String>, StudyError> {
+    let mut catalog = DatasetCatalog::default();
+    for cell in cells {
+        let id = cell.dataset.id();
+        if let Some((data, provenance)) = files.get(id)
+            && catalog.get(id).is_none()
+        {
+            catalog.register(cell.dataset.clone(), data, provenance)?;
+        }
+    }
+    let registry = Registry::open_rw(registry_path)?;
+    if !registry.records(Table::Runs)?.is_empty() {
+        return Err(StudyError::ExistingRegistry);
+    }
+    let id = declare_study(&registry, declared_at_ms, evaluator_sha256, cells)?;
+    run_study(&registry, id, evaluator_sha256, &catalog, files, evaluate)?;
+    Ok(registry
+        .records(Table::RunEvents)?
+        .into_iter()
+        .map(|record| record.payload_json)
+        .collect())
 }
 
 /// Run pending cells sequentially. The evaluator must be offline and deterministic,

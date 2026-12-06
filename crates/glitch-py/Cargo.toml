@@ -17,7 +17,7 @@ doctest = false
 
 [dependencies]
 glitch-lab = { version = "0.1.0", path = "../glitch-lab" }
-glitch-store = { version = "0.1.0", path = "../glitch-store" }
+glitch-polymarket = { version = "0.1.0", path = "../glitch-polymarket" }
 serde_json = "1.0"
 pyo3 = "=0.30.1"
 

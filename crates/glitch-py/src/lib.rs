@@ -1,3 +1,4 @@
+mod binary_scenarios;
 mod lab;
 mod study;
 

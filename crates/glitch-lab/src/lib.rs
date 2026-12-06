@@ -13,7 +13,9 @@ pub mod legacy;
 mod runner;
 pub mod study;
 pub mod tearsheet;
-pub use runner::{Cell, CellInput, DatasetFiles, Outcome, StudyError, declare_study, run_study};
+pub use runner::{
+    Cell, CellInput, DatasetFiles, Outcome, StudyError, declare_study, run_new_study, run_study,
+};
 
 #[cfg(test)]
 mod tests;
