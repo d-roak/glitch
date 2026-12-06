@@ -70,6 +70,17 @@ For a historical replay, export the revision's `quant/` into `legacy/` in a
 temporary directory, copy the property to `tools/tests/` there, and run it
 with the current checkout's installed pytest and Hypothesis.
 
+## Venue-qualified public account reads
+
+| Bug | Source | Property | Pre-fix failure | Passing revisions |
+| --- | --- | --- | --- | --- |
+| The public snapshot interface could not select the RWA dex and preserve its qualified symbols. | [Issue #42](https://github.com/d-roak/glitch/issues/42), [PR #56](https://github.com/d-roak/glitch/pull/56), [tracking #304](https://github.com/d-roak/glitch/issues/304) | [`test_public_snapshot_keeps_qualified_symbols_on_selected_dex`](../tools/tests/legacy_account_venue_test.py) | [`ab929dc`](https://github.com/d-roak/glitch/commit/ab929dc44bdf9978165b35b95dbdc3bd797876b9) rejects `venue` as an unexpected keyword before any request. | [`5024687`](https://github.com/d-roak/glitch/commit/5024687c166fec061c0c35505088c62edf346863) and frozen legacy use the selected dex for state, orders and mids, and preserve the generated qualified symbol in both positions and marks. |
+
+For a historical replay, export the revision's `quant/` into `legacy/` in a
+temporary directory, copy the property to `tools/tests/` there, and run it
+with the current checkout's installed pytest and Hypothesis. The property
+stubs the transport and uses synthetic account state and a synthetic binding.
+
 ## Malformed replication market input
 
 | Bug | Source | Property | Pre-fix failure | Passing revisions |
