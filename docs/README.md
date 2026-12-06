@@ -12,8 +12,8 @@
 ## Research and historical operations
 
 The research protocols and reports below preserve their original assumptions and
-results. Commands using the legacy Python operator CLI remain relevant to that
-implementation while [#201](https://github.com/ziku-io/glitch/issues/201) is open.
+results. Commands using the legacy Python operator CLI are historical references.
+Use the Rust operator CLI and Python research package for new work.
 
 - [International Polymarket](polymarket.md): contract rules, fee-aware paired outcomes, capped entries, synthetic tests and the HTTP 451 live-access blocker.
 - [Polymarket synthetic results](experiments/polymarket-scenarios-001.md): 60 deterministic accounting checks, with no market-profit claim.

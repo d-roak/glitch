@@ -1,8 +1,8 @@
 # Statistics parity vectors
 
-`quant/statistics_parity_v1.json` captures the current Python reference for #174.
+`legacy/quant/statistics_parity_v1.json` captures the current Python reference for #174.
 The synthetic cases are generated and checked offline by
-`quant/statistics_parity_test.py`.
+`legacy/quant/statistics_parity_test.py`.
 
 | Fixture | Rust parity check |
 | --- | --- |

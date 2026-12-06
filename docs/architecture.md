@@ -42,10 +42,7 @@ the owner can unseal a holdout, and inspected data cannot become unseen again.
 
 ## Historical implementation
 
-The Python operator command still uses the legacy implementation in `quant/`.
-[Issue #201](https://github.com/ziku-io/glitch/issues/201) tracks moving the
-original source under `legacy/`. The [freeze manifest](../legacy/FREEZE.md)
-records the source snapshot. Keep historical declarations, results, ledgers,
-reports, and digests intact. Compare historical results when numerically
-meaningful and document differences. Use the original commit to inspect the
-earlier implementation.
+The former Python core lives in [the source archive](../legacy/FREEZE.md).
+Keep historical declarations, results, ledgers, reports, and digests intact.
+Use the archive manifest to check correspondence with the final Python source.
+Earlier study digests can refer to an older source revision.

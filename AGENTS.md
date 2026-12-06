@@ -23,8 +23,7 @@ Research Hyperliquid crypto/RWA perpetual algorithms and Polymarket BTC/ETH/SOL 
 - `crates/glitch-py/`: PyO3 bindings for the Python research layer.
 - `crates/glitch-parity/`: standalone fixture diagnostics outside the main Cargo workspace.
 - `python/`: strategy techniques, research API, and lab launcher.
-- `quant/`: legacy Python implementation awaiting archival under #201. The current Python operator command still uses it.
-- `legacy/`: source freeze manifest and archive status. The read-only Python source archive belongs here after #201.
+- `legacy/`: read-only Python core, historical tooling, and source manifests.
 - `golden/`: committed fixtures and their append-only manifest.
 - `docs/`: architecture, research assumptions, data contracts, and operating procedures.
 
