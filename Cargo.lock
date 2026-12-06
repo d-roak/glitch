@@ -511,6 +511,7 @@ name = "glitch-lab"
 version = "0.1.0"
 dependencies = [
  "glitch-canon",
+ "glitch-num",
  "glitch-store",
  "serde",
  "serde_json",
@@ -538,7 +539,9 @@ dependencies = [
 name = "glitch-py"
 version = "0.1.0"
 dependencies = [
+ "glitch-lab",
  "pyo3",
+ "serde_json",
 ]
 
 [[package]]

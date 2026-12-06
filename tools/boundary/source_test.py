@@ -1,3 +1,4 @@
+import subprocess
 import tomllib
 from pathlib import Path
 
@@ -66,3 +67,43 @@ def test_python_wheel_source_boundary() -> None:
         for failure in scan_python(source.read_text(encoding="utf-8"))
     ]
     assert failures == []
+
+
+def test_lab_console_dependency_boundary() -> None:
+    # Build dependencies are included, and Cargo must use the existing local cache.
+    allowed = set(
+        """
+        glitch-py glitch-lab glitch-num glitch-canon glitch-store
+        bitflags block-buffer cc cfg-if const-oid cpufeatures crypto-common dec
+        decnumber-sys digest fallible-iterator fallible-streaming-iterator fastrand
+        find-msvc-tools getrandom heck hex hybrid-array itoa libc libsqlite3-sys
+        linux-raw-sys memchr once_cell paste percent-encoding pkg-config proc-macro2
+        pyo3 pyo3-build-config pyo3-ffi pyo3-macros pyo3-macros-backend quote
+        rusqlite rustix ryu ryu-js serde serde_core serde_derive serde_json
+        serde_json_canonicalizer serde_spanned sha2 shlex smallvec static_assertions
+        syn target-lexicon tempfile thiserror thiserror-impl toml toml_datetime
+        toml_parser typenum unicode-ident vcpkg winnow zmij
+        """.split()
+    )
+    tree = subprocess.run(
+        [
+            "cargo",
+            "tree",
+            "--locked",
+            "--offline",
+            "-p",
+            "glitch-py",
+            "-e",
+            "normal,build",
+            "--prefix",
+            "none",
+            "--format",
+            "{p}",
+        ],
+        cwd=ROOT,
+        check=True,
+        text=True,
+        stdout=subprocess.PIPE,
+    )
+    packages = {line.split(maxsplit=1)[0] for line in tree.stdout.splitlines() if line}
+    assert not packages - allowed

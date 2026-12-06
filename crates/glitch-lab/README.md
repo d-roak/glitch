@@ -40,3 +40,42 @@ This API supports one dataset per cell. The evaluator boundary does not yet
 implement engine or technique selection, splitters, sealed or prospective access,
 or process workers. The fixture proves durable resume and deterministic registry
 rows. It makes no claim about model performance or trading eligibility.
+
+## Compare archived results and render tear sheets
+
+Install the workspace package with `uv sync --locked`. The console takes
+local UTF-8 JSON and writes to stdout. For example, a comparison input can
+contain:
+
+```json
+{
+  "study": "Example archived study",
+  "metric": "Net return (%)",
+  "sample_unit": "completed round trips",
+  "rows": [
+    {"id": "candidate", "n": 30, "score": "-1.08", "note": "Rejected by cost gate"},
+    {"id": "baseline", "n": 24, "score": "-2.5"},
+    {"id": "ablation", "n": 0, "score": null, "note": "Missing evaluation data"}
+  ]
+}
+```
+
+```sh
+uv run glitch-lab compare comparison.json --json
+uv run glitch-lab report comparison.json > report.html
+uv run glitch-lab report comparison.json --format markdown > report.md
+```
+
+Use one metric, sample unit and comparable evaluation window per file. Supply
+every trial, including failed or unavailable results. Preserve original gate
+decisions in row notes and retain the original study artifacts for provenance.
+The reporter checks the shape of the supplied rows. The caller is responsible
+for study completeness, metric comparability, and the reported costs and counts.
+
+Every row needs an explicit integer N. A finite decimal score requires positive
+N. An unavailable score needs an explanatory note. Higher values rank first
+using exact decimal comparison. Ties and unavailable results sort by ID, with
+unavailable results last. Every report marks the selection adjustment
+`unadjusted` and live eligibility false. JSON output from `report` wraps the
+rendered text in a `content` field with its `format`. Reports contain no
+generation time or input path.
