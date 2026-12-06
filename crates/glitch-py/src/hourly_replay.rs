@@ -1,14 +1,14 @@
 //! Offline bridge from completed-bar directions to native paper accounting.
 
-use glitch_engine::hourly_paper::{Bar, Config, ENGINE_ID, Funding, simulate};
-use glitch_num::Dec;
+use glitch_engine::hourly_paper::{Bar, Config, ENGINE_ID, Funding, Replay, simulate};
+use glitch_num::{Dec, NumError, RoundingMode};
 use pyo3::{exceptions::PyValueError, prelude::*};
 use serde_json::json;
 
 type BarRow = (u64, String, String, String, String);
 
 #[pyfunction]
-#[pyo3(signature = (bars, funding, signals, *, initial_cash, exposure, min_notional, size_decimals, fee_bps, slippage_bps, credit_funding))]
+#[pyo3(signature = (bars, funding, signals, *, initial_cash, exposure, min_notional, size_decimals, fee_bps, slippage_bps, credit_funding, statistics=false))]
 #[expect(
     clippy::too_many_arguments,
     reason = "each replay assumption is an explicit keyword"
@@ -25,6 +25,7 @@ pub(crate) fn replay_hourly(
     fee_bps: &str,
     slippage_bps: &str,
     credit_funding: bool,
+    statistics: bool,
 ) -> PyResult<String> {
     let bars = bars
         .into_iter()
@@ -73,17 +74,76 @@ pub(crate) fn replay_hourly(
             })
         })
         .collect();
-    Ok(json!({
+    let mut result = json!({
         "engine_id": ENGINE_ID,
         "live_eligible": false,
         "equity": replay.equity.iter().map(Dec::to_canonical_string).collect::<Vec<_>>(),
         "fills": fills,
         "funding_paid": replay.funding_paid.to_canonical_string(),
         "skipped_entries": replay.skipped_entries,
-    })
-    .to_string())
+    });
+    if statistics {
+        result["statistics"] =
+            summarize(&replay).map_err(|error| PyValueError::new_err(error.to_string()))?;
+    }
+    Ok(result.to_string())
 }
 
 fn decimal(text: &str) -> PyResult<Dec> {
     Dec::parse(text).map_err(|error| PyValueError::new_err(format!("invalid decimal: {error}")))
+}
+
+fn summarize(replay: &Replay) -> Result<serde_json::Value, NumError> {
+    let zero = Dec::parse("0")?;
+    let hundred = Dec::parse("100")?;
+    let percent = |delta: Dec, basis: Dec| {
+        delta
+            .mul_round(&hundred, -24, RoundingMode::HalfEven)?
+            .div_round(&basis, -24, RoundingMode::HalfEven)
+    };
+    let initial = replay.equity[0];
+    let mut peak = initial;
+    let mut drawdown = zero;
+    let mut latest = initial;
+    for &equity in &replay.equity {
+        if equity.compare(&peak).is_gt() {
+            peak = equity;
+        }
+        let current = percent(equity.checked_sub(&peak)?, peak)?;
+        if current.compare(&drawdown).is_lt() {
+            drawdown = current;
+        }
+        latest = equity;
+    }
+    let mut gains = zero;
+    let mut losses = zero;
+    for pnl in &replay.closed_pnl {
+        if pnl.compare(&zero).is_gt() {
+            gains = gains.checked_add(pnl)?;
+        } else {
+            losses = losses.checked_sub(pnl)?;
+        }
+    }
+    let profit_factor = if losses.compare(&zero).is_gt() {
+        Some(
+            gains
+                .div_round(&losses, -24, RoundingMode::HalfEven)?
+                .to_canonical_string(),
+        )
+    } else {
+        None
+    };
+    let fees = replay
+        .fills
+        .iter()
+        .try_fold(zero, |total, fill| total.checked_add(&fill.fee))?;
+    Ok(json!({
+        "trades": replay.closed_pnl.len(),
+        "return_pct": percent(latest.checked_sub(&initial)?, initial)?.to_canonical_string(),
+        "drawdown_pct": drawdown.to_canonical_string(),
+        "profit_factor": profit_factor,
+        "fees_usdc": fees.to_canonical_string(),
+        "funding_paid_usdc": replay.funding_paid.to_canonical_string(),
+        "skipped_entries": replay.skipped_entries,
+    }))
 }

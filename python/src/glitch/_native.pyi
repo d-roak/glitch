@@ -24,4 +24,5 @@ def replay_hourly(
     fee_bps: str,
     slippage_bps: str,
     credit_funding: bool,
+    statistics: bool = False,
 ) -> str: ...

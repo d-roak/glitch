@@ -16,7 +16,7 @@ exclude = ["/tools/spikes/bindings/target"]
 packages = ["quant"]
 
 [dependency-groups]
-dev = ["pytest==9.0.3", "ruff==0.13.0", "mypy==1.18.1", "pip-audit==2.9.0", "glitch"]
+dev = ["pytest==9.0.3", "ruff==0.13.0", "mypy==1.18.1", "pip-audit==2.9.0", "glitch[research]"]
 
 [tool.pytest.ini_options]
 testpaths = ["quant", "python/tests", "tools/boundary", "tools/tests", "tools/parity"]
@@ -40,7 +40,7 @@ python_version = "3.12"
 strict = true
 explicit_package_bases = true
 mypy_path = ["python/src"]
-files = ["quant", "python", "tools/boundary", "tools/check_provenance.py", "tools/tests", "tools/parity"]
+files = ["quant", "python", "tools/boundary", "tools/check_provenance.py", "tools/tests", "tools/parity", "tools/native_hourly_study.py"]
 
 [[tool.mypy.overrides]]
 module = ["hyperliquid.*", "eth_account.*"]

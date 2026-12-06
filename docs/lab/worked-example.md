@@ -91,9 +91,61 @@ size down to the declared lot precision. Funding at the open applies to the
 position carried into that open, including the terminal exit. Intrabar funding
 uses the candle open as a mark proxy. The replay rejects insolvent paths.
 
-The TOML workflow above continues to run the original Python accounting.
-A native declaration still needs Arrow inputs, chronological blocks, trial
-statistics and consistency reports. The owner decision in #161 permits the
-new engine to use its explicit rounding policy. Comparisons with historical
-runs should document meaningful differences. Existing declarations and results
-retain their original code hashes.
+## Run the native TOML study
+
+The [native declaration](native-hourly.toml) evaluates the same two registered
+signals on the same 11 intended markets. It loads the validated cache into
+Arrow record batches with unsigned millisecond timestamps and exact decimal
+text columns. The technique adapter materializes immutable Decimal inputs.
+The Rust replay receives the prices and funding rates as exact decimal strings.
+
+```sh
+uv sync --locked
+uv run --offline --locked pytest -v python/tests/native_hourly_study_test.py
+uv run --offline --locked python -m tools.native_hourly_study docs/lab/native-hourly.toml . target/hourly-native
+uv run --offline --locked glitch-lab report target/hourly-native/comparison.json --format markdown
+```
+
+The pytest command generates the synthetic cache and checks the runner and
+report in CI. The study command takes your cache root (here `.`) and a fresh
+output directory. No cache dataset is downloaded. Missing markets remain in the
+22-cell ledger. A failed replay or causality probe remains visible and gives the
+command a failing exit status. A failed consistency gate is a research result.
+
+Signals use the history available before each decision, including warmup
+before a block boundary. Each block opens flat with 100 USDC and trades only
+on the following open inside the block. The full window and each of the five
+blocks reset position and cash. Entry exposure is 25%, minimum notional is
+10 USDC, and lot precision is market-specific. Base crypto and HIP-3 fees are
+4.5 and 9 bps respectively, with 2 bps of slippage and funding credits.
+Stress fees are 9 and 27 bps with 10 bps of slippage and funding debits only.
+
+Each completed cell writes the full window and five chronological blocks,
+with base and stress trade count, return, drawdown, net profit factor, fees,
+funding and skipped entries. Profit factor uses the change in cash from just
+before entry through close, including boundary funding and both fees. It is
+undefined when there is no gross loss. The cell JSON includes the corresponding
+legacy metrics and native-minus-legacy return in percentage points per period
+and cost case. The Markdown comparison shows native base returns and the
+full-window delta. An example inspection of the synthetic BTC result yields
+64 causality positions and `"failure": null`; the final cell also records the
+native and legacy gate reasons.
+
+The native engine's explicit rounding policy may produce differences from
+legacy Decimal accounting, including lot boundaries and near-threshold
+outcomes. The owner decision in #161 permits those differences. The existing
+byte-equality example still compares the two Python-accounting paths. The
+native comparison is exploratory reused history and keeps live eligibility
+false. Use a new directory for new runs and preserve previously frozen
+declarations and code hashes.
+
+### Historical reference
+
+The archived batch covered ten markets and retained S&P 500 as unavailable.
+Its breakout returned losses in all ten base and stress cases. Funding carry
+had four positive base markets and zero positive stress markets. Neither rule
+passed the archived market gate. To compare a native run to those results,
+match the cache SHA-256 values under `provenance/` to the archived declaration
+before comparing windows and cost cases. The native CI fixture verifies the
+comparison procedure on synthetic data. [Archived declaration](../experiments/strategy-batch-001-declaration.json)
+and [complete trial ledger](../experiments/strategy-batch-001-ledger.md).

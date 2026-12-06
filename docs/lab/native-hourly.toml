@@ -1,0 +1,15 @@
+id = "hourly-native-replay"
+declared_trials = 22
+splitter = "five contiguous chronological blocks; reset capital per block"
+cost_cases = ["base", "stress"]
+delays = ["next open"]
+controls = ["legacy batch comparison", "sampled prefix and future perturbation"]
+
+[thresholds]
+market = "4 of 5 positive blocks per cost case, positive full returns, max 5% drawdown, 30 base trades, base profit factor 1.2"
+
+[grid]
+market = ["BTC", "ETH", "SOL", "xyz:GOLD", "xyz:SILVER", "xyz:CL", "xyz:COPPER", "xyz:SP500", "xyz:XYZ100", "xyz:NVDA", "xyz:TSLA"]
+candidate = ["breakout_24_12", "funding_carry_24"]
+
+[layers]
