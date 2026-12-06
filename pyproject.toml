@@ -1,5 +1,12 @@
 [dependency-groups]
-dev = ["pytest==9.0.3", "ruff==0.13.0", "mypy==1.18.1", "pip-audit==2.9.0", "glitch[research]"]
+dev = [
+    "pytest==9.0.3",
+    "ruff==0.13.0",
+    "mypy==1.18.1",
+    "pip-audit==2.9.0",
+    "glitch[research]",
+    "hypothesis==6.170.29",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["python/tests", "tools/boundary", "tools/tests"]
