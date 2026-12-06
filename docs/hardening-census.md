@@ -169,3 +169,24 @@ The small workspace manifest adapts both exports to a checkout without the
 retired private submodules. `d471421` exits 2 because it lacks the command.
 `3d69014` passes with the same test. No container or service deployment is
 started.
+
+## Retired waitlist transport replay
+
+The loopback-only [properties](../tools/hardening/retired_waitlist_probe.rs)
+cover referral forwarding and the already-verified early return. The
+[replay script](../tools/hardening/replay_retired_waitlist.sh) extracts
+the original module without restoring it to the application.
+
+```sh
+sh tools/hardening/replay_retired_waitlist.sh afa6f96^ signup_preserves_generated_referral
+sh tools/hardening/replay_retired_waitlist.sh afa6f96 signup_preserves_generated_referral
+sh tools/hardening/replay_retired_waitlist.sh afa6f96 verified_identity_avoids_reposting
+sh tools/hardening/replay_retired_waitlist.sh 3309c2f verified_identity_avoids_reposting
+```
+
+The parent of `afa6f96` omits the generated referral in its POST body.
+The old API adapter supplies its two supported arguments. `afa6f96` forwards
+the referral but re-POSTs an already-verified identity. `3309c2f` returns the
+verified result from the synthetic GET and sends no POST in that case. These
+tests exercise the retired upstream client. The old browser verification
+presentation is outside their scope.
