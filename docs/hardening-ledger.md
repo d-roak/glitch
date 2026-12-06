@@ -1,5 +1,32 @@
 # Hardening ledger
 
+## Durable journal halt
+
+[Issue #41](https://github.com/d-roak/glitch/issues/41) and [PR #55](https://github.com/d-roak/glitch/pull/55)
+introduced the durable halt check. [The generated property](../tools/tests/legacy_journal_halt_test.py)
+checks admission on a clean journal, writes a halt using the historical SQLite
+schema, then reopens the same file. Reduce-only admission still succeeds.
+Exposure-increasing admission must raise the explicit halt error.
+
+| Revision | Result |
+| --- | --- |
+| [Parent `0e780e7`](https://github.com/d-roak/glitch/commit/0e780e787f722b82998174a70b193743889aecd4) | Fails with `DID NOT RAISE SubmissionError`. Exposure-increasing admission returned normally despite the persisted halt. |
+| [Fix `ab929dc`](https://github.com/d-roak/glitch/commit/ab929dc44bdf9978165b35b95dbdc3bd797876b9) and frozen legacy | Both pass the same 24 deterministic cases. |
+
+Run the archived test with `uv run --locked pytest tools/tests/legacy_journal_halt_test.py`.
+To replay a historical revision in isolation, run from the repository root
+after installing the locked development dependencies:
+
+```sh
+revision=ab929dc  # Use 0e780e7 for the expected failure.
+replay=$(mktemp -d)
+property=tools/tests/legacy_journal_halt_test.py
+mkdir -p "$replay/legacy" "$replay/tools/tests"
+git archive "$revision" quant | tar -x -C "$replay/legacy"
+cp "$property" "$replay/$property"
+uv run --locked pytest -q --tb=short "$replay/$property"
+```
+
 ## Independent holdout fee stress
 
 | Bug | Source | Property | Pre-fix failure | Passing revisions |
