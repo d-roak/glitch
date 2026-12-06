@@ -2,8 +2,10 @@
 #![forbid(unsafe_code)]
 
 use dec::{Context, Rounding};
+mod costs;
 mod paper;
-pub use paper::{PaperEntry, PaperPortfolio, ProbabilityBounds, incremental_entry};
+pub use costs::{COST_GRID_ENGINE_ID, CostGrid, CostMetrics, CostReport, CostRole, CostRow};
+pub use paper::{PaperEntry, PaperPortfolio, ProbabilityBounds, incremental_entry, net_buy_edge};
 
 pub type Decimal = dec::Decimal<32>;
 
