@@ -1,6 +1,48 @@
 use glitch_risk::binary::{
     BinaryExposure, BinaryRiskError, PolymarketCollateral, VerifiedFinality,
 };
+use proptest::prelude::*;
+
+proptest! {
+    #[test]
+    fn unresolved_retries_and_cancellation_account_for_one_reservation(
+        cost_atoms in 1_u128..=10_000_000,
+        fee_atoms in 0_u128..=1_000_000,
+        extra_share_atoms in 0_u128..=10_000_000,
+        cash_buffer_atoms in 0_u128..=10_000_000,
+        leg_id in any::<u64>(),
+        retries in 1_usize..=8,
+    ) {
+        let share_atoms = cost_atoms + extra_share_atoms;
+        let reserved_atoms = cost_atoms + fee_atoms;
+        // Fund a second debit so insufficient cash cannot mask a duplicate charge.
+        let remaining_atoms = reserved_atoms + cash_buffer_atoms;
+        let initial_atoms = reserved_atoms + remaining_atoms;
+        let mut cash = PolymarketCollateral::from_atoms(initial_atoms);
+        let leg = BinaryExposure::new(share_atoms, cost_atoms, fee_atoms)
+            .map_err(|error| TestCaseError::fail(format!("generated acquisition rejected: {error:?}")))?;
+
+        prop_assert_eq!(cash.reserve(leg_id, leg), Ok(()));
+        prop_assert_eq!(cash.available_atoms(), remaining_atoms);
+        for _ in 0..retries {
+            let retry = cash.reserve(leg_id, leg);
+            prop_assert_eq!(cash.available_atoms(), remaining_atoms);
+            prop_assert_eq!(retry, Err(BinaryRiskError::DuplicateLeg));
+        }
+
+        prop_assert_eq!(cash.finalize(leg_id, VerifiedFinality::Unfilled), Ok(()));
+        prop_assert_eq!(cash.available_atoms(), initial_atoms);
+        for _ in 0..retries {
+            prop_assert_eq!(
+                cash.finalize(leg_id, VerifiedFinality::Unfilled),
+                Err(BinaryRiskError::UnknownOrFinalizedLeg)
+            );
+            prop_assert_eq!(cash.available_atoms(), initial_atoms);
+        }
+        prop_assert_eq!(cash.reserve(leg_id, leg), Err(BinaryRiskError::DuplicateLeg));
+        prop_assert_eq!(cash.available_atoms(), initial_atoms);
+    }
+}
 
 #[test]
 fn unsettled_legs_cannot_reuse_cash() -> Result<(), BinaryRiskError> {

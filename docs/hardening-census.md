@@ -36,7 +36,7 @@ their test paths, and recovery instructions.
 | `9ca2d64` | Reject changed report inputs and unsupported declarations when resuming RWA reports. | Existing frozen example tests. Generated historical verification pending. |
 | [#251](https://github.com/ziku-io/glitch/pull/251), `747e0f6` | A paper FOK reserves one rounding quantum per share and honors the exact cash cap. | Same property red and green in #274. Boundary extension landed in #275. |
 | [#251](https://github.com/ziku-io/glitch/pull/251), `7d02cb7` | Reject malformed historical public depth query inputs. | Fix revision located. Offline generated request validation pending. |
-| [#266](https://github.com/ziku-io/glitch/pull/266) | A duplicate binary reservation cannot debit cash twice. | Historical replay recorded in #285. Generated retry and finality properties remain pending. |
+| [#266](https://github.com/ziku-io/glitch/pull/266) | A duplicate binary reservation cannot debit cash twice, and verified no-fill cancellation releases it once. | [#296](https://github.com/d-roak/glitch/issues/296) adds generated retry and cancellation coverage and reruns the historical cash assertion. |
 
 ## Retired product, build, and documentation
 
