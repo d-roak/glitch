@@ -63,13 +63,19 @@ impl PyContext {
         Ok(context)
     }
 
-    pub fn default28() -> Self {
+    pub const fn default28() -> Self {
         Self {
             precision: 28,
             rounding: RoundingMode::HalfEven,
             emin: -999_999,
             emax: 999_999,
-            traps: Traps::default(),
+            traps: Traps {
+                underflow: false,
+                inexact: false,
+                rounded: false,
+                subnormal: false,
+                clamped: false,
+            },
         }
     }
 
