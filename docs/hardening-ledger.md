@@ -21,3 +21,37 @@ To replay the historical comparison, export each original revision with
 `Cargo.toml`, `Cargo.lock`, and `tests/paper_fee_reserve.rs` to the same paths
 inside each export and run the command there. The path dependencies then
 compile against each export's original paper preparation and market code.
+
+## Terminal paper funding and liquidation
+
+[Issue #23](https://github.com/d-roak/glitch/issues/23) moved terminal
+liquidation to the last covered candle open. The [property](../tools/tests/legacy_terminal_funding_test.py)
+for [#277](https://github.com/d-roak/glitch/issues/277) tests that boundary with
+synthetic long and short positions, signed funding rates, and a final close
+that differs from the open. The test checks the funding amount, both fills,
+and final equity with exact Decimal comparisons.
+
+| Revision | Result with the same property |
+| --- | --- |
+| [Pre-fix `ac4b4b5`](https://github.com/d-roak/glitch/commit/ac4b4b586452adc39c3f295fe32f03ee1a2c497d) | Both cases fail. With funding at the terminal open, the fill still occurs at hour 3 at 81 USDC instead of hour 2 at 80 USDC. With funding one millisecond later, the engine charges 0.002 USDC instead of zero. |
+| [Fix `690ae57`](https://github.com/d-roak/glitch/commit/690ae57f6863c224ebbb1e3eade9a527b378292b) and the frozen archive | Both cases pass. The engine settles funding at the terminal open before closing and excludes the event one millisecond later. |
+
+Run against the current archive with `uv run --locked pytest tools/tests/legacy_terminal_funding_test.py`.
+To replay the two historical revisions, run this from the repository root
+after `uv sync --locked`:
+
+```sh
+test_python="$PWD/.venv/bin/python"
+for rev in ac4b4b5 690ae57; do
+    snapshot=$(mktemp -d)
+    mkdir -p "$snapshot/legacy" "$snapshot/tools/tests"
+    git archive "$rev" quant | tar -x -C "$snapshot/legacy"
+    cp tools/tests/legacy_terminal_funding_test.py "$snapshot/tools/tests/"
+    status=0
+    (cd "$snapshot" && "$test_python" -m pytest -q tools/tests/legacy_terminal_funding_test.py) || status=$?
+    printf '%s exit %s\n' "$rev" "$status"
+done
+```
+
+The expected exit statuses are 1 (two accounting assertion failures) and 0
+(two passes), respectively.
