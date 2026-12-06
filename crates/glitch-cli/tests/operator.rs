@@ -216,3 +216,62 @@ fn rejects_missing_baseline_evidence_and_candle_gaps() -> Result<(), Box<dyn std
     assert!(String::from_utf8_lossy(&output.stderr).contains("exactly the exchange snapshot"));
     Ok(())
 }
+
+#[test]
+fn summarizes_a_finalized_failed_capture_offline() -> Result<(), Box<dyn std::error::Error>> {
+    let capture = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/failed-tick-capture"
+    );
+    let output = invoke(&["summarize-ticks", "--capture", capture])?;
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(output.stderr.is_empty());
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout)?;
+    let summary: serde_json::Value =
+        serde_json::from_str(include_str!("fixtures/failed-tick-capture/summary.json"))?;
+    for field in [
+        "declaration_sha256",
+        "records",
+        "raw_bytes",
+        "trade_events",
+        "complete",
+        "continuous_connection",
+        "live_eligible",
+    ] {
+        assert_eq!(report.get(field), summary.get(field), "{field}");
+    }
+    assert!(
+        report
+            .get("summary_sha256")
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|hash| hash.len() == 64)
+    );
+    Ok(())
+}
+
+#[test]
+fn rejects_missing_capture_metadata_and_unknown_options() -> Result<(), Box<dyn std::error::Error>>
+{
+    let dir = tempfile::tempdir()?;
+    let capture = dir.path().to_str().ok_or("capture path")?;
+    let output = invoke(&["summarize-ticks", "--capture", capture])?;
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("capture I/O"));
+
+    for args in [
+        &["summarize-ticks"][..],
+        &["summarize-ticks", "--capture", capture, "--unknown"][..],
+    ] {
+        let output = invoke(args)?;
+        assert_eq!(output.status.code(), Some(2));
+        assert!(output.stdout.is_empty());
+        assert!(!output.stderr.is_empty());
+    }
+    Ok(())
+}
