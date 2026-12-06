@@ -38,6 +38,15 @@ their test paths, and recovery instructions.
 | [#251](https://github.com/ziku-io/glitch/pull/251), `7d02cb7` | Reject malformed historical public depth query inputs. | Fix revision located. Offline generated request validation pending. |
 | [#266](https://github.com/ziku-io/glitch/pull/266) | A duplicate binary reservation cannot debit cash twice. | Historical replay recorded in #285. Generated retry and finality properties remain pending. |
 
+## Study registry ownership
+
+The [source-boundary property](../tools/tests/historical_study_registry_test.py)
+checks that the Python study binding delegates registry operations to the lab.
+The test fails on `78e8a6c^`, which opens the registry directly and owns
+registration and event reading. It passes on `78e8a6c` and current main.
+To replay, export the revision's `crates/glitch-py/src/study.rs`, copy the
+property into `tools/tests/`, and run it using pytest and Hypothesis.
+
 ## Retired product, build, and documentation
 
 | Source | Behavior | Status |
