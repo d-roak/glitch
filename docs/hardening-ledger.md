@@ -163,6 +163,20 @@ cp tools/tests/ema3_cutoff_test.py "$replay/tools/tests/"
 uv run --offline --no-sync pytest -q -c pyproject.toml "$replay/tools/tests/ema3_cutoff_test.py"
 ```
 
+## Historical parity verification wiring
+
+| Bug | Source | Property | Pre-fix failure | Passing revision |
+| --- | --- | --- | --- | --- |
+| The parity crate shared the main Cargo workspace even though the binding source distribution omits its files. | [PR #212](https://github.com/d-roak/glitch/pull/212), [tracking #375](https://github.com/d-roak/glitch/issues/375) | [`test_parity_workspace_does_not_enter_the_binding_source_build`](../tools/hardening/historical_parity_wiring_test.py) | `2a4e471` leaves the parity member in the root wildcard workspace. | `b864b11` isolates the crate and its lockfile. Current main passes the same check. |
+| Default Python test discovery omitted the historical parity suite. | [PR #212](https://github.com/d-roak/glitch/pull/212), [tracking #375](https://github.com/d-roak/glitch/issues/375) | [`test_python_parity_tests_participate_in_default_discovery`](../tools/hardening/historical_parity_wiring_test.py) | `b864b11` collects only the synthetic control test. | `a144289` collects the generated parity test and the control. |
+
+Set `GLITCH_HISTORICAL_ROOT` to an export of the listed revision and run
+the property file with pytest 9.0.3 and Hypothesis 6.170.29. Select the
+workspace case with `-k parity_workspace` and the archived discovery case
+with `-k default_discovery`. The latter runs pytest collection against the
+revision's configuration and synthetic test files. The Rust check reads
+only the manifests and lockfiles.
+
 ## Tick capture wall deadline
 
 | Bug | Source | Property | Historical evidence |
