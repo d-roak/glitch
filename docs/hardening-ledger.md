@@ -332,3 +332,36 @@ the old revision, the local `release` adapter calls
 exists. The assertions stay the same. Run
 `cargo test --offline -p glitch-journal --test halt_confirmation`
 with a separate target directory for each revision.
+
+## Polymarket public depth queries
+
+| Revision | Result with the same generated property |
+| --- | --- |
+| [Parent `0893b09`](https://github.com/d-roak/glitch/commit/0893b09f80b0c399152b67c59aa9ce7f6b094dd1) | Fails the decimal-error assertion. The shrunk buy case has a 0.01 bid and 0.02 ask, each with 0.01 shares. Limits of -0.01 and 0 return `Depth`; limits of 1 and 1.01 succeed. Quantities of -0.01 and 0 also succeed at the ask. |
+| [Fix `7d02cb7`](https://github.com/d-roak/glitch/commit/7d02cb77c2c99e283abe584880d22afb227371a8) | Passes all 256 seeded cases. |
+| [Regression #299](https://github.com/d-roak/glitch/issues/299) | The [workspace property](../crates/glitch-polymarket/tests/depth_queries.rs) checks both sides of each synthetic book, including exact available depth and a request one share cent above it. |
+
+Run on the current checkout:
+
+```sh
+cargo test --locked --offline -p glitch-polymarket --test depth_queries
+```
+
+With the Rust dependencies cached, replay the same test from the repository root.
+Each export uses its own build directory. Cargo adds the test dependency to the
+exported lockfile while retaining the existing proptest version.
+
+```sh
+replay=$(mktemp -d)
+crate=crates/glitch-polymarket
+for rev in 0893b09 7d02cb7; do
+    mkdir "$replay/$rev"
+    git archive "$rev" | tar -x -C "$replay/$rev"
+    cp "$crate/tests/depth_queries.rs" "$replay/$rev/$crate/tests/"
+    printf '\n[dev-dependencies]\nproptest = "1"\n' >> "$replay/$rev/$crate/Cargo.toml"
+    (
+        cd "$replay/$rev" &&
+        CARGO_TARGET_DIR="$replay/$rev/target" cargo test --offline -p glitch-polymarket --test depth_queries
+    )
+done
+```
