@@ -127,3 +127,26 @@ For a historical replay, export the revision with `git archive`, copy
 the test to `tools/tests/`, and run it in the current test environment.
 Select `-k historical_input_source_hashes` for the first row and
 `-k wheel_cli` for the other two. Current main passes both properties.
+
+## Retired auth parser replay
+
+The [auth properties](../tools/hardening/retired_auth_probe.rs) use fabricated
+values, the exported auth and input types, and a stand-in for the parent
+crate's error variant. The [replay script](../tools/hardening/replay_retired_auth.sh)
+compiles the source in isolation.
+
+```sh
+sh tools/hardening/replay_retired_auth.sh ed481ce^ invalid_base64_returns_error_without_panicking
+sh tools/hardening/replay_retired_auth.sh ed481ce invalid_base64_returns_error_without_panicking
+sh tools/hardening/replay_retired_auth.sh 63bc5cd^ debug_output_hides_fabricated_credential_values
+sh tools/hardening/replay_retired_auth.sh 63bc5cd debug_output_hides_fabricated_credential_values
+```
+
+Invalid Base64 panics before `ed481ce` and returns an error afterward. The
+parent of `63bc5cd` prints the synthetic fields in debug formatting. The
+fixed formatter redacts them.
+
+[Counterexample #325](https://github.com/ziku-io/glitch/issues/325) records
+the empty-input regression that survives `ed481ce`. Reproduce with
+`sh tools/hardening/replay_retired_auth.sh ed481ce empty_key_is_rejected -- --ignored`.
+No client or request is created.
