@@ -18,15 +18,18 @@ fn validation_parameters_are_strict_and_change_the_declaration_digest() {
     });
     let old = StudyDeclaration::from_json(&serde_json::to_vec(&fields).unwrap()).unwrap();
     assert!(!old.canonical_json().contains("validation"));
-    fields["splitter"] = json!("label_intervals");
+    *fields.get_mut("splitter").unwrap() = json!("label_intervals");
     assert!(StudyDeclaration::from_json(&serde_json::to_vec(&fields).unwrap()).is_err());
-    fields["validation"] = json!({
-        "groups": 6,
-        "test_groups": 2,
-        "initial_train_groups": 1,
-        "embargo_ms": 20,
-        "max_label_horizon_ms": 10
-    });
+    fields.as_object_mut().unwrap().insert(
+        "validation".into(),
+        json!({
+            "groups": 6,
+            "test_groups": 2,
+            "initial_train_groups": 1,
+            "embargo_ms": 20,
+            "max_label_horizon_ms": 10
+        }),
+    );
     let freeze = |fields: &serde_json::Value| {
         StudyDeclaration::from_json(&serde_json::to_vec(fields).unwrap())
     };
@@ -39,10 +42,19 @@ fn validation_parameters_are_strict_and_change_the_declaration_digest() {
         ("max_label_horizon_ms", 11),
     ] {
         let mut modified = fields.clone();
-        modified["validation"][name] = json!(value);
+        *modified
+            .get_mut("validation")
+            .unwrap()
+            .get_mut(name)
+            .unwrap() = json!(value);
         assert_ne!(freeze(&modified).unwrap().sha256(), frozen.sha256());
     }
     assert!(freeze(&fields).unwrap().validation_plan(&[]).is_err());
-    fields["validation"]["unknown"] = json!(1);
+    fields
+        .get_mut("validation")
+        .unwrap()
+        .as_object_mut()
+        .unwrap()
+        .insert("unknown".into(), json!(1));
     assert!(freeze(&fields).is_err());
 }
