@@ -1,23 +1,31 @@
 # Hardening ledger
 
-## Venue-qualified public account snapshots
+## Durable journal halt
 
-| Revision | Result with the same generated test |
+[Issue #41](https://github.com/d-roak/glitch/issues/41) and [PR #55](https://github.com/d-roak/glitch/pull/55)
+introduced the durable halt check. [The generated property](../tools/tests/legacy_journal_halt_test.py)
+checks admission on a clean journal, writes a halt using the historical SQLite
+schema, then reopens the same file. Reduce-only admission still succeeds.
+Exposure-increasing admission must raise the explicit halt error.
+
+| Revision | Result |
 | --- | --- |
-| [`ab929dc`](https://github.com/d-roak/glitch/commit/ab929dc44bdf9978165b35b95dbdc3bd797876b9), parent of PR #56 | All four parameterizations fail with an unexpected `venue` keyword. The old loader exposes only native reads. |
-| [`5024687`](https://github.com/d-roak/glitch/commit/5024687c166fec061c0c35505088c62edf346863), PR #56 | All four parameterizations pass with 24 generated cases apiece. |
-| Frozen legacy | The same four parameterizations pass. |
+| [Parent `0e780e7`](https://github.com/d-roak/glitch/commit/0e780e787f722b82998174a70b193743889aecd4) | Fails with `DID NOT RAISE SubmissionError`. Exposure-increasing admission returned normally despite the persisted halt. |
+| [Fix `ab929dc`](https://github.com/d-roak/glitch/commit/ab929dc44bdf9978165b35b95dbdc3bd797876b9) and frozen legacy | Both pass the same 24 deterministic cases. |
 
-[The property for #304](../tools/tests/legacy_account_venue_test.py) stubs the
-public transport. It checks every request in the seven-read sequence, including
-the two unscoped account-mode reads. It also checks qualified positions,
-order symbols, marks, and daily PnL. The baseline must match the requested
-venue and is requested once at the latest exchange timestamp.
+Run the archived test with `uv run --locked pytest tools/tests/legacy_journal_halt_test.py`.
+To replay a historical revision in isolation, run from the repository root
+after installing the locked development dependencies:
 
-Run `uv run --locked pytest tools/tests/legacy_account_venue_test.py`.
-To replay either historical revision, export its `quant/` tree into `legacy/`
-in a temporary directory, copy the property to `tools/tests/` there, and run it
-with the current checkout's installed pytest and Hypothesis.
+```sh
+revision=ab929dc  # Use 0e780e7 for the expected failure.
+replay=$(mktemp -d)
+property=tools/tests/legacy_journal_halt_test.py
+mkdir -p "$replay/legacy" "$replay/tools/tests"
+git archive "$revision" quant | tar -x -C "$replay/legacy"
+cp "$property" "$replay/$property"
+uv run --locked pytest -q --tb=short "$replay/$property"
+```
 
 ## Independent holdout fee stress
 
@@ -283,3 +291,22 @@ Use Python 3.12+ with pytest 9.0.3, Hypothesis 6.170.29 and the legacy SDK pin
 environment. For historical replay, export the revision's `quant/` into
 `legacy/` in a temporary directory, copy the property to `tools/hardening/`
 there, and run the same command against that path.
+
+## Venue-qualified public account snapshots
+
+| Revision | Result with the same generated test |
+| --- | --- |
+| [`ab929dc`](https://github.com/d-roak/glitch/commit/ab929dc44bdf9978165b35b95dbdc3bd797876b9), parent of PR #56 | All four parameterizations fail with an unexpected `venue` keyword. The old loader exposes only native reads. |
+| [`5024687`](https://github.com/d-roak/glitch/commit/5024687c166fec061c0c35505088c62edf346863), PR #56 | All four parameterizations pass with 24 generated cases apiece. |
+| Frozen legacy | The same four parameterizations pass. |
+
+[The property for #304](../tools/tests/legacy_account_venue_test.py) stubs the
+public transport. It checks every request in the seven-read sequence, including
+the two unscoped account-mode reads. It also checks qualified positions,
+order symbols, marks, and daily PnL. The baseline must match the requested
+venue and is requested once at the latest exchange timestamp.
+
+Run `uv run --locked pytest tools/tests/legacy_account_venue_test.py`.
+To replay either historical revision, export its `quant/` tree into `legacy/`
+in a temporary directory, copy the property to `tools/tests/` there, and run it
+with the current checkout's installed pytest and Hypothesis.
