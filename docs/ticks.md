@@ -60,3 +60,14 @@ Neither command contacts Hyperliquid. Both refuse to overwrite output files. The
 The probe uses only the top level of fast book snapshots. A receipt or source gap over 2 seconds cancels an observation. The first qualifying quote at or after the entry/exit deadline is used only if it arrives within 2 seconds of that deadline. Each asset keeps six 10-minute bins, including bins with no completed observations. Censored observations are not assigned a made-up exit, so completed-only statistics can be biased.
 
 The [first recording and results](experiments/ticks-001.md) retain acquisition gaps and all 8 market outcomes. No candidate passed.
+
+## Offline Rust archive integrity
+
+Run `cargo run --locked -p glitch-collect --bin verify-tick-archive -- PATH`
+against a finalized schema 1 capture from the Python collector. The verifier
+checks the frozen Python source archive, declaration and chunk hashes, gzip
+records, redaction, resource bounds, and summary totals. Its JSON output
+preserves the original completion flags, including for finalized failed
+recordings. The command only reads the archive and makes no network requests
+during verification. The Python quality report and delayed-imbalance probe
+remain the tools for coverage metrics and diagnostic replay.
