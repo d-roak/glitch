@@ -93,3 +93,27 @@ investigation.
 The adoption cycle grants no signing or submission capability. Wiring it
 into the daemon runner and connecting checkpoint writes to that runner's
 accounting remain follow-up work.
+
+### Rust journal core
+
+`glitch-journal` is an offline library with a Rust-owned SQLite format. Use a
+dedicated database path for each venue, network and account. Keep the adjacent
+`.glitch-journal.lock` file in place, including between runs. Open only on
+local storage that supports SQLite and exclusive file locks. Separate copies
+of a database have separate locks, so the operator must still run one writer
+per account. Existing Python databases are refused and preserved.
+
+An adapter must validate order precision and risk before calling `record`.
+A successful return means SQLite committed both the immutable intent and its
+pending event with full synchronization. A missing lookup leaves the
+client ID unresolved. On restart `recover` requests each outstanding client ID
+before invoking a fresh snapshot callback, compares the returned binding and
+normalized state with the caller's expected state, and commits a halt on
+disagreement or missing snapshot evidence. A caller must treat any recovery or
+database error as a stop. A venue order still reported open blocks new intents.
+The adapter is responsible for freshness and for translating venue-specific
+statuses. A Polymarket match alone cannot be mapped to terminal fill evidence.
+
+This library has no caller in a live execution path. Venue-specific adoption
+policy, daily loss and baseline accounting, wallet configuration, and legacy
+audit export remain in the Python path or await a Rust port.
