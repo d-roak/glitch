@@ -25,6 +25,7 @@ from quant.forward import evaluate_study
 from quant.ibs import run_ibs
 from quant.observe import collect_observation, collect_series
 from quant.pair_experiment import run_pairs
+from quant.perp_dexs import collect_perp_dexs
 from quant.polymarket_research import run_scenarios
 from quant.replication import run_replication
 from quant.screen import screen_rwa
@@ -101,6 +102,9 @@ def parser() -> argparse.ArgumentParser:
     unit_carry.add_argument(
         "--sol-only", action="store_true", help="Run the separately declared SOL/USOL extension only"
     )
+    dex_registry = commands.add_parser("fetch-perp-dexs", help="Save a dated public perpetual dex registry")
+    dex_registry.add_argument("--network", choices=sorted(ENDPOINTS), default="mainnet")
+    dex_registry.add_argument("--output", type=Path, required=True)
     fetch = commands.add_parser("fetch-dataset", help="Fetch public candles and funding, then validate and save them")
     fetch.add_argument("--network", choices=sorted(ENDPOINTS), default="mainnet")
     fetch.add_argument("--coin", required=True, help="Perpetual symbol, for example BTC or xyz:GOLD")
@@ -163,6 +167,13 @@ def parser() -> argparse.ArgumentParser:
 
 def main(arguments: Sequence[str] | None = None) -> int:
     args = parser().parse_args(arguments)
+    if args.command == "fetch-perp-dexs":
+        snapshot = collect_perp_dexs(network=args.network, output=args.output)
+        print(f"Saved {len(snapshot.dexs)} dex entries dated {snapshot.source_date} to {args.output}")
+        for dex in snapshot.dexs:
+            if dex.missing_oracle_writers:
+                print(f"Warning: {dex.name} has no configured oracle writers")
+        return 0
     if args.command == "evaluate-ema3":
         signal = evaluate_ema3(load_dataset(args.dataset), as_of_ms=args.as_of_ms)
         print(json.dumps(asdict(signal), indent=2, default=str, allow_nan=False))
