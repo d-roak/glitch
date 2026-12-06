@@ -12,6 +12,7 @@ pub mod evidence;
 pub mod legacy;
 mod runner;
 pub mod study;
+pub use glitch_stats::validation::Interval as LabelInterval;
 pub mod tearsheet;
 pub use runner::{
     Cell, CellInput, DatasetFiles, Outcome, StudyError, declare_study, run_new_study, run_study,

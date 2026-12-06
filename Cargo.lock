@@ -583,6 +583,7 @@ version = "0.1.0"
 dependencies = [
  "glitch-canon",
  "glitch-num",
+ "glitch-stats",
  "glitch-store",
  "serde",
  "serde_json",
@@ -629,6 +630,7 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+ "thiserror",
 ]
 
 [[package]]
