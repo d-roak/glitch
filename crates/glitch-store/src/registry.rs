@@ -106,6 +106,29 @@ impl Registry {
         append(&self.db, table, created_at_ms, payload)
     }
 
+    /// Append only if the table still ends at the supplied checkpoint.
+    pub fn append_after(
+        &self,
+        table: Table,
+        expected_tail: Option<i64>,
+        created_at_ms: i64,
+        payload: &Value,
+    ) -> Result<i64, Error> {
+        if !self.writable {
+            return Err(Error::ReadOnly);
+        }
+        let transaction =
+            rusqlite::Transaction::new_unchecked(&self.db, TransactionBehavior::Immediate)?;
+        let sql = format!("SELECT max(id) FROM {}", table.name());
+        let tail = transaction.query_row(&sql, [], |row| row.get::<_, Option<i64>>(0))?;
+        if tail != expected_tail {
+            return Err(Error::ChangedTail);
+        }
+        let id = append(&transaction, table, created_at_ms, payload)?;
+        transaction.commit()?;
+        Ok(id)
+    }
+
     /// Inspect and append under one SQLite write lock. Returning an error from
     /// the callback rolls back the operation. Record domain rejections as
     /// payloads if they must survive the transaction.

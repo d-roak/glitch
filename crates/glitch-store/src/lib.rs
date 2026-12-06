@@ -27,6 +27,8 @@ pub enum Error {
     InvalidPath,
     #[error("registry was opened read-only")]
     ReadOnly,
+    #[error("registry table changed since the checkpoint; reload before resuming")]
+    ChangedTail,
     #[error("expected 64 lowercase hexadecimal SHA-256 digits")]
     InvalidDigest,
     #[error("stored bytes do not match their SHA-256 digest")]
