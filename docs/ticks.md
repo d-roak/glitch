@@ -42,7 +42,7 @@ One hour can reveal spread costs, stale quotes and short-horizon signal behavior
 
 ## Fixed research probe
 
-[Issue 32](https://github.com/glitch-trading/glitch/issues/32) freezes a queue-imbalance probe before its results are inspected. It adapts the mechanism studied by [Gould and Bonart](https://arxiv.org/abs/1512.03492), who tested stock next-tick direction. This experiment does not reproduce their fitted logistic models.
+[Issue 32](https://github.com/ziku-io/glitch/issues/32) freezes a queue-imbalance probe before its results are inspected. It adapts the mechanism studied by [Gould and Bonart](https://arxiv.org/abs/1512.03492), who tested stock next-tick direction. This experiment does not reproduce their fitted logistic models.
 
 The fixed signal uses the top levels of `l2Book`: `(bid size - ask size) / (bid size + ask size)`, with thresholds +0.6 and -0.6. Entry waits 1 second; the holding period is 30 seconds. Each asset has at most one pending or active observation. Two-second freshness limits and gap exclusions apply. Entry and exit use opposite executable quote sides, followed by 9- and 18-basis-point round-trip cost stresses. These are assumed costs, not verified account-specific fees.
 

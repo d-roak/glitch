@@ -1,6 +1,6 @@
 # Public-wallet research
 
-Requested on 2026-09-17; tracked in [issue #36](https://github.com/glitch-trading/glitch/issues/36). This is a research protocol, not a wallet recommendation or an implemented copy executor. No current wallets were ranked because direct international market access returned HTTP 451.
+Requested on 2026-09-17; tracked in [issue #36](https://github.com/ziku-io/glitch/issues/36). This is a research protocol, not a wallet recommendation or an implemented copy executor. No current wallets were ranked because direct international market access returned HTTP 451.
 
 ## Skill is not insider evidence
 

@@ -1,6 +1,6 @@
 # First public tick recording
 
-Issues: [capture and quality #31](https://github.com/glitch-trading/glitch/issues/31), [fixed imbalance diagnostic #32](https://github.com/glitch-trading/glitch/issues/32).
+Issues: [capture and quality #31](https://github.com/ziku-io/glitch/issues/31), [fixed imbalance diagnostic #32](https://github.com/ziku-io/glitch/issues/32).
 
 The hour recording started on September 16, 2026 at approximately 17:33 UTC (September 17, 02:33 in Seoul). It covers BTC, ETH, SOL, HYPE, gold, crude oil, the XYZ100 index and Nvidia perpetuals. One public WebSocket carries 24 subscriptions. No wallet, HTTP polling, orders or transfers are involved.
 
@@ -67,7 +67,7 @@ No passing strategy, consistent return or account profit was established. A new 
 
 ## Timer fix and verification
 
-[Issue #33](https://github.com/glitch-trading/glitch/issues/33) records the wall/monotonic discrepancy. After the hour finalized, the collector was changed to stop when either duration budget expires. Progress reports now expose wall elapsed time and signed clock divergence. Seven failing clock regressions became passing; a backward-clock control stayed bounded. The original recording and its archived source were not rewritten.
+[Issue #33](https://github.com/ziku-io/glitch/issues/33) records the wall/monotonic discrepancy. After the hour finalized, the collector was changed to stop when either duration budget expires. Progress reports now expose wall elapsed time and signed clock divergence. Seven failing clock regressions became passing; a backward-clock control stayed bounded. The original recording and its archived source were not rewritten.
 
 A sixth smoke run verified the updated collector: 15.132 seconds on both clocks, 1,203 records, all 24 acknowledgements and no disconnects. The temporary idle-sleep guard exited with the original collector. No collector remains running.
 

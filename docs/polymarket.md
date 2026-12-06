@@ -4,7 +4,7 @@ Scope: BTC, ETH and SOL up/down contracts. This is a separate venue from Hyperli
 
 Live integration is blocked. On 2026-09-17, direct requests to market discovery and the official eligibility endpoint returned HTTP 451 in this environment. No proxy, alternate market endpoint or location workaround was attempted. No Polymarket order, approval, bridge transfer or wallet deployment was submitted.
 
-Issues opened before implementation: [execution #34](https://github.com/glitch-trading/glitch/issues/34) and [research #35](https://github.com/glitch-trading/glitch/issues/35).
+Issues opened before implementation: [execution #34](https://github.com/ziku-io/glitch/issues/34) and [research #35](https://github.com/ziku-io/glitch/issues/35).
 
 The later [public-wallet and copy-trading request](polymarket-copy-trading.md) is tracked separately in #36. It does not identify or accuse any wallet of insider trading.
 
