@@ -21,6 +21,19 @@ with the current checkout's installed pytest and Hypothesis.
 | Issue #273 coverage | Passes 512 seeded cases on current code. An integer oracle rounds the peak fee up before adding the per-share buffer, including fractional shares. |
 | [PR #275 cash-cap coverage](https://github.com/d-roak/glitch/pull/275) | In the same 512 cases, preparation accepts the exact cap for limit notional plus fees and returns `CashCap` when the cap is 0.0000001 USDC lower. |
 
+## Malformed replication market input
+
+| Bug | Source | Property | Pre-fix failure | Passing revisions |
+| --- | --- | --- | --- | --- |
+| An invalid cached market aborted the entire replication. | [PR #48](https://github.com/d-roak/glitch/pull/48), [regression tracking #280](https://github.com/d-roak/glitch/issues/280) | [`test_malformed_market_does_not_discard_other_replication_trials`](../tools/tests/legacy_replication_input_test.py) | [`0de7402`](https://github.com/d-roak/glitch/commit/0de740246f343fabdc5c62d77ae5362584906298) raises `ValueError` on a BTC cache containing JSON `null`, before producing trial results. | [`c0fc95a`](https://github.com/d-roak/glitch/commit/c0fc95a585cade17f011e0c413bc87129ba851e9) and the frozen runner retain every declared trial, mark the malformed market untestable, and complete the valid ETH trials. |
+
+Run with `uv run --locked pytest tools/tests/legacy_replication_input_test.py`.
+For a historical replay, export the revision's `quant/` into `legacy/` in a
+temporary directory, copy the property to `tools/tests/` there, and run it
+with the current checkout's installed pytest and Hypothesis.
+
+## Paper fee reserve replay
+
 Run the property offline:
 
 ```sh
