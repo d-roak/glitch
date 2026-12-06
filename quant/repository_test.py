@@ -7,13 +7,10 @@ from urllib.parse import unquote, urlsplit
 ROOT = Path(__file__).resolve().parent.parent
 
 
-def test_ci_contains_every_local_python_verification_command() -> None:
-    local = (ROOT / "justfile").read_text().split("\nverify-py:\n", 1)[1].split("\nverify-rs:", 1)[0]
-    commands = [line.strip() for line in local.splitlines() if line.strip()]
+def test_ci_runs_local_verification_and_audit_recipes() -> None:
     workflow = (ROOT / ".github/workflows/ci.yml").read_text()
     lines = {line.strip() for line in workflow.splitlines()}
-    assert all(command in lines for command in commands)
-    assert "run: uv run pip-audit" in lines
+    assert {"run: just verify", "run: just audit"} <= lines
 
 
 def test_ci_pins_actions_and_does_not_request_write_permissions() -> None:

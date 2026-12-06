@@ -11,7 +11,7 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -21,13 +21,27 @@ jobs:
           version: "0.10.9"
           python-version: "3.12"
           enable-cache: true
-      - name: Verify
+      - name: Set up Rust
+        run: rustup toolchain install --no-self-update
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: |
+            ~/.cargo/registry/cache
+            ~/.cargo/registry/index
+            target
+          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', '**/Cargo.lock', '.github/workflows/ci.yml') }}
+      - name: Install verification tools
         run: |
-          uv sync --locked
-          uv run ruff format --check .
-          uv run ruff check .
-          uv run mypy
-          uv run pytest
-          uv build
+          cargo install --locked --root target/ci-tools --version 1.59.0 just
+          cargo install --locked --root target/ci-tools --version 0.9.152 cargo-nextest
+          cargo install --locked --root target/ci-tools --version 0.22.3 cargo-deny
+          cargo install --locked --root target/ci-tools --version 0.23.0 cargo-audit
+          echo "$PWD/target/ci-tools/bin" >> "$GITHUB_PATH"
+      - name: Fetch locked Rust dependencies
+        run: |
+          cargo fetch --locked
+          cargo fetch --locked --manifest-path crates/glitch-parity/Cargo.toml
+      - name: Verify
+        run: just verify
       - name: Audit dependencies
-        run: uv run pip-audit
+        run: just audit
