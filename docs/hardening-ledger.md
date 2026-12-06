@@ -300,3 +300,21 @@ Use Python 3.12+ with pytest 9.0.3, Hypothesis 6.170.29 and the legacy SDK pin
 environment. For historical replay, export the revision's `quant/` into
 `legacy/` in a temporary directory, copy the property to `tools/hardening/`
 there, and run the same command against that path.
+
+## Historical dependency repairs
+
+| Source | Offline property | Before | After |
+| --- | --- | --- | --- |
+| [PR #56](https://github.com/ziku-io/glitch/pull/56), [fix commit](https://github.com/ziku-io/glitch/commit/01a5796caaf5dc27d4cc8b05e96e3f1275f6862f) | Every affected lock entry crosses the version floor selected by the repair. | certifi 2026.7.22, filelock 3.32.6, msgpack 1.2.2, urllib3 2.7.0 | certifi 2026.10.18, filelock 4.2.1, msgpack 1.2.3, urllib3 2.8.0 |
+| [PR #250](https://github.com/ziku-io/glitch/pull/250) | Each repaired Cargo dependency keeps its original path and declares the target crate's release. | Four path entries lack version requirements. | The same four entries declare 0.1.0, matching their target manifests. |
+
+Run `uv run --locked --offline --no-sync pytest tools/tests/historical_dependency_repairs_test.py`
+with the current development environment already synced. The
+[fixtures](../tools/tests/fixtures/dependency_repairs) project the actual TOML
+onto the fields under test. Each header gives the Git revision for
+`git show <revision>:<path>`. The lock excerpts retain the name and version of
+each repaired package, and the Cargo excerpts retain the affected dependency
+tables' entries and each relevant crate's package identity. The tests read
+those excerpts in a shallow checkout without installing any historical
+dependencies. The floors describe these historical repairs. Current advisory
+coverage comes from the separate dependency audit.

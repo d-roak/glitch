@@ -1,0 +1,37 @@
+# Cargo.toml excerpts from b8198a992c4be0b43f9dc45efa31c61ce72875ed
+
+["crates/glitch-collect/Cargo.toml".package]
+name = "glitch-collect"
+version = "0.1.0"
+
+["crates/glitch-collect/Cargo.toml".dependencies]
+glitch-data = { path = "../glitch-data", version = "0.1.0" }
+
+["crates/glitch-data/Cargo.toml".package]
+name = "glitch-data"
+version = "0.1.0"
+
+["crates/glitch-lab/Cargo.toml".package]
+name = "glitch-lab"
+version = "0.1.0"
+
+["crates/glitch-lab/Cargo.toml".dependencies]
+glitch-num = { version = "0.1.0", path = "../glitch-num" }
+
+["crates/glitch-num/Cargo.toml".package]
+name = "glitch-num"
+version = "0.1.0"
+
+["crates/glitch-py/Cargo.toml".package]
+name = "glitch-py"
+version = "0.1.0"
+
+["crates/glitch-py/Cargo.toml".dependencies]
+glitch-lab = { version = "0.1.0", path = "../glitch-lab" }
+
+["crates/glitch-risk/Cargo.toml".package]
+name = "glitch-risk"
+version = "0.1.0"
+
+["crates/glitch-risk/Cargo.toml".dependencies]
+glitch-num = { version = "0.1.0", path = "../glitch-num" }

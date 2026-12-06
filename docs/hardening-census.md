@@ -52,8 +52,8 @@ their test paths, and recovery instructions.
 | `201b0a7` | Docker build context excludes unavailable strategy crates and pins build tools. | Historical Dockerfile and Cargo manifest available. Offline build/manifest checks pending. |
 | `6b43477` | Bootstrap supplies the domain default and preserves explicit configuration. | Same synthetic bootstrap property failed on `fe083e6` and passed on `6b43477`. See [retired build replay](#retired-build-replay). |
 | `4f3c874` | Remove broken Optiver course references. | Historical Markdown paths available. Property for local link targets across both revisions pending. |
-| [#56](https://github.com/ziku-io/glitch/pull/56), `01a5796` | Documentation uses stable references for unavailable artifacts. Four flagged dependency versions were updated. | Original PR records red/green documentation and an advisory scan. Generated link-check coverage and dependency-specific historical evidence pending. |
-| [#250](https://github.com/ziku-io/glitch/pull/250) | Existing workspace path dependencies satisfy Cargo deny's version requirement. | Historical workflow check recorded. Generated manifest check pending. |
+| [#56](https://github.com/ziku-io/glitch/pull/56), `01a5796` | Documentation uses stable references for unavailable artifacts. Four flagged dependency versions were updated. | Generated [link coverage](hardening-ledger.md#whale-report-artifact-links) and [offline lock evidence](hardening-ledger.md#historical-dependency-repairs). |
+| [#250](https://github.com/ziku-io/glitch/pull/250) | Existing workspace path dependencies satisfy Cargo deny's version requirement. | Historical workflow check and [offline manifest evidence](hardening-ledger.md#historical-dependency-repairs). |
 
 This is a work ledger. Rows that cover multiple behaviors still need separate
 property assertions where they represent separate bugs. Feature-title PRs and
