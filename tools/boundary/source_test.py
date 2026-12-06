@@ -73,7 +73,7 @@ def test_lab_console_dependency_boundary() -> None:
     # Build dependencies are included, and Cargo must use the existing local cache.
     allowed = set(
         """
-        glitch-py glitch-lab glitch-num glitch-canon glitch-store glitch-polymarket glitch-stats
+        glitch-py glitch-lab glitch-num glitch-canon glitch-store glitch-polymarket glitch-stats glitch-engine
         bitflags block-buffer cc cfg-if const-oid cpufeatures crypto-common dec
         decnumber-sys digest fallible-iterator fallible-streaming-iterator fastrand
         find-msvc-tools getrandom heck hex hybrid-array itoa libc libsqlite3-sys

@@ -12,3 +12,16 @@ def run_offline_study(
     declared_at_ms: int,
     evaluate: Callable[[str, bytes, str], str],
 ) -> list[str]: ...
+def replay_hourly(
+    bars: list[tuple[int, str, str, str, str]],
+    funding: list[tuple[int, str]],
+    signals: list[int],
+    *,
+    initial_cash: str,
+    exposure: str,
+    min_notional: str,
+    size_decimals: int,
+    fee_bps: str,
+    slippage_bps: str,
+    credit_funding: bool,
+) -> str: ...
