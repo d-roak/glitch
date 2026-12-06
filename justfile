@@ -42,3 +42,7 @@ parity-mutation:
 
 verify-polymarket:
     uv run --offline python -m tools.polymarket_parity
+
+# Compare against the owner's local cache; use a new output directory per run.
+parity-real cache output:
+    uv run --offline --locked glitch-lab batch-parity docs/lab/worked-example.toml "{{cache}}" "{{output}}"

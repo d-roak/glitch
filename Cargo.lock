@@ -540,6 +540,7 @@ name = "glitch-py"
 version = "0.1.0"
 dependencies = [
  "glitch-lab",
+ "glitch-store",
  "pyo3",
  "serde_json",
 ]

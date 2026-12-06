@@ -267,10 +267,14 @@ def save_dataset(dataset: Dataset, path: Path) -> None:
 
 def load_dataset(path: Path) -> Dataset:
     with path.open("rb") as handle:
-        row = _object(
-            _decode(handle.read(MAX_BYTES + 1)),
-            "schema_version source network coin interval start_ms end_ms fetched_at_ms candles funding",
-        )
+        return decode_dataset(handle.read(MAX_BYTES + 1))
+
+
+def decode_dataset(content: bytes) -> Dataset:
+    row = _object(
+        _decode(content),
+        "schema_version source network coin interval start_ms end_ms fetched_at_ms candles funding",
+    )
     if type(row["schema_version"]) is not int or row["schema_version"] != 1:
         raise ValueError("schema_version must be 1")
     for key in ("network", "coin", "interval"):
