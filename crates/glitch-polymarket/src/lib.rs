@@ -228,6 +228,11 @@ impl Book {
 
     /// Check displayed depth at a limit on a two-sided book.
     pub fn check_limit_depth(&self, buy: bool, limit: Decimal, shares: Decimal) -> Result<()> {
+        validate_decimal(limit, true)?;
+        validate_decimal(shares, true)?;
+        if limit >= one() {
+            return Err(Error::Decimal);
+        }
         if self.bids.is_empty() || self.asks.is_empty() {
             return Err(Error::Book);
         }
