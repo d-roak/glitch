@@ -1,6 +1,7 @@
 //! Read-only HTTP views of a settled local lab registry snapshot.
 
 mod archive;
+mod funnel;
 mod http;
 mod paper;
 #[cfg(test)]
@@ -88,6 +89,7 @@ pub struct Viewer {
     ledger: String,
     comparison: Option<String>,
     series_quality: Option<String>,
+    funnel: String,
 }
 
 impl Viewer {
@@ -233,12 +235,13 @@ impl Viewer {
         }
         let mut ledger =
             String::from("<p>Archived ledger entries in registry order. Live eligible: false.</p>");
-        for (table, heading) in [
-            (Table::LedgerEntries, "Trial ledger"),
-            (Table::Inspections, "Inspection ledger"),
+        let trial_records = registry.records(Table::LedgerEntries)?;
+        let funnel = page("Hypothesis funnel", &funnel::render(&trial_records)?);
+        for (records, heading) in [
+            (trial_records, "Trial ledger"),
+            (registry.records(Table::Inspections)?, "Inspection ledger"),
         ] {
             write!(ledger, "<h2>{heading}</h2>")?;
-            let records = registry.records(table)?;
             if records.is_empty() {
                 ledger.push_str("<p>No entries.</p>");
             }
@@ -267,7 +270,13 @@ impl Viewer {
             ledger: page("Ledger", &ledger),
             comparison,
             series_quality,
+            funnel,
         })
+    }
+
+    /// Export the same self-contained funnel page served at /funnel.
+    pub fn funnel_html(&self) -> &str {
+        &self.funnel
     }
 
     /// Serve the pre-rendered snapshot synchronously until the process is stopped.
@@ -278,6 +287,7 @@ impl Viewer {
     fn get(&self, path: &str) -> Option<&str> {
         match path {
             "/" => Some(&self.index),
+            "/funnel" => Some(self.funnel_html()),
             "/ledger" => Some(&self.ledger),
             "/compare" => self.comparison.as_deref(),
             "/series-quality" => self.series_quality.as_deref(),
@@ -295,7 +305,7 @@ fn page(title: &str, body: &str) -> String {
          <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>{title} · Glitch Lab</title>\
          <style>{}</style></head>\
          <body><nav aria-label=\"Research views\"><a href=\"/\">Studies</a><a href=\"/compare\">Compare</a>\
-         <a href=\"/ledger\">Ledger</a></nav><main><h1>{title}</h1>{body}</main></body></html>",
+         <a href=\"/ledger\">Ledger</a><a href=\"/funnel\">Funnel</a></nav><main><h1>{title}</h1>{body}</main></body></html>",
         include_str!("style.css")
     )
 }

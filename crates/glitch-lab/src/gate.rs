@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use crate::{
-    evidence::{EvidenceError, InspectionLedger, Window, append_gate},
+    evidence::{EvidenceError, InspectionLedger, Window, append_gate, reserve_gate},
     study::StudyDeclaration,
 };
 
@@ -129,6 +129,8 @@ pub fn run(
     let (development_window, holdout_window) = declaration.windows()?;
     artifacts.get(study.sha256())?;
     let mut inspection = InspectionLedger::open(registry_path, "")?;
+    let mut registry = Registry::open_rw(registry_path)?;
+    let n = reserve_gate(&mut registry, study.sha256(), at_ms)?;
     let development = inspection
         .read_development(&development_window, at_ms)
         .map_err(|_| "development_access_denied")
@@ -153,44 +155,43 @@ pub fn run(
     } else {
         Err("development_unavailable")
     };
-    let mut registry = Registry::open_rw(registry_path)?;
-    Ok(append_gate(&mut registry, study.sha256(), at_ms, |n| {
-        let baseline = gates(study, declaration, &development, &holdout, n, false);
-        let shifted = gates(study, declaration, &development, &holdout, n, true);
-        let passed = |gates: &Map<String, Value>| {
-            !gates.is_empty()
-                && gates
-                    .values()
-                    .all(|gate| gate.get("status").and_then(Value::as_str) == Some("PASS"))
-        };
-        let shifted_passes = passed(&shifted);
-        let passes = shifted_passes && passed(&baseline);
-        let mut gates = baseline;
-        gates.insert(
-            "look_ahead".into(),
-            json!({
-                "value": shifted_passes,
-                "threshold": {"shift_bars": 1, "fill": "next_open", "required": "PASS"},
-                "status": if shifted_passes { "PASS" } else { "FAIL" },
-                "shifted_gates": shifted
-            }),
-        );
-        let inputs = json!({
-            "declaration_sha256": study.sha256(),
-            "development_sha256": declaration.development_sha256,
-            "holdout_sha256": declaration.holdout_sha256
-        });
+    let baseline = gates(study, declaration, &development, &holdout, n, false);
+    let shifted = gates(study, declaration, &development, &holdout, n, true);
+    let passed = |gates: &Map<String, Value>| {
+        !gates.is_empty()
+            && gates
+                .values()
+                .all(|gate| gate.get("status").and_then(Value::as_str) == Some("PASS"))
+    };
+    let shifted_passes = passed(&shifted);
+    let passes = shifted_passes && passed(&baseline);
+    let mut gates = baseline;
+    gates.insert(
+        "look_ahead".into(),
         json!({
-            "version": 1,
-            "status": if passes { "PASS" } else { "FAIL" },
-            "author": declaration.author,
-            "inputs_sha256": sha256_hex(inputs.to_string().as_bytes()),
-            "inputs": inputs,
-            "n_trials_to_date": n,
-            "live_eligible": false,
-            "gates": gates,
-        })
-    })?)
+            "value": shifted_passes,
+            "threshold": {"shift_bars": 1, "fill": "next_open", "required": "PASS"},
+            "status": if shifted_passes { "PASS" } else { "FAIL" },
+            "shifted_gates": shifted
+        }),
+    );
+    let inputs = json!({
+        "declaration_sha256": study.sha256(),
+        "development_sha256": declaration.development_sha256,
+        "holdout_sha256": declaration.holdout_sha256
+    });
+    let verdict = json!({
+        "version": 1,
+        "status": if passes { "PASS" } else { "FAIL" },
+        "author": declaration.author,
+        "inputs_sha256": sha256_hex(inputs.to_string().as_bytes()),
+        "inputs": inputs,
+        "n_trials_to_date": n,
+        "live_eligible": false,
+        "gates": gates,
+    });
+    append_gate(&registry, study.sha256(), at_ms, verdict.clone())?;
+    Ok(verdict)
 }
 
 #[derive(Deserialize)]

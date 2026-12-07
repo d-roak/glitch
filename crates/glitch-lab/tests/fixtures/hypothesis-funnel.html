@@ -1,0 +1,134 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Hypothesis funnel · Glitch Lab</title><style>:root { color-scheme: light dark; }
+body { font: 1rem/1.5 system-ui; max-width: 68rem; margin: 2rem auto; padding: 0 1rem; }
+nav { display: flex; flex-wrap: wrap; gap: 1rem; }
+nav, section { border-bottom: 1px solid #888; padding-block: .75rem; }
+h1, h2, h3, h4, figcaption, caption { line-height: 1.2; }
+p { margin-block: .5rem; }
+pre, code { white-space: pre-wrap; overflow-wrap: anywhere; }
+details { margin-block: .75rem; }
+summary { cursor: pointer; }
+.badge { border: 1px solid #888; border-radius: .3rem; padding: .15rem .4rem; font-size: .8rem; }
+.trials, figure p { border-inline-start: .2rem solid #458a94; padding-inline-start: .75rem; }
+figure { margin: 1rem 0; max-width: 46rem; }
+figcaption, caption { font-weight: 650; text-align: left; padding-block: .4rem; }
+figure svg { width: 100%; display: block; border: 1px solid #888; }
+polyline { fill: none; stroke: #458a94; stroke-width: 2; }
+circle { fill: currentColor; stroke: Canvas; stroke-width: 1; }
+circle.entry { fill: #1a8b57; }
+circle.exit { fill: #b7622f; }
+.table-scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; }
+th, td { padding: .5rem; text-align: left; border-bottom: 1px solid #888; overflow-wrap: anywhere; }
+fieldset { display: flex; flex-wrap: wrap; gap: .75rem; margin-block: .5rem; }
+.decisions:has(input[value="analysed"]:checked) tbody:not(.analysed),
+.decisions:has(input[value="filtered"]:checked) tbody:not(.filtered),
+.decisions:has(input[value="passed"]:checked) tbody:not(.passed),
+.decisions:has(input[value="executed"]:checked) tbody:not(.executed) { display: none; }
+.histogram { padding: 0; list-style: none; }
+.histogram li { margin-block: .35rem; overflow-wrap: anywhere; }
+.histogram svg { margin-inline: .5rem; }
+rect { fill: #458a94; }
+.funnel{list-style:none;padding:0;max-width:44rem}
+.funnel li{margin:.8rem 0}
+.funnel strong{float:right}
+.funnel div{height:.65rem;background:#8790a330;border-radius:.2rem;margin-top:.25rem}
+.funnel i{display:block;height:100%;background:#26887a;border-radius:inherit}
+</style></head><body><nav aria-label="Research views"><a href="/">Studies</a><a href="/compare">Compare</a><a href="/ledger">Ledger</a><a href="/funnel">Funnel</a></nav><main><h1>Hypothesis funnel</h1><p>Paper research · Live eligible: false.</p><section><h2>synthetic</h2><p>Bar lengths use log₁₀(count + 1). The final stage requires all seven gates.</p><ol class="funnel"><li><span>Hypotheses written</span> <strong>2</strong><div aria-hidden="true"><i style="width:100.00%"></i></div></li><li><span>Coded and backtested</span> <strong>2</strong><div aria-hidden="true"><i style="width:100.00%"></i></div></li><li><span>Profitable after 2× costs</span> <strong>2</strong><div aria-hidden="true"><i style="width:100.00%"></i></div></li><li><span>Unseen data gate (Sharpe ≥ 0.5)</span> <strong>1</strong><div aria-hidden="true"><i style="width:63.09%"></i></div></li><li><span>Profitable in 5 of 6 windows</span> <strong>1</strong><div aria-hidden="true"><i style="width:63.09%"></i></div></li><li><span>t > 3 and DSR ≥ 0.95</span> <strong>1</strong><div aria-hidden="true"><i style="width:63.09%"></i></div></li></ol><h3>Journal and rejection reasons</h3><details><summary>first · Passed</summary><p>An edge &lt;persists&gt;</p><p><strong>Rationale</strong> Signals may be serially correlated</p><p><strong>Failure mode</strong> The edge may vanish after costs</p><p>Declaration SHA-256 <code>52acb6d14eb87337a806800e058c5d307ddd2cb709744059bf7a4160fe39bacb</code></p><p>Trials to date at writing: 0 · at trial start: 1</p><ul></ul><p><strong>Frozen inputs</strong></p><pre>{
+  &quot;controls&quot;: [
+    &quot;shift_one_bar&quot;
+  ],
+  &quot;cost_cases&quot;: [
+    &quot;archived&quot;
+  ],
+  &quot;declared_trials&quot;: 1,
+  &quot;delays&quot;: [
+    &quot;next_open&quot;
+  ],
+  &quot;gate&quot;: {
+    &quot;author&quot;: &quot;test&quot;,
+    &quot;bar_ms&quot;: 1,
+    &quot;bars&quot;: 400,
+    &quot;development_sha256&quot;: &quot;7d2a9e5f7b322a38f30a98a0240b58a2b444a5cf22d65a5c382b3170a12d9b35&quot;,
+    &quot;first_open_ms&quot;: 1000,
+    &quot;holdout_sha256&quot;: &quot;8b5686d9bfbdecb9a43d2f98d5f6031add0e3b9a8143aa4bd4a96b49740d7990&quot;,
+    &quot;source&quot;: &quot;synthetic&quot;
+  },
+  &quot;grid&quot;: {
+    &quot;candidate&quot;: [
+      &quot;first&quot;
+    ]
+  },
+  &quot;id&quot;: &quot;first&quot;,
+  &quot;inherited_trials&quot;: null,
+  &quot;layers&quot;: {},
+  &quot;splitter&quot;: &quot;label_intervals&quot;,
+  &quot;supplemental&quot;: [],
+  &quot;thresholds&quot;: {
+    &quot;cost_multiplier&quot;: &quot;2&quot;,
+    &quot;deflated_sharpe&quot;: &quot;0.95&quot;,
+    &quot;holdout_percent&quot;: &quot;30&quot;,
+    &quot;holdout_sharpe&quot;: &quot;0.5&quot;,
+    &quot;profitable_windows&quot;: &quot;5&quot;,
+    &quot;round_trips&quot;: &quot;100&quot;,
+    &quot;signal_shift_bars&quot;: &quot;1&quot;,
+    &quot;t_statistic&quot;: &quot;3.0&quot;,
+    &quot;walk_forward_windows&quot;: &quot;6&quot;
+  },
+  &quot;validation&quot;: {
+    &quot;embargo_ms&quot;: 3,
+    &quot;groups&quot;: 7,
+    &quot;initial_train_groups&quot;: 1,
+    &quot;max_label_horizon_ms&quot;: 3,
+    &quot;test_groups&quot;: 1
+  },
+  &quot;version&quot;: 1
+}</pre></details><details><summary>repeat · Rejected</summary><p>An edge &lt;persists&gt;</p><p><strong>Rationale</strong> Signals may be serially correlated</p><p><strong>Failure mode</strong> The edge may vanish after costs</p><p>Declaration SHA-256 <code>b7fa8d1a6b3b3867c9898f2ece347dee32e25acb92fd039b6dcd1fd0e5566915</code></p><p>Trials to date at writing: 1 · at trial start: 2</p><ul><li>Unseen data · holdout_access_denied</li><li>One-bar delay · Threshold missed</li><li>Failed delayed replay checks<ul><li>Unseen data · holdout_access_denied</li></ul></li></ul><p><strong>Frozen inputs</strong></p><pre>{
+  &quot;controls&quot;: [
+    &quot;shift_one_bar&quot;
+  ],
+  &quot;cost_cases&quot;: [
+    &quot;archived&quot;
+  ],
+  &quot;declared_trials&quot;: 1,
+  &quot;delays&quot;: [
+    &quot;next_open&quot;
+  ],
+  &quot;gate&quot;: {
+    &quot;author&quot;: &quot;test&quot;,
+    &quot;bar_ms&quot;: 1,
+    &quot;bars&quot;: 400,
+    &quot;development_sha256&quot;: &quot;7d2a9e5f7b322a38f30a98a0240b58a2b444a5cf22d65a5c382b3170a12d9b35&quot;,
+    &quot;first_open_ms&quot;: 1000,
+    &quot;holdout_sha256&quot;: &quot;8b5686d9bfbdecb9a43d2f98d5f6031add0e3b9a8143aa4bd4a96b49740d7990&quot;,
+    &quot;source&quot;: &quot;synthetic&quot;
+  },
+  &quot;grid&quot;: {
+    &quot;candidate&quot;: [
+      &quot;repeat&quot;
+    ]
+  },
+  &quot;id&quot;: &quot;repeat&quot;,
+  &quot;inherited_trials&quot;: null,
+  &quot;layers&quot;: {},
+  &quot;splitter&quot;: &quot;label_intervals&quot;,
+  &quot;supplemental&quot;: [],
+  &quot;thresholds&quot;: {
+    &quot;cost_multiplier&quot;: &quot;2&quot;,
+    &quot;deflated_sharpe&quot;: &quot;0.95&quot;,
+    &quot;holdout_percent&quot;: &quot;30&quot;,
+    &quot;holdout_sharpe&quot;: &quot;0.5&quot;,
+    &quot;profitable_windows&quot;: &quot;5&quot;,
+    &quot;round_trips&quot;: &quot;100&quot;,
+    &quot;signal_shift_bars&quot;: &quot;1&quot;,
+    &quot;t_statistic&quot;: &quot;3.0&quot;,
+    &quot;walk_forward_windows&quot;: &quot;6&quot;
+  },
+  &quot;validation&quot;: {
+    &quot;embargo_ms&quot;: 3,
+    &quot;groups&quot;: 7,
+    &quot;initial_train_groups&quot;: 1,
+    &quot;max_label_horizon_ms&quot;: 3,
+    &quot;test_groups&quot;: 1
+  },
+  &quot;version&quot;: 1
+}</pre></details></section></main></body></html>

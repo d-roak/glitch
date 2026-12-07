@@ -3,7 +3,12 @@
 use std::{fs, path::Path};
 
 use glitch_canon::sha256_hex;
-use glitch_lab::{evidence::InspectionLedger, gate, study::StudyDeclaration};
+use glitch_lab::viewer::Viewer;
+use glitch_lab::{
+    evidence::{Idea, InspectionLedger},
+    gate,
+    study::StudyDeclaration,
+};
 use glitch_store::{ArtifactStore, Registry, Table};
 use serde_json::{Value, json};
 
@@ -104,6 +109,22 @@ holdout_sha256 = "{}"
         sha256_hex(&holdout)
     ))
     .unwrap();
+    let mut registry_writer = Registry::open_rw(&registry).unwrap();
+    let idea = Idea {
+        id: id.into(),
+        run: "synthetic".into(),
+        hypothesis: "An edge <persists>".into(),
+        rationale: "Signals may be serially correlated".into(),
+        failure_mode: "The edge may vanish after costs".into(),
+    };
+    idea.write(&study, &mut registry_writer, 0).unwrap();
+    let duplicate = Idea {
+        id: "another".into(),
+        ..idea
+    };
+    assert!(duplicate.write(&study, &mut registry_writer, 0).is_err());
+    let written = registry_writer.records(Table::LedgerEntries).unwrap();
+    drop(registry_writer);
     let window = gate::holdout_window(&study).unwrap();
     let mut inspection = InspectionLedger::open(&registry, "owner").unwrap();
     if !repeat {
@@ -124,10 +145,16 @@ holdout_sha256 = "{}"
     .unwrap();
     fs::write(&held, holdout).unwrap();
     let verdict = gate::run(&study, &artifacts, &registry, &dev, &held, 3).unwrap();
+    let before = inspection.events().unwrap();
+    let duplicate = gate::run(&study, &artifacts, &registry, &dev, &held, 4).unwrap_err();
+    assert!(duplicate.to_string().contains("already tested"));
+    assert_eq!(inspection.events().unwrap().len(), before.len());
     let records = Registry::open_ro(&registry)
         .unwrap()
         .records(Table::LedgerEntries)
         .unwrap();
+    assert_eq!(records.len(), if repeat { 6 } else { 3 });
+    assert_eq!(&records[..written.len()], written.as_slice());
     let saved = serde_json::from_str::<Value>(&records.last().unwrap().payload_json).unwrap();
     let expected = json!({"declaration_sha256": study.sha256(),
         "event": {"event": "gated", "verdict": verdict}});
@@ -192,4 +219,15 @@ fn profitable_next_open_replay_can_fail_the_one_bar_delay() {
         result["gates"]["look_ahead"]["shifted_gates"]["costs"]["status"],
         "FAIL"
     );
+}
+
+#[test]
+fn hypothesis_funnel_golden() {
+    let root = tempfile::tempdir().unwrap();
+    run(root.path(), 42, Strategy::PersistentEdge, false, false);
+    run(root.path(), 42, Strategy::PersistentEdge, true, false);
+    let path = root.path().join("registry.sqlite3");
+    let viewer = Viewer::open(&path, None, None).unwrap();
+    let html = viewer.funnel_html();
+    assert_eq!(html, include_str!("fixtures/hypothesis-funnel.html"));
 }

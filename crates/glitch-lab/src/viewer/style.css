@@ -28,3 +28,8 @@ fieldset { display: flex; flex-wrap: wrap; gap: .75rem; margin-block: .5rem; }
 .histogram li { margin-block: .35rem; overflow-wrap: anywhere; }
 .histogram svg { margin-inline: .5rem; }
 rect { fill: #458a94; }
+.funnel{list-style:none;padding:0;max-width:44rem}
+.funnel li{margin:.8rem 0}
+.funnel strong{float:right}
+.funnel div{height:.65rem;background:#8790a330;border-radius:.2rem;margin-top:.25rem}
+.funnel i{display:block;height:100%;background:#26887a;border-radius:inherit}

@@ -1,10 +1,13 @@
-use std::{collections::BTreeMap, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
 
 use glitch_store::{ArtifactStore, Record, Registry, Table};
 use serde::{Deserialize, Serialize};
 
 use super::{
-    EvidenceError,
+    EvidenceError, Idea,
     sharpe::{DailyReturns, report},
 };
 use crate::study::{Cell, StudyDeclaration, canonical_json};
@@ -21,7 +24,15 @@ pub enum TrialOutcome {
 
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(tag = "event", rename_all = "snake_case", deny_unknown_fields)]
-enum Event {
+pub(crate) enum Event {
+    IdeaWritten {
+        idea: Idea,
+        inputs: serde_json::Value,
+        n_trials_to_date: u32,
+    },
+    GateStarted {
+        n_trials_to_date: u32,
+    },
     Recorded {
         cell: Cell,
         outcome: TrialOutcome,
@@ -45,9 +56,9 @@ enum Event {
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct Entry {
-    declaration_sha256: String,
-    event: Event,
+pub(crate) struct Entry {
+    pub declaration_sha256: String,
+    pub event: Event,
 }
 
 pub struct TrialLedger<'a> {
@@ -190,7 +201,11 @@ impl<'a> TrialLedger<'a> {
                 .filter(|event| {
                     !matches!(
                         event,
-                        Event::Recorded { .. } | Event::Gated { .. } | Event::Complete
+                        Event::Recorded { .. }
+                            | Event::Gated { .. }
+                            | Event::GateStarted { .. }
+                            | Event::IdeaWritten { .. }
+                            | Event::Complete
                     )
                 })
                 .collect(),
@@ -267,33 +282,139 @@ fn outcomes(entries: &[Entry]) -> BTreeMap<&Cell, TrialOutcome> {
         .collect()
 }
 
-/// Count recorded trials across the shared registry, including all gate verdicts.
-pub(crate) fn append_gate(
+pub(crate) fn all_entries(records: &[Record]) -> serde_json::Result<Vec<Entry>> {
+    records
+        .iter()
+        .map(|record| serde_json::from_str(&record.payload_json))
+        .collect()
+}
+
+pub(super) fn trial_count(entries: &[Entry]) -> Result<u32, glitch_store::Error> {
+    let mut started = BTreeSet::new();
+    let mut count = 0_u32;
+    for entry in entries {
+        let trial = match entry.event {
+            Event::GateStarted { .. } => started.insert(&entry.declaration_sha256),
+            Event::Gated { .. } => !started.contains(&entry.declaration_sha256),
+            Event::Recorded { .. } => true,
+            _ => false,
+        };
+        if trial {
+            count = count
+                .checked_add(1)
+                .ok_or(glitch_store::Error::InvalidIdentity)?;
+        }
+    }
+    Ok(count)
+}
+
+pub(super) fn tested(event: &Event) -> bool {
+    matches!(
+        event,
+        Event::GateStarted { .. } | Event::Gated { .. } | Event::Recorded { .. }
+    )
+}
+
+/// Reserve and count the trial before consuming any archive or holdout access.
+pub(crate) fn reserve_gate(
     registry: &mut Registry,
     declaration_sha256: &str,
     at_ms: i64,
-    verdict: impl FnOnce(u32) -> serde_json::Value,
-) -> Result<serde_json::Value, glitch_store::Error> {
-    let payload = registry.append_checked(Table::LedgerEntries, at_ms, |records| {
-        let mut count = 1_u32;
-        for record in records {
-            let entry: Entry = serde_json::from_str(&record.payload_json)?;
-            if matches!(entry.event, Event::Recorded { .. } | Event::Gated { .. }) {
-                count = count
-                    .checked_add(1)
-                    .ok_or(glitch_store::Error::InvalidIdentity)?;
+) -> Result<u32, EvidenceError> {
+    let payload = registry
+        .append_checked(Table::LedgerEntries, at_ms, |records| {
+            let entries = all_entries(&records)?;
+            if entries
+                .iter()
+                .any(|entry| entry.declaration_sha256 == declaration_sha256 && tested(&entry.event))
+            {
+                return Err(glitch_store::Error::DuplicateIdentity);
             }
-        }
-        Ok(serde_json::to_value(Entry {
+            let count = trial_count(&entries)?
+                .checked_add(1)
+                .ok_or(glitch_store::Error::InvalidIdentity)?;
+            Ok(serde_json::to_value(Entry {
+                declaration_sha256: declaration_sha256.to_owned(),
+                event: Event::GateStarted {
+                    n_trials_to_date: count,
+                },
+            })?)
+        })
+        .map_err(|error| match error {
+            glitch_store::Error::DuplicateIdentity => EvidenceError::AlreadyTested,
+            error => error.into(),
+        })?;
+    match serde_json::from_value::<Entry>(payload)
+        .map_err(glitch_store::Error::from)?
+        .event
+    {
+        Event::GateStarted { n_trials_to_date } => Ok(n_trials_to_date),
+        _ => Err(glitch_store::Error::InvalidIdentity.into()),
+    }
+}
+
+pub(crate) fn append_gate(
+    registry: &Registry,
+    declaration_sha256: &str,
+    at_ms: i64,
+    verdict: serde_json::Value,
+) -> Result<(), glitch_store::Error> {
+    registry.append(
+        Table::LedgerEntries,
+        at_ms,
+        &serde_json::to_value(Entry {
             declaration_sha256: declaration_sha256.to_owned(),
-            event: Event::Gated {
-                verdict: verdict(count),
-            },
-        })?)
-    })?;
-    let entry: Entry = serde_json::from_value(payload)?;
-    match entry.event {
-        Event::Gated { verdict } => Ok(verdict),
-        _ => Err(glitch_store::Error::InvalidIdentity),
+            event: Event::Gated { verdict },
+        })?,
+    )?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use std::{sync::Barrier, thread};
+
+    use serde_json::json;
+
+    use super::{EvidenceError, Registry, append_gate, reserve_gate};
+
+    #[test]
+    fn concurrent_reservations_count_once_even_without_a_verdict() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("registry.sqlite3");
+        let mut registry = Registry::open_rw(&path).unwrap();
+        append_gate(&registry, "legacy", 0, json!({"status": "FAIL"})).unwrap();
+        let ready = Barrier::new(2);
+        let results = thread::scope(|scope| {
+            let reserve = || {
+                let mut writer = Registry::open_rw(&path).unwrap();
+                ready.wait();
+                reserve_gate(&mut writer, "interrupted", 1)
+            };
+            let first = scope.spawn(reserve);
+            let second = scope.spawn(reserve);
+            [first.join().unwrap(), second.join().unwrap()]
+        });
+        assert_eq!(
+            results
+                .iter()
+                .filter(|result| matches!(result, Ok(2)))
+                .count(),
+            1
+        );
+        assert_eq!(
+            results
+                .iter()
+                .filter(|result| matches!(result, Err(EvidenceError::AlreadyTested)))
+                .count(),
+            1
+        );
+        assert!(matches!(
+            reserve_gate(&mut registry, "legacy", 2),
+            Err(EvidenceError::AlreadyTested)
+        ));
+        assert_eq!(reserve_gate(&mut registry, "next", 2).unwrap(), 3);
     }
 }

@@ -237,3 +237,33 @@ records are unsupported. The archive producer is responsible for causal
 signal generation and complete costs. This version does not model funding,
 variable sizing, multi-bar inventory or venue-specific fills. All verdicts
 keep `live_eligible` false.
+
+### Hypothesis journal and funnel
+
+Write an idea before running its candidate gate. Supply a JSON object with
+`id`, `run`, `hypothesis`, `rationale`, and `failure_mode`, all nonempty
+strings. Use the same `run` label for every idea in a run or nightly cohort.
+The journal uses the frozen gate declaration for inputs and its canonical
+SHA-256 for deduplication, regardless of the idea's display ID or cohort.
+
+```sh
+glitch-lab ideas write idea.json study.toml registry.sqlite3
+glitch-lab gate freeze study.toml registry.sqlite3 artifacts/
+# Follow the existing owner-controlled holdout procedure before evaluating.
+glitch-lab gate study.toml registry.sqlite3 artifacts/ development.json holdout.json
+glitch-lab ideas funnel registry.sqlite3 > funnel.html
+```
+
+Use one shared registry across runs. A gate reserves the declaration and its
+trial number before reading data. A failure or interrupted evaluation still
+counts and prevents a rerun of the same declaration. Existing gate verdicts
+and individual trial results count toward the shared trial total. Standalone
+gate invocations remain supported and count toward that total. The funnel
+groups journaled ideas only.
+
+The read-only viewer serves `/funnel`. A successful development replay counts
+as backtested. Each following bar counts ideas that reached the preceding
+stage and cleared the named gate. The final bar also requires the sample-size
+and one-bar-delay checks, so it matches the full validator verdict. Pending or
+interrupted ideas remain visible, and every rejected idea lists its failed
+checks. Review survivors manually. Live eligibility remains false.
