@@ -145,6 +145,22 @@ listed edge or edges using
 Every listed edge fails with an unversioned path dependency on its parent
 and passes on the listed fix and current main.
 
+## Archived reduce-only exits from flat
+
+| Bug | Source | Property | Pre-fix failure | Passing revisions |
+| --- | --- | --- | --- | --- |
+| The retired risk service approved a close intent that could create exposure on a flat account. | [Issue #15](https://github.com/d-roak/glitch/issues/15), [tracking #398](https://github.com/d-roak/glitch/issues/398) | [`test_reduce_only_exit_cannot_create_exposure_from_flat`](../tools/tests/legacy_reduce_only_flat_test.py) | [`4acb192`](https://github.com/d-roak/glitch/commit/4acb192c5338f7d2c5773039dd73334bc423ef66) accepts a one-share sell with `IntentKind::ClosePosition` against no position. | [`fb2ba88`](https://github.com/d-roak/glitch/commit/fb2ba88) and frozen legacy reject all generated buy and sell reduce-only exits against a flat account. |
+
+Use the [retired risk probe setup](#archived-percentage-sizing-and-position-caps).
+Make a separate copy of the Rust probe in the scratch workspace. Have it take
+quantity and side, set the account position cap to 10,000, use `BaseQty`
+and `IntentKind::ClosePosition`, and choose the given side. Build it
+offline and set `GLITCH_RETIRED_REDUCE_ONLY_PROBE` to that executable.
+Run `python -m pytest tools/tests/legacy_reduce_only_flat_test.py`.
+For the replacement revision, export its `quant/` to `legacy/` and
+run the property without that environment variable. The probe never
+constructs an execution client or submits an order.
+
 ## Cached RWA report integrity
 
 | Bug | Source | Property | Pre-fix failure | Passing revisions |
