@@ -4,6 +4,10 @@ import json
 import subprocess
 import sys
 from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from hypothesis import example, given, settings
+from hypothesis import strategies as st
 
 _GUARD = """
 import sys
@@ -17,6 +21,42 @@ def guard(event, args):
 
 sys.addaudithook(guard)
 """
+
+
+@settings(derandomize=True, database=None, max_examples=20, deadline=None)
+@given(
+    directories=st.lists(st.from_regex(r"[a-z][a-z0-9_-]{0,8}", fullmatch=True), max_size=3),
+    name=st.text(alphabet="abcdefghijklmnopqrstuvwxyz0123456789 é_-", min_size=1, max_size=20),
+)
+@example(directories=[], name="0")
+def test_installed_synthetic_report_runs_outside_checkout(directories: list[str], name: str) -> None:
+    code = (
+        _GUARD
+        + """
+from importlib.util import find_spec
+assert find_spec("quant") is None
+from glitch.lab.cli import main
+raise SystemExit(main(sys.argv[1:]))
+"""
+    )
+    with TemporaryDirectory() as working_dir:
+        parent = Path(working_dir).joinpath(*directories)
+        parent.mkdir(parents=True, exist_ok=True)
+        output = parent / f"report-{name}.json"
+        result = subprocess.run(
+            [sys.executable, "-I", "-c", code, "research-polymarket", "--output", str(output)],
+            cwd=working_dir,
+            env={},
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert result.returncode == 0, result.stderr
+        report = json.loads(output.read_bytes())
+        assert report["evidence"] == "synthetic_accounting_only"
+        assert report["checks_passed"] is True
+        assert report["live_eligible"] is False
+        assert len(report["cases"]) == 36
 
 
 def test_lab_entrypoint_offline(tmp_path: Path) -> None:
