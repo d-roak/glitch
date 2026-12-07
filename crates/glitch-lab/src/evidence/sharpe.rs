@@ -12,7 +12,7 @@ use crate::study::{Cell, StudyDeclaration, StudyError};
 
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct DailyReturns {
+pub(crate) struct DailyReturns {
     first_utc_day: u32,
     net_returns: Vec<String>,
 }

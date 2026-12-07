@@ -1,12 +1,14 @@
 //! Evidence records for offline research.
 
+mod ideas;
 mod inspection;
 mod sharpe;
-mod trials;
+pub(crate) mod trials;
 
+pub use ideas::Idea;
 pub use inspection::{Access, InspectionLedger, Window};
-pub(crate) use trials::append_gate;
 pub use trials::{TrialLedger, TrialOutcome};
+pub(crate) use trials::{append_gate, reserve_gate};
 
 #[derive(Debug, thiserror::Error)]
 pub enum EvidenceError {
@@ -30,6 +32,12 @@ pub enum EvidenceError {
     AlreadyUnsealed,
     #[error("the holdout was already read")]
     AlreadyRead,
+    #[error("declaration already tested or reserved for testing")]
+    AlreadyTested,
+    #[error("idea ID or declaration is already journaled, or its declaration was already tested")]
+    DuplicateIdea,
+    #[error("idea requires a run, ID, hypothesis, rationale and failure mode")]
+    InvalidIdea,
     #[error("unknown trial cell")]
     UnknownCell,
     #[error("trial cell already has a result")]

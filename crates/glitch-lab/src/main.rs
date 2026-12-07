@@ -6,6 +6,7 @@ use glitch_lab::viewer::{SERVE_USAGE, serve_command};
 use glitch_lab::{evidence::TrialLedger, series_quality::Report, study::StudyDeclaration};
 
 mod gate_command;
+mod idea_command;
 mod solana_fills;
 
 fn main() -> ExitCode {
@@ -31,6 +32,19 @@ fn main() -> ExitCode {
         return match validate_series(&paths) {
             Ok(false) => ExitCode::SUCCESS,
             Ok(true) => ExitCode::from(2),
+            Err(error) => {
+                eprintln!("glitch-lab: {error}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    if args.peek().is_some_and(|command| command == "ideas") {
+        let options: Vec<_> = args.skip(1).map(PathBuf::from).collect();
+        return match idea_command::run(&options) {
+            Ok(output) => {
+                println!("{output}");
+                ExitCode::SUCCESS
+            }
             Err(error) => {
                 eprintln!("glitch-lab: {error}");
                 ExitCode::FAILURE
@@ -108,6 +122,7 @@ fn main() -> ExitCode {
     eprintln!("       glitch-lab validate-series <archive.json>");
     eprintln!("       {SERVE_USAGE}");
     eprintln!("       {}", gate_command::USAGE);
+    eprintln!("       {}", idea_command::USAGE);
     ExitCode::FAILURE
 }
 
