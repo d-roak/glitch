@@ -472,3 +472,38 @@ run_property "$property"
 
 These synthetic inputs exercise reporting and gate handling on archived source.
 The original market caches and frozen research results are outside this comparison.
+
+## Frozen lab inputs and standalone wheel commands
+
+[Tracking #318](https://github.com/ziku-io/glitch/issues/318) adds
+[regression tests](../tools/tests/historical_lab_repairs_test.py) to the
+regular test suite and the installed-wheel check.
+
+| Repair | Pre-fix behavior | Fixed behavior |
+| --- | --- | --- |
+| `f4a68e5` | Both input files on `ab609cf` differ from their original SHA-256 digests at `65f3b0e`. | Both digests match on `f4a68e5` and in the current frozen archive. |
+| `ab609cf` | The Python CLI at `f608b6b` tries to import `quant` for `batch-parity`. | The wheel CLI rejects the checkout-only command with usage and exit 2. |
+| `32487f3` | The Python CLI at `44c601f` tries to import `quant` for `research-polymarket`. | The native command writes a passing, live-ineligible synthetic report. |
+
+The historical Python entry points run against the current native extension.
+Each generated invocation starts in an empty directory with an import guard
+for the checkout package and an audit hook for socket operations. For historical
+replay, use the following commands with the named Git objects available. The
+first revision in each pair should fail and the second should pass.
+
+```sh
+replay=$(mktemp -d)
+property=tools/tests/historical_lab_repairs_test.py
+for rev in f4a68e5^ f4a68e5; do
+    mkdir -p "$replay/$rev"
+    git archive "$rev" quant/batch.py quant/data.py | tar -x -C "$replay/$rev"
+    GLITCH_FROZEN_ROOT="$replay/$rev" uv run --no-sync pytest -q "$property" -k frozen_sources
+done
+for pair in 'ab609cf parity' '32487f3 synthetic'; do
+    set -- $pair
+    for rev in "$1^" "$1"; do
+        git show "$rev:python/src/glitch/lab/cli.py" > "$replay/cli.py"
+        GLITCH_CLI_SOURCE="$replay/cli.py" uv run --no-sync pytest -q "$property" -k "$2"
+    done
+done
+```
