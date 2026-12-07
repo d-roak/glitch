@@ -1,2 +1,4 @@
 /quant/** text=auto eol=lf
 /legacy/** text=auto eol=lf
+# The archived Python core is kept for reference only (python-final tag, ADR #161 D6). Keep it out of the repository language statistics.
+legacy/** linguist-vendored
