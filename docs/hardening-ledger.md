@@ -126,6 +126,23 @@ To replay the historical comparison, export each original revision with
 inside each export and run the command there. The path dependencies then
 compile against each export's original paper preparation and market code.
 
+## Archived waitlist verification view
+
+| Bug | Source | Property | Pre-fix failure | Passing revision |
+| --- | --- | --- | --- | --- |
+| An already-verified signup still opened the pending verification panel. | [Fix `afa6f96`](https://github.com/d-roak/glitch/commit/afa6f968e32513e934da6066d9111281e6c4aa36), [tracking #396](https://github.com/d-roak/glitch/issues/396) | [`test_verified_signup_skips_pending_panel`](../tools/hardening/retired_waitlist_ui_test.py) | `afa6f96^` renders the pending panel for a verified acknowledgment. | `afa6f96` renders the verified panel for verified signups and the pending panel for unverified ones. |
+| The verification link could not recover the signup email from the same browser. | `afa6f96`, [tracking #396](https://github.com/d-roak/glitch/issues/396) | [`test_verification_recovers_only_same_browser_signup_email`](../tools/hardening/retired_waitlist_ui_test.py) | `afa6f96^` always provides an empty email to the verification leaderboard. | `afa6f96` recovers the generated same-browser email, with the empty fallback for a separate browser. |
+
+Set `GLITCH_HISTORICAL_ROOT` to an export containing
+`webapp/components/landing/WaitlistFlow.tsx` and
+`GLITCH_HISTORICAL_TYPESCRIPT` to the installed TypeScript 5.9.3
+module directory. Run
+`python -m pytest tools/hardening/retired_waitlist_ui_test.py`
+with Node, pytest 9.0.3 and Hypothesis 6.170.29. The source probe executes
+the archived component's handlers with stubbed hooks, in-memory storage
+and synthetic responses. It checks which panel and leaderboard props
+the component selects without starting the browser or a service.
+
 ## Whale report artifact links
 
 | Bug | Source | Property | Pre-fix failure | Passing revisions |
