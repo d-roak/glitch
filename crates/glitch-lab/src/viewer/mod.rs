@@ -1,17 +1,19 @@
 //! Read-only HTTP views of a settled local lab registry snapshot.
 
+mod archive;
 mod http;
+mod paper;
 #[cfg(test)]
 mod tests;
 
 use std::{collections::BTreeMap, fmt::Write as _, fs, io, net::SocketAddr, path::Path};
 
-use glitch_store::{Registry, Table};
+use glitch_store::{ArtifactStore, Registry, Table};
 
 use crate::{
     compare::{Comparison, ComparisonError},
     evidence::{Badge, badge},
-    runner::{read_declaration, read_outcomes, validate_evaluator_digest},
+    runner::{Outcome, read_declaration, read_outcomes, validate_evaluator_digest},
     tearsheet::{self, html_text},
 };
 
@@ -94,7 +96,9 @@ impl Viewer {
         let registry = Registry::open_ro(path)?;
         let events = registry.records(Table::RunEvents)?;
         let mut runs = BTreeMap::new();
-        let mut list = String::new();
+        let artifacts = ArtifactStore::new(path.with_file_name("artifacts"));
+        let mut imported = BTreeMap::<String, Vec<(i64, &str)>>::new();
+        let mut native = String::new();
         for row in registry.records(Table::Runs)? {
             let Some(declaration) = read_declaration(&row)? else {
                 let payload: serde_json::Value = serde_json::from_str(&row.payload_json)?;
@@ -113,14 +117,17 @@ impl Viewer {
                     && let Some(study) = payload.get("study_id").and_then(serde_json::Value::as_str)
                 {
                     let id = row.id;
+                    const TRIALS: &str = "Trials: see archived ledger index. Inherited trials: unknown. Live eligible: false.";
                     let study = html_text(study);
-                    let trials = "Trials: see archived ledger index. Inherited trials: unknown. Live eligible: false.";
-                    write!(
-                        list,
-                        r#"<li><a href="/run/{id}">{study} · Run {id}</a> <strong>STALE</strong><p>{trials}</p></li>"#
-                    )?;
+                    imported
+                        .entry(study.clone())
+                        .or_default()
+                        .push((id, TRIALS));
                     let body = format!(
-                        "<p><strong>STALE</strong> · Imported legacy study</p><p>{trials}</p><pre>{}</pre>",
+                        "<p><strong class=\"badge\">STALE</strong> · Imported legacy study</p>\
+         <p class=\"trials\">{TRIALS}</p>{}\
+         <details><summary>Archive metadata and ledger index</summary><pre>{}</pre></details>",
+                        archive::render(&payload, &artifacts)?,
                         html_text(&serde_json::to_string_pretty(&payload)?)
                     );
                     runs.insert(id, page(&format!("{study} · Run {id}"), &body));
@@ -148,35 +155,65 @@ impl Viewer {
                 declaration.cells.len()
             );
             write!(
-                list,
-                "<li><a href=\"/run/{id}\">Run {id}</a> <strong>{badge}</strong><p>{trials}</p></li>"
+                native,
+                "<li><a href=\"/run/{id}\">Study run {id}</a> <strong class=\"badge\">{badge}</strong><p>{trials}</p></li>"
             )?;
             let mut detail = format!(
-                "<p><strong>{badge}</strong> · {reason}</p><p>{trials}</p>\
-                 <p>Frozen at {} Unix ms</p><p>Declaration SHA-256 <code>{}</code></p>\
-                 <p>Evaluator SHA-256 <code>{}</code></p>",
+                "<p><strong class=\"badge\">{badge}</strong> · {reason}</p><p class=\"trials\">{trials}</p>\
+\
+         <p>Frozen at {} Unix ms</p><p>Declaration SHA-256 <code>{}</code></p>\
+\
+         <p>Evaluator SHA-256 <code>{}</code></p>",
                 row.created_at_ms, row.payload_sha256, declaration.evaluator_sha256
             );
             for (index, cell) in declaration.cells.iter().enumerate() {
-                let outcome = outcomes
-                    .get(index)
-                    .map(serde_json::to_string_pretty)
-                    .transpose()?;
+                let outcome = outcomes.get(index);
+                let raw = outcome.map(serde_json::to_string_pretty).transpose()?;
                 write!(
                     detail,
-                    "<section><h2>{}</h2><details><summary>Frozen inputs</summary><pre>{}</pre></details><pre>{}</pre></section>",
+                    "<section><h2>{}</h2><details><summary>Frozen inputs</summary><pre>{}</pre></details>",
                     html_text(&cell.id),
                     html_text(&serde_json::to_string_pretty(cell)?),
-                    html_text(outcome.as_deref().unwrap_or("Pending")),
                 )?;
+                match outcome {
+                    Some(Outcome::Completed { metrics }) => {
+                        detail.push_str(&paper::render(&serde_json::to_value(metrics)?)?);
+                        write!(
+                            detail,
+                            "<details><summary>Raw outcome</summary><pre>{}</pre></details>",
+                            html_text(raw.as_deref().unwrap_or_default())
+                        )?;
+                    }
+                    _ => write!(
+                        detail,
+                        "<pre>{}</pre>",
+                        html_text(raw.as_deref().unwrap_or("Pending"))
+                    )?,
+                }
+                detail.push_str("</section>");
             }
-            runs.insert(id, page(&format!("Run {id}"), &detail));
+            runs.insert(id, page(&format!("Study run {id}"), &detail));
         }
-        let index = if list.is_empty() {
-            page("Runs", "<p>No supported study runs in this snapshot.</p>")
-        } else {
-            page("Runs", &format!("<ul>{list}</ul>"))
-        };
+        let mut index = String::new();
+        if !native.is_empty() {
+            write!(index, "<h2>Registry studies</h2><ul>{native}</ul>")?;
+        }
+        if !imported.is_empty() {
+            index.push_str("<h2>Imported studies</h2>");
+            for (study, versions) in imported {
+                write!(index, "<section><h3>{study}</h3><ul>")?;
+                for (id, trials) in versions.into_iter().rev() {
+                    write!(
+                        index,
+                        "<li><a href=\"/run/{id}\">Run {id}</a> <strong class=\"badge\">STALE</strong><p>{trials}</p></li>"
+                    )?;
+                }
+                index.push_str("</ul></section>");
+            }
+        }
+        if index.is_empty() {
+            index.push_str("<p>No supported study runs in this snapshot.</p>");
+        }
         let mut ledger =
             String::from("<p>Archived ledger entries in registry order. Live eligible: false.</p>");
         for (table, heading) in [
@@ -204,7 +241,7 @@ impl Viewer {
             })
             .transpose()?;
         Ok(Self {
-            index,
+            index: page("Studies", &index),
             runs,
             ledger: page("Ledger", &ledger),
             comparison,
@@ -233,10 +270,9 @@ fn page(title: &str, body: &str) -> String {
     format!(
         "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">\
          <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>{title} · Glitch Lab</title>\
-         <style>body{{font:1rem system-ui;max-width:68rem;margin:2rem auto;padding:0 1rem}}\
-         nav,section,li{{border-bottom:1px solid #888;padding:.6rem 0}}\
-         pre,code{{white-space:pre-wrap;overflow-wrap:anywhere}} a{{margin-right:.5rem}}</style></head>\
-         <body><nav aria-label=\"Research views\"><a href=\"/\">Runs</a><a href=\"/compare\">Compare</a>\
-         <a href=\"/ledger\">Ledger</a></nav><main><h1>{title}</h1>{body}</main></body></html>"
+         <style>{}</style></head>\
+         <body><nav aria-label=\"Research views\"><a href=\"/\">Studies</a><a href=\"/compare\">Compare</a>\
+         <a href=\"/ledger\">Ledger</a></nav><main><h1>{title}</h1>{body}</main></body></html>",
+        include_str!("style.css")
     )
 }
