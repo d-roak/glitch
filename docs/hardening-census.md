@@ -10,7 +10,9 @@ The GitHub snapshot through merged PR #327 includes 116 closed issues,
 unmerged PRs. The inventory reads issue and PR bodies without a label
 filter, checks commit subjects inside merged PRs, and cross-references
 first-parent history for fixes made directly on main. The tables track
-identified defects, including fixes embedded in feature PRs.
+identified defects, including fixes embedded in feature PRs. A follow-up
+check through merged PR #344 found 122 closed issues and 121 merged PRs.
+The added PRs provide historical test or proof evidence.
 
 ```sh
 repo=ziku-io/glitch
@@ -97,8 +99,8 @@ the first committed analyzer already includes the correction.
 
 - [#13](https://github.com/d-roak/glitch/issues/13) needs the original
   `research` submodule revision to establish a pre-fix failure. [#15](https://github.com/d-roak/glitch/issues/15)
-  has historical P&L replay in #393, percentage sizing in #395, and the
-  overlapping reconciliation completion fix in #386. The no-op graph exit
+  has historical P&L replay in #393, percentage sizing in #395, flat
+  reduce-only routing in #399, and the reconciliation completion fix in #386. The no-op graph exit
   in `4acb192:engine/src/runtime.rs` was retired at `fb2ba88` along with the
   graph interpreter. There is no equivalent graph entry point on the fixed
   side to use for a historical red/green replay.
