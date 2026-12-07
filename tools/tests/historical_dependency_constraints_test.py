@@ -15,7 +15,13 @@ HISTORICAL_LOCK_FLOORS = (
     ("urllib3", "2.8.0"),
 )
 HISTORICAL_PATH_DEPENDENCIES = (
+    ("glitch-cli", "glitch-engine"),
     ("glitch-collect", "glitch-data"),
+    ("glitch-data", "glitch-canon"),
+    ("glitch-data", "glitch-polymarket"),
+    ("glitch-exec-hl", "glitch-num"),
+    ("glitch-exec-hl", "glitch-risk"),
+    ("glitch-journal", "glitch-num"),
     ("glitch-lab", "glitch-num"),
     ("glitch-py", "glitch-lab"),
     ("glitch-risk", "glitch-num"),
