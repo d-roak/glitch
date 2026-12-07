@@ -12,6 +12,7 @@ pub mod evidence;
 pub mod gate;
 pub mod legacy;
 mod runner;
+pub mod series_quality;
 pub mod study;
 pub use glitch_stats::validation::Interval as LabelInterval;
 pub mod tearsheet;
