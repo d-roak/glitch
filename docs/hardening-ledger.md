@@ -425,6 +425,41 @@ For a historical replay, export the revision's `quant/` tree into `legacy/`
 in a temporary directory, copy the property to `tools/hardening/`, and run
 the same command there. The property uses the SQLite journal directly.
 
+## Archived tick gap reporting
+
+[Issue #33](https://github.com/d-roak/glitch/issues/33) also requires the
+offline report to expose observation gaps when the socket appears
+continuous. [Tracking #400](https://github.com/d-roak/glitch/issues/400).
+The [generated property](../tools/tests/legacy_tick_gap_reporting_test.py)
+passes on `690ae57` and frozen legacy. It uses synthetic quotes with
+different receipt and source intervals but only one millisecond between
+monotonic receipts. The report must retain both gap maxima and show no
+recorded disconnect.
+
+The [mutation reconstructions](../tools/hardening/reconstruct_tick_gap_defect.py)
+remove one reported field each from a scratch copy. The receipt mutation
+fails with the receipt gap absent and the source mutation fails with the
+source gap absent. Each minimizes to a 250 ms receipt gap and a 1 ms
+source gap. The first tracked summarizer already emits both fields.
+**Exact pre-fix replay is unverified.** This evidence covers report
+output and is separate from the capture deadline property above.
+
+Set `counter` to `max_receipt_gap_ms` or `max_source_gap_ms`. Use
+pytest 9.0.3 and Hypothesis 6.170.29.
+
+```sh
+replay=$(mktemp -d)
+property=tools/tests/legacy_tick_gap_reporting_test.py
+mkdir -p "$replay/tools/tests"
+git archive HEAD legacy/quant | tar -x -C "$replay"
+cp "$property" "$replay/$property"
+python -m pytest -q "$replay/$property"
+cp "$replay/legacy/quant/tick_quality.py" "$replay/tick_quality.fixed.py"
+python tools/hardening/reconstruct_tick_gap_defect.py "$counter" \
+  < "$replay/tick_quality.fixed.py" > "$replay/legacy/quant/tick_quality.py"
+python -m pytest -q "$replay/$property"  # Expected exit 1
+```
+
 ## Polymarket paper collateral reservations
 
 | Bug | Source | Property | Pre-fix failure | Passing revisions |
