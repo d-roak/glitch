@@ -147,7 +147,49 @@ produce errors. Transfer-fee and transfer-hook indicators describe extension
 presence, including configurations that currently charge zero or have no
 active hook.
 
-LP burn and lock evidence needs a verified pool-to-LP-mint mapping and a
-supported locker program with decision-time balance and expiry evidence.
-Keep that input unknown until those checks exist. The mint and concentration
-features alone provide no safety-gate pass or live eligibility.
+### Pool-specific LP supply replay
+
+For Raydium CPMM mainnet, archive a single finalized `getMultipleAccounts`
+response for the pool and its LP mint, in that order. Record the HTTPS
+endpoint, request, request start and receipt times in milliseconds, and
+verbatim response text. The [archived SOL/USDC fixture](../crates/glitch-data/tests/fixtures/solana/raydium-cpmm.json)
+shows the format. Requests use JSON-RPC ID 1 and base64 encoding. The offline
+`glitch_data::solana::cpmm_lp_supply` function checks that the pool state owns
+the mapping to the requested LP mint and contains the selected token. It
+rejects malformed, unsupported, or inconsistent account data. Check the
+returned slot and receipt time against the declared decision-time bounds
+before using the result.
+
+The pool denominator comes from [Raydium CPMM PoolState](https://github.com/raydium-io/raydium-cp-swap/blob/master/programs/cp-swap/src/states/pool.rs).
+The denominator minus outstanding SPL mint supply is reported in raw LP
+units as unissued or burned. Raydium's
+[initializer](https://github.com/raydium-io/raydium-cp-swap/blob/master/programs/cp-swap/src/instructions/initialize.rs)
+includes LP units in the denominator that were never minted, and a standard
+[withdrawal](https://github.com/raydium-io/raydium-cp-swap/blob/master/programs/cp-swap/src/instructions/withdraw.rs)
+decreases both supplies. The difference alone cannot establish burn
+transactions, escrow coverage or expiry. Locker accounts and other pool
+programs remain unsupported. LP status remains unknown and ineligible for a
+safety-gate pass. Live eligibility remains false.
+
+### Keyless RPC verification
+
+On 2026-12-07, four keyless mainnet candidates were probed using one finalized
+`getTokenLargestAccounts` request for the USDC mint per endpoint. There were
+no retries and no HTTP 429 responses. The probe budget was four attempts,
+with at most one attempt per endpoint. Neither this run nor the official
+Solana public-cluster method documentation established a usable keyless
+provider for holder ranking.
+
+| Endpoint | Observed method result | Published limits or access |
+| --- | --- | --- |
+| [dRPC](https://drpc.org/docs/howitworks/ratelimiting) | HTTP 400, JSON-RPC code 35, Solana unavailable on the free endpoint | dRPC documents 25 requests/s under normal free-tier load generally. The Solana probe was refused. |
+| [PublicNode](https://solana.publicnode.com/) | HTTP 403, JSON-RPC code -32602, request blocked | Keyless mainnet. No numeric HTTPS limit confirmed. A separate two-attempt pool evidence capture succeeded. |
+| [MagicBlock](https://rpc.magicblock.app/mainnet) | HTTP 403, access restricted | No numeric limit confirmed for the probed path. |
+| [RpcNode](https://rpcnode.dev/public-nodes) | HTTP 403, JSON-RPC code -32601, method unavailable on the public endpoint | 5 requests/s per IP. |
+
+Keep holder-ranking collection disabled until a provider is confirmed. For
+a new provider preflight, declare a three-attempt budget for one mint, one
+attempt for each recorder method, and stop on the first HTTP 429 or budget
+exhaustion. Use an interval within the provider's published limits and
+never exceed the shared Solana recorder cap of 40 attempts in 60 seconds.
+Confirm all three responses before budgeting a larger run.
