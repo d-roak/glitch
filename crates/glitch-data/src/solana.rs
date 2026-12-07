@@ -8,6 +8,9 @@ const TOKEN: &str = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
 const TOKEN_2022: &str = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb";
 const RANK_LIMIT: usize = 20;
 
+mod cpmm;
+pub use cpmm::{CpmmLpSupply, cpmm_lp_supply};
+
 /// Exact share of total mint supply. The selected pool vault is excluded from
 /// the ranked numerator. Accounts controlled by the same owner are distinct.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -125,16 +128,18 @@ fn response<T: serde::de::DeserializeOwned>(bytes: &[u8], id: u64) -> Result<(u6
 
 /// Validate a canonical base58 public key encoding of 32 bytes.
 pub fn is_pubkey(address: &str) -> bool {
+    pubkey_bytes(address).is_some()
+}
+
+fn pubkey_bytes(address: &str) -> Option<[u8; 32]> {
     const ALPHABET: &[u8] = b"123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
     if !(32..=44).contains(&address.len()) {
-        return false;
+        return None;
     }
     let zeros = address.bytes().take_while(|&byte| byte == b'1').count();
     let mut decoded = [0_u8; 32];
     for digit in address.bytes().skip(zeros) {
-        let Some(index) = ALPHABET.iter().position(|&byte| byte == digit) else {
-            return false;
-        };
+        let index = ALPHABET.iter().position(|&byte| byte == digit)?;
         let mut carry = index as u16;
         for byte in &mut decoded {
             carry += u16::from(*byte) * 58;
@@ -142,22 +147,28 @@ pub fn is_pubkey(address: &str) -> bool {
             carry >>= 8;
         }
         if carry != 0 {
-            return false;
+            return None;
         }
     }
-    decoded.iter().rev().take_while(|&&byte| byte == 0).count() == zeros
+    decoded.reverse();
+    (decoded.iter().take_while(|&&byte| byte == 0).count() == zeros).then_some(decoded)
+}
+
+impl Account {
+    fn bytes(&self) -> Option<Vec<u8>> {
+        if self.executable || self.data.1 != "base64" {
+            return None;
+        }
+        let bytes = base64::prelude::BASE64_STANDARD.decode(&self.data.0).ok()?;
+        if self.space.is_some_and(|space| space != bytes.len()) {
+            return None;
+        }
+        Some(bytes)
+    }
 }
 
 fn read_mint(account: Account) -> Option<Mint> {
-    if account.executable || account.data.1 != "base64" {
-        return None;
-    }
-    let bytes = base64::prelude::BASE64_STANDARD
-        .decode(account.data.0)
-        .ok()?;
-    if account.space.is_some_and(|space| space != bytes.len()) {
-        return None;
-    }
+    let bytes = account.bytes()?;
     let (base, tail) = bytes.split_first_chunk::<82>()?;
     let (transfer_fee_config, transfer_hook) = match account.owner.as_str() {
         TOKEN | TOKEN_2022 if tail.is_empty() => (false, false),
