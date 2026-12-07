@@ -20,10 +20,9 @@ def legacy_backtest() -> tuple[ModuleType, ModuleType]:
         return import_module("quant.backtest"), import_module("quant.backtest_test")
 
 
+@pytest.mark.parametrize("invalid", ("close", "signal", "gap", "length"))
 @settings(derandomize=True, database=None)
-@given(
-    magnitude=st.integers(min_value=1, max_value=1_000), invalid=st.sampled_from(("close", "signal", "gap", "length"))
-)
+@given(magnitude=st.integers(min_value=1, max_value=1_000))
 def test_replacement_requires_a_valid_aligned_history(
     legacy_backtest: tuple[ModuleType, ModuleType], magnitude: int, invalid: str
 ) -> None:
@@ -32,6 +31,8 @@ def test_replacement_requires_a_valid_aligned_history(
     signals = [1.0, 0.0]
     if invalid == "close":
         second = replace(second, close=-Decimal(magnitude))
+        # Isolate close validation from the insolvency guard.
+        signals[0] = 0.0
     elif invalid == "signal":
         signals[0] = float(1 + magnitude)
     elif invalid == "gap":

@@ -81,6 +81,45 @@ temporary directory, copy the property to `tools/tests/` there, and run it
 with the current checkout's installed pytest and Hypothesis. The property
 stubs the transport and uses synthetic account state and a synthetic binding.
 
+## Archived backtest replacement
+
+[Issue #13](https://github.com/d-roak/glitch/issues/13) describes the defects
+in the original research submodule. Its gitlink is
+`98eeff84f265e4ad50db83511a66fe805a691820`. The original module remains
+unavailable, so **exact pre-fix replay is unverified**. All six cases in
+[the generated suite](../tools/tests/legacy_backtest_contracts_test.py)
+pass on the original replacement `fb2ba88` and frozen legacy.
+
+The [mutation reconstructions](../tools/hardening/reconstruct_backtest_defect.py)
+each change a temporary copy of the fixed evaluator. They reproduce the
+named failure mode without reconstructing the original module or its API.
+
+| Reconstruction | Select with `pytest -k` | Observed failure |
+| --- | --- | --- |
+| `invalid-close` | `aligned_history[close]` | A close of −1 is accepted when exposure is zero. |
+| `invalid-signal` | `aligned_history[signal]` | A target of 2.0 is accepted outside the allowed range. |
+| `timestamp-gap` | `aligned_history[gap]` | A one-millisecond gap is accepted. |
+| `unaligned-length` | `aligned_history[length]` | An extra signal is truncated and the run succeeds. |
+| `insolvency-recovery` | `rejects_insolvency` | The run carries the short through negative equity and allows the later price decline to restore it. |
+| `terminal-cost` | `one_interval` | Leaving out the final exit cost changes ending equity. |
+| `undefined-metric` | `one_interval` | The one-period Sharpe ratio returns NaN instead of zero. |
+
+Use pytest 9.0.3 and Hypothesis 6.170.29. Run each table row in a scratch
+export, setting `mutation` and `selection` to the values shown.
+
+```sh
+replay=$(mktemp -d)
+property=tools/tests/legacy_backtest_contracts_test.py
+mkdir -p "$replay/tools/tests"
+git archive HEAD legacy/quant | tar -x -C "$replay"
+cp "$property" "$replay/$property"
+python -m pytest -q "$replay/$property"
+cp "$replay/legacy/quant/backtest.py" "$replay/backtest.fixed.py"
+python tools/hardening/reconstruct_backtest_defect.py "$mutation" \
+  < "$replay/backtest.fixed.py" > "$replay/legacy/quant/backtest.py"
+python -m pytest -q "$replay/$property" -k "$selection"  # Expected exit 1
+```
+
 ## Malformed replication market input
 
 | Bug | Source | Property | Pre-fix failure | Passing revisions |
