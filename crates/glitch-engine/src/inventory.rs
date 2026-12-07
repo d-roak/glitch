@@ -416,6 +416,18 @@ fn reconstruct_coin(
         gaps: Vec::new(),
         episodes: Vec::new(),
     };
+    let mut finish_episode = |current: &mut Vec<Transition<'_>>, sequence_gap| {
+        output.episodes.extend(episode(
+            current,
+            &records,
+            &ambiguous,
+            sequence_gap,
+            context,
+            zero,
+        )?);
+        current.clear();
+        Ok::<(), NumError>(())
+    };
     let mut previous: Option<Transition<'_>> = None;
     let mut current = Vec::new();
     let mut starts_after_gap = false;
@@ -431,39 +443,17 @@ fn reconstruct_coin(
                 possible_ordering_artifact: ambiguous.contains(&prior.fill.time_ms)
                     || ambiguous.contains(&row.fill.time_ms),
             });
-            if let Some(episode) = episode(&current, &records, &ambiguous, true, context, zero)? {
-                output.episodes.push(episode);
-            }
-            current.clear();
+            finish_episode(&mut current, true)?;
             starts_after_gap = row.fill.start.compare(&zero).is_ne();
         }
         current.push(row);
         if row.end.compare(&zero).is_eq() {
-            if let Some(episode) = episode(
-                &current,
-                &records,
-                &ambiguous,
-                starts_after_gap,
-                context,
-                zero,
-            )? {
-                output.episodes.push(episode);
-            }
-            current.clear();
+            finish_episode(&mut current, starts_after_gap)?;
             starts_after_gap = false;
         }
         previous = Some(row);
     }
-    if let Some(episode) = episode(
-        &current,
-        &records,
-        &ambiguous,
-        starts_after_gap,
-        context,
-        zero,
-    )? {
-        output.episodes.push(episode);
-    }
+    finish_episode(&mut current, starts_after_gap)?;
     Ok(output)
 }
 
