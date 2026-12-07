@@ -1,0 +1,52 @@
+{
+  "schema_version": 1,
+  "census_source": "fixture:original-listings",
+  "census": ["listed", "removed", "failed", "missing"],
+  "series": [
+    {
+      "instrument": "listed",
+      "status": "active",
+      "listed_public_at_utc_ms": 1000,
+      "status_public_at_utc_ms": 1000,
+      "max_gap_ms": 1000,
+      "max_volume": "1000",
+      "rows": [
+        {"observed_at_utc_ms": 1000, "public_at_utc_ms": 1100, "price": "100", "volume": "50"},
+        {"observed_at_utc_ms": 2000, "public_at_utc_ms": 2200, "price": "101", "volume": "0"}
+      ],
+      "events": []
+    },
+    {
+      "instrument": "removed",
+      "status": "delisted",
+      "listed_public_at_utc_ms": 1000,
+      "status_public_at_utc_ms": 3000,
+      "max_gap_ms": 1000,
+      "max_volume": "1000",
+      "rows": [
+        {"observed_at_utc_ms": 1000, "public_at_utc_ms": 1100, "price": "2", "volume": "1"}
+      ],
+      "events": []
+    },
+    {
+      "instrument": "failed",
+      "status": "rugged",
+      "listed_public_at_utc_ms": 1000,
+      "status_public_at_utc_ms": 4000,
+      "max_gap_ms": 1000,
+      "max_volume": "1000",
+      "rows": [],
+      "events": []
+    },
+    {
+      "instrument": "missing",
+      "status": "disappeared",
+      "listed_public_at_utc_ms": 2000,
+      "status_public_at_utc_ms": 5000,
+      "max_gap_ms": 1000,
+      "max_volume": "1000",
+      "rows": [],
+      "events": []
+    }
+  ]
+}

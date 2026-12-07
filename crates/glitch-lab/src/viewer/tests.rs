@@ -314,3 +314,22 @@ fn completed_registry_outcome_renders_without_the_dataset_files() {
     assert!(body.contains("<summary>Raw outcome</summary>"));
     assert!(!body.contains("PROSPECTIVE"));
 }
+
+#[test]
+fn series_quality_view_shows_quarantine_without_mutating_the_archive() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("registry.db");
+    drop(Registry::open_rw(&db).unwrap());
+    let archive = dir.path().join("series.json");
+    let bytes = b"invalid archive";
+    fs::write(&archive, bytes).unwrap();
+
+    let viewer = Viewer::open_with_archive(&db, None, None, Some(&archive)).unwrap();
+    assert!(response(&viewer, "GET", "/", HOST).contains("Series quality"));
+    let report = response(&viewer, "GET", "/series-quality", HOST);
+    assert!(report.starts_with("HTTP/1.1 200"));
+    assert!(report.contains("malformed_archive"));
+    assert!(report.contains("quarantined"));
+    assert!(report.contains(&glitch_canon::sha256_hex(bytes)));
+    assert_eq!(fs::read(archive).unwrap(), bytes);
+}

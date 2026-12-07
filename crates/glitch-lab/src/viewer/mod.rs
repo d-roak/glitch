@@ -14,13 +14,13 @@ use crate::{
     compare::{Comparison, ComparisonError},
     evidence::{Badge, badge},
     runner::{Outcome, read_declaration, read_outcomes, validate_evaluator_digest},
+    series_quality::Report,
     tearsheet::{self, html_text},
 };
 
 pub use http::parse_bind;
 
-pub const SERVE_USAGE: &str =
-    "glitch-lab serve REGISTRY [--bind IP:PORT] [--code-sha256 HASH] [--comparison INPUT]";
+pub const SERVE_USAGE: &str = "glitch-lab serve REGISTRY [--bind IP:PORT] [--code-sha256 HASH] [--comparison INPUT] [--series-archive INPUT]";
 
 pub fn serve_command(
     args: &[String],
@@ -35,6 +35,7 @@ pub fn serve_command(
     let mut bind = None;
     let mut code = None;
     let mut comparison = None;
+    let mut archive = None;
     for option in options.chunks(2) {
         let [key, value] = option else {
             return Err(ViewerError::Usage);
@@ -46,6 +47,7 @@ pub fn serve_command(
             "--bind" => &mut bind,
             "--code-sha256" => &mut code,
             "--comparison" => &mut comparison,
+            "--series-archive" => &mut archive,
             _ => return Err(ViewerError::Usage),
         };
         if slot.replace(value.as_str()).is_some() {
@@ -53,7 +55,12 @@ pub fn serve_command(
         }
     }
     let bind = parse_bind(bind.unwrap_or("127.0.0.1:8080"))?;
-    let viewer = Viewer::open(Path::new(registry), code, comparison.map(Path::new))?;
+    let viewer = Viewer::open_with_archive(
+        Path::new(registry),
+        code,
+        comparison.map(Path::new),
+        archive.map(Path::new),
+    )?;
     Ok(viewer.serve(bind, keep_running)?)
 }
 
@@ -80,6 +87,7 @@ pub struct Viewer {
     runs: BTreeMap<i64, String>,
     ledger: String,
     comparison: Option<String>,
+    series_quality: Option<String>,
 }
 
 impl Viewer {
@@ -89,6 +97,15 @@ impl Viewer {
         path: &Path,
         current_code_hash: Option<&str>,
         comparison_path: Option<&Path>,
+    ) -> Result<Self, ViewerError> {
+        Self::open_with_archive(path, current_code_hash, comparison_path, None)
+    }
+
+    fn open_with_archive(
+        path: &Path,
+        current_code_hash: Option<&str>,
+        comparison_path: Option<&Path>,
+        archive_path: Option<&Path>,
     ) -> Result<Self, ViewerError> {
         if let Some(hash) = current_code_hash {
             validate_evaluator_digest(hash)?;
@@ -240,11 +257,16 @@ impl Viewer {
                 Ok::<_, ViewerError>(tearsheet::html(&Comparison::from_json(&fs::read(path)?)?))
             })
             .transpose()?;
+        let series_quality = archive_path.map(render_series_quality).transpose()?;
+        if series_quality.is_some() {
+            index.push_str(r#"<p><a href="/series-quality">Series quality</a></p>"#);
+        }
         Ok(Self {
             index: page("Studies", &index),
             runs,
             ledger: page("Ledger", &ledger),
             comparison,
+            series_quality,
         })
     }
 
@@ -258,6 +280,7 @@ impl Viewer {
             "/" => Some(&self.index),
             "/ledger" => Some(&self.ledger),
             "/compare" => self.comparison.as_deref(),
+            "/series-quality" => self.series_quality.as_deref(),
             _ => self
                 .runs
                 .get(&path.strip_prefix("/run/")?.parse().ok()?)
@@ -275,4 +298,15 @@ fn page(title: &str, body: &str) -> String {
          <a href=\"/ledger\">Ledger</a></nav><main><h1>{title}</h1>{body}</main></body></html>",
         include_str!("style.css")
     )
+}
+
+fn render_series_quality(path: &Path) -> Result<String, ViewerError> {
+    let report = Report::read(path)?;
+    Ok(page(
+        "Series quality",
+        &format!(
+            "<pre>{}</pre>",
+            html_text(&serde_json::to_string_pretty(&report)?)
+        ),
+    ))
 }

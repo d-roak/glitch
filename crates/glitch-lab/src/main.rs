@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use glitch_lab::viewer::{SERVE_USAGE, serve_command};
-use glitch_lab::{evidence::TrialLedger, study::StudyDeclaration};
+use glitch_lab::{evidence::TrialLedger, series_quality::Report, study::StudyDeclaration};
 
 mod gate_command;
 mod solana_fills;
@@ -17,6 +17,20 @@ fn main() -> ExitCode {
                 println!("{output}");
                 ExitCode::SUCCESS
             }
+            Err(error) => {
+                eprintln!("glitch-lab: {error}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    if args
+        .peek()
+        .is_some_and(|command| command == "validate-series")
+    {
+        let paths: Vec<_> = args.skip(1).map(PathBuf::from).collect();
+        return match validate_series(&paths) {
+            Ok(false) => ExitCode::SUCCESS,
+            Ok(true) => ExitCode::from(2),
             Err(error) => {
                 eprintln!("glitch-lab: {error}");
                 ExitCode::FAILURE
@@ -91,6 +105,7 @@ fn main() -> ExitCode {
     eprintln!("Usage: glitch-lab import-legacy <checkout> <registry-directory>");
     eprintln!("       glitch-lab sharpe-report <declaration.toml> <registry.sqlite3>");
     eprintln!("       {}", solana_fills::USAGE);
+    eprintln!("       glitch-lab validate-series <archive.json>");
     eprintln!("       {SERVE_USAGE}");
     eprintln!("       {}", gate_command::USAGE);
     ExitCode::FAILURE
@@ -102,4 +117,14 @@ fn sharpe_report(paths: &[PathBuf]) -> Result<String, Box<dyn std::error::Error>
     };
     let study = StudyDeclaration::from_toml(&std::fs::read_to_string(declaration)?)?;
     Ok(TrialLedger::read_only(registry, &study)?.sharpe_report()?)
+}
+
+fn validate_series(paths: &[PathBuf]) -> Result<bool, Box<dyn std::error::Error>> {
+    let [path] = paths else {
+        return Err("Usage: glitch-lab validate-series <archive.json>".into());
+    };
+    let report = Report::read(path)?;
+    serde_json::to_writer_pretty(io::stdout().lock(), &report)?;
+    println!();
+    Ok(report.is_quarantined())
 }
