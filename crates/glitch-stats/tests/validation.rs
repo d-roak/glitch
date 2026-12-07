@@ -1,6 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 
 use glitch_stats::validation::{Config, Error, Interval, plan};
+use proptest::prelude::*;
 use std::collections::BTreeSet;
 
 fn config() -> Config {
@@ -37,14 +38,23 @@ fn purge_matches_closed_intersection_and_embargo_excludes_exact_starts() {
         (50, 50),
         (60, 61),
     ]);
-    let result = plan(config(), &labels).unwrap();
-    for split in result.cpcv.iter().chain(&result.walk_forward) {
-        let expected: Vec<_> = (0..labels.len())
+    assert_matches_interval_oracle(config(), &labels);
+}
+
+fn assert_matches_interval_oracle(config: Config, labels: &[Interval]) {
+    let result = plan(config, labels).unwrap();
+    let walk_forward = result
+        .walk_forward
+        .iter()
+        .map(|split| (split, split.test.first().unwrap().rows.start));
+    let cpcv = result.cpcv.iter().map(|split| (split, labels.len()));
+    for (split, limit) in walk_forward.chain(cpcv) {
+        let expected: Vec<_> = (0..limit)
             .filter(|&row| {
                 let candidate = labels[row];
                 !split.test.iter().any(|block| {
                     let end = block.rows.clone().map(|i| labels[i].end_ms).max().unwrap();
-                    (end < candidate.start_ms && candidate.start_ms <= end + 10)
+                    (end < candidate.start_ms && candidate.start_ms <= end + config.embargo_ms)
                         || block.rows.clone().any(|i| {
                             labels[i].start_ms <= candidate.end_ms
                                 && candidate.start_ms <= labels[i].end_ms
@@ -52,18 +62,38 @@ fn purge_matches_closed_intersection_and_embargo_excludes_exact_starts() {
                 })
             })
             .collect();
-        let limit = split.test.first().unwrap().rows.start;
-        if split.test.len() == 1 {
-            assert_eq!(
-                split.train,
-                expected
-                    .into_iter()
-                    .filter(|row| *row < limit)
-                    .collect::<Vec<_>>()
-            );
-        } else {
-            assert_eq!(split.train, expected);
-        }
+        assert_eq!(split.train, expected);
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(64))]
+
+    #[test]
+    fn purge_matches_interval_oracle_for_generated_sorted_labels(
+        groups in 2usize..=8,
+        held_out_choice in 0usize..=7,
+        increments_and_horizons in proptest::collection::vec((0u64..=20, 0u64..=10), 8..=64),
+        embargo_ms in 10u64..=40,
+    ) {
+        let config = Config {
+            groups,
+            test_groups: 1 + held_out_choice % (groups - 1),
+            embargo_ms,
+            ..config()
+        };
+        let mut start_ms = 0;
+        let labels: Vec<_> = increments_and_horizons
+            .into_iter()
+            .map(|(increment, horizon)| {
+                start_ms += increment;
+                Interval {
+                    start_ms,
+                    end_ms: start_ms + horizon,
+                }
+            })
+            .collect();
+        assert_matches_interval_oracle(config, &labels);
     }
 }
 
