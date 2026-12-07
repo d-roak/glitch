@@ -220,23 +220,8 @@ fn get(db: &Connection, table: Table, id: i64) -> Result<Option<Record>, Error> 
         "SELECT id, created_at_ms, payload_json, payload_sha256 FROM {} WHERE id = ?1",
         table.name()
     );
-    let record = db
-        .prepare(&sql)?
-        .query_row([id], |row| {
-            Ok(Record {
-                id: row.get(0)?,
-                created_at_ms: row.get(1)?,
-                payload_json: row.get(2)?,
-                payload_sha256: row.get(3)?,
-            })
-        })
-        .optional()?;
-    if let Some(record) = &record
-        && sha256(record.payload_json.as_bytes()) != record.payload_sha256
-    {
-        return Err(Error::DigestMismatch);
-    }
-    Ok(record)
+    let mut statement = db.prepare(&sql)?;
+    statement.query([id])?.next()?.map(read_record).transpose()
 }
 
 fn records(db: &Connection, table: Table) -> Result<Vec<Record>, Error> {
@@ -245,23 +230,20 @@ fn records(db: &Connection, table: Table) -> Result<Vec<Record>, Error> {
         table.name()
     );
     let mut statement = db.prepare(&sql)?;
-    let records = statement.query_map([], |row| {
-        Ok(Record {
-            id: row.get(0)?,
-            created_at_ms: row.get(1)?,
-            payload_json: row.get(2)?,
-            payload_sha256: row.get(3)?,
-        })
-    })?;
-    records
-        .map(|record| {
-            let record = record?;
-            if sha256(record.payload_json.as_bytes()) != record.payload_sha256 {
-                return Err(Error::DigestMismatch);
-            }
-            Ok(record)
-        })
-        .collect()
+    statement.query_and_then([], read_record)?.collect()
+}
+
+fn read_record(row: &rusqlite::Row<'_>) -> Result<Record, Error> {
+    let record = Record {
+        id: row.get(0)?,
+        created_at_ms: row.get(1)?,
+        payload_json: row.get(2)?,
+        payload_sha256: row.get(3)?,
+    };
+    if sha256(record.payload_json.as_bytes()) != record.payload_sha256 {
+        return Err(Error::DigestMismatch);
+    }
+    Ok(record)
 }
 
 fn version(db: &Connection, allow_initialization: bool) -> Result<i32, Error> {
