@@ -73,3 +73,32 @@ Include coverage gaps, costs, fill assumptions, baseline and holdout results,
 and uncertainty. Label fills as simulated and keep live eligibility
 `false`. Require prospective evidence before making a profitability inference
 beyond the historical sample.
+
+## Token-safety observations
+
+Use `glitch_collect::solana::SolanaRecorder` with an operator-selected free
+public HTTPS RPC origin and an attempt interval based on its limits. Confirm
+that the provider serves `getTokenLargestAccounts`: Solana's own public
+cluster endpoints document a 429 for that method. See the [RPC method reference](https://solana.com/docs/rpc/http/gettokenlargestaccounts).
+The recorder requests
+finalized account bytes, token supply, and ranked token accounts. It appends
+JSONL records with the endpoint, request (including mint), receipt time, and
+response text. Preserve partial archives and the returned stop reason. Use one
+recorder and budget scope for the entire run.
+
+Replay one mint's three request-bound responses with
+`glitch_data::solana::token_safety`. The caller verifies the pool vault
+address against pool evidence and supplies the declared maximum slot span.
+Check archive receipt times and the last reported slot for freshness at each
+decision. The concentration numerator sums raw balances of the highest ranked
+token accounts after skipping the selected pool vault. The denominator is raw
+total mint supply. Multiple accounts may belong to one holder. Unsupported
+mint extensions, mismatched supply, and malformed or incomplete evidence
+produce errors. Transfer-fee and transfer-hook indicators describe extension
+presence, including configurations that currently charge zero or have no
+active hook.
+
+LP burn and lock evidence needs a verified pool-to-LP-mint mapping and a
+supported locker program with decision-time balance and expiry evidence.
+Keep that input unknown until those checks exist. The mint and concentration
+features alone provide no safety-gate pass or live eligibility.

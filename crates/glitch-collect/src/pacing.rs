@@ -122,9 +122,13 @@ pub(crate) struct Pacer {
 
 impl Pacer {
     pub(crate) fn shared() -> Result<Self, Error> {
+        Self::shared_file("public-info-rate-limit.json")
+    }
+
+    pub(crate) fn shared_file(name: &str) -> Result<Self, Error> {
         let home = std::env::home_dir().ok_or(Error::MissingHome)?;
         Ok(Self {
-            path: home.join(".cache/glitch/public-info-rate-limit.json"),
+            path: home.join(".cache/glitch").join(name),
         })
     }
 

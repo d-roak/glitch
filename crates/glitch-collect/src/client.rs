@@ -7,6 +7,9 @@ use serde_json::Value;
 use std::io::Read;
 use std::time::Duration;
 
+#[path = "solana.rs"]
+pub mod solana;
+
 const MAX_BYTES: usize = 16 * 1024 * 1024;
 const LEADERBOARD: &str = "https://stats-data.hyperliquid.xyz/Mainnet/leaderboard";
 
@@ -81,6 +84,24 @@ impl PublicClient {
         weight: u64,
         scope: &mut BudgetScope<'_>,
     ) -> Result<Value, Error> {
+        Ok(decode(&self.send_bytes(builder, weight, scope)?)?)
+    }
+
+    fn post_json_bytes(
+        &mut self,
+        body: Vec<u8>,
+        weight: u64,
+        scope: &mut BudgetScope<'_>,
+    ) -> Result<Vec<u8>, Error> {
+        self.send_bytes(self.http.post(&self.endpoint).body(body), weight, scope)
+    }
+
+    fn send_bytes(
+        &mut self,
+        builder: RequestBuilder,
+        weight: u64,
+        scope: &mut BudgetScope<'_>,
+    ) -> Result<Vec<u8>, Error> {
         match self.halt {
             Some(Halt::RateLimited) => return Err(Error::RateLimited),
             Some(Halt::GeoBlocked) => return Err(Error::GeoBlocked),
@@ -113,7 +134,7 @@ impl PublicClient {
         if bytes.len() > MAX_BYTES {
             return Err(Error::ResponseTooLarge);
         }
-        Ok(decode(&bytes)?)
+        Ok(bytes)
     }
 }
 

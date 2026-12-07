@@ -1,4 +1,4 @@
-//! Bounded, read-only Hyperliquid public HTTP collection.
+//! Bounded, read-only public HTTP collection.
 
 #![forbid(unsafe_code)]
 
@@ -9,7 +9,7 @@ mod pacing;
 pub mod ticks;
 mod wire;
 
-pub use client::{Network, PublicClient};
+pub use client::{Network, PublicClient, solana};
 pub use pacing::{BudgetScope, RequestBudget};
 pub use wire::{CandleWindow, InfoRequest};
 
@@ -31,6 +31,12 @@ pub enum Error {
     HttpStatus(u16),
     #[error("public JSON response exceeds 16 MiB")]
     ResponseTooLarge,
+    #[error("invalid Solana RPC endpoint, interval or mint")]
+    InvalidSolanaRequest,
+    #[error("Solana RPC response is not a successful matching UTF-8 reply")]
+    InvalidSolanaResponse,
+    #[error("invalid Solana receipt clock")]
+    InvalidReceiptTime,
     #[error(transparent)]
     Transport(#[from] reqwest::Error),
     #[error(transparent)]
