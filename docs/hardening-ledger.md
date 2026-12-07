@@ -51,6 +51,24 @@ For a historical replay, export the revision's `quant/` into `legacy/` in a
 temporary directory, copy the property to `tools/tests/` there, and run it
 with the current checkout's installed pytest and Hypothesis.
 
+## Archived fill accounting and daily loss
+
+[Issue #15](https://github.com/d-roak/glitch/issues/15) reported these defects
+before the tracker was replaced. [Tracking #391](https://github.com/d-roak/glitch/issues/391).
+
+| Bug | Property | Pre-fix failure | Passing revisions |
+| --- | --- | --- | --- |
+| A repeated fill increased the position and charged the fee again. | [`test_duplicate_fill_leaves_quantity_and_fees_unchanged`](../tools/tests/legacy_pnl_regressions_test.py) | [`4acb192`](https://github.com/d-roak/glitch/commit/4acb192c5338f7d2c5773039dd73334bc423ef66) doubles one share and its 0.01 USDC fee. | [`fb2ba88`](https://github.com/d-roak/glitch/commit/fb2ba88) and frozen legacy preserve the first fill. |
+| Covering a short omitted the realized trading gain. | [`test_covering_short_realizes_entry_minus_exit_less_both_fees`](../tools/tests/legacy_pnl_regressions_test.py) | `4acb192` realizes -0.02 USDC when a one-share short opened at 2 and closes at 1. | `fb2ba88` and frozen legacy realize 0.98 USDC in the same case. |
+| The previous day's loss remained visible until another fill. | [`test_daily_loss_rolls_over_without_a_new_fill`](../tools/tests/legacy_pnl_regressions_test.py) | `4acb192` reports the earlier -0.01 USDC fee on the following day. | `fb2ba88` and frozen legacy return zero for a UTC date with no fills. |
+
+For the historical failure, export `4acb192:risk/pnl_tracker.py` to
+`risk/pnl_tracker.py` in a temporary directory. For the passing replacement,
+export `fb2ba88`'s `quant/` to `legacy/`. In both directories copy the
+property to `tools/tests/` and run it with pytest 9.0.3 and Hypothesis
+6.170.29. The local adapter translates only constructor fields and result
+accessors. Each accounting assertion is the same across versions.
+
 ## Terminal paper funding
 
 | Bug | Source | Property | Pre-fix failure | Passing revisions |
