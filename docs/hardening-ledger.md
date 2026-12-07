@@ -416,6 +416,19 @@ environment. For historical replay, export the revision's `quant/` into
 `legacy/` in a temporary directory, copy the property to `tools/hardening/`
 there, and run the same command against that path.
 
+## Halted journal transitions
+
+| Bug | Source | Property | Pre-fix failure | Passing revisions |
+| --- | --- | --- | --- | --- |
+| Acknowledgment and reconciliation could append events while the journal halt was active. | [PR #247](https://github.com/d-roak/glitch/pull/247), [tracking #362](https://github.com/d-roak/glitch/issues/362) | [`halted_journal_preserves_pending_history`](../crates/glitch-journal/tests/halted_transition.rs) | [`793638e`](https://github.com/d-roak/glitch/commit/793638e2bf45495468c941fd874274c80805e7b4) reopened with `[Pending, Accepted]` and `[Pending, Reconciled(Open)]` in the minimized case. | [`c6ad9f0`](https://github.com/d-roak/glitch/commit/c6ad9f05677fe803c3d65e1a6db17799d4eb2588) and current code reject both paths with `Halted` and preserve both histories across reopen. |
+
+Export each revision separately, copy the property into its journal crate and
+add `proptest = "1"` to the crate's development dependencies. At the old
+revision replace the body of the local `record` adapter with
+`journal.record(intent)`. The halt, state assertions and all generated
+inputs stay the same. Run
+`PROPTEST_RNG_SEED=20261206 cargo test --offline -p glitch-journal --test halted_transition`.
+
 ## Rust journal halt confirmation
 
 | Bug | Source | Property | Pre-fix failure | Passing revisions |
