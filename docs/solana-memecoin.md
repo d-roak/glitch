@@ -257,3 +257,18 @@ The synthetic fixture verifies arithmetic and replay only. A complete breakout
 study still needs verified archive normalization and LP safety evidence,
 scanner and signal declarations, portfolio sizing and exits, and a setup-level
 decision log. Live eligibility remains false.
+
+## Frozen breakout study 001
+
+The [frozen trial plan](experiments/solana-new-pair-001-trial-plan.toml)
+registers a single breakout candidate and two controls, three fill delays
+and two cost cases, in separate research and reserved holdout splits. The
+first 14 complete UTC days are research and the following seven are reserved
+for the holdout. A one-day snapshot capture cannot supply that split.
+
+The [preflight ledger](experiments/solana-new-pair-001-ledger.md) retains
+all 36 planned outcomes as unavailable. Evaluation still needs a qualifying
+forward archive, verified minute candles and reserves, pool-bound LP safety
+evidence, and an integrated causal scanner and paper portfolio evaluator.
+The study has no measured net edge. Only the owner may unseal bound holdout
+data, and a profitability claim requires new prospective evidence.
