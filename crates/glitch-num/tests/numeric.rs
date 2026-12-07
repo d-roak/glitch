@@ -187,3 +187,24 @@ fn explicit_context_enforces_exponent_bounds_and_traps() {
     assert!(PyContext::half_even(0).is_err());
     assert!(PyContext::half_even(97).is_err());
 }
+
+#[test]
+fn square_root_rounds_up_to_the_requested_quantum() {
+    for (input, exponent, expected) in [
+        ("0", -2, "0.00"),
+        ("4", -2, "2.00"),
+        ("2", -2, "1.42"),
+        ("0.0399999999999999999999999999", -1, "0.2"),
+        ("0.0400000000000000000000000001", -1, "0.3"),
+        ("1e-96", -24, "1E-24"),
+    ] {
+        assert_eq!(
+            dec(input)
+                .sqrt_ceil(exponent)
+                .unwrap()
+                .to_canonical_string(),
+            expected,
+        );
+    }
+    assert!(dec("-1").sqrt_ceil(-2).is_err());
+}

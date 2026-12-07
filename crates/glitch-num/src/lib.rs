@@ -176,6 +176,29 @@ impl Dec {
         Self::quantize_wide(value, exponent, mode)
     }
 
+    /// Round a nonnegative square root toward positive infinity.
+    pub fn sqrt_ceil(&self, exponent: i32) -> Result<Self, NumError> {
+        let (original, mut ctx) = self.widen()?;
+        let mut root = original;
+        ctx.sqrt(&mut root);
+        check_fatal(ctx.status())?;
+        let rounded = Self::quantize_wide(root, exponent, RoundingMode::Ceiling)?;
+
+        // The intermediate square root is rounded by decNumber. Check the
+        // output's exact square in case the estimate fell on a quantum below
+        // the true root.
+        let (mut square, mut ctx) = rounded.widen()?;
+        ctx.mul(&mut square, &rounded.0);
+        ensure_exact(ctx.status())?;
+        if square < original {
+            let mut step = Backend::from(1u32);
+            step.set_exponent(exponent);
+            rounded.checked_add(&Self(step))
+        } else {
+            Ok(rounded)
+        }
+    }
+
     fn widen(&self) -> Result<(Wide, Context<Wide>), NumError> {
         let mut ctx: Context<Wide> = Context::default();
         let value = if self.0.is_zero() {
