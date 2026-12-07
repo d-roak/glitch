@@ -23,7 +23,8 @@ pub struct Order<'a> {
 #[derive(Debug, Clone, Copy)]
 pub struct Limits {
     pub max_order_cash: Decimal,
-    /// Account-level cap for a later inventory check. Preparation has no account snapshot.
+    /// Account-level cap. Preparation rejects a buy that alone exceeds it.
+    /// Checking aggregate exposure requires an account snapshot.
     pub max_total_position_shares: Decimal,
     pub max_fee_rate: Decimal,
     pub max_age_ms: u64,
@@ -39,6 +40,7 @@ pub enum PrepareError {
     Outcome,
     Book(glitch_polymarket::Error),
     Precision,
+    ShareCap,
     CashCap,
 }
 
@@ -52,6 +54,7 @@ impl std::fmt::Display for PrepareError {
             Self::Outcome => "book token differs from the requested outcome",
             Self::Book(error) => return write!(f, "invalid order book: {error}"),
             Self::Precision => "invalid order size, tick, or cash precision",
+            Self::ShareCap => "buy shares exceed the total position share cap",
             Self::CashCap => "notional plus fee reserve exceeds the cash cap",
         })
     }
@@ -213,6 +216,9 @@ pub fn prepare_order<'a>(
     }
 
     let buy = order.direction == Direction::Buy;
+    if buy && order.shares > limits.max_total_position_shares {
+        return Err(PrepareError::ShareCap);
+    }
     book.check_limit_depth(buy, order.limit_price, order.shares)
         .map_err(PrepareError::Book)?;
     let mut notional = order.shares;
