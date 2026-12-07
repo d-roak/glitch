@@ -99,10 +99,11 @@ impl PublicClient {
     pub(crate) fn get_raw(
         &mut self,
         url: &str,
+        weight: u64,
         scope: &mut BudgetScope<'_>,
         deadline: Instant,
     ) -> Result<RawResponse, Error> {
-        let response = self.request(self.http.get(url), 1, scope, Some(deadline))?;
+        let response = self.request(self.http.get(url), weight, scope, Some(deadline))?;
         let status = response.status().as_u16();
         let body = read_body(response, 1024 * 1024);
         let bytes = match (body, status) {

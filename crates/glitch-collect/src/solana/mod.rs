@@ -1,4 +1,4 @@
-//! Bounded DEX Screener snapshots of an explicitly declared Solana pool cohort.
+//! Bounded DEX Screener snapshots of a fixed Solana pool cohort.
 
 use std::{
     collections::BTreeSet,
@@ -20,6 +20,8 @@ use crate::{
 };
 
 pub use crate::client::solana_safety::SolanaRecorder;
+
+mod discovery;
 
 const ROOT: &str = "https://api.dexscreener.com/latest/dex/pairs/solana";
 const CADENCE: Duration = Duration::from_secs(300);
@@ -91,6 +93,8 @@ struct Manifest {
     cadence_seconds: u64,
     slots: u64,
     pools: Vec<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    discovery: bool,
     max_requests: u16,
     status: &'static str,
     live_eligible: bool,
@@ -120,6 +124,7 @@ impl Archive {
                 cadence_seconds: CADENCE.as_secs(),
                 slots: SLOTS,
                 pools: pools.to_vec(),
+                discovery: pools.is_empty(),
                 max_requests: budget,
                 status: "in_progress",
                 live_eligible: false,
@@ -152,31 +157,80 @@ impl Archive {
         started_ms: u64,
         response: &RawResponse,
     ) -> Result<(), Error> {
-        let name = format!("response-{:04}.json", self.manifest.files.len());
-        let mut file = File::create_new(self.path.join(&name))?;
-        file.write_all(&response.bytes)?;
-        file.sync_all()?;
         let event = classify(response.status, &response.bytes, pool);
-        self.manifest.files.push(json!({
-            "name": name,
-            "kind": "pair_lookup",
-            "request": null,
-            "url": format!("{ROOT}/{pool}"),
-            "started_ms": started_ms,
-            "received_ms": response.received_ms,
-            "status": response.status,
-            "sha256": sha256_hex(&response.bytes),
-            "bytes": response.bytes.len(),
-            "oversized": false,
-            "truncated": false,
-            "pool": pool,
-            "slot": slot,
-            "event": event,
-        }));
+        self.record_response(
+            json!({
+                "kind": "pair_lookup",
+                "url": format!("{ROOT}/{pool}"),
+                "pool": pool,
+                "slot": slot,
+                "event": event,
+            }),
+            started_ms,
+            response,
+        )?;
         if event != "snapshot" {
             return self.event(pool, slot, event);
         }
         self.save()
+    }
+
+    fn record_response(
+        &mut self,
+        metadata: Value,
+        started_ms: u64,
+        response: &RawResponse,
+    ) -> Result<(), Error> {
+        let name = format!("response-{:04}.json", self.manifest.files.len());
+        let mut file = File::create_new(self.path.join(&name))?;
+        file.write_all(&response.bytes)?;
+        file.sync_all()?;
+        let mut entry = serde_json::from_value::<serde_json::Map<String, Value>>(metadata)?;
+        entry.extend([
+            ("name".to_owned(), json!(name)),
+            ("request".to_owned(), Value::Null),
+            ("started_ms".to_owned(), json!(started_ms)),
+            ("received_ms".to_owned(), json!(response.received_ms)),
+            ("status".to_owned(), json!(response.status)),
+            ("sha256".to_owned(), json!(sha256_hex(&response.bytes))),
+            ("bytes".to_owned(), json!(response.bytes.len())),
+            ("oversized".to_owned(), json!(false)),
+            ("truncated".to_owned(), json!(false)),
+        ]);
+        self.manifest.files.push(Value::Object(entry));
+        Ok(())
+    }
+
+    fn discover(
+        &mut self,
+        mut fetch: impl FnMut(&str) -> Result<RawResponse, Error>,
+    ) -> Result<Vec<String>, Error> {
+        let mut request = |kind, url| {
+            let started_ms = epoch_ms()?;
+            let response = fetch(url)?;
+            self.record_response(json!({"kind": kind, "url": url}), started_ms, &response)?;
+            self.save()?;
+            match response.status {
+                200 => Ok(response),
+                429 => Err(Error::RateLimited),
+                451 => Err(Error::GeoBlocked),
+                status => Err(Error::HttpStatus(status)),
+            }
+        };
+        let profiles = request("token_profiles", discovery::PROFILES)?;
+        let mints = discovery::profile_mints(&profiles.bytes)?;
+        if mints.is_empty() {
+            return Err(Error::NoDiscoveredSolanaPools);
+        }
+        let url = format!("{}/{}", discovery::TOKENS, mints.join(","));
+        let pairs = request("token_pairs", &url)?;
+        let pools = discovery::select_pairs(&pairs.bytes, &mints, pairs.received_ms)?;
+        if pools.is_empty() {
+            return Err(Error::NoDiscoveredSolanaPools);
+        }
+        self.manifest.pools.clone_from(&pools);
+        self.save()?;
+        Ok(pools)
     }
 
     fn event(&mut self, pool: &str, slot: u64, reason: &str) -> Result<(), Error> {
@@ -201,9 +255,19 @@ fn elapsed(started: Instant, wall_start: u64) -> Result<Duration, Error> {
 /// The output directory must be new. A stopped run retains its archive.
 pub fn capture(output: &Path, pools: &[String], max_requests: u16) -> Result<(), Error> {
     validate(pools, max_requests)?;
+    run_capture(output, pools, max_requests)
+}
+
+/// Select a cohort from latest Solana token profiles before snapshot collection.
+pub fn capture_discovered(output: &Path, max_requests: u16) -> Result<(), Error> {
+    run_capture(output, &[], max_requests)
+}
+
+fn run_capture(output: &Path, pools: &[String], max_requests: u16) -> Result<(), Error> {
     let mut client = PublicClient::dex_screener()?;
     capture_with(output, pools, max_requests, |url, scope, deadline| {
-        client.get_raw(url, scope, deadline)
+        let weight = if url == discovery::PROFILES { 4 } else { 1 };
+        client.get_raw(url, weight, scope, deadline)
     })
 }
 
@@ -218,6 +282,30 @@ fn capture_with(
     let started = Instant::now();
     let mut archive = Archive::create(output, pools, wall_start, max_requests)?;
     let result = (|| {
+        let discovered;
+        let pools = if pools.is_empty() {
+            match archive.discover(|url| {
+                let remaining = CADENCE.saturating_sub(elapsed(started, wall_start)?);
+                if remaining.is_zero() {
+                    return Err(Error::AdmissionDeadline);
+                }
+                fetch(url, &mut budget.scope(), Instant::now() + remaining)
+            }) {
+                Ok(pools) => {
+                    discovered = pools;
+                    &discovered
+                }
+                Err(error) => {
+                    archive.manifest.events.push(json!({
+                        "kind": "gap", "slot": 0, "phase": "discovery", "reason": error.to_string(),
+                    }));
+                    archive.manifest.stopped_at_slot = Some(0);
+                    return Err(error);
+                }
+            }
+        } else {
+            pools
+        };
         for slot in 0..SLOTS {
             let due = Duration::from_secs(slot * CADENCE.as_secs());
             while elapsed(started, wall_start)? < due {
