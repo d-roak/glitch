@@ -50,6 +50,8 @@ struct Fields {
     delays: Vec<String>,
     controls: Vec<String>,
     thresholds: BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    gate: Option<crate::gate::Declaration>,
     grid: BTreeMap<String, Vec<String>>,
     #[serde(default)]
     supplemental: Vec<Cell>,
@@ -202,6 +204,18 @@ impl StudyDeclaration {
             .validation
             .ok_or(StudyError::MissingValidation)?;
         Ok(validation::plan(config, labels)?)
+    }
+
+    pub(crate) fn validation_config(&self) -> Option<Config> {
+        self.fields.validation
+    }
+
+    pub(crate) fn gate(&self) -> Option<&crate::gate::Declaration> {
+        self.fields.gate.as_ref()
+    }
+
+    pub(crate) fn thresholds(&self) -> &BTreeMap<String, String> {
+        &self.fields.thresholds
     }
 
     pub fn cells(&self) -> &[Cell] {

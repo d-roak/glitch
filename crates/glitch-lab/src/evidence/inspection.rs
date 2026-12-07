@@ -48,6 +48,8 @@ enum Operation {
     Seal,
     Unseal { actor: String },
     Read,
+    ReadHoldout,
+    ReadDevelopment,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
@@ -116,6 +118,25 @@ impl InspectionLedger {
         self.attempt(window, Operation::Read, at_ms)
     }
 
+    /// Consume an exact owner-unsealed holdout. An exploratory read is denied.
+    pub(crate) fn read_holdout(
+        &mut self,
+        window: &Window,
+        at_ms: i64,
+    ) -> Result<(), EvidenceError> {
+        self.attempt(window, Operation::ReadHoldout, at_ms)
+            .map(|_| ())
+    }
+
+    pub(crate) fn read_development(
+        &mut self,
+        window: &Window,
+        at_ms: i64,
+    ) -> Result<(), EvidenceError> {
+        self.attempt(window, Operation::ReadDevelopment, at_ms)
+            .map(|_| ())
+    }
+
     fn attempt(
         &mut self,
         window: &Window,
@@ -180,9 +201,18 @@ fn decide(window: &Window, operation: &Operation, owner: &str, history: &[Inspec
         Operation::Unseal { .. } if !exact_seal => Decision::DeniedUnknownSeal,
         Operation::Unseal { .. } if unsealed => Decision::DeniedAlreadyUnsealed,
         Operation::Unseal { .. } => Decision::Unsealed,
-        Operation::Read if consumed => Decision::DeniedAlreadyRead,
-        Operation::Read if exact_seal && unsealed => Decision::Read(Access::Holdout),
-        Operation::Read if sealed.is_some() => Decision::DeniedSealed,
-        Operation::Read => Decision::Read(Access::Exploratory),
+        Operation::Read | Operation::ReadHoldout | Operation::ReadDevelopment if consumed => {
+            Decision::DeniedAlreadyRead
+        }
+        Operation::Read | Operation::ReadHoldout if exact_seal && unsealed => {
+            Decision::Read(Access::Holdout)
+        }
+        Operation::Read | Operation::ReadHoldout | Operation::ReadDevelopment
+            if sealed.is_some() =>
+        {
+            Decision::DeniedSealed
+        }
+        Operation::ReadHoldout => Decision::DeniedUnknownSeal,
+        Operation::Read | Operation::ReadDevelopment => Decision::Read(Access::Exploratory),
     }
 }

@@ -5,6 +5,7 @@ mod sharpe;
 mod trials;
 
 pub use inspection::{Access, InspectionLedger, Window};
+pub(crate) use trials::append_gate;
 pub use trials::{TrialLedger, TrialOutcome};
 
 #[derive(Debug, thiserror::Error)]

@@ -5,10 +5,24 @@ use std::process::ExitCode;
 use glitch_lab::viewer::{SERVE_USAGE, serve_command};
 use glitch_lab::{evidence::TrialLedger, study::StudyDeclaration};
 
+mod gate_command;
 mod solana_fills;
 
 fn main() -> ExitCode {
     let mut args = std::env::args_os().skip(1).peekable();
+    if args.peek().is_some_and(|command| command == "gate") {
+        let options: Vec<_> = args.skip(1).map(PathBuf::from).collect();
+        return match gate_command::run(&options) {
+            Ok(output) => {
+                println!("{output}");
+                ExitCode::SUCCESS
+            }
+            Err(error) => {
+                eprintln!("glitch-lab: {error}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     if args.peek().is_some_and(|command| command == "serve") {
         let options: Result<Vec<_>, _> = args.skip(1).map(|arg| arg.into_string()).collect();
         return match options {
@@ -78,6 +92,7 @@ fn main() -> ExitCode {
     eprintln!("       glitch-lab sharpe-report <declaration.toml> <registry.sqlite3>");
     eprintln!("       {}", solana_fills::USAGE);
     eprintln!("       {SERVE_USAGE}");
+    eprintln!("       {}", gate_command::USAGE);
     ExitCode::FAILURE
 }
 

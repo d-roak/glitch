@@ -149,3 +149,91 @@ Request paths select only pre-rendered pages, and the renderer escapes registry
 text. The transport opens only a listening socket. An HTTP crate would supply
 a broader protocol implementation, while this local viewer needs fixed routes
 and no request bodies.
+
+## Seven-gate paper validation
+
+`glitch-lab gate freeze study.toml registry.sqlite3 artifacts/` stores the
+canonical declaration in an existing artifact directory and seals the declared
+holdout window. The trusted owner integration calls
+`InspectionLedger::unseal` for `gate::holdout_window(&study)`. Use the same
+registry throughout the research program and a stable source identity across
+snapshots. The runner appends the holdout read before opening its archive.
+A consumed window, including one read by a run that subsequently fails,
+cannot serve as unseen evidence again.
+
+```sh
+glitch-lab gate study.toml registry.sqlite3 artifacts/ development.json holdout.json
+```
+
+The command prints a verdict after appending it to `ledger_entries`.
+A verdict of `FAIL` is a successfully recorded run. Invocation, declaration
+and persistence errors use a nonzero exit status. Missing, mismatched and
+malformed archives produce failed verdicts. The verdict commits to the two
+expected archive digests and the exact frozen declaration. Each recorded
+candidate attempt counts once, including rejected or unavailable results and
+the current attempt. Existing recorded trial cells in the registry also count.
+The shifted replay is a predeclared control within the same attempt.
+
+Add the following to a single-cell, `label_intervals` study declaration.
+Replace the example metadata and hashes with the committed archive identities.
+
+```toml
+[thresholds]
+signal_shift_bars = "1"
+round_trips = "100"
+cost_multiplier = "2"
+holdout_percent = "30"
+holdout_sharpe = "0.5"
+walk_forward_windows = "6"
+profitable_windows = "5"
+t_statistic = "3.0"
+deflated_sharpe = "0.95"
+
+[validation]
+groups = 7
+test_groups = 1
+initial_train_groups = 1
+embargo_ms = 180000
+max_label_horizon_ms = 180000
+
+[gate]
+author = "researcher"
+source = "stable-source-identity"
+first_open_ms = 1764547200000
+bar_ms = 60000
+bars = 400
+development_sha256 = "<lowercase SHA-256 of development.json>"
+holdout_sha256 = "<lowercase SHA-256 of holdout.json>"
+```
+
+The holdout contains the final ceiling of 30% of the declared bars. Each file
+is a separate chronological JSON array of contiguous fixed-duration bars.
+Each row has this shape.
+
+```json
+{"open":"0.105","signal":1,"fees":"0.0001","slippage":"0.0002","trade":{"side":1,"net_return":"0.0007"}}
+```
+
+This format supports one unit of exposure per signal and a fixed capital
+denominator across both files. Opens are expressed in those normalized units.
+At each bar's close, the signal is short (-1), flat (0) or long (1).
+A nonzero signal enters at the next open and exits one open later.
+`trade` belongs to the entry row and is null when there is no completed trade.
+`fees` and `slippage` are nonnegative round-trip amounts applicable to either
+side at that row, in the same units as the open. Both files warm up
+independently, and trades cannot cross the split. The runner verifies the
+archived trade side and net return against the exact open-to-open calculation.
+The delayed replay applies the same checks to signals shifted one bar later
+and must satisfy all six other gates.
+
+Sample count, stressed profit, walk-forward, t and DSR use development data.
+The purged splits score the fixed strategy across six sequential test blocks
+with expanding training coverage. There is no refitting. Statistical returns
+include flat periods and Sharpe is per bar. The t-statistic uses an IID
+reference. DSR uses the shared deflation benchmark with the unadjusted ledger
+count and the IID null Sharpe variance of `1 / (observations - 1)`.
+Keep prior trials in the same registry. Inherited counts without ledger
+records are unsupported. The archive producer is responsible for causal
+signal generation and complete costs. This version does not model funding,
+variable sizing, multi-bar inventory or venue-specific fills. All verdicts
+keep `live_eligible` false.

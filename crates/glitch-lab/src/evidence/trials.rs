@@ -28,6 +28,9 @@ enum Event {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         daily_returns: Option<DailyReturns>,
     },
+    Gated {
+        verdict: serde_json::Value,
+    },
     UnknownCell {
         cell: Cell,
     },
@@ -184,7 +187,12 @@ impl<'a> TrialLedger<'a> {
             rejections: entries
                 .iter()
                 .map(|entry| &entry.event)
-                .filter(|event| !matches!(event, Event::Recorded { .. } | Event::Complete))
+                .filter(|event| {
+                    !matches!(
+                        event,
+                        Event::Recorded { .. } | Event::Gated { .. } | Event::Complete
+                    )
+                })
                 .collect(),
         })?)
     }
@@ -257,4 +265,35 @@ fn outcomes(entries: &[Entry]) -> BTreeMap<&Cell, TrialOutcome> {
             _ => None,
         })
         .collect()
+}
+
+/// Count recorded trials across the shared registry, including all gate verdicts.
+pub(crate) fn append_gate(
+    registry: &mut Registry,
+    declaration_sha256: &str,
+    at_ms: i64,
+    verdict: impl FnOnce(u32) -> serde_json::Value,
+) -> Result<serde_json::Value, glitch_store::Error> {
+    let payload = registry.append_checked(Table::LedgerEntries, at_ms, |records| {
+        let mut count = 1_u32;
+        for record in records {
+            let entry: Entry = serde_json::from_str(&record.payload_json)?;
+            if matches!(entry.event, Event::Recorded { .. } | Event::Gated { .. }) {
+                count = count
+                    .checked_add(1)
+                    .ok_or(glitch_store::Error::InvalidIdentity)?;
+            }
+        }
+        Ok(serde_json::to_value(Entry {
+            declaration_sha256: declaration_sha256.to_owned(),
+            event: Event::Gated {
+                verdict: verdict(count),
+            },
+        })?)
+    })?;
+    let entry: Entry = serde_json::from_value(payload)?;
+    match entry.event {
+        Event::Gated { verdict } => Ok(verdict),
+        _ => Err(glitch_store::Error::InvalidIdentity),
+    }
 }
