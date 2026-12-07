@@ -590,7 +590,6 @@ dependencies = [
  "glitch-store",
  "serde",
  "serde_json",
- "sha2",
  "tempfile",
  "thiserror",
  "toml",
@@ -646,12 +645,12 @@ dependencies = [
 name = "glitch-store"
 version = "0.1.0"
 dependencies = [
+ "glitch-canon",
  "percent-encoding",
  "proptest",
  "rusqlite",
  "serde_json",
  "serde_json_canonicalizer",
- "sha2",
  "tempfile",
  "thiserror",
 ]

@@ -28,6 +28,15 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
 }
 
+/// Hash byte slices in sequence without allocating a contiguous buffer.
+pub fn sha256_parts<'a>(parts: impl IntoIterator<Item = &'a [u8]>) -> String {
+    let mut digest = Sha256::new();
+    for part in parts {
+        digest.update(part);
+    }
+    hex::encode(digest.finalize())
+}
+
 pub fn sha256_file(path: impl AsRef<Path>) -> io::Result<String> {
     sha256_reader(File::open(path)?).map(|(hash, _)| hash)
 }

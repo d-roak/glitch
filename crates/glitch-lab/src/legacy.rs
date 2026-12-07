@@ -5,9 +5,9 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+pub use glitch_canon::sha256_hex as digest;
 use glitch_store::{ArtifactStore, Registry, Table};
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 
 const BASELINES: &str = include_str!("committed-provenance.sha256");
 
@@ -21,10 +21,6 @@ pub enum Error {
     Json(#[from] serde_json::Error),
     #[error("{0}")]
     Invalid(String),
-}
-
-pub fn digest(bytes: &[u8]) -> String {
-    super::hex_digest(Sha256::digest(bytes).as_slice())
 }
 
 fn io_at<T>(path: &Path, result: io::Result<T>) -> Result<T, Error> {

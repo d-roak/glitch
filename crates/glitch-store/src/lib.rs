@@ -6,7 +6,7 @@ mod registry;
 pub use artifact::ArtifactStore;
 pub use registry::{Record, Registry, Table};
 
-use sha2::{Digest, Sha256};
+use glitch_canon::sha256_hex as sha256;
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -37,19 +37,4 @@ pub enum Error {
     UnsafeInteger,
     #[error("registry identities require a JSON object")]
     InvalidIdentity,
-}
-
-fn sha256(bytes: &[u8]) -> String {
-    let mut hex = String::with_capacity(64);
-    for byte in Sha256::digest(bytes) {
-        for nibble in [byte >> 4, byte & 15] {
-            let digit = if nibble < 10 {
-                b'0' + nibble
-            } else {
-                b'a' + (nibble - 10)
-            };
-            hex.push(char::from(digit));
-        }
-    }
-    hex
 }
