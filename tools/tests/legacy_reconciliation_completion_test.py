@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta, tzinfo
 from importlib import import_module
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from typing import Self
 
 import pytest
 from hypothesis import example, given, settings
@@ -23,8 +24,9 @@ def test_reconciliation_marker_uses_completion_time(elapsed_ms: int) -> None:
 
     class Clock(datetime):
         @classmethod
-        def now(cls, tz: tzinfo | None = None) -> datetime:
-            return completed.replace(tzinfo=None) if tz is None else completed.astimezone(tz)
+        def now(cls, tz: tzinfo | None = None) -> Self:
+            current = completed.replace(tzinfo=None) if tz is None else completed.astimezone(tz)
+            return cls.combine(current.date(), current.timetz())
 
     with pytest.MonkeyPatch.context() as patch:
         patch.syspath_prepend(str(LEGACY_ROOT))
