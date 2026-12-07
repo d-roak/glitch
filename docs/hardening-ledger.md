@@ -151,6 +151,39 @@ Use a separate Cargo target directory for each historical revision.
 Historical replay uses the same archived `quant/` export into `legacy/`
 and a copy of the test to `tools/tests/`, run with pytest and Hypothesis.
 
+## Archived spot dust exclusion
+
+The [whale report](experiments/whales-001.md) records that the original
+analysis failed on an unrecognized `Spot Dust Conversion` row. The first
+committed analyzer at `0de7402` already includes the correction and its
+parent has no analyzer. **Exact pre-fix replay is unverified.** Both
+[generated properties](../tools/tests/legacy_spot_dust_test.py) pass on
+`0de7402` and frozen legacy.
+
+The [mutation reconstructions](../tools/hardening/reconstruct_spot_dust_defect.py)
+run against a temporary copy of the fixed analyzer.
+
+| Reconstruction | Select with `pytest -k` | Observed failure |
+| --- | --- | --- |
+| `unknown-direction` | `excluded_without` | Removing the direction from the allowlist reproduces the reported error. A dust row for `@0` raises `ValueError: Unknown fill direction` instead of being excluded while preserving native totals. |
+| `missing-spot-guard` | `requires_a_spot_coin` | Removing the spot-identity check admits an invalid BTC dust record with a USDT fee into the non-USDC exclusions. This is a separate guard-sensitivity check. The historical report establishes only the unknown-direction failure. |
+
+Use pytest 9.0.3 and Hypothesis 6.170.29. Run each table row in a scratch
+export, setting `mutation` and `selection` to the values shown.
+
+```sh
+replay=$(mktemp -d)
+property=tools/tests/legacy_spot_dust_test.py
+mkdir -p "$replay/tools/tests"
+git archive HEAD legacy/quant | tar -x -C "$replay"
+cp "$property" "$replay/$property"
+python -m pytest -q "$replay/$property"
+cp "$replay/legacy/quant/whale_analysis.py" "$replay/whale_analysis.fixed.py"
+python tools/hardening/reconstruct_spot_dust_defect.py "$mutation" \
+  < "$replay/whale_analysis.fixed.py" > "$replay/legacy/quant/whale_analysis.py"
+python -m pytest -q "$replay/$property" -k "$selection"  # Expected exit 1
+```
+
 ## Paper fee reserve replay
 
 Run the property offline:

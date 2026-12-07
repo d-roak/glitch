@@ -47,6 +47,14 @@ registration and event reading. It passes on `78e8a6c` and current main.
 To replay, export the revision's `crates/glitch-py/src/study.rs`, copy the
 property into `tools/tests/`, and run it using pytest and Hypothesis.
 
+## Archived spot dust exclusion
+
+The [whale report](experiments/whales-001.md) records an unknown-direction
+failure on a spot dust row. The generated properties pass on `0de7402`
+and frozen legacy. [Two mutation reconstructions](hardening-ledger.md#archived-spot-dust-exclusion)
+fail their targeted checks. Exact pre-fix replay is unverified because
+the first committed analyzer already includes the correction.
+
 ## Retired product, build, and documentation
 
 | Source | Behavior | Status |
