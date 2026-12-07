@@ -163,6 +163,37 @@ fn committed_ibs_study_matches_the_static_tear_sheet() {
     ] {
         assert!(legacy.contains(marker), "missing {marker}");
     }
+    assert!(legacy.contains("Archived case comparison"));
+    assert!(legacy.contains("Net return (%)"));
+    let index = response(&viewer, "GET", "/", HOST);
+    assert!(index.contains("<h1>Studies</h1>"));
+    assert!(index.contains("polymarket-scenarios-001"));
+    let polymarket = imports
+        .iter()
+        .find(|row| row["run"]["study_id"] == "polymarket-scenarios-001")
+        .unwrap();
+    let pm_id = polymarket["id"].as_i64().unwrap();
+    let pm = response(&viewer, "GET", &format!("/run/{pm_id}"), HOST);
+    assert!(pm.contains("<caption>Archived scenarios</caption>"));
+    assert!(pm.contains("Cost 5.074940; payout floor 5; rejected"));
+    let digest = ibs["run"]["artifacts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|file| file["source_path"] == "docs/experiments/ibs-001-results.json")
+        .unwrap()["sha256"]
+        .as_str()
+        .unwrap();
+    let (shard, name) = digest.split_at(2);
+    fs::write(
+        dir.path().join("artifacts/sha256").join(shard).join(name),
+        b"corrupt",
+    )
+    .unwrap();
+    let corrupt = Viewer::open(&db, None, None).unwrap();
+    let body = response(&corrupt, "GET", &format!("/run/{id}"), HOST);
+    assert!(body.contains("Archived report unavailable or failed integrity check"));
+    assert!(!body.contains("Archived case comparison"));
     let served = response(&viewer, "GET", "/compare", HOST);
     let (_, body) = served.split_once("\r\n\r\n").unwrap();
     assert_eq!(
@@ -171,4 +202,115 @@ fn committed_ibs_study_matches_the_static_tear_sheet() {
     );
     assert_eq!(body.matches("198<svg").count(), 3);
     assert!(body.contains("Study rejected. Previously inspected history."));
+}
+
+#[test]
+fn archived_paper_fields_render_chart_and_escaped_decisions() {
+    let report = json!({
+        "equity_usdc": [{"time_ms": 10, "value": "100"}, {"time_ms": 30, "value": "75"}],
+        "decisions": [
+            {"time_ms": 10, "token": "<mint>", "stage": "executed"},
+            {"time_ms": 20, "token": "<mint>", "stage": "filtered", "reason": "<thin>"}
+        ],
+        "price_impact_bps": ["0", "11"],
+        "fill_slippage_bps": ["-12"],
+        "token_prices": {"<mint>": [
+            {"time_ms": 10, "value": "2", "marker": "entry"},
+            {"time_ms": 30, "value": "1", "marker": "exit"}
+        ]},
+        "null_baseline": {"metric": "Net (%)", "strategy": "-25", "baseline": "0"}
+    });
+    let rendered = super::paper::render(&report).unwrap();
+    assert_eq!(
+        rendered
+            .split_once("<figcaption>Equity (USDC)</figcaption>")
+            .unwrap()
+            .1
+            .split_once("</svg>")
+            .unwrap()
+            .0,
+        concat!(
+            "<svg role=\"img\" aria-label=\"Equity (USDC)\" viewBox=\"0 0 640 160\">",
+            "<polyline points=\"12,12 628,148\"/>",
+            "</svg>"
+        )
+        .trim_end_matches("</svg>")
+    );
+    for fragment in [
+        "Drawdown (%)",
+        "-25.00",
+        "Show filtered",
+        "<tbody class=\"filtered\">",
+        "<td>&lt;mint&gt;</td><td>Filtered</td><td>&lt;thin&gt;</td>",
+        "Rejection reasons",
+        "Price impact (bps)",
+        "Fill slippage (bps)",
+        "<figcaption>&lt;mint&gt;</figcaption>",
+        "<title>Entry</title>",
+        "<title>Exit</title>",
+        "<th scope=\"row\">Null baseline</th><td>0</td>",
+    ] {
+        assert!(rendered.contains(fragment), "missing {fragment}");
+    }
+    assert!(!rendered.contains("<mint>"));
+    assert!(
+        super::paper::render(&json!({
+            "equity_usdc": [{"time_ms": 30, "value": "2"}, {"time_ms": 20, "value": "1"}],
+            "fill_slippage_bps": ["invalid"]
+        }))
+        .unwrap()
+        .contains("No supported")
+    );
+}
+
+#[test]
+fn completed_registry_outcome_renders_without_the_dataset_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("registry.sqlite");
+    let source = dir.path().join("source");
+    fs::write(&source, b"example").unwrap();
+    let digest = glitch_canon::sha256_hex(b"example");
+    let dataset = serde_json::from_value(json!({
+        "id": "solana-fixture", "content_sha256": digest, "provenance_sha256": digest,
+        "coverage_start_ms": 10, "coverage_end_ms": 20
+    }))
+    .unwrap();
+    let mut catalog = crate::DatasetCatalog::default();
+    catalog.register(dataset, &source, &source).unwrap();
+    let cell = Cell {
+        id: "Solana fixture".into(),
+        dataset: catalog.get("solana-fixture").unwrap().clone(),
+        config: json!({}),
+    };
+    let registry = Registry::open_rw(&db).unwrap();
+    let id = declare_study(&registry, 1, HASH, &[cell]).unwrap();
+    crate::run_study(
+        &registry,
+        id,
+        HASH,
+        &catalog,
+        &[("solana-fixture".into(), (source.clone(), source.clone()))].into(),
+        |_| Outcome::Completed {
+            metrics: [(
+                "equity_usdc".into(),
+                json!([{"time_ms": 10, "value": "100"}]),
+            )]
+            .into(),
+        },
+    )
+    .unwrap();
+    drop(registry);
+    fs::remove_file(source).unwrap();
+
+    let body = response(
+        &Viewer::open(&db, Some(HASH), None).unwrap(),
+        "GET",
+        &format!("/run/{id}"),
+        HOST,
+    );
+    assert!(body.contains("EXPLORATORY"));
+    assert!(body.contains("Trials: 1 recorded / 1 declared cells"));
+    assert!(body.contains("<figcaption>Equity (USDC)</figcaption>"));
+    assert!(body.contains("<summary>Raw outcome</summary>"));
+    assert!(!body.contains("PROSPECTIVE"));
 }

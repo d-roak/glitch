@@ -1,0 +1,30 @@
+:root { color-scheme: light dark; }
+body { font: 1rem/1.5 system-ui; max-width: 68rem; margin: 2rem auto; padding: 0 1rem; }
+nav { display: flex; flex-wrap: wrap; gap: 1rem; }
+nav, section { border-bottom: 1px solid #888; padding-block: .75rem; }
+h1, h2, h3, h4, figcaption, caption { line-height: 1.2; }
+p { margin-block: .5rem; }
+pre, code { white-space: pre-wrap; overflow-wrap: anywhere; }
+details { margin-block: .75rem; }
+summary { cursor: pointer; }
+.badge { border: 1px solid #888; border-radius: .3rem; padding: .15rem .4rem; font-size: .8rem; }
+.trials, figure p { border-inline-start: .2rem solid #458a94; padding-inline-start: .75rem; }
+figure { margin: 1rem 0; max-width: 46rem; }
+figcaption, caption { font-weight: 650; text-align: left; padding-block: .4rem; }
+figure svg { width: 100%; display: block; border: 1px solid #888; }
+polyline { fill: none; stroke: #458a94; stroke-width: 2; }
+circle { fill: currentColor; stroke: Canvas; stroke-width: 1; }
+circle.entry { fill: #1a8b57; }
+circle.exit { fill: #b7622f; }
+.table-scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; }
+th, td { padding: .5rem; text-align: left; border-bottom: 1px solid #888; overflow-wrap: anywhere; }
+fieldset { display: flex; flex-wrap: wrap; gap: .75rem; margin-block: .5rem; }
+.decisions:has(input[value="analysed"]:checked) tbody:not(.analysed),
+.decisions:has(input[value="filtered"]:checked) tbody:not(.filtered),
+.decisions:has(input[value="passed"]:checked) tbody:not(.passed),
+.decisions:has(input[value="executed"]:checked) tbody:not(.executed) { display: none; }
+.histogram { padding: 0; list-style: none; }
+.histogram li { margin-block: .35rem; overflow-wrap: anywhere; }
+.histogram svg { margin-inline: .5rem; }
+rect { fill: #458a94; }
