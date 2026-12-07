@@ -3,6 +3,7 @@
 
 use dec::{Context, Rounding};
 use glitch_polymarket::{Book, Decimal, Market, QuoteTime, Side, validate_book};
+use std::sync::LazyLock;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Direction {
@@ -100,18 +101,40 @@ impl<'a> PreparedFok<'a> {
     }
 }
 
-fn positive_decimal(value: Decimal) -> bool {
+struct DecimalConstants {
+    maximum: Decimal,
+    share_quantum: Decimal,
+    notional_quantum: Decimal,
+    fee_quantum: Decimal,
+    peak_factor: Decimal,
+}
+
+static DECIMALS: LazyLock<DecimalConstants> = LazyLock::new(|| DecimalConstants {
+    maximum: Decimal::from(1_000_000_000_000u64),
+    share_quantum: literal("0.01"),
+    notional_quantum: literal("0.000001"),
+    fee_quantum: literal("0.00001"),
+    peak_factor: literal("0.25"),
+});
+
+fn positive_decimal(value: Decimal, maximum: Decimal) -> bool {
     let adjusted = i64::from(value.exponent()) + i64::from(value.digits()) - 1;
     value.is_finite()
         && value.digits() <= 24
         && (-18..=18).contains(&adjusted)
         && value > Decimal::from(0u8)
-        && value <= Decimal::from(1_000_000_000_000u64)
+        && value <= maximum
 }
 
 fn aligned(context: &mut Context<Decimal>, mut amount: Decimal, quantum: &Decimal) -> bool {
     context.rem(&mut amount, quantum);
     amount.is_zero()
+}
+
+fn aligned_to_scale(context: &mut Context<Decimal>, amount: Decimal, quantum: &Decimal) -> bool {
+    let mut at_scale = amount;
+    context.quantize(&mut at_scale, quantum);
+    at_scale == amount
 }
 
 #[expect(clippy::expect_used, reason = "static decimal literal")]
@@ -135,13 +158,14 @@ pub fn prepare_order<'a>(
     {
         return Err(PrepareError::ClientId);
     }
+    let decimals = &*DECIMALS;
     if ![
         limits.max_order_cash,
         limits.max_total_position_shares,
         limits.max_fee_rate,
     ]
     .into_iter()
-    .all(positive_decimal)
+    .all(|value| positive_decimal(value, decimals.maximum))
         || !(1..=2_000).contains(&limits.max_age_ms)
         || limits.minimum_remaining_ms < 30_000
     {
@@ -173,11 +197,11 @@ pub fn prepare_order<'a>(
     arithmetic
         .set_precision(60)
         .map_err(|_| PrepareError::Precision)?;
-    if !positive_decimal(order.shares)
-        || !positive_decimal(order.limit_price)
+    if !positive_decimal(order.shares, decimals.maximum)
+        || !positive_decimal(order.limit_price, decimals.maximum)
         || order.limit_price >= Decimal::from(1u8)
         || order.shares < spec.min_shares
-        || !aligned(&mut arithmetic, order.shares, &literal("0.01"))
+        || !aligned_to_scale(&mut arithmetic, order.shares, &decimals.share_quantum)
         || !aligned(&mut arithmetic, order.limit_price, &spec.tick_size)
     {
         return Err(PrepareError::Precision);
@@ -188,19 +212,19 @@ pub fn prepare_order<'a>(
         .map_err(PrepareError::Book)?;
     let mut notional = order.shares;
     arithmetic.mul(&mut notional, &order.limit_price);
-    if !aligned(&mut arithmetic, notional, &literal("0.000001")) {
+    if !aligned_to_scale(&mut arithmetic, notional, &decimals.notional_quantum) {
         return Err(PrepareError::Precision);
     }
 
     // The nonlinear fee peaks at 0.5. Add one cash rounding quantum per
     // share as a paper buffer for fragmentation across makers.
-    let mut factor = literal("0.25");
+    let mut factor = decimals.peak_factor;
     arithmetic.pow(&mut factor, &Decimal::from(spec.fee_exponent));
     let mut fee_reserve = order.shares;
     arithmetic.mul(&mut fee_reserve, &limits.max_fee_rate);
     arithmetic.mul(&mut fee_reserve, &factor);
     arithmetic.set_rounding(Rounding::Ceiling);
-    let fee_quantum = literal("0.00001");
+    let fee_quantum = decimals.fee_quantum;
     arithmetic.quantize(&mut fee_reserve, &fee_quantum);
     let mut rounding_reserve = order.shares;
     arithmetic.mul(&mut rounding_reserve, &fee_quantum);
@@ -216,4 +240,37 @@ pub fn prepare_order<'a>(
         cash_reserve: if buy { notional } else { Decimal::from(0u8) },
         fee_reserve,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[allow(clippy::unwrap_used, reason = "test decimal constants are valid")]
+    fn power_of_ten_quantization_matches_remainder() {
+        let constants = &*DECIMALS;
+        for quantum in [constants.share_quantum, constants.notional_quantum] {
+            for coefficient in [
+                "1",
+                "100",
+                "123400",
+                "999999999999999999999999",
+                "100000000000000000000000",
+            ] {
+                for exponent in -18..=12 {
+                    let amount: Decimal = format!("{coefficient}e{exponent}").parse().unwrap();
+                    let mut remainder = Context::default();
+                    let mut quantize = Context::default();
+                    remainder.set_precision(60).unwrap();
+                    quantize.set_precision(60).unwrap();
+                    assert_eq!(
+                        aligned_to_scale(&mut quantize, amount, &quantum),
+                        aligned(&mut remainder, amount, &quantum),
+                        "{amount} at {quantum}",
+                    );
+                }
+            }
+        }
+    }
 }
