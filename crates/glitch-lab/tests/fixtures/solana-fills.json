@@ -1,0 +1,16 @@
+{
+  "pool": "synthetic-pool",
+  "delay_grid_ms": [1000, 1001, 2000],
+  "max_wait_ms": 0,
+  "costs": {
+    "dex_fee": "0.003", "network_fee": "0.10", "priority_fee": "0.02", "tip": "0.03",
+    "slippage_cap": "0.10", "base_decimals": 2, "quote_decimals": 2
+  },
+  "observations": [
+    {"available_ms": 2000, "reserves": {"observed_ms": 2000, "base": "1000", "quote": "1100"}},
+    {"available_ms": 2001, "reserves": {"observed_ms": 2001, "base": "20", "quote": "20"}}
+  ],
+  "actions": [
+    {"decision_ms": 1000, "side": "buy", "gross_input": "11"}
+  ]
+}

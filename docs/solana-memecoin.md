@@ -216,3 +216,44 @@ attempt for each recorder method, and stop on the first HTTP 429 or budget
 exhaustion. Use an interval within the provider's published limits and
 never exceed the shared Solana recorder cap of 40 attempts in 60 seconds.
 Confirm all three responses before budgeting a larger run.
+
+## Offline delayed-fill replay
+
+The single-leg executor can replay predeclared paper actions at a grid of
+decision-to-fill delays. The JSON input binds one pool and contains actions,
+the delay grid in milliseconds, a maximum receipt wait, decimal cost
+assumptions and chronological reserve observations. The committed
+[synthetic replay fixture](../crates/glitch-lab/tests/fixtures/solana-fills.json)
+shows the schema. Pass an existing private directory for artifacts.
+
+```sh
+cargo run --locked --offline -p glitch-lab -- solana-fills \
+  crates/glitch-lab/tests/fixtures/solana-fills.json /path/to/artifacts
+```
+
+The command prints the SHA-256 of a deterministic JSON report in the
+artifact store. The report links to the original input by SHA-256. Each row
+identifies an input action and delay and records the simulated fill or
+rejection reason. Repeating the run with the same input produces the same
+digest. Each action and delay is an independent counterfactual, with no
+inventory or cash carried between rows.
+
+Production-quality research input requires a verified constant-product pool
+and timestamped reserves in its base and quote units, with times recorded in
+Unix milliseconds. The caller must establish that provenance. Use null
+reserves for an explicit gap. The first receipt at or after the scheduled
+fill decides the result within the declared wait, and the reserve observation
+must also come from at or after the scheduled fill. A later receipt cannot
+rescue a rejected attempt.
+
+The evaluator rounds DEX fees up in the input asset and rounds constant-product
+output down to the output asset's precision. It checks the resulting price
+impact against a fee-adjusted spot quote and charges fixed network, priority and
+tip costs in quote units on fills. The caller must freeze any conversion of
+those costs to quote units before evaluation. The model represents successful
+fills and rejects and does not model paid failed transactions.
+
+The synthetic fixture verifies arithmetic and replay only. A complete breakout
+study still needs verified archive normalization and LP safety evidence,
+scanner and signal declarations, portfolio sizing and exits, and a setup-level
+decision log. Live eligibility remains false.
