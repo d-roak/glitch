@@ -155,3 +155,119 @@ fn shared_budget_exhaustion_prevents_a_second_http_attempt() -> Result<(), Error
     assert_eq!(manifest.get("stopped_at_pool"), Some(&json!(pools.last())));
     Ok(())
 }
+
+#[test]
+fn discovery_replays_only_recent_pairs_bound_to_profile_mints() -> Result<(), Error> {
+    let mint = "So11111111111111111111111111111111111111112";
+    let quote = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+    let profiles = serde_json::to_vec(&json!([
+        {"chainId": "ethereum", "tokenAddress": quote},
+        {"chainId": "solana", "tokenAddress": mint},
+        {"chainId": "solana", "tokenAddress": mint}
+    ]))?;
+    let mints = discovery::profile_mints(&profiles)?;
+    assert_eq!(mints, [mint]);
+    let row = |chain: &str, address: &str, base: &str, created: u64| {
+        json!({
+            "chainId": chain, "pairAddress": address, "pairCreatedAt": created,
+            "baseToken": {"address": base}, "quoteToken": {"address": quote}
+        })
+    };
+    let pairs = serde_json::to_vec(&json!([
+        row("solana", POOL, mint, 89_000_000),
+        row("solana", POOL, mint, 89_000_000),
+        row("solana", mint, mint, 90_000_001),
+        row("solana", mint, mint, 1),
+        row("solana", mint, quote, 89_000_001),
+        row("ethereum", mint, mint, 89_000_002)
+    ]))?;
+    assert_eq!(discovery::select_pairs(&pairs, &mints, 90_000_000)?, [POOL]);
+    assert!(discovery::profile_mints(br#"{"unexpected":[]}"#).is_err());
+    assert!(discovery::select_pairs(br#"{"unexpected":[]}"#, &mints, 90_000_000).is_err());
+    Ok(())
+}
+
+#[test]
+fn discovery_and_snapshots_use_the_same_budget_and_archive() -> Result<(), Error> {
+    let directory = tempfile::tempdir()?;
+    let output = directory.path().join("archive");
+    let pacer = crate::pacing::Pacer::at(directory.path().join("pacing.json"));
+    let mint = "So11111111111111111111111111111111111111112";
+    let mut urls = Vec::new();
+    let result = capture_with(&output, &[], 3, |url, scope, _| {
+        pacer.admit(1, scope)?;
+        urls.push(url.to_owned());
+        let now = epoch_ms()?;
+        let (status, body) = match urls.len() {
+            1 => (200, json!([{"chainId": "solana", "tokenAddress": mint}])),
+            2 => (
+                200,
+                json!([{
+                    "chainId": "solana", "pairAddress": POOL, "pairCreatedAt": now,
+                    "baseToken": {"address": mint}
+                }]),
+            ),
+            _ => (429, json!({})),
+        };
+        Ok(RawResponse {
+            status,
+            bytes: serde_json::to_vec(&body)?,
+            received_ms: now,
+        })
+    });
+    assert!(matches!(result, Err(Error::RateLimited)));
+    assert_eq!(
+        urls,
+        [
+            discovery::PROFILES.to_owned(),
+            format!("{}/{mint}", discovery::TOKENS),
+            format!("{ROOT}/{POOL}"),
+        ]
+    );
+    let manifest = decode(&fs::read(output.join("manifest.json"))?)?;
+    assert_eq!(
+        manifest.pointer("/files/0/kind"),
+        Some(&json!("token_profiles"))
+    );
+    assert_eq!(
+        manifest.pointer("/files/1/kind"),
+        Some(&json!("token_pairs"))
+    );
+    assert_eq!(
+        manifest.pointer("/files/2/kind"),
+        Some(&json!("pair_lookup"))
+    );
+    assert_eq!(manifest.get("pools"), Some(&json!([POOL])));
+    assert_eq!(manifest.get("attempts"), Some(&json!(3)));
+    assert_eq!(manifest.get("live_eligible"), Some(&json!(false)));
+    Ok(())
+}
+
+#[test]
+fn discovery_stops_on_the_first_rate_limit() -> Result<(), Error> {
+    let directory = tempfile::tempdir()?;
+    let output = directory.path().join("archive");
+    let pacer = crate::pacing::Pacer::at(directory.path().join("pacing.json"));
+    let mut calls = 0;
+    let result = capture_with(&output, &[], 10, |url, scope, _| {
+        assert_eq!(url, discovery::PROFILES);
+        pacer.admit(4, scope)?;
+        calls += 1;
+        Ok(RawResponse {
+            status: 429,
+            bytes: Vec::new(),
+            received_ms: epoch_ms()?,
+        })
+    });
+    assert!(matches!(result, Err(Error::RateLimited)));
+    assert_eq!(calls, 1);
+    let manifest = decode(&fs::read(output.join("manifest.json"))?)?;
+    assert_eq!(
+        manifest.pointer("/events/0/phase"),
+        Some(&json!("discovery"))
+    );
+    assert_eq!(manifest.pointer("/files/0/status"), Some(&json!(429)));
+    assert_eq!(manifest.get("attempts"), Some(&json!(1)));
+    assert_eq!(manifest.get("status"), Some(&json!("stopped")));
+    Ok(())
+}

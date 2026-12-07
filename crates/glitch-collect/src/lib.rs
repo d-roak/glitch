@@ -18,6 +18,10 @@ pub use wire::{CandleWindow, InfoRequest};
 pub enum Error {
     #[error("declare one to three distinct Solana pool addresses")]
     InvalidSolanaPools,
+    #[error("invalid DEX Screener discovery response")]
+    InvalidSolanaDiscovery,
+    #[error("discovery found no eligible recent Solana pools")]
+    NoDiscoveredSolanaPools,
     #[error("request budget must be between 1 and 1000")]
     InvalidBudget,
     #[error("public request budget exhausted")]

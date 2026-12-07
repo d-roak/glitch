@@ -119,9 +119,32 @@ Provider terms and limits reviewed on 2026-12-07:
   GeckoTerminal collection and durable retention require a confirmed permitted
   data source and an owner decision about the storage model.
 
-Automatic discovery, one-minute candles and verified on-chain reserve amounts
-are outside this snapshot collector. Its fixtures are synthetic and use the
-documented pair response shape.
+To seed a new 24-hour capture from the latest Solana token profiles:
+
+```sh
+cargo run --locked -p glitch-collect --bin capture-solana-pools -- \
+  datasets/solana-discovered 866 --discover
+```
+
+The binary samples the latest profiles once, looks up the first 30 distinct
+Solana mints in provider order, and selects up to three pools. It ranks
+matching pools by reported creation time within the previous 24 hours, with
+address as the tie-breaker. Missing and future creation times are excluded.
+The profile feed covers a provider-selected subset of launches. The selected
+cohort is frozen for the capture, including pools that later disappear. The
+archive retains both discovery responses. Discovery with no eligible pools
+stops and records the reason.
+
+The maximum budget includes two discovery attempts and 864 snapshot attempts.
+The profile request reserves four units in the same 240-unit pacing window
+for a maximum of 60 profile attempts per minute across cooperating processes.
+See [DEX Screener API reference](https://docs.dexscreener.com/api/reference).
+[solana-pools.service](solana-pools.service) is an operator template for a
+single run. Use the same local account and pacing state for all collectors
+sharing this allowance. Use a fresh archive path for each run.
+
+One-minute candles and verified on-chain reserve amounts remain open. The
+replay inputs for tests are synthetic and use documented response shapes.
 
 ## Token-safety observations
 
