@@ -5,3 +5,5 @@
 pub mod binary;
 
 pub mod account;
+
+pub mod paper;
