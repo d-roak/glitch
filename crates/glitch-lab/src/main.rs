@@ -5,6 +5,8 @@ use std::process::ExitCode;
 use glitch_lab::viewer::{SERVE_USAGE, serve_command};
 use glitch_lab::{evidence::TrialLedger, study::StudyDeclaration};
 
+mod solana_fills;
+
 fn main() -> ExitCode {
     let mut args = std::env::args_os().skip(1).peekable();
     if args.peek().is_some_and(|command| command == "serve") {
@@ -39,6 +41,19 @@ fn main() -> ExitCode {
             }
         };
     }
+    if args.peek().is_some_and(|command| command == "solana-fills") {
+        let paths: Vec<_> = args.skip(1).map(PathBuf::from).collect();
+        return match solana_fills::run(&paths) {
+            Ok(digest) => {
+                println!("{digest}");
+                ExitCode::SUCCESS
+            }
+            Err(error) => {
+                eprintln!("glitch-lab: {error}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     if let (Some(command), Some(source), Some(destination), None) =
         (args.next(), args.next(), args.next(), args.next())
         && command == "import-legacy"
@@ -61,6 +76,7 @@ fn main() -> ExitCode {
 
     eprintln!("Usage: glitch-lab import-legacy <checkout> <registry-directory>");
     eprintln!("       glitch-lab sharpe-report <declaration.toml> <registry.sqlite3>");
+    eprintln!("       {}", solana_fills::USAGE);
     eprintln!("       {SERVE_USAGE}");
     ExitCode::FAILURE
 }
