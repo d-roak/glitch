@@ -78,6 +78,7 @@ fn reserves_limit_notional_and_conservative_fee_for_both_sides() {
     assert_eq!(buy.client_id(), "paper_001");
     assert_eq!(buy.token_id(), "123");
     assert_eq!(buy.rule_hash(), market.spec().rule_hash);
+    assert_eq!(buy.order().shares, limits().max_total_position_shares);
     assert_eq!(buy.fee_reserve(), d("20"));
     assert_eq!(buy.cash_reserve(), d("21.02"));
     assert!(!buy.live_eligible());
@@ -90,12 +91,30 @@ fn reserves_limit_notional_and_conservative_fee_for_both_sides() {
             limit_price: d("0.4"),
             ..order()
         },
-        limits(),
+        Limits {
+            max_total_position_shares: d("1"),
+            ..limits()
+        },
         NOW,
     )
     .unwrap();
     assert_eq!(sell.fee_reserve(), buy.fee_reserve());
     assert_eq!(sell.cash_reserve(), d("0"));
+}
+
+#[test]
+fn rejects_paper_buy_larger_than_total_share_limit() {
+    let market = market();
+    let book = book(&market, "123", NOW, true);
+    let limits = Limits {
+        max_order_cash: d("10"),
+        max_total_position_shares: d("1"),
+        ..limits()
+    };
+    assert_eq!(
+        prepare_order(&market, &book, order(), limits, NOW).unwrap_err(),
+        PrepareError::ShareCap,
+    );
 }
 
 #[test]
