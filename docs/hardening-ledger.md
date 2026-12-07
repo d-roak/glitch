@@ -27,6 +27,30 @@ cp "$property" "$replay/$property"
 uv run --locked pytest -q --tb=short "$replay/$property"
 ```
 
+## Archived percentage sizing and position caps
+
+| Bug | Source | Property | Pre-fix failure | Passing revisions |
+| --- | --- | --- | --- | --- |
+| Percentage sizing contributed zero quantity to the account-wide position check. | [Issue #15](https://github.com/d-roak/glitch/issues/15), [tracking #394](https://github.com/d-roak/glitch/issues/394) | [`test_account_cap_applies_to_percentage_sizing`](../tools/tests/legacy_percentage_sizing_test.py) | [`4acb192`](https://github.com/d-roak/glitch/commit/4acb192c5338f7d2c5773039dd73334bc423ef66) accepts 1% of 10,000 USDC against a 99 USDC position cap. | [`fb2ba88`](https://github.com/d-roak/glitch/commit/fb2ba88) and frozen legacy reject the same projected notional and accept it at an equal cap. |
+
+For the retired replay, build the local risk probe in a scratch directory.
+
+```sh
+snapshot=$(mktemp -d)
+git archive 4acb192 risk libs/core | tar -x -C "$snapshot"
+git show 4acb192:Cargo.toml | sed '/^members = \[/,/^\]$/c\members = ["libs/core", "risk"]' > "$snapshot/Cargo.toml"
+mkdir -p "$snapshot/risk/src/bin"
+cp tools/hardening/retired_sizing_probe.rs "$snapshot/risk/src/bin/"
+cargo build --offline --manifest-path "$snapshot/Cargo.toml" --bin retired_sizing_probe
+GLITCH_RETIRED_SIZING_PROBE="$snapshot/target/debug/retired_sizing_probe" python -m pytest tools/tests/legacy_percentage_sizing_test.py
+```
+
+For the passing historical revision, export `fb2ba88`'s `quant/` to
+`legacy/`, copy the property to `tools/tests/`, and run it without
+`GLITCH_RETIRED_SIZING_PROBE`. The current checkout runs the same property
+against frozen legacy. Both implementations use a synthetic flat account.
+The replacement API receives the already normalized exact quantity.
+
 ## Independent holdout fee stress
 
 | Bug | Source | Property | Pre-fix failure | Passing revisions |
