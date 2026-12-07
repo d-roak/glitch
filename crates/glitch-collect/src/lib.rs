@@ -38,6 +38,10 @@ pub enum Error {
     ResponseRead(std::io::Error),
     #[error("public response exceeds its byte limit")]
     ResponseTooLarge,
+    #[error("invalid Solana RPC endpoint, interval or mint")]
+    InvalidSolanaRequest,
+    #[error("Solana RPC response is not a successful matching UTF-8 reply")]
+    InvalidSolanaResponse,
     #[error(transparent)]
     Transport(#[from] reqwest::Error),
     #[error(transparent)]

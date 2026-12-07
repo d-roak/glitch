@@ -19,6 +19,8 @@ use crate::{
     wire::decode,
 };
 
+pub use crate::client::solana_safety::SolanaRecorder;
+
 const ROOT: &str = "https://api.dexscreener.com/latest/dex/pairs/solana";
 const CADENCE: Duration = Duration::from_secs(300);
 const SLOTS: u64 = 288;

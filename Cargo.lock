@@ -530,6 +530,7 @@ dependencies = [
 name = "glitch-data"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "bigdecimal",
  "glitch-canon",
  "glitch-polymarket",

@@ -7,6 +7,9 @@ use serde_json::Value;
 use std::io::Read;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+#[path = "solana/safety.rs"]
+pub(crate) mod solana_safety;
+
 const MAX_BYTES: usize = 16 * 1024 * 1024;
 const LEADERBOARD: &str = "https://stats-data.hyperliquid.xyz/Mainnet/leaderboard";
 
@@ -120,9 +123,18 @@ impl PublicClient {
         weight: u64,
         scope: &mut BudgetScope<'_>,
     ) -> Result<Value, Error> {
+        Ok(decode(&self.send_bytes(builder, weight, scope)?)?)
+    }
+
+    fn send_bytes(
+        &mut self,
+        builder: RequestBuilder,
+        weight: u64,
+        scope: &mut BudgetScope<'_>,
+    ) -> Result<Vec<u8>, Error> {
         let response = self.request(builder, weight, scope, None)?;
         match response.status().as_u16() {
-            200..=299 => Ok(decode(&read_body(response, MAX_BYTES)?)?),
+            200..=299 => read_body(response, MAX_BYTES),
             429 => Err(Error::RateLimited),
             451 => Err(Error::GeoBlocked),
             status => Err(Error::HttpStatus(status)),
