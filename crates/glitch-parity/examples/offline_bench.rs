@@ -187,7 +187,7 @@ fn paper_fok() {
     )
     .unwrap();
     let limits = Limits {
-        max_order_cash: decimal("20"),
+        max_order_cash: decimal("70"),
         max_total_position_shares: decimal("20"),
         max_fee_rate: decimal("0.09"),
         max_age_ms: 2_000,

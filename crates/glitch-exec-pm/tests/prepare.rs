@@ -62,7 +62,7 @@ fn order() -> Order<'static> {
 
 fn limits() -> Limits {
     Limits {
-        max_order_cash: d("1.07"),
+        max_order_cash: d("22"),
         max_total_position_shares: d("2"),
         max_fee_rate: d("0.09"),
         max_age_ms: 2_000,
@@ -78,8 +78,8 @@ fn reserves_limit_notional_and_conservative_fee_for_both_sides() {
     assert_eq!(buy.client_id(), "paper_001");
     assert_eq!(buy.token_id(), "123");
     assert_eq!(buy.rule_hash(), market.spec().rule_hash);
-    assert_eq!(buy.fee_reserve(), d("0.04502"));
-    assert_eq!(buy.cash_reserve(), d("1.06502"));
+    assert_eq!(buy.fee_reserve(), d("20"));
+    assert_eq!(buy.cash_reserve(), d("21.02"));
     assert!(!buy.live_eligible());
 
     let sell = prepare_order(
@@ -157,7 +157,7 @@ fn rejects_insufficient_reserves_and_expiry_boundary() {
             &book,
             order(),
             Limits {
-                max_order_cash: d("1.06501"),
+                max_order_cash: d("21.01999"),
                 ..limits()
             },
             NOW
@@ -206,7 +206,7 @@ fn rejects_a_different_condition_even_with_the_expected_token() {
 }
 
 #[test]
-fn rounds_peak_fee_up_before_adding_fragmentation_reserve() {
+fn reserves_rounded_fees_at_six_decimal_fill_precision() {
     let market = market();
     let book = book(&market, "123", NOW, true);
     let buy = prepare_order(
@@ -217,12 +217,68 @@ fn rounds_peak_fee_up_before_adding_fragmentation_reserve() {
             ..order()
         },
         Limits {
-            max_order_cash: d("0.5378401"),
+            max_order_cash: d("10.6151"),
             ..limits()
         },
         NOW,
     )
     .unwrap();
-    assert_eq!(buy.fee_reserve(), d("0.0227401"));
-    assert_eq!(buy.cash_reserve(), d("0.5378401"));
+    assert_eq!(buy.fee_reserve(), d("10.10"));
+    assert_eq!(buy.cash_reserve(), d("10.6151"));
+}
+
+#[test]
+fn rejects_cash_cap_that_cannot_cover_four_independently_rounded_fragments() {
+    let market = market();
+    let book = book(&market, "123", NOW, true);
+    let order = Order {
+        shares: d("1"),
+        limit_price: d("0.50"),
+        ..order()
+    };
+    let limits = Limits {
+        max_order_cash: d("0.51751"),
+        max_fee_rate: d("0.07"),
+        ..limits()
+    };
+    let fragments = ["0.01", "0.01", "0.01", "0.97"];
+    let mut total_fee = d("0");
+    let mut context = dec::Context::<Decimal>::default();
+    for size in fragments {
+        let fee = glitch_polymarket::fee_for(&market, d(size), d("0.5")).unwrap();
+        context.add(&mut total_fee, &fee);
+    }
+    assert_eq!(total_fee, d("0.01752"));
+    assert_eq!(
+        prepare_order(&market, &book, order, limits, NOW).unwrap_err(),
+        PrepareError::CashCap,
+    );
+}
+
+#[test]
+fn aggregate_depth_can_contain_sub_cent_share_fills() {
+    let market = market();
+    let book = book(&market, "123", NOW, true);
+    let prepared = prepare_order(
+        &market,
+        &book,
+        Order {
+            shares: d("1"),
+            limit_price: d("0.5"),
+            ..order()
+        },
+        Limits {
+            max_order_cash: d("10.5"),
+            max_fee_rate: d("0.07"),
+            ..limits()
+        },
+        NOW,
+    )
+    .unwrap();
+    let atom_fee = glitch_polymarket::fee_for(&market, d("0.000001"), d("0.5")).unwrap();
+    assert_eq!(atom_fee, d("0.00001"));
+    let mut total_fee = atom_fee;
+    dec::Context::<Decimal>::default().mul(&mut total_fee, &d("1000000"));
+    assert_eq!(prepared.fee_reserve(), total_fee);
+    assert_eq!(prepared.cash_reserve(), d("10.5"));
 }
