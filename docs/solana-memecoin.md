@@ -74,6 +74,55 @@ and uncertainty. Label fills as simulated and keep live eligibility
 `false`. Require prospective evidence before making a profitability inference
 beyond the historical sample.
 
+## DEX Screener pool snapshot capture
+
+Run from the repository root with a new output directory under `datasets/`.
+Supply one to three distinct, already identified Solana pool addresses and a
+request-attempt budget. A full grid needs 288 attempts per pool.
+
+```sh
+cargo run --locked -p glitch-collect --bin capture-solana-pools -- \
+  datasets/solana-pools 288 POOL_ADDRESS
+```
+
+The collector schedules one lookup per pool in each five-minute slot for 24
+hours from capture start. It records DEX Screener's reported rolling volume,
+USD liquidity and base/quote liquidity quantities in the original response.
+These quantities are indexer observations. On-chain reserves require separate
+verification. Keep snapshots and the manifest together in a private archive.
+Each response entry records the exact URL, start and receipt times, HTTP status,
+byte count and SHA-256. A null or empty pair list or HTTP 404 records provider
+absence. It does not establish a rug, on-chain closure or permanent delisting.
+Each pool remains on the schedule even after absence or zero liquidity. Other
+coverage gaps are recorded with their slot and reason. A stopped manifest and
+its last recorded slot expose a censored tail. An interrupted process can
+leave an in-progress archive. Use a new directory for the next run.
+
+Provider terms and limits reviewed on 2026-12-07:
+
+- [DEX Screener API reference](https://docs.dexscreener.com/api/reference)
+  lists 300 pair lookups per minute. The shared transport uses a separate
+  on-disk pacing state for DEX Screener, caps admission at 240 attempts in
+  60 seconds and applies Retry-After on HTTP 429. Each run stops on the first
+  HTTP 429, HTTP 451 or attempted admission after its budget is exhausted.
+  [DEX Screener API terms](https://docs.dexscreener.com/api/api-terms-and-conditions)
+  restrict unauthorized third-party provision and competing services.
+- [GeckoTerminal OpenAPI](https://api.geckoterminal.com/docs/index.html) lists
+  new-pool and minute OHLCV endpoints.
+  [CoinGecko support](https://support.coingecko.com/articles/6867086195-does-geckoterminal-have-an-api)
+  lists 30 calls per minute for the public beta API. Free keyless limits can
+  vary. [GeckoTerminal's terms](https://www.geckoterminal.com/terms-conditions)
+  link to the [CoinGecko API terms](https://www.coingecko.com/en/api_terms),
+  which call for strong encryption on stored data and deletion when access
+  ends. [CoinGecko's retention guidance](https://support.coingecko.com/articles/1043089972-what-are-the-differences-between-commercial-and-custom-licenses)
+  describes caching and storage in the context of an active paid subscription.
+  GeckoTerminal collection and durable retention require a confirmed permitted
+  data source and an owner decision about the storage model.
+
+Automatic discovery, one-minute candles and verified on-chain reserve amounts
+are outside this snapshot collector. Its fixtures are synthetic and use the
+documented pair response shape.
+
 ## Token-safety observations
 
 Use `glitch_collect::solana::SolanaRecorder` with an operator-selected free

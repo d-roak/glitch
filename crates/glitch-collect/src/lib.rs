@@ -1,4 +1,4 @@
-//! Bounded, read-only public HTTP collection.
+//! Bounded, read-only public market data collection.
 
 #![forbid(unsafe_code)]
 
@@ -6,15 +6,18 @@ pub mod account;
 mod client;
 pub mod observe;
 mod pacing;
+pub mod solana;
 pub mod ticks;
 mod wire;
 
-pub use client::{Network, PublicClient, solana};
+pub use client::{Network, PublicClient};
 pub use pacing::{BudgetScope, RequestBudget};
 pub use wire::{CandleWindow, InfoRequest};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[error("declare one to three distinct Solana pool addresses")]
+    InvalidSolanaPools,
     #[error("request budget must be between 1 and 1000")]
     InvalidBudget,
     #[error("public request budget exhausted")]
@@ -29,14 +32,16 @@ pub enum Error {
     GeoBlocked,
     #[error("unexpected public HTTP status {0}")]
     HttpStatus(u16),
-    #[error("public JSON response exceeds 16 MiB")]
+    #[error("request admission exceeded its observation window")]
+    AdmissionDeadline,
+    #[error("could not read public response body: {0}")]
+    ResponseRead(std::io::Error),
+    #[error("public response exceeds its byte limit")]
     ResponseTooLarge,
     #[error("invalid Solana RPC endpoint, interval or mint")]
     InvalidSolanaRequest,
     #[error("Solana RPC response is not a successful matching UTF-8 reply")]
     InvalidSolanaResponse,
-    #[error("invalid Solana receipt clock")]
-    InvalidReceiptTime,
     #[error(transparent)]
     Transport(#[from] reqwest::Error),
     #[error(transparent)]

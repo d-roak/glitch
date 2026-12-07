@@ -8,7 +8,7 @@ use std::fs::{DirBuilder, File, OpenOptions};
 use std::io::{Read, Seek, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::PathBuf;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const WINDOW: f64 = 60.0;
 const LIMIT: u64 = 240;
@@ -132,6 +132,13 @@ impl Pacer {
         })
     }
 
+    pub(crate) fn dex_screener() -> Result<Self, Error> {
+        let home = std::env::home_dir().ok_or(Error::MissingHome)?;
+        Ok(Self {
+            path: home.join(".cache/glitch/dex-screener-rate-limit.json"),
+        })
+    }
+
     #[cfg(test)]
     pub(crate) fn at(path: PathBuf) -> Self {
         Self { path }
@@ -176,6 +183,15 @@ impl Pacer {
     }
 
     pub(crate) fn admit(&self, weight: u64, scope: &mut BudgetScope<'_>) -> Result<(), Error> {
+        self.admit_before(weight, scope, None)
+    }
+
+    pub(crate) fn admit_before(
+        &self,
+        weight: u64,
+        scope: &mut BudgetScope<'_>,
+        deadline: Option<Instant>,
+    ) -> Result<(), Error> {
         if scope
             .budgets
             .iter()
@@ -185,6 +201,9 @@ impl Pacer {
         }
         loop {
             let (mut file, mut state, now) = self.locked_state()?;
+            if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+                return Err(Error::AdmissionDeadline);
+            }
             state.events.retain(|&(time, _)| now - time < WINDOW);
             state.last_time = now;
             let wait = state.wait(now, weight);
@@ -198,7 +217,11 @@ impl Pacer {
             }
             state.save(&mut file)?;
             drop(file);
-            std::thread::sleep(Duration::from_secs_f64(wait.min(WINDOW)));
+            let wait = Duration::from_secs_f64(wait.min(WINDOW));
+            if deadline.is_some_and(|deadline| Instant::now() + wait >= deadline) {
+                return Err(Error::AdmissionDeadline);
+            }
+            std::thread::sleep(wait);
         }
     }
 

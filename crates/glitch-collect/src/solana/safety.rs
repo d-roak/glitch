@@ -1,5 +1,6 @@
 //! Finalized public RPC collection for offline Solana token-safety replay.
 
+use super::epoch_ms;
 use crate::pacing::Pacer;
 use crate::{BudgetScope, Error, PublicClient};
 use glitch_data::solana::is_pubkey;
@@ -7,7 +8,7 @@ use reqwest::Url;
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::io::Write;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 // The independent Solana pacer permits at most 40 attempts in 60 seconds
 // across glitch processes (shared limit 240, each request costs six).
@@ -113,21 +114,18 @@ impl SolanaRecorder {
                 std::thread::sleep(self.interval.saturating_sub(last.elapsed()));
             }
             let request = method.request(mint);
-            let result = self.transport.post_json_bytes(
-                serde_json::to_vec(&request)?,
-                REQUEST_WEIGHT,
-                scope,
-            );
+            let builder = self
+                .transport
+                .http
+                .post(&self.endpoint)
+                .body(serde_json::to_vec(&request)?);
+            let result = self.transport.send_bytes(builder, REQUEST_WEIGHT, scope);
             self.last_attempt = Some(Instant::now());
             if matches!(result, Err(Error::BudgetExhausted)) {
                 self.budget_exhausted = true;
             }
             let bytes = result?;
-            let received_unix_ms = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .ok()
-                .and_then(|elapsed| elapsed.as_millis().try_into().ok())
-                .ok_or(Error::InvalidReceiptTime)?;
+            let received_unix_ms = epoch_ms()?;
             let response = std::str::from_utf8(&bytes).map_err(|_| Error::InvalidSolanaResponse)?;
             serde_json::to_writer(
                 &mut *archive,
@@ -154,5 +152,5 @@ impl SolanaRecorder {
 }
 
 #[cfg(test)]
-#[path = "solana_test.rs"]
+#[path = "safety_test.rs"]
 mod tests;

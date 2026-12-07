@@ -99,7 +99,7 @@ fn fixture(
     let statuses = statuses.to_vec();
     let server = thread::spawn(move || {
         let replies: Vec<Value> = serde_json::from_str(include_str!(
-            "../../glitch-data/tests/fixtures/solana/revoked.json"
+            "../../../glitch-data/tests/fixtures/solana/revoked.json"
         ))
         .unwrap();
         statuses.into_iter().zip(replies).map(|(status, response)| {

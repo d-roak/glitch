@@ -1,17 +1,31 @@
 use crate::pacing::Pacer;
 use crate::wire::decode;
 use crate::{BudgetScope, Error, InfoRequest};
-use reqwest::blocking::{Client, RequestBuilder};
+use reqwest::blocking::{Client, RequestBuilder, Response};
 use reqwest::header::{CONTENT_TYPE, RETRY_AFTER};
 use serde_json::Value;
 use std::io::Read;
-use std::time::Duration;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-#[path = "solana.rs"]
-pub mod solana;
+#[path = "solana/safety.rs"]
+pub(crate) mod solana_safety;
 
 const MAX_BYTES: usize = 16 * 1024 * 1024;
 const LEADERBOARD: &str = "https://stats-data.hyperliquid.xyz/Mainnet/leaderboard";
+
+pub(crate) struct RawResponse {
+    pub(crate) status: u16,
+    pub(crate) bytes: Vec<u8>,
+    pub(crate) received_ms: u64,
+}
+
+pub(crate) fn epoch_ms() -> Result<u64, Error> {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .and_then(|duration| u64::try_from(duration.as_millis()).ok())
+        .ok_or(Error::InvalidPacing)
+}
 
 #[derive(Clone, Copy)]
 pub enum Network {
@@ -78,6 +92,31 @@ impl PublicClient {
         self.send(self.http.get(LEADERBOARD), 20, scope)
     }
 
+    pub(crate) fn dex_screener() -> Result<Self, Error> {
+        Self::with_endpoint(String::new(), Pacer::dex_screener()?)
+    }
+
+    pub(crate) fn get_raw(
+        &mut self,
+        url: &str,
+        scope: &mut BudgetScope<'_>,
+        deadline: Instant,
+    ) -> Result<RawResponse, Error> {
+        let response = self.request(self.http.get(url), 1, scope, Some(deadline))?;
+        let status = response.status().as_u16();
+        let body = read_body(response, 1024 * 1024);
+        let bytes = match (body, status) {
+            (Err(_), 429) => return Err(Error::RateLimited),
+            (Err(_), 451) => return Err(Error::GeoBlocked),
+            (result, _) => result?,
+        };
+        Ok(RawResponse {
+            status,
+            bytes,
+            received_ms: epoch_ms()?,
+        })
+    }
+
     fn send(
         &mut self,
         builder: RequestBuilder,
@@ -87,30 +126,41 @@ impl PublicClient {
         Ok(decode(&self.send_bytes(builder, weight, scope)?)?)
     }
 
-    fn post_json_bytes(
-        &mut self,
-        body: Vec<u8>,
-        weight: u64,
-        scope: &mut BudgetScope<'_>,
-    ) -> Result<Vec<u8>, Error> {
-        self.send_bytes(self.http.post(&self.endpoint).body(body), weight, scope)
-    }
-
     fn send_bytes(
         &mut self,
         builder: RequestBuilder,
         weight: u64,
         scope: &mut BudgetScope<'_>,
     ) -> Result<Vec<u8>, Error> {
+        let response = self.request(builder, weight, scope, None)?;
+        match response.status().as_u16() {
+            200..=299 => read_body(response, MAX_BYTES),
+            429 => Err(Error::RateLimited),
+            451 => Err(Error::GeoBlocked),
+            status => Err(Error::HttpStatus(status)),
+        }
+    }
+
+    fn request(
+        &mut self,
+        builder: RequestBuilder,
+        weight: u64,
+        scope: &mut BudgetScope<'_>,
+        deadline: Option<Instant>,
+    ) -> Result<Response, Error> {
         match self.halt {
             Some(Halt::RateLimited) => return Err(Error::RateLimited),
             Some(Halt::GeoBlocked) => return Err(Error::GeoBlocked),
             None => {}
         }
-        self.pacer.admit(weight, scope)?;
+        if let Some(deadline) = deadline {
+            self.pacer.admit_before(weight, scope, Some(deadline))?;
+        } else {
+            self.pacer.admit(weight, scope)?;
+        }
         let response = builder.header(CONTENT_TYPE, "application/json").send()?;
-        let status = response.status();
-        match status.as_u16() {
+        let status = response.status().as_u16();
+        match status {
             429 => {
                 self.halt = Some(Halt::RateLimited);
                 let header = response
@@ -118,24 +168,26 @@ impl PublicClient {
                     .get(RETRY_AFTER)
                     .map(|value| value.to_str().unwrap_or(""));
                 self.pacer.cooldown(header)?;
-                return Err(Error::RateLimited);
             }
             451 => {
                 self.halt = Some(Halt::GeoBlocked);
-                return Err(Error::GeoBlocked);
             }
-            number if !status.is_success() => return Err(Error::HttpStatus(number)),
             _ => {}
         }
-        let mut bytes = Vec::new();
-        response
-            .take(MAX_BYTES as u64 + 1)
-            .read_to_end(&mut bytes)?;
-        if bytes.len() > MAX_BYTES {
-            return Err(Error::ResponseTooLarge);
-        }
-        Ok(bytes)
+        Ok(response)
     }
+}
+
+fn read_body(response: Response, max_bytes: usize) -> Result<Vec<u8>, Error> {
+    let mut bytes = Vec::new();
+    response
+        .take(max_bytes as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(Error::ResponseRead)?;
+    if bytes.len() > max_bytes {
+        return Err(Error::ResponseTooLarge);
+    }
+    Ok(bytes)
 }
 
 #[cfg(test)]
