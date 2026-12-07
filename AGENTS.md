@@ -90,3 +90,10 @@ No public webapp, customer auth, billing, waitlist, visual strategy graph or gen
 Solana memecoin research uses read-only public data and offline paper simulation. It has no execution, wallet access, keys, signing, swap or transaction building, or RPC write methods. Build only on `glitch-collect`, `glitch-data`, `glitch-num`, `glitch-engine`, `glitch-risk`, `glitch-store`, `glitch-lab`, and `glitch-py`. Exclude external bots, trading frameworks, signal providers, copied strategy code, and new third-party trading SDKs. Use Rust for core code and Python for strategy testing under ADR #161. Live execution requires a separate owner decision and audit.
 
 Research results viewer: the owner allows a local, read-only viewer and static reports for the research framework (issues #128 and #157). It binds to loopback or an explicitly chosen tailnet address and has no authentication, accounts, order submission, wallet access, signing or outbound calls. The Rust viewer must stay isolated from execution, signing, and wallet reads. Only the owner may unseal holdouts, which remain permanently ineligible for reuse as unseen evidence. It is not the retired webapp and is not permission to restore it. Do not restore archived code without a concrete need and a GitHub issue.
+
+## Nightly research loop
+
+- Follow the [research loop](docs/research-loop.md) and [agent constitution](agents/constitution.md). This loop is paper only and live eligibility stays `false`.
+- N counts every attempt, including failures and dead ends. Keep the complete append-only record, and retain every survivor with its whole record in the shared registry.
+- A zero-approval night is success. Only the owner can promote a survivor to paper-forward.
+- Never inspect the sealed holdout outside the gate. Only the owner can authorize unsealing.
