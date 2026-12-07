@@ -1,45 +1,27 @@
-import hashlib
 import json
 from pathlib import Path
 
 import pytest
 
-from tools.check_provenance import check_frozen, provenance_report
+from tools.check_provenance import provenance_report, read_manifest
 
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def test_repository_snapshot() -> None:
-    # Pin the reviewed snapshot in shallow CI checkouts without fetching history.
-    digest = hashlib.sha256((ROOT / "legacy/MANIFEST.sha256").read_bytes()).hexdigest()
-    assert digest == "c19360396652c3ff7f06aa416b2201b3dccea89ffc756f8e2d1648b2ad3c4ba0"
-
-
-def test_repository_frozen_files() -> None:
-    check_frozen(ROOT)
-
-
-def test_frozen_edit_and_missing_file_are_rejected(tmp_path: Path) -> None:
-    frozen = tmp_path / "legacy/quant/frozen.py"
-    frozen.parent.mkdir(parents=True)
-    original = b"# original\n"
-    digest = hashlib.sha256(original).hexdigest()
-    (tmp_path / "legacy/MANIFEST.sha256").write_text(f"{digest}  quant/frozen.py\n", encoding="utf-8")
-    frozen.write_bytes(original)
-    check_frozen(tmp_path)
-    frozen.write_bytes(b"# changed\n")
-    with pytest.raises(ValueError, match=r"quant/frozen\.py: SHA-256 mismatch"):
-        check_frozen(tmp_path)
-    frozen.unlink()
-    with pytest.raises(ValueError, match=r"quant/frozen\.py: missing"):
-        check_frozen(tmp_path)
+@pytest.mark.parametrize("record", ["bad  quant/frozen.py\n", f"{'a' * 64}  ../frozen.py\n"])
+def test_malformed_manifest_entries_are_rejected(tmp_path: Path, record: str) -> None:
+    manifest = tmp_path / "provenance/python-final.sha256"
+    manifest.parent.mkdir()
+    manifest.write_text(record, encoding="utf-8")
+    with pytest.raises(ValueError, match="Invalid"):
+        read_manifest(tmp_path)
 
 
 def test_provenance_reports_all_nested_maps(tmp_path: Path) -> None:
-    (tmp_path / "legacy").mkdir()
+    (tmp_path / "provenance").mkdir()
     studies = tmp_path / "docs/experiments"
     studies.mkdir(parents=True)
-    (tmp_path / "legacy/MANIFEST.sha256").write_text(f"{'a' * 64}  quant/example.py\n", encoding="utf-8")
+    (tmp_path / "provenance/python-final.sha256").write_text(f"{'a' * 64}  quant/example.py\n", encoding="utf-8")
     (studies / "example-provenance.json").write_text(
         json.dumps(
             {

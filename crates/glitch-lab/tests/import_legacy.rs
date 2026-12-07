@@ -28,10 +28,10 @@ fn archives_bytes_and_flags_changed_provenance_without_replacing_the_first_impor
     let source = root.join("reports/demo");
     let destination = root.join("registry");
     fs::create_dir_all(&source).unwrap();
-    fs::create_dir(root.join("legacy")).unwrap();
+    fs::create_dir(root.join("provenance")).unwrap();
     let digest = "a".repeat(64);
     fs::write(
-        root.join("legacy/INITIAL-MANIFEST.sha256"),
+        root.join("provenance/python-initial.sha256"),
         format!("{digest}  quant/study.py\n"),
     )
     .unwrap();
@@ -100,7 +100,7 @@ fn archives_committed_studies_without_mutating_sources() {
     let root = temp.path().join("checkout");
     let docs = root.join("docs/experiments");
     fs::create_dir_all(&docs).unwrap();
-    fs::create_dir(root.join("legacy")).unwrap();
+    fs::create_dir(root.join("provenance")).unwrap();
     let mut paths = Vec::new();
     for entry in fs::read_dir(checkout.join("docs/experiments")).unwrap() {
         let entry = entry.unwrap();
@@ -108,8 +108,8 @@ fn archives_committed_studies_without_mutating_sources() {
         fs::copy(entry.path(), &destination).unwrap();
         paths.push(destination);
     }
-    let manifest = root.join("legacy/INITIAL-MANIFEST.sha256");
-    fs::copy(checkout.join("legacy/INITIAL-MANIFEST.sha256"), &manifest).unwrap();
+    let manifest = root.join("provenance/python-initial.sha256");
+    fs::copy(checkout.join("provenance/python-initial.sha256"), &manifest).unwrap();
     paths.push(manifest);
     let hashes = || {
         paths

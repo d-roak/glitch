@@ -42,7 +42,7 @@ the owner can unseal a holdout, and inspected data cannot become unseen again.
 
 ## Historical implementation
 
-The former Python core lives in [the source archive](../legacy/FREEZE.md).
+The former Python core lives in [the source archive](python-archive.md).
 Keep historical declarations, results, ledgers, reports, and digests intact.
 Use the archive manifest to check correspondence with the final Python source.
 Earlier study digests can refer to an older source revision.

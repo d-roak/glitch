@@ -23,7 +23,7 @@ Research Hyperliquid crypto/RWA perpetual algorithms and Polymarket BTC/ETH/SOL 
 - `crates/glitch-py/`: PyO3 bindings for the Python research layer.
 - `crates/glitch-parity/`: standalone fixture diagnostics outside the main Cargo workspace.
 - `python/`: strategy techniques, research API, and lab launcher.
-- `legacy/`: read-only Python core, historical tooling, and source manifests.
+- `provenance/`: historical Python source manifests. See [the Python archive](docs/python-archive.md).
 - `golden/`: committed fixtures and their append-only manifest.
 - `docs/solana-memecoin.md`: Glitch-native Solana memecoin paper pipeline, data limits, and study evidence.
 - `docs/`: architecture, research assumptions, data contracts, and operating procedures.
