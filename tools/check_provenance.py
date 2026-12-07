@@ -1,4 +1,4 @@
-"""Compare committed study provenance with the legacy Python snapshot."""
+"""Compare committed study provenance with the Python archive."""
 
 import argparse
 import hashlib
@@ -12,7 +12,7 @@ SHA256 = re.compile(r"[a-f0-9]{64}")
 
 
 def read_manifest(root: Path) -> dict[str, str]:
-    raw = (root / "legacy/MANIFEST.sha256").read_bytes()
+    raw = (root / "provenance/python-final.sha256").read_bytes()
     if not raw.endswith(b"\n") or b"\r" in raw:
         raise ValueError("Manifest must use LF and end with a newline")
     manifest: dict[str, str] = {}
@@ -45,12 +45,15 @@ def snapshot(root: Path, commit: str) -> dict[str, str]:
 
 
 def check_snapshot(root: Path) -> None:
-    freeze_doc = (root / "legacy/FREEZE.md").read_text(encoding="utf-8")
+    freeze_doc = (root / "docs/python-archive.md").read_text(encoding="utf-8")
     commits = re.findall(r"^Freeze commit: `([a-f0-9]{40})`$", freeze_doc, re.MULTILINE)
     if len(commits) != 1:
-        raise ValueError("FREEZE.md must identify exactly one full Git commit")
+        raise ValueError("python-archive.md must identify exactly one full Git commit")
     manifest = read_manifest(root)
-    expected = snapshot(root, commits[0])
+    tag = git(root, "rev-parse", "refs/tags/python-final^{commit}").decode().strip()
+    if tag != commits[0]:
+        raise ValueError(f"python-final points to {tag}, expected {commits[0]}")
+    expected = snapshot(root, tag)
     problems = [f"{path}: missing from manifest" for path in sorted(expected.keys() - manifest.keys())]
     problems += [f"{path}: absent from snapshot" for path in sorted(manifest.keys() - expected.keys())]
     problems += [
@@ -58,19 +61,6 @@ def check_snapshot(root: Path) -> None:
         for path in sorted(manifest.keys() & expected.keys())
         if manifest[path] != expected[path]
     ]
-    if problems:
-        raise ValueError("\n".join(problems))
-
-
-def check_frozen(root: Path) -> None:
-    manifest = read_manifest(root)
-    problems = []
-    for path, digest in manifest.items():
-        source = root / "legacy" / path
-        if not source.is_file():
-            problems.append(f"{path}: missing frozen file")
-        elif source.is_symlink() or hashlib.sha256(source.read_bytes()).hexdigest() != digest:
-            problems.append(f"{path}: SHA-256 mismatch or symlink")
     if problems:
         raise ValueError("\n".join(problems))
 
@@ -115,7 +105,7 @@ if __name__ == "__main__":
     parser.add_argument("--verify-blobs", action="store_true", help="also verify against the original Git blobs")
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
-    check_frozen(root)
+    report = provenance_report(root)
     if args.verify_blobs:
         check_snapshot(root)
-    print(provenance_report(root))
+    print(report)

@@ -28,7 +28,7 @@ and [offline lab walkthrough](docs/lab/worked-example.md) for new research.
 ## Archived research
 
 The original Python core, dependency pins, and comparison tooling are in
-[the read-only archive](legacy/FREEZE.md). The study reports below preserve
+[the Python archive at `python-final`](docs/python-archive.md). The study reports below preserve
 their historical results. Use the Rust CLI and Python research package for
 current work. `./run.command` runs the verification suite and prints the
 Rust strategy catalog. The retired observer launcher points to archive

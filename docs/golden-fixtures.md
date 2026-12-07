@@ -8,7 +8,7 @@ rounding by default. Verify the committed fixtures from the repository root:
 python3 -m tools.golden.export verify --base origin/main
 ```
 
-The allowlist in [record.py](../legacy/tooling/golden/record.py) wraps calls from the
+The allowlist in [record.py](https://github.com/d-roak/glitch/blob/python-final/tools/golden/record.py) wraps calls from the
 existing pytest tests and runs additional fixed boundary vectors. Each call
 records the pytest node ID or generated edge name, the call ordinal, the Python
 function, and bound inputs including defaults. Successful cases contain

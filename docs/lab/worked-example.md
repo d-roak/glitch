@@ -50,7 +50,7 @@ uses the candle open as a mark proxy. The replay rejects insolvent paths.
 
 The [Python parity declaration](worked-example.toml) and the [native comparison
 declaration](native-hourly.toml) are preserved alongside their former harnesses
-in [the archive](../../legacy/tooling). Those comparative harnesses depended on
+in [the archive](https://github.com/d-roak/glitch/tree/python-final/tools). Those comparative harnesses depended on
 the retired Python evaluator for legacy metrics. The active offline walkthrough
 above uses the wheel's direct Rust replay interface.
 

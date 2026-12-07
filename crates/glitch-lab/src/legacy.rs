@@ -254,7 +254,7 @@ fn changed_provenance(
 
 /// Import byte-addressed artifacts and append one immutable registry run per study snapshot.
 pub fn import(root: &Path, destination: &Path) -> Result<Vec<Value>, Error> {
-    for parent in ["docs", "legacy"] {
+    for parent in ["docs", "provenance"] {
         let path = root.join(parent);
         match fs::symlink_metadata(&path) {
             Ok(metadata) if metadata.is_dir() => {}
@@ -269,7 +269,7 @@ pub fn import(root: &Path, destination: &Path) -> Result<Vec<Value>, Error> {
         }
     }
     // The original manifest is part of the imported run identity.
-    let manifest = read(&root.join("legacy/INITIAL-MANIFEST.sha256"))?;
+    let manifest = read(&root.join("provenance/python-initial.sha256"))?;
     let text = std::str::from_utf8(&manifest).map_err(|error| Error::Invalid(error.to_string()))?;
     let frozen = parse_manifest(text)?;
     let baselines = parse_manifest(BASELINES)?;

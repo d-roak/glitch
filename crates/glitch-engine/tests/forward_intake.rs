@@ -13,13 +13,34 @@ const DECLARATION: &[u8] = include_bytes!("fixtures/forward-declaration.json");
 const START: i64 = 7_200_123_456;
 const HOUR: i64 = 3_600_000;
 
-fn source() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../legacy/quant")
+fn source(study: &Path) -> PathBuf {
+    study.join("source")
+}
+
+fn source_bytes(name: &str) -> String {
+    format!("# synthetic source for {name}\n")
+}
+
+fn declaration() -> Vec<u8> {
+    let mut row: Value = serde_json::from_slice(DECLARATION).unwrap();
+    let hashes = row.get_mut("code_sha256").unwrap().as_object_mut().unwrap();
+    for (name, digest) in hashes {
+        *digest = json!(sha256_hex(source_bytes(name).as_bytes()));
+    }
+    let row = Strict::value(&serde_json::to_vec(&row).unwrap()).unwrap();
+    PyJson::legacy().encode(&row).unwrap().into_bytes()
 }
 
 fn study() -> TempDir {
     let study = tempfile::tempdir().unwrap();
-    fs::write(study.path().join("declaration.json"), DECLARATION).unwrap();
+    let source = source(study.path());
+    fs::create_dir(&source).unwrap();
+    let declaration = declaration();
+    let row: Value = serde_json::from_slice(&declaration).unwrap();
+    for name in row.get("code_sha256").unwrap().as_object().unwrap().keys() {
+        fs::write(source.join(name), source_bytes(name)).unwrap();
+    }
+    fs::write(study.path().join("declaration.json"), declaration).unwrap();
     study
 }
 
@@ -53,14 +74,14 @@ fn snapshot(start: i64, suffix: u8, declaration: &[u8]) -> (String, Value) {
 }
 
 fn write_snapshot(dir: &Path, start: i64, suffix: u8) -> (String, Vec<u8>) {
-    let (name, value) = snapshot(start, suffix, DECLARATION);
+    let (name, value) = snapshot(start, suffix, &declaration());
     let bytes = serde_json::to_vec(&value).unwrap();
     fs::write(dir.join(&name), &bytes).unwrap();
     (name, bytes)
 }
 
 fn assert_rejected(dir: &Path, message: &str) {
-    let error = inspect_study(dir, &source()).unwrap_err().to_string();
+    let error = inspect_study(dir, &source(dir)).unwrap_err().to_string();
     assert!(error.contains(message), "expected {message:?} in {error:?}");
 }
 
@@ -77,8 +98,8 @@ fn legacy_declaration_round_trips_and_tracks_verbatim_snapshot_bytes() {
             .as_bytes(),
         DECLARATION
     );
-    let intake = inspect_study(study.path(), &source()).unwrap();
-    assert_eq!(intake.declaration_sha256, sha256_hex(DECLARATION));
+    let intake = inspect_study(study.path(), &source(study.path())).unwrap();
+    assert_eq!(intake.declaration_sha256, sha256_hex(&declaration()));
     let snapshots = intake.snapshots.as_slice();
     let [first, next, last] = snapshots else {
         unreachable!("expected all three snapshots");
@@ -92,7 +113,7 @@ fn legacy_declaration_round_trips_and_tracks_verbatim_snapshot_bytes() {
     assert!(first.consecutive && next.consecutive && !last.consecutive);
     assert_eq!(
         fs::read(study.path().join("declaration.json")).unwrap(),
-        DECLARATION
+        declaration()
     );
     assert_eq!(
         fs::read(study.path().join(first_name)).unwrap(),
@@ -104,7 +125,7 @@ fn legacy_declaration_round_trips_and_tracks_verbatim_snapshot_bytes() {
 #[test]
 fn unchanged_json_with_different_bytes_has_a_different_identity() {
     let study = study();
-    let mut declaration = DECLARATION.to_vec();
+    let mut declaration = declaration();
     declaration.push(b'\n');
     fs::write(study.path().join("declaration.json"), &declaration).unwrap();
     write_snapshot(study.path(), START, 0);
@@ -116,7 +137,7 @@ fn unchanged_json_with_different_bytes_has_a_different_identity() {
     )
     .unwrap();
     assert_eq!(
-        inspect_study(study.path(), &source())
+        inspect_study(study.path(), &source(study.path()))
             .unwrap()
             .declaration_sha256,
         sha256_hex(&declaration)
@@ -135,12 +156,12 @@ fn rejects_missing_and_duplicate_observations() {
 #[test]
 fn distinguishes_late_adjacent_hours_from_overlapping_snapshots() {
     let study = study();
-    let (name, mut snapshot) = snapshot(START, 0, DECLARATION);
+    let (name, mut snapshot) = snapshot(START, 0, &declaration());
     let next = START + 3_720_001;
     write_snapshot(study.path(), next, 0);
     let path = study.path().join(name);
     fs::write(&path, serde_json::to_vec(&snapshot).unwrap()).unwrap();
-    let intake = inspect_study(study.path(), &source()).unwrap();
+    let intake = inspect_study(study.path(), &source(study.path())).unwrap();
     assert!(!intake.snapshots.last().unwrap().consecutive);
 
     *snapshot.get_mut("completed_at_ms").unwrap() = json!(next);
@@ -158,7 +179,7 @@ fn rejects_mutated_declarations_before_replay() {
         ("forward_protocol", json!({}), "frozen forward protocol"),
     ] {
         let study = study();
-        let mut row: Value = serde_json::from_slice(DECLARATION).unwrap();
+        let mut row: Value = serde_json::from_slice(&declaration()).unwrap();
         row.as_object_mut()
             .unwrap()
             .insert(field.into(), replacement);
@@ -175,7 +196,7 @@ fn rejects_mutated_declarations_before_replay() {
         ("../forward.py", "local Python module"),
     ] {
         let study = study();
-        let mut row: Value = serde_json::from_slice(DECLARATION).unwrap();
+        let mut row: Value = serde_json::from_slice(&declaration()).unwrap();
         row.get_mut("code_sha256")
             .unwrap()
             .as_object_mut()
@@ -193,7 +214,7 @@ fn rejects_mutated_declarations_before_replay() {
 #[test]
 fn rejects_retrofits_and_duplicate_keys() {
     let study = study();
-    let mut row: Value = serde_json::from_slice(DECLARATION).unwrap();
+    let mut row: Value = serde_json::from_slice(&declaration()).unwrap();
     row.as_object_mut().unwrap().remove("forward_protocol");
     fs::write(
         study.path().join("declaration.json"),
@@ -223,7 +244,7 @@ fn rejects_mismatched_snapshot_identity_and_market_order() {
         ("extra", json!(false), "unknown field"),
     ] {
         let study = study();
-        let (name, mut snapshot) = snapshot(START, 0, DECLARATION);
+        let (name, mut snapshot) = snapshot(START, 0, &declaration());
         snapshot
             .as_object_mut()
             .unwrap()
@@ -242,10 +263,14 @@ fn verifies_the_bytes_of_every_declared_source_module() {
     let study = study();
     let frozen_source = tempfile::tempdir().unwrap();
     let path = study.path().join("declaration.json");
-    let mut row: Value = serde_json::from_slice(DECLARATION).unwrap();
+    let mut row: Value = serde_json::from_slice(&declaration()).unwrap();
     let hashes = row.get_mut("code_sha256").unwrap().as_object_mut().unwrap();
     for name in hashes.keys() {
-        fs::copy(source().join(name), frozen_source.path().join(name)).unwrap();
+        fs::copy(
+            source(study.path()).join(name),
+            frozen_source.path().join(name),
+        )
+        .unwrap();
     }
     let extra = frozen_source.path().join("additional.py");
     let original = b"# frozen source\n";

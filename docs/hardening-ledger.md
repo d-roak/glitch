@@ -1,5 +1,11 @@
 # Hardening ledger
 
+These historical recipes use the pre-removal layout. Start from the
+[historical harness checkout](python-archive.md#python-core-archive), which
+contains the harnesses and dependency lock. The `python-final` tag contains the
+original Python source under `quant/`. The `legacy/` paths below refer to the
+historical checkout or temporary replay directories.
+
 ## Installed synthetic lab report
 
 | Bug | Source | Property | Pre-fix failure | Passing revisions |
@@ -16,7 +22,7 @@ The child interpreter blocks sockets and checks that `quant` is absent.
 ## Durable journal halt
 
 [Issue #41](https://github.com/d-roak/glitch/issues/41) and [PR #55](https://github.com/d-roak/glitch/pull/55)
-introduced the durable halt check. [The generated property](../tools/tests/legacy_journal_halt_test.py)
+introduced the durable halt check. [The generated property](https://github.com/d-roak/glitch/blob/79b7b70a3bdc2ae1b57cc28b471e43eaa20df864/tools/tests/legacy_journal_halt_test.py)
 checks admission on a clean journal, writes a halt using the historical SQLite
 schema, then reopens the same file. Reduce-only admission still succeeds.
 Exposure-increasing admission must raise the explicit halt error.
@@ -44,7 +50,7 @@ uv run --locked pytest -q --tb=short "$replay/$property"
 
 | Bug | Source | Property | Pre-fix failure | Passing revisions |
 | --- | --- | --- | --- | --- |
-| Percentage sizing contributed zero quantity to the account-wide position check. | [Issue #15](https://github.com/d-roak/glitch/issues/15), [tracking #394](https://github.com/d-roak/glitch/issues/394) | [`test_account_cap_applies_to_percentage_sizing`](../tools/tests/legacy_percentage_sizing_test.py) | [`4acb192`](https://github.com/d-roak/glitch/commit/4acb192c5338f7d2c5773039dd73334bc423ef66) accepts 1% of 10,000 USDC against a 99 USDC position cap. | [`fb2ba88`](https://github.com/d-roak/glitch/commit/fb2ba88) and frozen legacy reject the same projected notional and accept it at an equal cap. |
+| Percentage sizing contributed zero quantity to the account-wide position check. | [Issue #15](https://github.com/d-roak/glitch/issues/15), [tracking #394](https://github.com/d-roak/glitch/issues/394) | [`test_account_cap_applies_to_percentage_sizing`](https://github.com/d-roak/glitch/blob/79b7b70a3bdc2ae1b57cc28b471e43eaa20df864/tools/tests/legacy_percentage_sizing_test.py) | [`4acb192`](https://github.com/d-roak/glitch/commit/4acb192c5338f7d2c5773039dd73334bc423ef66) accepts 1% of 10,000 USDC against a 99 USDC position cap. | [`fb2ba88`](https://github.com/d-roak/glitch/commit/fb2ba88) and frozen legacy reject the same projected notional and accept it at an equal cap. |
 
 For the retired replay, build the local risk probe in a scratch directory.
 
@@ -68,7 +74,7 @@ The replacement API receives the already normalized exact quantity.
 
 | Bug | Source | Property | Pre-fix failure | Passing revisions |
 | --- | --- | --- | --- | --- |
-| The holdout report had no independent higher-fee stress case. | [Fix commit `9ca2d64`](https://github.com/d-roak/glitch/commit/9ca2d64e6b7a31108ab97c4c0acdcb38ecf2ad99), [tracking #288](https://github.com/d-roak/glitch/issues/288) | [`test_holdout_reports_independent_fee_stress`](../tools/tests/legacy_holdout_fees_test.py) | [`6a74b19`](https://github.com/d-roak/glitch/commit/6a74b196e92b15c85ba7226a70e7fd3e9e69f14c) raises `KeyError` on the missing fee-stress field. | `9ca2d64` and frozen legacy report the venue-specific stress floor and multiplier, increasing fees and reducing ending equity on a synthetic trading holdout. |
+| The holdout report had no independent higher-fee stress case. | [Fix commit `9ca2d64`](https://github.com/d-roak/glitch/commit/9ca2d64e6b7a31108ab97c4c0acdcb38ecf2ad99), [tracking #288](https://github.com/d-roak/glitch/issues/288) | [`test_holdout_reports_independent_fee_stress`](https://github.com/d-roak/glitch/blob/79b7b70a3bdc2ae1b57cc28b471e43eaa20df864/tools/tests/legacy_holdout_fees_test.py) | [`6a74b19`](https://github.com/d-roak/glitch/commit/6a74b196e92b15c85ba7226a70e7fd3e9e69f14c) raises `KeyError` on the missing fee-stress field. | `9ca2d64` and frozen legacy report the venue-specific stress floor and multiplier, increasing fees and reducing ending equity on a synthetic trading holdout. |
 
 Run with `uv run --offline --no-sync pytest tools/tests/legacy_holdout_fees_test.py`.
 For a historical replay, export the revision's `quant/` into `legacy/` in a
@@ -82,9 +88,9 @@ before the tracker was replaced. [Tracking #391](https://github.com/d-roak/glitc
 
 | Bug | Property | Pre-fix failure | Passing revisions |
 | --- | --- | --- | --- |
-| A repeated fill increased the position and charged the fee again. | [`test_duplicate_fill_leaves_quantity_and_fees_unchanged`](../tools/tests/legacy_pnl_regressions_test.py) | [`4acb192`](https://github.com/d-roak/glitch/commit/4acb192c5338f7d2c5773039dd73334bc423ef66) doubles one share and its 0.01 USDC fee. | [`fb2ba88`](https://github.com/d-roak/glitch/commit/fb2ba88) and frozen legacy preserve the first fill. |
-| Covering a short omitted the realized trading gain. | [`test_covering_short_realizes_entry_minus_exit_less_both_fees`](../tools/tests/legacy_pnl_regressions_test.py) | `4acb192` realizes -0.02 USDC when a one-share short opened at 2 and closes at 1. | `fb2ba88` and frozen legacy realize 0.98 USDC in the same case. |
-| The previous day's loss remained visible until another fill. | [`test_daily_loss_rolls_over_without_a_new_fill`](../tools/tests/legacy_pnl_regressions_test.py) | `4acb192` reports the earlier -0.01 USDC fee on the following day. | `fb2ba88` and frozen legacy return zero for a UTC date with no fills. |
+| A repeated fill increased the position and charged the fee again. | [`test_duplicate_fill_leaves_quantity_and_fees_unchanged`](https://github.com/d-roak/glitch/blob/79b7b70a3bdc2ae1b57cc28b471e43eaa20df864/tools/tests/legacy_pnl_regressions_test.py) | [`4acb192`](https://github.com/d-roak/glitch/commit/4acb192c5338f7d2c5773039dd73334bc423ef66) doubles one share and its 0.01 USDC fee. | [`fb2ba88`](https://github.com/d-roak/glitch/commit/fb2ba88) and frozen legacy preserve the first fill. |
+| Covering a short omitted the realized trading gain. | [`test_covering_short_realizes_entry_minus_exit_less_both_fees`](https://github.com/d-roak/glitch/blob/79b7b70a3bdc2ae1b57cc28b471e43eaa20df864/tools/tests/legacy_pnl_regressions_test.py) | `4acb192` realizes -0.02 USDC when a one-share short opened at 2 and closes at 1. | `fb2ba88` and frozen legacy realize 0.98 USDC in the same case. |
+| The previous day's loss remained visible until another fill. | [`test_daily_loss_rolls_over_without_a_new_fill`](https://github.com/d-roak/glitch/blob/79b7b70a3bdc2ae1b57cc28b471e43eaa20df864/tools/tests/legacy_pnl_regressions_test.py) | `4acb192` reports the earlier -0.01 USDC fee on the following day. | `fb2ba88` and frozen legacy return zero for a UTC date with no fills. |
 
 For the historical failure, export `4acb192:risk/pnl_tracker.py` to
 `risk/pnl_tracker.py` in a temporary directory. For the passing replacement,
@@ -97,7 +103,7 @@ accessors. Each accounting assertion is the same across versions.
 
 | Bug | Source | Property | Pre-fix failure | Passing revisions |
 | --- | --- | --- | --- | --- |
-| The terminal position stayed open beyond the final covered open. | [Issue #23](https://github.com/d-roak/glitch/issues/23), [regression tracking #277](https://github.com/d-roak/glitch/issues/277) | [`test_terminal_exit_charges_funding_only_while_position_is_open`](../tools/tests/legacy_terminal_funding_test.py) | [`ac4b4b5`](https://github.com/d-roak/glitch/commit/ac4b4b586452adc39c3f295fe32f03ee1a2c497d) charges 0.0025 USDC one millisecond after the terminal open, and liquidates at the uncovered candle end even with funding at the open. | [`690ae57`](https://github.com/d-roak/glitch/commit/690ae57) and the frozen evaluator settle funding at the final open, liquidate there, and charge nothing for the later event. |
+| The terminal position stayed open beyond the final covered open. | [Issue #23](https://github.com/d-roak/glitch/issues/23), [regression tracking #277](https://github.com/d-roak/glitch/issues/277) | [`test_terminal_exit_charges_funding_only_while_position_is_open`](https://github.com/d-roak/glitch/blob/79b7b70a3bdc2ae1b57cc28b471e43eaa20df864/tools/tests/legacy_terminal_funding_test.py) | [`ac4b4b5`](https://github.com/d-roak/glitch/commit/ac4b4b586452adc39c3f295fe32f03ee1a2c497d) charges 0.0025 USDC one millisecond after the terminal open, and liquidates at the uncovered candle end even with funding at the open. | [`690ae57`](https://github.com/d-roak/glitch/commit/690ae57) and the frozen evaluator settle funding at the final open, liquidate there, and charge nothing for the later event. |
 
 Run with `uv run --locked pytest tools/tests/legacy_terminal_funding_test.py`.
 For a historical replay, export the revision's `quant/` into `legacy/` in a
@@ -149,7 +155,7 @@ and passes on the listed fix and current main.
 
 | Bug | Source | Property | Pre-fix failure | Passing revisions |
 | --- | --- | --- | --- | --- |
-| The retired risk service approved a close intent that could create exposure on a flat account. | [Issue #15](https://github.com/d-roak/glitch/issues/15), [tracking #398](https://github.com/d-roak/glitch/issues/398) | [`test_reduce_only_exit_cannot_create_exposure_from_flat`](../tools/tests/legacy_reduce_only_flat_test.py) | [`4acb192`](https://github.com/d-roak/glitch/commit/4acb192c5338f7d2c5773039dd73334bc423ef66) accepts a one-share sell with `IntentKind::ClosePosition` against no position. | [`fb2ba88`](https://github.com/d-roak/glitch/commit/fb2ba88) and frozen legacy reject all generated buy and sell reduce-only exits against a flat account. |
+| The retired risk service approved a close intent that could create exposure on a flat account. | [Issue #15](https://github.com/d-roak/glitch/issues/15), [tracking #398](https://github.com/d-roak/glitch/issues/398) | [`test_reduce_only_exit_cannot_create_exposure_from_flat`](https://github.com/d-roak/glitch/blob/79b7b70a3bdc2ae1b57cc28b471e43eaa20df864/tools/tests/legacy_reduce_only_flat_test.py) | [`4acb192`](https://github.com/d-roak/glitch/commit/4acb192c5338f7d2c5773039dd73334bc423ef66) accepts a one-share sell with `IntentKind::ClosePosition` against no position. | [`fb2ba88`](https://github.com/d-roak/glitch/commit/fb2ba88) and frozen legacy reject all generated buy and sell reduce-only exits against a flat account. |
 
 Use the [retired risk probe setup](#archived-percentage-sizing-and-position-caps).
 Make a separate copy of the Rust probe in the scratch workspace. Have it take
@@ -165,7 +171,7 @@ constructs an execution client or submits an order.
 
 | Bug | Source | Property | Pre-fix failure | Passing revisions |
 | --- | --- | --- | --- | --- |
-| Resume accepted a cached RWA report after its fields had been changed. | [Fix commit `9ca2d64`](https://github.com/d-roak/glitch/commit/9ca2d64e6b7a31108ab97c4c0acdcb38ecf2ad99), [tracking #292](https://github.com/d-roak/glitch/issues/292) | [`test_resume_preserves_files_when_cached_report_differs`](../tools/tests/legacy_rwa_resume_test.py) | [`6a74b19`](https://github.com/d-roak/glitch/commit/6a74b196e92b15c85ba7226a70e7fd3e9e69f14c) does not raise on altered report metadata. | `9ca2d64` and frozen legacy reject changed authorization or slippage values and preserve all artifacts byte-for-byte. |
+| Resume accepted a cached RWA report after its fields had been changed. | [Fix commit `9ca2d64`](https://github.com/d-roak/glitch/commit/9ca2d64e6b7a31108ab97c4c0acdcb38ecf2ad99), [tracking #292](https://github.com/d-roak/glitch/issues/292) | [`test_resume_preserves_files_when_cached_report_differs`](https://github.com/d-roak/glitch/blob/79b7b70a3bdc2ae1b57cc28b471e43eaa20df864/tools/tests/legacy_rwa_resume_test.py) | [`6a74b19`](https://github.com/d-roak/glitch/commit/6a74b196e92b15c85ba7226a70e7fd3e9e69f14c) does not raise on altered report metadata. | `9ca2d64` and frozen legacy reject changed authorization or slippage values and preserve all artifacts byte-for-byte. |
 
 Run with `uv run --offline --no-sync pytest tools/tests/legacy_rwa_resume_test.py`.
 For a historical replay, export the revision's `quant/` into `legacy/` in a
@@ -176,7 +182,7 @@ with the current checkout's installed pytest and Hypothesis.
 
 | Bug | Source | Property | Pre-fix failure | Passing revisions |
 | --- | --- | --- | --- | --- |
-| The journal marked reconciliation using request start, so an account snapshot taken during a slow lookup could appear newer than reconciliation. | [Issue #15](https://github.com/d-roak/glitch/issues/15), [PR #55](https://github.com/d-roak/glitch/pull/55), [tracking #383](https://github.com/d-roak/glitch/issues/383) | [`test_reconciliation_marker_uses_completion_time`](../tools/tests/legacy_reconciliation_completion_test.py) | [`0e780e7`](https://github.com/d-roak/glitch/commit/0e780e787f722b82998174a70b193743889aecd4) persists the start time with even a one millisecond response delay. | [`ab929dc`](https://github.com/d-roak/glitch/commit/ab929dc44bdf9978165b35b95dbdc3bd797876b9) and frozen legacy persist the later of request start and response completion. |
+| The journal marked reconciliation using request start, so an account snapshot taken during a slow lookup could appear newer than reconciliation. | [Issue #15](https://github.com/d-roak/glitch/issues/15), [PR #55](https://github.com/d-roak/glitch/pull/55), [tracking #383](https://github.com/d-roak/glitch/issues/383) | [`test_reconciliation_marker_uses_completion_time`](https://github.com/d-roak/glitch/blob/79b7b70a3bdc2ae1b57cc28b471e43eaa20df864/tools/tests/legacy_reconciliation_completion_test.py) | [`0e780e7`](https://github.com/d-roak/glitch/commit/0e780e787f722b82998174a70b193743889aecd4) persists the start time with even a one millisecond response delay. | [`ab929dc`](https://github.com/d-roak/glitch/commit/ab929dc44bdf9978165b35b95dbdc3bd797876b9) and frozen legacy persist the later of request start and response completion. |
 
 Export each revision's `quant/` to `legacy/` in a temporary directory, copy
 the property under `tools/tests/`, and run it using pytest 9.0.3,
@@ -187,7 +193,7 @@ status fixture is an in-process stub and the only persistent state is SQLite.
 
 | Bug | Source | Property | Pre-fix failure | Passing revisions |
 | --- | --- | --- | --- | --- |
-| The public snapshot interface could not select the RWA dex and preserve its qualified symbols. | [Issue #42](https://github.com/d-roak/glitch/issues/42), [PR #56](https://github.com/d-roak/glitch/pull/56), [tracking #304](https://github.com/d-roak/glitch/issues/304) | [`test_public_snapshot_keeps_qualified_symbols_on_selected_dex`](../tools/tests/legacy_account_venue_test.py) | [`ab929dc`](https://github.com/d-roak/glitch/commit/ab929dc44bdf9978165b35b95dbdc3bd797876b9) rejects `venue` as an unexpected keyword before any request. | [`5024687`](https://github.com/d-roak/glitch/commit/5024687c166fec061c0c35505088c62edf346863) and frozen legacy use the selected dex for state, orders and mids, and preserve the generated qualified symbol in both positions and marks. |
+| The public snapshot interface could not select the RWA dex and preserve its qualified symbols. | [Issue #42](https://github.com/d-roak/glitch/issues/42), [PR #56](https://github.com/d-roak/glitch/pull/56), [tracking #304](https://github.com/d-roak/glitch/issues/304) | [`test_public_snapshot_keeps_qualified_symbols_on_selected_dex`](https://github.com/d-roak/glitch/blob/79b7b70a3bdc2ae1b57cc28b471e43eaa20df864/tools/tests/legacy_account_venue_test.py) | [`ab929dc`](https://github.com/d-roak/glitch/commit/ab929dc44bdf9978165b35b95dbdc3bd797876b9) rejects `venue` as an unexpected keyword before any request. | [`5024687`](https://github.com/d-roak/glitch/commit/5024687c166fec061c0c35505088c62edf346863) and frozen legacy use the selected dex for state, orders and mids, and preserve the generated qualified symbol in both positions and marks. |
 
 For a historical replay, export the revision's `quant/` into `legacy/` in a
 temporary directory, copy the property to `tools/tests/` there, and run it
@@ -200,7 +206,7 @@ stubs the transport and uses synthetic account state and a synthetic binding.
 in the original research submodule. Its gitlink is
 `98eeff84f265e4ad50db83511a66fe805a691820`. The original module remains
 unavailable, so **exact pre-fix replay is unverified**. All six cases in
-[the generated suite](../tools/tests/legacy_backtest_contracts_test.py)
+[the generated suite](https://github.com/d-roak/glitch/blob/79b7b70a3bdc2ae1b57cc28b471e43eaa20df864/tools/tests/legacy_backtest_contracts_test.py)
 pass on the original replacement `fb2ba88` and frozen legacy.
 
 The [mutation reconstructions](../tools/hardening/reconstruct_backtest_defect.py)
@@ -224,7 +230,8 @@ export, setting `mutation` and `selection` to the values shown.
 replay=$(mktemp -d)
 property=tools/tests/legacy_backtest_contracts_test.py
 mkdir -p "$replay/tools/tests"
-git archive HEAD legacy/quant | tar -x -C "$replay"
+mkdir -p "$replay/legacy"
+git archive python-final quant | tar -x -C "$replay/legacy"
 cp "$property" "$replay/$property"
 python -m pytest -q "$replay/$property"
 cp "$replay/legacy/quant/backtest.py" "$replay/backtest.fixed.py"
@@ -237,7 +244,7 @@ python -m pytest -q "$replay/$property" -k "$selection"  # Expected exit 1
 
 | Bug | Source | Property | Pre-fix failure | Passing revisions |
 | --- | --- | --- | --- | --- |
-| An invalid cached market aborted the entire replication. | [PR #48](https://github.com/d-roak/glitch/pull/48), [regression tracking #280](https://github.com/d-roak/glitch/issues/280) | [`test_malformed_market_does_not_discard_other_replication_trials`](../tools/tests/legacy_replication_input_test.py) | [`0de7402`](https://github.com/d-roak/glitch/commit/0de740246f343fabdc5c62d77ae5362584906298) raises `ValueError` on a BTC cache containing JSON `null`, before producing trial results. | [`c0fc95a`](https://github.com/d-roak/glitch/commit/c0fc95a585cade17f011e0c413bc87129ba851e9) and the frozen runner retain every declared trial, mark the malformed market untestable, and complete the valid ETH trials. |
+| An invalid cached market aborted the entire replication. | [PR #48](https://github.com/d-roak/glitch/pull/48), [regression tracking #280](https://github.com/d-roak/glitch/issues/280) | [`test_malformed_market_does_not_discard_other_replication_trials`](https://github.com/d-roak/glitch/blob/79b7b70a3bdc2ae1b57cc28b471e43eaa20df864/tools/tests/legacy_replication_input_test.py) | [`0de7402`](https://github.com/d-roak/glitch/commit/0de740246f343fabdc5c62d77ae5362584906298) raises `ValueError` on a BTC cache containing JSON `null`, before producing trial results. | [`c0fc95a`](https://github.com/d-roak/glitch/commit/c0fc95a585cade17f011e0c413bc87129ba851e9) and the frozen runner retain every declared trial, mark the malformed market untestable, and complete the valid ETH trials. |
 
 Run with `uv run --locked pytest tools/tests/legacy_replication_input_test.py`.
 For a historical replay, export the revision's `quant/` into `legacy/` in a
@@ -259,7 +266,7 @@ Use a separate Cargo target directory for each historical revision.
 
 | Bug | Source | Property | Pre-fix failure | Passing revisions |
 | --- | --- | --- | --- | --- |
-| The fifteen-minute baseline had no separate exploratory classification when it met the numerical gate. | [PR #48](https://github.com/d-roak/glitch/pull/48), [tracking #308](https://github.com/d-roak/glitch/issues/308) | [`test_exploratory_baseline_cannot_be_promoted_on_gate_status`](../tools/tests/legacy_exploratory_classification_test.py) | [`0de7402`](https://github.com/d-roak/glitch/commit/0de740246f343fabdc5c62d77ae5362584906298) has no evaluation classification field. Its reporting path inferred lead status solely from the numerical gate. | [`c0fc95a`](https://github.com/d-roak/glitch/commit/c0fc95a585cade17f011e0c413bc87129ba851e9) and frozen legacy give the synthetic exploratory trial the same classification for passing and failing gate outcomes. |
+| The fifteen-minute baseline had no separate exploratory classification when it met the numerical gate. | [PR #48](https://github.com/d-roak/glitch/pull/48), [tracking #308](https://github.com/d-roak/glitch/issues/308) | [`test_exploratory_baseline_cannot_be_promoted_on_gate_status`](https://github.com/d-roak/glitch/blob/79b7b70a3bdc2ae1b57cc28b471e43eaa20df864/tools/tests/legacy_exploratory_classification_test.py) | [`0de7402`](https://github.com/d-roak/glitch/commit/0de740246f343fabdc5c62d77ae5362584906298) has no evaluation classification field. Its reporting path inferred lead status solely from the numerical gate. | [`c0fc95a`](https://github.com/d-roak/glitch/commit/c0fc95a585cade17f011e0c413bc87129ba851e9) and frozen legacy give the synthetic exploratory trial the same classification for passing and failing gate outcomes. |
 
 Historical replay uses the same archived `quant/` export into `legacy/`
 and a copy of the test to `tools/tests/`, run with pytest and Hypothesis.
@@ -270,7 +277,7 @@ The [whale report](experiments/whales-001.md) records that the original
 analysis failed on an unrecognized `Spot Dust Conversion` row. The first
 committed analyzer at `0de7402` already includes the correction and its
 parent has no analyzer. **Exact pre-fix replay is unverified.** Both
-[generated properties](../tools/tests/legacy_spot_dust_test.py) pass on
+[generated properties](https://github.com/d-roak/glitch/blob/79b7b70a3bdc2ae1b57cc28b471e43eaa20df864/tools/tests/legacy_spot_dust_test.py) pass on
 `0de7402` and frozen legacy.
 
 The [mutation reconstructions](../tools/hardening/reconstruct_spot_dust_defect.py)
@@ -288,7 +295,8 @@ export, setting `mutation` and `selection` to the values shown.
 replay=$(mktemp -d)
 property=tools/tests/legacy_spot_dust_test.py
 mkdir -p "$replay/tools/tests"
-git archive HEAD legacy/quant | tar -x -C "$replay"
+mkdir -p "$replay/legacy"
+git archive python-final quant | tar -x -C "$replay/legacy"
 cp "$property" "$replay/$property"
 python -m pytest -q "$replay/$property"
 cp "$replay/legacy/quant/whale_analysis.py" "$replay/whale_analysis.fixed.py"
@@ -301,8 +309,8 @@ python -m pytest -q "$replay/$property" -k "$selection"  # Expected exit 1
 
 | Bug | Source | Property | Pre-fix failure | Passing revisions |
 | --- | --- | --- | --- | --- |
-| Another clip could clear the tranche floor while repeating or narrowing the prior edge. | [PR #51](https://github.com/d-roak/glitch/pull/51), [tracking #363](https://github.com/d-roak/glitch/issues/363) | [`test_repeat_paper_clip_requires_strictly_wider_edge`](../tools/tests/legacy_paper_widening_test.py) | [`c204d86`](https://github.com/d-roak/glitch/commit/c204d86406003a1f0d779c4c473b12c8c0456fa7) accepts the second clip with both conservative probabilities at 0.80 and identical costs. | [`8ec6083`](https://github.com/d-roak/glitch/commit/8ec6083d8961fddc0c73bda62670396fd029207c) and frozen legacy reject unchanged or narrower edge and accept wider edge in the generated cases. |
-| A legacy clip with no edge evidence could support a subsequent addition. | [PR #51](https://github.com/d-roak/glitch/pull/51), [tracking #363](https://github.com/d-roak/glitch/issues/363) | [`test_legacy_clip_without_edge_reserves_cash_but_blocks_a_followup`](../tools/tests/legacy_paper_widening_test.py) | `c204d86` accepts another clip after a legacy entry costing 2.00 USDC. | `8ec6083` and frozen legacy preserve the reserved cash and reject the follow-up. |
+| Another clip could clear the tranche floor while repeating or narrowing the prior edge. | [PR #51](https://github.com/d-roak/glitch/pull/51), [tracking #363](https://github.com/d-roak/glitch/issues/363) | [`test_repeat_paper_clip_requires_strictly_wider_edge`](https://github.com/d-roak/glitch/blob/79b7b70a3bdc2ae1b57cc28b471e43eaa20df864/tools/tests/legacy_paper_widening_test.py) | [`c204d86`](https://github.com/d-roak/glitch/commit/c204d86406003a1f0d779c4c473b12c8c0456fa7) accepts the second clip with both conservative probabilities at 0.80 and identical costs. | [`8ec6083`](https://github.com/d-roak/glitch/commit/8ec6083d8961fddc0c73bda62670396fd029207c) and frozen legacy reject unchanged or narrower edge and accept wider edge in the generated cases. |
+| A legacy clip with no edge evidence could support a subsequent addition. | [PR #51](https://github.com/d-roak/glitch/pull/51), [tracking #363](https://github.com/d-roak/glitch/issues/363) | [`test_legacy_clip_without_edge_reserves_cash_but_blocks_a_followup`](https://github.com/d-roak/glitch/blob/79b7b70a3bdc2ae1b57cc28b471e43eaa20df864/tools/tests/legacy_paper_widening_test.py) | `c204d86` accepts another clip after a legacy entry costing 2.00 USDC. | `8ec6083` and frozen legacy preserve the reserved cash and reject the follow-up. |
 
 For historical replay, export each revision's `quant/` tree into
 `legacy/` in a temporary directory, copy this property to `tools/tests/`
@@ -405,7 +413,7 @@ only the manifests and lockfiles.
 
 | Bug | Source | Property | Historical evidence |
 | --- | --- | --- | --- |
-| A paused monotonic clock can leave the collector running beyond its wall budget. | [Issue #33](https://github.com/d-roak/glitch/issues/33), [tracking #294](https://github.com/d-roak/glitch/issues/294) | [`test_wall_deadline_stops_capture_while_monotonic_clock_is_paused`](../tools/hardening/legacy_tick_wall_deadline_test.py) | Passes on `690ae57` and frozen legacy. Removing the wall-time term in a temporary copy makes the test fail at the socket guard. This mutation is supplemental evidence. The original pre-fix `ticks.py` is absent from local Git objects and is required for a historical red run. The [capture declaration](experiments/ticks-001-provenance.json) records its SHA-256 as `dfcf9fa1555796e418c2bf16a51d4ed9970795345d757a13c53b08191c122328`. |
+| A paused monotonic clock can leave the collector running beyond its wall budget. | [Issue #33](https://github.com/d-roak/glitch/issues/33), [tracking #294](https://github.com/d-roak/glitch/issues/294) | [`test_wall_deadline_stops_capture_while_monotonic_clock_is_paused`](https://github.com/d-roak/glitch/blob/79b7b70a3bdc2ae1b57cc28b471e43eaa20df864/tools/hardening/legacy_tick_wall_deadline_test.py) | Passes on `690ae57` and frozen legacy. Removing the wall-time term in a temporary copy makes the test fail at the socket guard. This mutation is supplemental evidence. The original pre-fix `ticks.py` is absent from local Git objects and is required for a historical red run. The [capture declaration](experiments/ticks-001-provenance.json) records its SHA-256 as `dfcf9fa1555796e418c2bf16a51d4ed9970795345d757a13c53b08191c122328`. |
 
 Use Python 3.12+ with pytest, Hypothesis and `websocket-client==1.9.2`, then
 run `python -m pytest tools/hardening/legacy_tick_wall_deadline_test.py`.
@@ -416,7 +424,7 @@ creation.
 
 | Bug | Source | Property | Pre-fix failure | Passing revisions |
 | --- | --- | --- | --- | --- |
-| The local journal accepted acknowledgment evidence without a persisted submission checkpoint. | [PR #50](https://github.com/d-roak/glitch/pull/50), [tracking #366](https://github.com/d-roak/glitch/issues/366) | [`test_acknowledgment_requires_a_durable_checkpoint`](../tools/hardening/legacy_polymarket_checkpoint_test.py) | [`68944e1`](https://github.com/d-roak/glitch/commit/68944e1c5ebad4b2152c8862364db1aac544ba16) accepts the generated acknowledgment immediately after preparation. | [`c204d86`](https://github.com/d-roak/glitch/commit/c204d86406003a1f0d779c4c473b12c8c0456fa7) and frozen legacy reject it before the checkpoint and persist it after the checkpoint. |
+| The local journal accepted acknowledgment evidence without a persisted submission checkpoint. | [PR #50](https://github.com/d-roak/glitch/pull/50), [tracking #366](https://github.com/d-roak/glitch/issues/366) | [`test_acknowledgment_requires_a_durable_checkpoint`](https://github.com/d-roak/glitch/blob/79b7b70a3bdc2ae1b57cc28b471e43eaa20df864/tools/hardening/legacy_polymarket_checkpoint_test.py) | [`68944e1`](https://github.com/d-roak/glitch/commit/68944e1c5ebad4b2152c8862364db1aac544ba16) accepts the generated acknowledgment immediately after preparation. | [`c204d86`](https://github.com/d-roak/glitch/commit/c204d86406003a1f0d779c4c473b12c8c0456fa7) and frozen legacy reject it before the checkpoint and persist it after the checkpoint. |
 
 Use Python 3.12+ with pytest 9.0.3, Hypothesis 6.170.29 and the archived
 import dependency `polymarket-client==0.10.0`. Run
@@ -430,7 +438,7 @@ the same command there. The property uses the SQLite journal directly.
 [Issue #33](https://github.com/d-roak/glitch/issues/33) also requires the
 offline report to expose observation gaps when the socket appears
 continuous. [Tracking #400](https://github.com/d-roak/glitch/issues/400).
-The [generated property](../tools/tests/legacy_tick_gap_reporting_test.py)
+The [generated property](https://github.com/d-roak/glitch/blob/79b7b70a3bdc2ae1b57cc28b471e43eaa20df864/tools/tests/legacy_tick_gap_reporting_test.py)
 passes on `690ae57` and frozen legacy. It uses synthetic quotes with
 different receipt and source intervals but only one millisecond between
 monotonic receipts. The report must retain both gap maxima and show no
@@ -451,7 +459,8 @@ pytest 9.0.3 and Hypothesis 6.170.29.
 replay=$(mktemp -d)
 property=tools/tests/legacy_tick_gap_reporting_test.py
 mkdir -p "$replay/tools/tests"
-git archive HEAD legacy/quant | tar -x -C "$replay"
+mkdir -p "$replay/legacy"
+git archive python-final quant | tar -x -C "$replay/legacy"
 cp "$property" "$replay/$property"
 python -m pytest -q "$replay/$property"
 cp "$replay/legacy/quant/tick_quality.py" "$replay/tick_quality.fixed.py"
@@ -530,7 +539,7 @@ invalid or overflowing credits.
 
 | Source | Property | Historical evidence |
 | --- | --- | --- |
-| [Issue #26](https://github.com/d-roak/glitch/issues/26), [#286](https://github.com/d-roak/glitch/issues/286) | [Generated long and short cases](../tools/tests/legacy_replication_controls_test.py) preserve the candidate's return, block statistics and rejection reasons when a control becomes insolvent. | Both cases passed on the first fixed runner and on frozen legacy. Both failed under the mutation below. Exact pre-fix replay remains unverified. |
+| [Issue #26](https://github.com/d-roak/glitch/issues/26), [#286](https://github.com/d-roak/glitch/issues/286) | [Generated long and short cases](https://github.com/d-roak/glitch/blob/79b7b70a3bdc2ae1b57cc28b471e43eaa20df864/tools/tests/legacy_replication_controls_test.py) preserve the candidate's return, block statistics and rejection reasons when a control becomes insolvent. | Both cases passed on the first fixed runner and on frozen legacy. Both failed under the mutation below. Exact pre-fix replay remains unverified. |
 
 The expected pre-fix `replication.py` SHA-256 is
 `1ef4ab06dc943c622067e07e19643282aa86dd3637f493b17bc67906daa74ad7`, from the
@@ -592,7 +601,7 @@ against fix diffs and runnable historical evidence before marking a bug covered.
 
 | Bug | Source | Property | Pre-fix failure | Passing revisions |
 | --- | --- | --- | --- | --- |
-| A persisted halt did not block exposure admission after restart. | [Issue #41](https://github.com/d-roak/glitch/issues/41), [PR #55](https://github.com/d-roak/glitch/pull/55), [tracking #290](https://github.com/d-roak/glitch/issues/290) | [`test_persisted_halt_rejects_exposure_after_restart`](../tools/hardening/legacy_journal_halt_test.py) | [`0e780e7`](https://github.com/d-roak/glitch/commit/0e780e787f722b82998174a70b193743889aecd4) admits exposure despite the persisted halt. | [`ab929dc`](https://github.com/d-roak/glitch/commit/ab929dc44bdf9978165b35b95dbdc3bd797876b9) and frozen legacy reject exposure at each generated reopen and retain the reduce-only bypass. |
+| A persisted halt did not block exposure admission after restart. | [Issue #41](https://github.com/d-roak/glitch/issues/41), [PR #55](https://github.com/d-roak/glitch/pull/55), [tracking #290](https://github.com/d-roak/glitch/issues/290) | [`test_persisted_halt_rejects_exposure_after_restart`](https://github.com/d-roak/glitch/blob/79b7b70a3bdc2ae1b57cc28b471e43eaa20df864/tools/hardening/legacy_journal_halt_test.py) | [`0e780e7`](https://github.com/d-roak/glitch/commit/0e780e787f722b82998174a70b193743889aecd4) admits exposure despite the persisted halt. | [`ab929dc`](https://github.com/d-roak/glitch/commit/ab929dc44bdf9978165b35b95dbdc3bd797876b9) and frozen legacy reject exposure at each generated reopen and retain the reduce-only bypass. |
 
 The probe seeds the same SQLite row on both revisions because the old writer
 had no halt API. It calls journal admission directly with a synthetic
@@ -669,7 +678,7 @@ done
 
 | Source | Property | Pre-fix behavior | Fixed behavior |
 | --- | --- | --- | --- |
-| [PR #48](https://github.com/d-roak/glitch/pull/48), [issue #308](https://github.com/d-roak/glitch/issues/308) | [Generated cached trials](../tools/tests/legacy_replication_classification_test.py) keep a completed 15-minute baseline exploratory whether its numerical gate passes or fails. Unavailable and untestable markets remain in the breadth denominator. | `0de7402` labels a passing baseline `historical_lead_only`. | `c0fc95a` and frozen `legacy/quant` report both gate outcomes as `exploratory_only` and exclude the baseline from historical leads. |
+| [PR #48](https://github.com/d-roak/glitch/pull/48), [issue #308](https://github.com/d-roak/glitch/issues/308) | [Generated cached trials](https://github.com/d-roak/glitch/blob/79b7b70a3bdc2ae1b57cc28b471e43eaa20df864/tools/tests/legacy_replication_classification_test.py) keep a completed 15-minute baseline exploratory whether its numerical gate passes or fails. Unavailable and untestable markets remain in the breadth denominator. | `0de7402` labels a passing baseline `historical_lead_only`. | `c0fc95a` and frozen `legacy/quant` report both gate outcomes as `exploratory_only` and exclude the baseline from historical leads. |
 
 The property varies candle price moves, run length and which of BTC or ETH
 receives the passing history. The runner aggregates generated five-minute

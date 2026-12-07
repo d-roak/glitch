@@ -1,2 +1,1 @@
-/quant/** text=auto eol=lf
-/legacy/** text=auto eol=lf
+/provenance/*.sha256 text eol=lf

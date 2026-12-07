@@ -6,7 +6,7 @@
 - [Rust development](rust.md) covers the toolchain, dependency allowlist, and checks.
 - [Lab worked example](lab/worked-example.md) shows the offline study workflow.
 - [Golden fixtures](golden-fixtures.md) documents the committed verification inputs.
-- [Legacy source snapshot](../legacy/FREEZE.md) records the Python freeze and archive status.
+- [Legacy source snapshot](python-archive.md) records the Python freeze and archive status.
 - [Migration inventory](migration.md) records the retired product and retained assets.
 
 ## Research and historical operations
