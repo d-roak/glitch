@@ -2,7 +2,7 @@
 
 ## Objective
 
-Research Hyperliquid crypto/RWA perpetual algorithms and Polymarket BTC/ETH/SOL crypto up/down contracts. The owner expanded the execution scope to Polymarket on 2026-09-17. On 2026-12-07 the owner extended research to newly launched Solana memecoins for paper and offline studies only. Profitability is a hypothesis until reproducible out-of-sample results include all costs. The public trading product remains retired. Each venue has a separate execution and collateral boundary.
+Research Hyperliquid crypto/RWA perpetual algorithms and Polymarket BTC/ETH/SOL crypto up/down contracts. The owner expanded the execution scope to Polymarket on 2026-09-17. On 2026-12-07 the owner extended research to newly launched Solana memecoins for paper and offline studies only, built on Glitch core. Profitability is a hypothesis until reproducible out-of-sample results include all costs. The public trading product remains retired. Each venue has a separate execution and collateral boundary.
 
 ## Repository map
 
@@ -25,7 +25,7 @@ Research Hyperliquid crypto/RWA perpetual algorithms and Polymarket BTC/ETH/SOL 
 - `python/`: strategy techniques, research API, and lab launcher.
 - `legacy/`: read-only Python core, historical tooling, and source manifests.
 - `golden/`: committed fixtures and their append-only manifest.
-- `docs/solana-memecoin.md`: Solana memecoin paper scope, claim replication protocol, and reporting requirements.
+- `docs/solana-memecoin.md`: Glitch-native Solana memecoin paper pipeline, data limits, and study evidence.
 - `docs/`: architecture, research assumptions, data contracts, and operating procedures.
 
 ## Workflow
@@ -44,7 +44,7 @@ For `ziku-io/glitch`, direct commits and non-force pushes to `main` are permitte
 ## Trading invariants
 
 - Hyperliquid execution remains native perpetuals only. Polymarket is separately scoped to verified BTC/ETH/SOL up/down contracts; it is not a generic multi-venue router.
-- Solana memecoin studies reject unknown or stale data and keep dead, rugged, and vanished tokens in the study census. Model pool depth, slippage, and fees explicitly. Quote touches never establish fills. Live eligibility stays `false`.
+- Solana memecoin studies reject unknown or stale data and keep dead, rugged, and vanished tokens in the study census. Use only evidence available at decision time. Model pool depth, slippage, and fees explicitly. Quote touches never establish fills. Live eligibility stays `false`.
 - Solana public collection honors source rate limits and stops on the first HTTP 429 or request-budget exhaustion. Paid data requires owner approval.
 - Commands are read-only or paper by default. Tests and verification never submit orders.
 - The SDK signer reads credentials from the environment. At the owner's request, the ignored local `state/wallet.json` can also hold a replacement key, but public research commands do not use it to sign. This file must have mode 0600; examples have empty keys. Never print credentials or signed payloads.
@@ -87,6 +87,6 @@ Use typed Python signatures and small dataclasses. Co-locate Python tests as `*_
 
 No public webapp, customer auth, billing, waitlist, visual strategy graph or generic multi-venue router. Polymarket crypto up/down execution is the explicit exception added by the owner, not permission to restore the retired product.
 
-Solana memecoin research uses read-only public data and offline paper simulation. It has no execution, wallet access, keys, signing, swap or transaction building, or RPC write methods. Use Rust for core code and Python for strategy testing under ADR #161.
+Solana memecoin research uses read-only public data and offline paper simulation. It has no execution, wallet access, keys, signing, swap or transaction building, or RPC write methods. Build only on `glitch-collect`, `glitch-data`, `glitch-num`, `glitch-engine`, `glitch-risk`, `glitch-store`, `glitch-lab`, and `glitch-py`. Exclude external bots, trading frameworks, signal providers, copied strategy code, and new third-party trading SDKs. Use Rust for core code and Python for strategy testing under ADR #161. Live execution requires a separate owner decision and audit.
 
 Research results viewer: the owner allows a local, read-only viewer and static reports for the research framework (issues #128 and #157). It binds to loopback or an explicitly chosen tailnet address and has no authentication, accounts, order submission, wallet access, signing or outbound calls. The Rust viewer must stay isolated from execution, signing, and wallet reads. Only the owner may unseal holdouts, which remain permanently ineligible for reuse as unseen evidence. It is not the retired webapp and is not permission to restore it. Do not restore archived code without a concrete need and a GitHub issue.
