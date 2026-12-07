@@ -49,16 +49,11 @@ property into `tools/tests/`, and run it using pytest and Hypothesis.
 
 ## Archived spot dust exclusion
 
-The historical [whale report](experiments/whales-001.md) records that the
-first analysis rejected a spot dust conversion row. The [generated dust
-property](../tools/tests/legacy_spot_dust_test.py) now verifies that explicit
-spot rows are excluded without changing native totals and that spot dust
-marked as native activity is rejected.
-
-The property passes on the original tracked analyzer at `0de7402` and on
-frozen legacy. The parent lacks the analyzer and the report describes a
-failed runtime artifact. A verified pre-fix source copy is still needed
-for historical red evidence.
+The [whale report](experiments/whales-001.md) records an unknown-direction
+failure on a spot dust row. The generated properties pass on `0de7402`
+and frozen legacy. [Two mutation reconstructions](hardening-ledger.md#archived-spot-dust-exclusion)
+fail their targeted checks. Exact pre-fix replay is unverified because
+the first committed analyzer already includes the correction.
 
 ## Retired product, build, and documentation
 

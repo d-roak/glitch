@@ -36,6 +36,18 @@ def test_spot_dust_is_excluded_without_losing_native_activity(spot_coin: str, fe
     assert result["global"] == reference["global"]
     assert result["excluded"]["fills"][0]["reason"] == "spot"
 
-    native_dust = {**dust, "coin": "BTC"}
+
+@settings(derandomize=True, database=None)
+@given(fee_token=st.sampled_from(("USDC", "USDT")), size=st.integers(min_value=1, max_value=10_000))
+def test_spot_dust_requires_a_spot_coin(fee_token: str, size: int) -> None:
+    with pytest.MonkeyPatch.context() as patch:
+        patch.syspath_prepend(str(LEGACY_ROOT))
+        fixtures = import_module("quant.whale_analysis_test")
+
+    native_dust = {
+        **fixtures.fill(20, str(size), str(size), "A", "20", coin="BTC"),
+        "dir": "Spot Dust Conversion",
+        "feeToken": fee_token,
+    }
     with pytest.raises(ValueError, match="direction|spot"):
-        fixtures.analyze([opening, native_dust, closing])
+        fixtures.analyze([native_dust])
