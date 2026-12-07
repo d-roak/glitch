@@ -104,6 +104,7 @@ impl<'a> PreparedFok<'a> {
 struct DecimalConstants {
     maximum: Decimal,
     share_quantum: Decimal,
+    fill_quantum: Decimal,
     notional_quantum: Decimal,
     fee_quantum: Decimal,
     peak_factor: Decimal,
@@ -112,6 +113,7 @@ struct DecimalConstants {
 static DECIMALS: LazyLock<DecimalConstants> = LazyLock::new(|| DecimalConstants {
     maximum: Decimal::from(1_000_000_000_000u64),
     share_quantum: literal("0.01"),
+    fill_quantum: literal("0.000001"),
     notional_quantum: literal("0.000001"),
     fee_quantum: literal("0.00001"),
     peak_factor: literal("0.25"),
@@ -143,6 +145,9 @@ fn literal(value: &str) -> Decimal {
 }
 
 /// Validate a quote and reserve worst-case cash for a single paper FOK order.
+///
+/// The paper fee bound assumes each independently rounded fill is a multiple
+/// of 0.000001 shares. Book levels can aggregate many such fills.
 pub fn prepare_order<'a>(
     market: &'a Market,
     book: &Book,
@@ -216,19 +221,18 @@ pub fn prepare_order<'a>(
         return Err(PrepareError::Precision);
     }
 
-    // The nonlinear fee peaks at 0.5. Add one cash rounding quantum per
-    // share as a paper buffer for fragmentation across makers.
+    // The fee curve peaks at 0.5. Rounding each minimum fill at that
+    // peak bounds any grouping: ceil(n * fee) <= n * ceil(fee).
     let mut factor = decimals.peak_factor;
     arithmetic.pow(&mut factor, &Decimal::from(spec.fee_exponent));
-    let mut fee_reserve = order.shares;
-    arithmetic.mul(&mut fee_reserve, &limits.max_fee_rate);
-    arithmetic.mul(&mut fee_reserve, &factor);
+    let mut fee_per_fill_unit = decimals.fill_quantum;
+    arithmetic.mul(&mut fee_per_fill_unit, &limits.max_fee_rate);
+    arithmetic.mul(&mut fee_per_fill_unit, &factor);
     arithmetic.set_rounding(Rounding::Ceiling);
-    let fee_quantum = decimals.fee_quantum;
-    arithmetic.quantize(&mut fee_reserve, &fee_quantum);
-    let mut rounding_reserve = order.shares;
-    arithmetic.mul(&mut rounding_reserve, &fee_quantum);
-    arithmetic.add(&mut fee_reserve, &rounding_reserve);
+    arithmetic.quantize(&mut fee_per_fill_unit, &decimals.fee_quantum);
+    let mut fee_reserve = order.shares;
+    arithmetic.div(&mut fee_reserve, &decimals.fill_quantum);
+    arithmetic.mul(&mut fee_reserve, &fee_per_fill_unit);
     arithmetic.add(&mut notional, &fee_reserve);
     if notional > limits.max_order_cash {
         return Err(PrepareError::CashCap);

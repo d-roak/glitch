@@ -25,7 +25,7 @@ proptest! {
     })]
 
     #[test]
-    fn paper_fee_reserve_rounds_peak_then_adds_one_cash_quantum_per_share(
+    fn paper_fee_reserve_bounds_independent_rounding_at_fill_precision(
         share_hundredths in 100_u64..=10_000,
         rate_ten_thousandths in 700_u64..=1_000,
         fee_exponent in 1_u8..=4,
@@ -65,7 +65,6 @@ proptest! {
             limit_price: price,
         };
         let limits = Limits {
-            // Keep the historical oversized reserve below the cap so it reaches the assertion.
             max_order_cash: decimal("2000"),
             max_total_position_shares: shares,
             max_fee_rate: scaled_decimal(rate_ten_thousandths, 4),
@@ -74,25 +73,23 @@ proptest! {
         };
         let prepared = prepare_order(&market, &book, order, limits, NOW).unwrap();
 
-        // The peak factor is 1/4^exponent. The input scales contribute
-        // 10^-6, so divide by another 10 to count 10^-5 cash quanta.
-        let peak_quanta = (share_hundredths * rate_ten_thousandths)
-            .div_ceil(10 * 4_u64.pow(fee_exponent.into()));
-        // Measure the total in 10^-7 USDC so hundredths of a share are exact.
-        let fee_atoms = peak_quanta * 100 + share_hundredths;
-        prop_assert_eq!(prepared.fee_reserve(), scaled_decimal(fee_atoms, 7));
+        // A 10^-6 share unit at the peak costs rate / (100,000 * 4^exponent)
+        // in 10^-5 USDC quanta, where rate is in ten-thousandths.
+        let unit_fee_quanta = rate_ten_thousandths.div_ceil(100_000 * 4_u64.pow(fee_exponent.into()));
+        let fee_quanta = share_hundredths * 10_000 * unit_fee_quanta;
+        prop_assert_eq!(prepared.fee_reserve(), scaled_decimal(fee_quanta, 5));
 
-        // At 0.50 USDC per share, each hundredth of a share costs 50,000 atoms.
-        let cash_atoms = share_hundredths * 50_000 + fee_atoms;
+        // At 0.50 USDC per share, each hundredth costs 500 cash quanta.
+        let cash_quanta = share_hundredths * 500 + fee_quanta;
         let exact_cap = Limits {
-            max_order_cash: scaled_decimal(cash_atoms, 7),
+            max_order_cash: scaled_decimal(cash_quanta, 5),
             ..limits
         };
         let prepared = prepare_order(&market, &book, order, exact_cap, NOW);
         prop_assert!(prepared.is_ok(), "exact cash cap rejected: {prepared:?}");
 
         let below_cap = Limits {
-            max_order_cash: scaled_decimal(cash_atoms - 1, 7),
+            max_order_cash: scaled_decimal(cash_quanta - 1, 5),
             ..limits
         };
         prop_assert!(matches!(
