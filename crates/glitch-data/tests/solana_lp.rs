@@ -1,3 +1,5 @@
+#![allow(clippy::unwrap_used, clippy::indexing_slicing)]
+
 use glitch_data::solana::cpmm_lp_supply;
 use serde_json::{Value, json};
 

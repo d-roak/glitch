@@ -41,8 +41,12 @@ pub fn cpmm_lp_supply(
 ) -> Result<CpmmLpSupply, Error> {
     let archive: Archive = serde_json::from_slice(archived_read).map_err(Error::Json)?;
     let token = pubkey_bytes(token).ok_or(Error::Invalid("token address"))?;
-    let lp_mint = archive.request["params"][0][1]
-        .as_str()
+    let lp_mint = archive
+        .request
+        .get("params")
+        .and_then(|params| params.get(0))
+        .and_then(|accounts| accounts.get(1))
+        .and_then(Value::as_str)
         .ok_or(Error::Invalid("missing LP mint in request"))?;
     let lp_key = pubkey_bytes(lp_mint).ok_or(Error::Invalid("LP mint address"))?;
     if pubkey_bytes(pool).is_none()
@@ -63,9 +67,10 @@ pub fn cpmm_lp_supply(
     let (slot, [pool, mint]): (_, [Account; 2]) = response(archive.response.as_bytes(), 1)?;
 
     // Raydium PoolState layout, including the eight-byte Anchor discriminator.
-    let bytes = pool
+    let bytes: [u8; 637] = pool
         .bytes()
-        .filter(|bytes| bytes.len() == 637 && bytes[..8] == [247, 237, 227, 245, 215, 195, 222, 70])
+        .and_then(|bytes| bytes.try_into().ok())
+        .filter(|bytes: &[u8; 637]| bytes.starts_with(&[247, 237, 227, 245, 215, 195, 222, 70]))
         .filter(|_| pool.owner == PROGRAM)
         .ok_or(Error::Invalid("unsupported or malformed CPMM pool"))?;
     let [token_0, token_1] = [&bytes[168..200], &bytes[200..232]];
