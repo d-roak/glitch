@@ -54,8 +54,8 @@ property into `tools/tests/`, and run it using pytest and Hypothesis.
 | [#5](https://github.com/ziku-io/glitch/pull/5), [#6](https://github.com/ziku-io/glitch/pull/6), `ed481ce` | Auth input validation returns an error on malformed input and credential diagnostics omit key material. | Retired Rust path. Offline builds of historical source and generated coverage pending. |
 | `1ac96c2` | The heartbeat address header must carry the funder address, separate from the API-key header. | [Generated source-binding check](../tools/hardening/retired_heartbeat_headers_test.py) fails on `1ac96c2^` and passes on `1ac96c2`. Set `GLITCH_HISTORICAL_ROOT` to the archive and run the test with pytest and Hypothesis. The companion config change added disabled-by-default settings, and the strategy pointer targets a separate submodule. |
 | [#11](https://github.com/ziku-io/glitch/pull/11), `56e045a` | Repository CI selects only public packages on a checkout without the private strategy submodule. | The generated package coverage remains pending. Offline counterexample [#306](https://github.com/ziku-io/glitch/issues/306): on the fix commit, Cargo still loads the missing private path dependency before running the selected package. |
-| `3309c2f` | An already-verified upstream user takes the verified branch without another signup. | Retired waitlist. Historical tests use a local upstream stub. Generated verification pending. |
-| `afa6f96` | Forward referral identifiers and preserve verification state without showing the already-verified prompt. | Retired API and frontend. Historical output coverage pending. |
+| `3309c2f` | An already-verified upstream user takes the verified branch without another signup. | Same generated route property failed on `afa6f96` and passed on `3309c2f`. See [retired waitlist replay](#retired-waitlist-replay). |
+| `afa6f96` | Forward referral identifiers and preserve verification state without showing the already-verified prompt. | Generated API property failed on `7a26b9d` and passed on `afa6f96`. The browser prompt and local storage are outside the API replay. See [retired waitlist replay](#retired-waitlist-replay). |
 | `3d69014` | The health subcommand runs independently of the API startup path. | Retired Docker/API path. Historical offline verification pending. |
 | `d471421` | An empty web public directory is present in the clean Docker build context. | Same clean-context property failed on `201b0a7` and passed on `d471421`. See [retired build replay](#retired-build-replay). |
 | `201b0a7` | Docker build context excludes unavailable strategy crates and pins build tools. | [Generated planner and builder checks](../tools/hardening/retired_api_workspace_test.py) fail on `201b0a7^` because private members are missing and pass on `201b0a7` with the scoped manifest and pinned cargo-chef. Set `GLITCH_HISTORICAL_ROOT` to a clean archive and run the test with pytest and Hypothesis. This checks build inputs without starting Docker. |
@@ -85,6 +85,45 @@ Cargo exits 101 because `data` has a path dependency on
 `strategies/contrarian-close/Cargo.toml`. That file is absent in an export
 without the private submodule. This reproduction concerns the retired
 workspace and leaves the current workspace untouched.
+
+## Retired waitlist replay
+
+[#319](https://github.com/d-roak/glitch/issues/319) replays the original Axum
+routes, request/response types, error mapping, and waitlist client from Git.
+The [standalone harness](../tools/hardening/retired-waitlist/replay.rs) supplies
+only the waitlist field of application state. It dispatches `POST /waitlist`
+in-process, and the historical client sends HTTP requests to a Wiremock
+listener bound to `127.0.0.1` on an ephemeral port. The runner clears proxy
+environment variables and uses synthetic `example.test` identities and URLs.
+The stub serves responses without redirects or any external signup service.
+
+Use a clone with all four Git revisions and the repository's Rust toolchain.
+Cargo needs the replay lockfile's dependencies in its local cache. If needed,
+populate it once with `cargo fetch --locked --manifest-path
+tools/hardening/retired-waitlist/Cargo.toml`. The replay itself builds in a
+temporary export with `--locked --offline`. It sits outside workspace CI.
+
+```sh
+replay=tools/hardening/retired-waitlist/replay.sh
+bash "$replay" 'afa6f96^' forwards
+bash "$replay" afa6f96 forwards
+bash "$replay" '3309c2f^' verified_identity
+bash "$replay" 3309c2f verified_identity
+bash "$replay" 3309c2f
+```
+
+Each property uses 64 generated cases with seed 319 and shrinks failures.
+The referral failure reduced to `0@example.test` with code `0` and an
+explicit `false` flag. The routing failure reduced to `A+0@Example.test`
+with priority 1 and zero referrals.
+
+| Property | Red (exit 101) | Green (exit 0) |
+| --- | --- | --- |
+| Forward a padded referral URL and serialize the upstream verification flag in the signup response. | `7a26b9d` omits both fields. | `afa6f96` forwards the trimmed referral and returns the upstream boolean. |
+| Look up a normalized verified identity and preserve its referral, priority, and count without re-signing it up. | `afa6f96` records `POST` where the property expects only `GET`. The stub models the POST response as unverified. | `3309c2f` makes exactly one matching `GET` and returns the verified record. |
+
+Both properties also pass together on `3309c2f`. The replay covers API output
+and upstream routing. It does not evaluate browser local storage or rendering.
 
 ## Retired build replay
 
