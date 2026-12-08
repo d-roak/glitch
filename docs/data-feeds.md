@@ -124,16 +124,14 @@ existing TLS configuration. Keep Caddy and both upstream ports reachable
 only over the tailnet, with access limited to trusted clients.
 
 Run the existing lab viewer separately on the same Tailscale address at
-port 8081. The legacy viewer emits root-relative links, so route all its
-existing study paths to it. Its Host check still expects its own numeric
+port 8081 without a dashboard bundle. Route the study namespace and its
+legacy aliases to it. Its Host check still expects its own numeric
 authority. All other paths go to feeds and retain the original Host.
 
 ```caddyfile
 glitch.droak.sh {
     bind 100.64.0.10
-    @studyIndex path /studies/
-    rewrite @studyIndex /studies
-    @studies path /studies /runs /run/* /funnel /ledger /compare /series-quality /maker-competition
+    @studies path /studies /studies/* /runs /run/* /funnel /ledger /compare /series-quality /maker-competition
     handle @studies {
         reverse_proxy 100.64.0.10:8081 {
             header_up Host 100.64.0.10:8081

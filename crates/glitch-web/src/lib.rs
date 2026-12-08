@@ -80,6 +80,20 @@ fn load_assets(
 }
 
 impl File {
+    pub fn write_response(&self, mut output: impl io::Write) -> io::Result<()> {
+        write!(
+            output,
+            "HTTP/1.1 200 OK\r\nContent-Type: {}\r\nContent-Length: {}\r\n\
+         Connection: close\r\nCache-Control: {}\r\n\
+         Content-Security-Policy: {DASHBOARD_CSP}\r\n\
+         X-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\n\r\n",
+            self.content_type,
+            self.body.len(),
+            self.cache_control,
+        )?;
+        output.write_all(&self.body)
+    }
+
     fn load(path: &Path, content_type: &'static str, immutable: bool) -> io::Result<Self> {
         Ok(Self {
             body: fs::read(path)?,

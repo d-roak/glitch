@@ -114,9 +114,42 @@ impl Viewer {
                 "Use the listener address shown by glitch-lab",
             );
         }
+        if let Some(web) = &self.web {
+            // Period selections are handled by the browser. Queries never affect
+            // asset selection, nor do they get reflected in redirect headers.
+            let (path, _) = path.split_once('?').unwrap_or((path, ""));
+            if let Some(location) = study_redirect(path) {
+                return reply(
+                    output,
+                    "308 Permanent Redirect",
+                    &format!("Location: {location}\r\n"),
+                    "",
+                );
+            }
+            if let Some(file) = web.get(path) {
+                return file.write_response(output);
+            }
+            return match self.get(path).filter(|_| path.starts_with("/studies/")) {
+                Some(body) => html_reply(output, expected_host, body),
+                None => reply(output, "404 Not Found", "", "Page not found"),
+            };
+        }
         match self.get(path) {
             Some(body) => html_reply(output, expected_host, body),
             None => reply(output, "404 Not Found", "", "Page not found"),
+        }
+    }
+}
+
+fn study_redirect(path: &str) -> Option<String> {
+    match path {
+        "/studies" => Some("/studies/".into()),
+        "/runs" | "/ledger" | "/compare" | "/funnel" | "/series-quality" | "/maker-competition" => {
+            Some(format!("/studies{path}"))
+        }
+        _ => {
+            let id: i64 = path.strip_prefix("/run/")?.parse().ok()?;
+            Some(format!("/studies/run/{id}"))
         }
     }
 }
@@ -132,7 +165,7 @@ fn reply(mut output: impl Write, status: &str, headers: &str, body: &str) -> io:
         "HTTP/1.1 {status}\r\n{headers}Content-Type: text/html; charset=utf-8\r\n\
          Content-Length: {}\r\nConnection: close\r\nCache-Control: no-store\r\n\
          Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'\r\n\
-         X-Content-Type-Options: nosniff\r\n\r\n{body}",
+         X-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\n\r\n{body}",
         body.len()
     )
 }

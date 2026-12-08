@@ -11,6 +11,7 @@ mod tests;
 use std::{collections::BTreeMap, fmt::Write as _, fs, io, net::SocketAddr, path::Path};
 
 use glitch_store::{ArtifactStore, Registry, Table};
+use glitch_web::WebBundle;
 
 use crate::{
     compare::{Comparison, ComparisonError},
@@ -23,7 +24,7 @@ use crate::{
 pub use http::parse_bind;
 pub use maker::maker_competition_html;
 
-pub const SERVE_USAGE: &str = "glitch-lab serve REGISTRY [--bind IP:PORT] [--code-sha256 HASH] [--comparison INPUT] [--series-archive INPUT] [--maker-competition INPUT]";
+pub const SERVE_USAGE: &str = "glitch-lab serve REGISTRY [--bind IP:PORT] [--code-sha256 HASH] [--comparison INPUT] [--series-archive INPUT] [--maker-competition INPUT] [--web-dir DIR]";
 
 pub fn serve_command(
     args: &[String],
@@ -40,6 +41,7 @@ pub fn serve_command(
     let mut comparison = None;
     let mut archive = None;
     let mut competition = None;
+    let mut web_dir = None;
     for option in options.chunks(2) {
         let [key, value] = option else {
             return Err(ViewerError::Usage);
@@ -53,6 +55,7 @@ pub fn serve_command(
             "--comparison" => &mut comparison,
             "--series-archive" => &mut archive,
             "--maker-competition" => &mut competition,
+            "--web-dir" => &mut web_dir,
             _ => return Err(ViewerError::Usage),
         };
         if slot.replace(value.as_str()).is_some() {
@@ -60,13 +63,16 @@ pub fn serve_command(
         }
     }
     let bind = parse_bind(bind.unwrap_or("127.0.0.1:8080"))?;
-    let viewer = Viewer::open_with_archive(
+    let mut viewer = Viewer::open_with_archive(
         Path::new(registry),
         code,
         comparison.map(Path::new),
         archive.map(Path::new),
         competition.map(Path::new),
     )?;
+    if let Some(web_dir) = web_dir {
+        viewer.enable_web(Path::new(web_dir))?;
+    }
     Ok(viewer.serve(bind, keep_running)?)
 }
 
@@ -91,6 +97,7 @@ pub enum ViewerError {
 }
 
 pub struct Viewer {
+    web: Option<WebBundle>,
     index: String,
     run_index: String,
     feeds_placeholder: String,
@@ -188,7 +195,7 @@ impl Viewer {
             );
             write!(
                 native,
-                "<tr><th scope=\"row\"><a href=\"/run/{id}\">Study run {id}</a></th><td><strong class=\"badge {badge_class}\">{badge}</strong></td><td>{trials}</td></tr>"
+                "<tr><th scope=\"row\"><a href=\"/studies/run/{id}\">Study run {id}</a></th><td><strong class=\"badge {badge_class}\">{badge}</strong></td><td>{trials}</td></tr>"
             )?;
             let mut detail = format!(
                 "<p><strong class=\"badge {badge_class}\">{badge}</strong> · {reason}</p><p class=\"trials\">{trials}</p>\
@@ -240,7 +247,7 @@ impl Viewer {
                 for (id, trials) in versions.into_iter().rev() {
                     write!(
                         index,
-                        "<tr><th scope=\"row\"><a href=\"/run/{id}\">Run {id}</a></th><td><strong class=\"badge stale\">STALE</strong></td><td>{trials}</td></tr>"
+                        "<tr><th scope=\"row\"><a href=\"/studies/run/{id}\">Run {id}</a></th><td><strong class=\"badge stale\">STALE</strong></td><td>{trials}</td></tr>"
                     )?;
                 }
                 index.push_str("</tbody></table></div></section>");
@@ -282,11 +289,11 @@ impl Viewer {
             .transpose()?;
         let series_quality = archive_path.map(render_series_quality).transpose()?;
         if series_quality.is_some() {
-            index.push_str(r#"<p><a href="/series-quality">Series quality</a></p>"#);
+            index.push_str(r#"<p><a href="/studies/series-quality">Series quality</a></p>"#);
         }
         let maker_competition = competition_path.map(maker_competition_html).transpose()?;
         if maker_competition.is_some() {
-            index.push_str(r#"<p><a href="/maker-competition">Maker competition</a></p>"#);
+            index.push_str(r#"<p><a href="/studies/maker-competition">Maker competition</a></p>"#);
         }
         let mut run_index = String::new();
         if runs.is_empty() {
@@ -296,12 +303,13 @@ impl Viewer {
             for id in runs.keys().rev() {
                 write!(
                     run_index,
-                    "<tr><td><a href=\"/run/{id}\">Run {id}</a></td></tr>"
+                    "<tr><td><a href=\"/studies/run/{id}\">Run {id}</a></td></tr>"
                 )?;
             }
             run_index.push_str("</tbody></table></div>");
         }
         Ok(Self {
+            web: None,
             index: page("Studies", &index),
             run_index: page("Runs", &run_index),
             feeds_placeholder: page_in(
@@ -319,7 +327,7 @@ impl Viewer {
         })
     }
 
-    /// Export the same self-contained funnel page served at /funnel.
+    /// Export the same self-contained funnel page served at /studies/funnel.
     pub fn funnel_html(&self) -> &str {
         &self.funnel
     }
@@ -329,20 +337,31 @@ impl Viewer {
         http::serve(self, bind, keep_running)
     }
 
+    fn enable_web(&mut self, path: &Path) -> io::Result<()> {
+        self.web = Some(WebBundle::load(path)?);
+        Ok(())
+    }
+
     fn get(&self, path: &str) -> Option<&str> {
         match path {
-            "/" | "/studies" => Some(&self.index),
-            "/runs" => Some(&self.run_index),
-            "/feeds" => Some(&self.feeds_placeholder),
-            "/jobs" => Some(&self.jobs_placeholder),
-            "/funnel" => Some(self.funnel_html()),
-            "/ledger" => Some(&self.ledger),
-            "/compare" => self.comparison.as_deref(),
-            "/series-quality" => self.series_quality.as_deref(),
-            "/maker-competition" => self.maker_competition.as_deref(),
+            "/" | "/studies" | "/studies/" => return Some(&self.index),
+            "/feeds" => return Some(&self.feeds_placeholder),
+            "/jobs" => return Some(&self.jobs_placeholder),
+            _ => {}
+        }
+        let path = path
+            .strip_prefix("/studies/")
+            .or_else(|| path.strip_prefix('/'))?;
+        match path {
+            "runs" => Some(&self.run_index),
+            "funnel" => Some(self.funnel_html()),
+            "ledger" => Some(&self.ledger),
+            "compare" => self.comparison.as_deref(),
+            "series-quality" => self.series_quality.as_deref(),
+            "maker-competition" => self.maker_competition.as_deref(),
             _ => self
                 .runs
-                .get(&path.strip_prefix("/run/")?.parse().ok()?)
+                .get(&path.strip_prefix("run/")?.parse().ok()?)
                 .map(String::as_str),
         }
     }
@@ -360,12 +379,12 @@ fn page_in(active: &str, title: &str, body: &str) -> String {
     let mut nav = String::new();
     for (name, url) in [
         ("Feeds", "/feeds"),
-        ("Studies", "/studies"),
-        ("Runs", "/runs"),
-        ("Ledger", "/ledger"),
+        ("Studies", "/studies/"),
+        ("Runs", "/studies/runs"),
+        ("Ledger", "/studies/ledger"),
         ("Jobs", "/jobs"),
-        ("Compare", "/compare"),
-        ("Funnel", "/funnel"),
+        ("Compare", "/studies/compare"),
+        ("Funnel", "/studies/funnel"),
     ] {
         let current = if active == name {
             " aria-current=\"page\""

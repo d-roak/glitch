@@ -1,0 +1,219 @@
+import { createDemoFeeds } from "./feeds-demo.ts"
+
+export type FeedStatus = "complete" | "partial" | "syncing" | "empty" | "failed" | "no-fetcher" | "retention-limited"
+export type FollowState = "live" | "lagging" | "stalled" | "not following" | "n/a"
+
+export interface Fraction {
+  numerator: number
+  denominator: number
+}
+
+export interface Job {
+  id: number
+  feed: string
+  period: string
+  state: "queued" | "running" | "done" | "failed" | "cancelled"
+  buckets_done: number
+  buckets_total: number
+  error: string | null
+  created_at: number
+  started_at: number | null
+  finished_at: number | null
+}
+
+export interface FeedSummary {
+  feed: {
+    id: string
+    source: string
+    venue: string
+    instrument: string
+    dataset: "candles" | "ticks" | "snapshots"
+    interval_minutes: number
+    start: string
+    fetcher: string | null
+    parent: string | null
+  }
+  period: string
+  status: FeedStatus
+  live_eligible: false
+  covered_count?: number
+  expected_count?: number
+  covered_fraction?: Fraction | null
+  error?: string
+  follow_state: FollowState
+  last_bucket_end: number | null
+  data_age_seconds: number | null
+  lag_intervals: number | null
+  ingest_latency_p50_ms: number | null
+  ingest_latency_p95_ms: number | null
+  source_rtt_ms: number | null
+  clock_skew: boolean
+  fetcher_capabilities: {
+    live: "none" | "poll" | "stream"
+    poll_offset_ms: number | null
+  } | null
+}
+
+export interface FeedDetail extends FeedSummary {
+  buckets?: { expected: number[]; covered: number[]; gaps: number[] }
+  jobs: Job[]
+  history?: { at_ms: number; ingest_latency_ms: number; data_age_seconds: number }[]
+  quarantine_reasons?: string[]
+}
+
+export interface HealthEntry {
+  id: string
+  follow_state: "lagging" | "stalled"
+  data_age_seconds: number | null
+}
+
+interface FeedList {
+  feeds: FeedSummary[]
+  banner: string | null
+}
+
+interface JobList {
+  jobs: Job[]
+  cancelDisabledReason: string | null
+}
+
+interface SyncResult {
+  job_id: number
+}
+
+const noCancel = "Cancellation is unavailable in the feed API."
+
+function record(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+function isFeed(value: unknown): value is FeedSummary {
+  if (!record(value) || !record(value.feed)) return false
+  const { feed, period, status, follow_state, live_eligible } = value
+  return typeof feed.id === "string" && /^[a-z0-9-]{1,80}$/.test(feed.id)
+    && [feed.venue, feed.instrument, feed.source, feed.dataset, feed.start].every((field) => typeof field === "string")
+    && typeof feed.interval_minutes === "number" && feed.interval_minutes > 0
+    && (feed.fetcher === null || typeof feed.fetcher === "string")
+    && typeof period === "string" && live_eligible === false
+    && ["complete", "partial", "syncing", "empty", "failed", "no-fetcher", "retention-limited"].includes(String(status))
+    && ["live", "lagging", "stalled", "not following", "n/a"].includes(String(follow_state))
+}
+
+function isJob(value: unknown): value is Job {
+  return record(value)
+    && typeof value.id === "number" && Number.isSafeInteger(value.id)
+    && typeof value.feed === "string" && typeof value.period === "string"
+    && typeof value.buckets_done === "number" && typeof value.buckets_total === "number"
+    && ["queued", "running", "done", "failed", "cancelled"].includes(String(value.state))
+}
+
+function isHealth(value: unknown): value is HealthEntry {
+  return record(value) && typeof value.id === "string"
+    && (value.follow_state === "lagging" || value.follow_state === "stalled")
+    && (typeof value.data_age_seconds === "number" || value.data_age_seconds === null)
+}
+
+async function body(response: Response): Promise<unknown> {
+  if (!response.ok) {
+    // Keep an HTTP error visible even when the server does not send JSON.
+    const error: unknown = await response.json().catch(() => null)
+    if (record(error) && typeof error.error === "string") {
+      throw new Error(error.error)
+    }
+    throw new Error(`Feed API request failed (HTTP ${response.status})`)
+  }
+  return response.json().catch(() => {
+    throw new Error("Feed API returned invalid JSON")
+  })
+}
+
+function listOf<T>(value: unknown, key: "feeds" | "jobs", accepts: (entry: unknown) => entry is T): T[] {
+  if (!record(value) || !Array.isArray(value[key]) || !value[key].every(accepts)) {
+    throw new Error(`Feed API returned an invalid ${key} list`)
+  }
+  return value[key] as T[]
+}
+
+function periodQuery(period: string) {
+  if (!/^(?:19[7-9][0-9]|[2-9][0-9]{3})-(?:0[1-9]|1[0-2])$/.test(period)) {
+    throw new Error("Choose a UTC month in YYYY-MM format")
+  }
+  return `?period=${period}`
+}
+
+function feedPath(id: string) {
+  if (!/^[a-z0-9-]{1,80}$/.test(id)) {
+    throw new Error("Invalid feed ID")
+  }
+  return `/api/feeds/${id}`
+}
+
+export function createFeedsClient(fetcher: typeof fetch = (...args) => fetch(...args), now = Date.now) {
+  let demo: ReturnType<typeof createDemoFeeds> | undefined
+
+  const request = (path: string, init?: RequestInit) =>
+    fetcher(path, { redirect: "error", cache: "no-store", ...init })
+
+  return {
+    async list(period: string): Promise<FeedList> {
+      const query = periodQuery(period)
+      if (!demo) {
+        const response = await request(`/api/feeds${query}`)
+        if (response.status !== 404) {
+          return { feeds: listOf(await body(response), "feeds", isFeed), banner: null }
+        }
+        demo = createDemoFeeds(period, now)
+      }
+      return demo.list(period)
+    },
+    async detail(id: string, period: string): Promise<FeedDetail> {
+      const path = feedPath(id)
+      const query = periodQuery(period)
+      if (demo) {
+        return demo.detail(id, period)
+      }
+      const result = await body(await request(path + query))
+      if (!isFeed(result)) {
+        throw new Error("Feed API returned invalid feed detail")
+      }
+      return { ...result, jobs: listOf(result, "jobs", isJob) }
+    },
+    async jobs(): Promise<JobList> {
+      if (demo) {
+        return demo.jobs()
+      }
+      return {
+        jobs: listOf(await body(await request("/api/jobs")), "jobs", isJob),
+        cancelDisabledReason: noCancel,
+      }
+    },
+    async health(): Promise<{ feeds: HealthEntry[] }> {
+      if (demo) {
+        return demo.health()
+      }
+      return { feeds: listOf(await body(await request("/api/health")), "feeds", isHealth) }
+    },
+    async sync(id: string, period: string): Promise<SyncResult> {
+      const path = feedPath(id)
+      periodQuery(period)
+      if (demo) {
+        return demo.sync(id, period)
+      }
+      const result = await body(await request(`${path}/sync`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ period }),
+      }))
+      if (!record(result) || typeof result.job_id !== "number" || !Number.isSafeInteger(result.job_id) || result.job_id < 1) {
+        throw new Error("Feed API returned an invalid job ID")
+      }
+      return { job_id: result.job_id }
+    },
+    async cancel(jobId: number): Promise<void> {
+      if (!demo) {
+        throw new Error(noCancel)
+      }
+      demo.cancel(jobId)
+    },
+  }
+}

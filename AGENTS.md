@@ -6,6 +6,8 @@ Research Hyperliquid crypto/RWA perpetual algorithms and Polymarket BTC/ETH/SOL 
 
 ## Repository map
 
+- `crates/glitch-web`: shared local and tailnet bind policy and dashboard bundle serving.
+
 - `crates/glitch-num/`: exact decimals, explicit rounding, and integer ticks and lots.
 - `crates/glitch-canon/`: strict canonical JSON, SHA-256, and provenance manifests.
 - `crates/glitch-risk/`: account and order validation, exposure, and binary risk limits.

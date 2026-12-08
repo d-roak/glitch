@@ -6,7 +6,7 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use glitch_web::{DASHBOARD_CSP, WebBundle};
+use glitch_web::WebBundle;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -467,7 +467,7 @@ fn dispatch(
     body: &[u8],
     access: &Access,
     bundle: Option<&WebBundle>,
-    mut output: impl Write,
+    output: impl Write,
 ) -> io::Result<()> {
     if !access.authorizes(header) {
         return reply(output, error(403, "invalid Host or Origin"));
@@ -477,16 +477,7 @@ fn dispatch(
         && body.is_empty()
         && let Some(file) = bundle.and_then(|bundle| bundle.get(path))
     {
-        write!(
-            output,
-            "HTTP/1.1 200 OK\r\nContent-Type: {}\r\nContent-Length: {}\r\n\
-             Connection: close\r\nCache-Control: {}\r\nContent-Security-Policy: {DASHBOARD_CSP}\r\n\
-             X-Content-Type-Options: nosniff\r\n\r\n",
-            file.content_type,
-            file.body.len(),
-            file.cache_control,
-        )?;
-        return output.write_all(&file.body);
+        return file.write_response(output);
     }
     reply(output, api.route(header, body))
 }
@@ -650,6 +641,7 @@ mod serving_tests {
             "frame-ancestors 'none'",
             "base-uri 'none'",
             "X-Content-Type-Options: nosniff",
+            "Referrer-Policy: no-referrer",
             "Cache-Control: no-store",
         ] {
             assert!(response.contains(header), "{header}");
