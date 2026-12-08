@@ -8,11 +8,14 @@ The sidebar's primary colour is white, not shadcn's default blue.
 
 ## Rules
 - The app talks only to the same-origin JSON API and makes no external request at runtime; fonts are bundled.
-- Exact dependency versions, a committed `package-lock.json`, and `npm ci --ignore-scripts` everywhere
-  (`web/.npmrc` sets `ignore-scripts=true`). No postinstall scripts.
-- Add components with `npx shadcn@latest add <name>` from `web/`; review the generated files like any other code.
+- The package manager is **pnpm** (pinned in `package.json` as `packageManager`). Exact dependency versions, a committed
+  `pnpm-lock.yaml`, and `pnpm install --frozen-lockfile --ignore-scripts` everywhere (`web/.npmrc` sets
+  `ignore-scripts=true`); pnpm also blocks dependency build scripts until approved, and none are approved.
+  pnpm's `minimumReleaseAge` default stays on, so a freshly published package version cannot be added right away;
+  do not add `minimumReleaseAgeExclude` entries without an owner decision.
+- Add components with `pnpm dlx shadcn@latest add <name>` from `web/`; review the generated files like any other code.
 - The `cn` helper is the canonical `clsx` + `tailwind-merge` pair (not the `cn` package).
-- Build: `cd web && npm ci --ignore-scripts && npm run build` (keep Node under 1.5 GB:
+- Build: `cd web && pnpm install --frozen-lockfile --ignore-scripts && pnpm run build` (keep Node under 1.5 GB:
   `NODE_OPTIONS=--max-old-space-size=1536`). Output is `web/dist` (git-ignored).
 
 ## Direct dependencies
