@@ -173,8 +173,8 @@ export function parseBacktest(savedVersion: string, form: FormData, now = Date.n
   const fee = text("fee_bps")
   const fee_bps = Number(fee)
   if (!version(savedVersion) || !strategyId(feed_id)) throw new Error("Choose a saved version and hourly candle feed.")
-  if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || start >= end || end > now || end - start > 366 * 24 * hourMs) {
-    throw new Error("Choose whole UTC hours from 1970 onward. The end must be after the start, within 366 days, and in the past.")
+  if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end > now || end - start < 2 * hourMs || end - start > 512 * hourMs) {
+    throw new Error("Choose 2 to 512 whole UTC hours from 1970 onward, ending in the past.")
   }
   if (!fee || !Number.isFinite(fee_bps) || fee_bps < 0 || fee_bps > 10_000) throw new Error("Enter a fee between 0 and 10,000 basis points.")
   let params: unknown

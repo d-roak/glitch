@@ -342,20 +342,35 @@ into a new draft to edit it.
 | `POST /api/backtests/{id}/cancel` | Cancels a queued trial immediately or requests cooperative cancellation of a running trial. |
 
 Backtest timestamps are UTC Unix milliseconds. The requested range is
-hour-aligned and half-open, with a maximum span of 366 days. Fees are numeric
-basis points and parameters are a JSON object or null. The initial selector
+hour-aligned and half-open, with a span of 2 to 512 hours. Fees are numeric
+basis points below 10,000 and parameters are a JSON object or null. The initial selector
 accepts configured hourly Hyperliquid candle archives. It resolves the ID
-to a local archive reference at enqueue time. This interface is also the
-integration point for dataset IDs from #492. It does not initiate a network
-fetch. The runner must hash the exact input it replays.
+to a local archive reference at enqueue time. Pass the `dataset_id` from
+`/api/archive` in the existing `feed_id` field. The runner requires complete
+hourly candles and funding and records the SHA-256 of the selected OHLC and
+funding rows. It makes no network requests.
 
-Each accepted trial receives a monotonically increasing number within its
-strategy, across all versions. Failed, interrupted and cancelled trials count.
+Each accepted trial uses its global journal ID as the trial number, including
+trials recorded before global numbering. Failed, interrupted and cancelled
+trials count across drafts and versions.
 The response labels mock selections with `mock: true`, and `live_eligible`
 is always false. Limits include 8 KiB per source, 64 versions per draft, 128
 user drafts including deleted drafts, 32 active trials, 4,096 total trials,
-8 KiB of log, and 512 KiB per result.
+8 KiB of log, and 512 KiB per persisted result. The range cap leaves room for both full
+series and up to two fills per hour.
 
-Until the sandbox adapter is connected, accepted trials end with
-`sandbox backtest runner is unavailable`. API tests use a fixture runner to
-exercise result handling without running submitted Python.
+The worker runs one trial at a time through the [strategy sandbox](strategy-sandbox.md).
+On success the response includes native next-open fills, bar-close equity in
+USDC, signed fractional return and drawdown, closed trades, and the sample
+hourly Sharpe ratio (zero risk-free rate, unannualized, null for zero variance).
+The paper model uses 10,000 USDC starting equity, 25% exposure, a 10 USDC
+minimum notional, five quantity decimals, the requested fee, zero slippage,
+and the archived funding observations. These are shared paper assumptions for
+the first hourly adapter.
+
+Mock mode writes a deterministic 48-hour replay fixture beginning at each
+eligible hourly declaration's start date. For the built-in BTC hourly archive,
+use `hl-btc-1h`, 2026-02-27 00:00 UTC through 2026-03-01 00:00 UTC, with the
+end exclusive. This archived fixture is separate from simulated provider
+backfill jobs. Fixture files carry a mock marker and a synthetic source identity.
+Real workers reject those files even when copied into a real archive root.

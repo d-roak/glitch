@@ -20,6 +20,8 @@ HOUR_MS = 3_600_000
 MAX_BARS = 10_000
 MAX_INPUT = 4 * 1024 * 1024
 WALL_SECONDS = 12.0
+# The scope is a teardown backstop if the supervisor cannot enforce the wall budget.
+SCOPE_SECONDS = 15
 MEMORY_BYTES = 128 * 1024 * 1024
 
 type Bar = tuple[int, str, str, str, str]
@@ -117,7 +119,7 @@ def _scoped_command(command: list[str]) -> list[str]:
         f"--unit={scope}",
         f"--property=MemoryMax={memory}",
         "--property=MemorySwapMax=0",
-        f"--property=RuntimeMaxSec={WALL_SECONDS}s",
+        f"--property=RuntimeMaxSec={SCOPE_SECONDS}s",
         "--property=TimeoutStopSec=1s",
         "--",
         "/usr/bin/python3.12",
@@ -210,6 +212,7 @@ def _run(
                     os.killpg(process.pid, signal.SIGKILL)
                 except ProcessLookupError:
                     pass
+    _check_deadline(cancel, deadline)
     if process.returncode:
         raise SandboxError("Sandbox or memory scope setup failed, or the strategy failed before returning signals")
     return _decode(output, len(bars))

@@ -25,7 +25,7 @@ Each worker evaluation runs in its own systemd user scope with
 `MemoryMax=128M` and `MemorySwapMax=0`. Before launching Bubblewrap, the
 trusted launcher checks that its unique scope is active and both cgroup v2
 limits are present with the requested values. The cgroup covers all
-sandbox processes and charged kernel memory. A scope runtime limit and
+sandbox processes and charged kernel memory. A 15-second scope runtime backstop and
 short stop grace period also bound cleanup if the supervisor exits.
 
 There are hard limits of 2 CPU seconds, 128 MiB of virtual address space, one user
@@ -78,9 +78,63 @@ on a host with Bubblewrap, user namespaces, and the cgroup prerequisites.
 The flag makes missing prerequisites fail the live test suite. Run it
 under the intended service hardening before enabling the runner.
 
-The feeds HTTP routes, job worker and trial journal need to call this
-boundary, limit concurrent trials, and persist outcomes. This module does not expose a server or
-take ownership of trial persistence.
+## Install the feeds supervisor
+
+Build the locked workspace's Python wheel as part of the same release as
+`glitch-feeds`. The usual Rust binaries and web bundle do not include it.
+
+```sh
+uv sync --locked
+uv build --package glitch --wheel --out-dir dist
+uv venv --python /usr/bin/python3.12 /path/to/release/backtest-venv
+uv pip install --no-deps --python /path/to/release/backtest-venv/bin/python dist/glitch-*-cp312-abi3-*.whl
+/path/to/release/backtest-venv/bin/python -I -c 'from glitch.sandbox._feeds import backtest; from glitch._native import ping; assert ping() == "pong"'
+```
+
+Install the release and its venv at their final paths and keep them read-only
+to the service. In the existing `glitch-feeds.service` configuration, set
+`Environment=GLITCH_BACKTEST_PYTHON=/path/to/release/backtest-venv/bin/python`.
+The worker launches that absolute path with an empty environment and isolated
+Python. The strategy only runs in Bubblewrap. Closing the supervisor's stdin
+lease on cancellation or server exit signals its existing process-group
+teardown. The worker allows two seconds for cleanup before forcing an
+unresponsive supervisor to exit. Use the existing SQLite journal for terminal
+states and global trial counts.
+
+Retain these settings in the feeds unit. Substitute the current archive root
+for `/path/to/data` (and retain any separately designated mock data root).
+
+```ini
+[Service]
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+ReadWritePaths=/path/to/data
+KillMode=control-group
+Environment=GLITCH_BACKTEST_PYTHON=/path/to/release/backtest-venv/bin/python
+```
+
+The supervisor's temporary files use the service's private `/tmp`. The installed
+wheel and the native extension need read access only. On the local Ubuntu
+24.04 host, a Bubblewrap namespace probe reached exec from the shell and
+with only `NoNewPrivileges=yes`. The combined deployed profile blocked it.
+Separate transient units reproduced the denial with each of
+`ProtectSystem=strict`, `ProtectHome=read-only`, and `PrivateTmp=yes`.
+Keep those settings enabled and leave the deployed runner disabled on this
+host until it passes the tests below. The probe does not establish which
+underlying host control denied Bubblewrap. An executable-specific AppArmor
+policy and user-manager scope support are deployment prerequisites. No unit
+setting that resolves the denial while preserving the deployed protections
+has been verified.
+
+Build the feeds test executable with `cargo test --locked -p glitch-feeds --no-run`.
+Run it under a temporary user unit with the identical settings above and a
+disposable writable archive directory. Set `TMPDIR` to that directory, and
+invoke the executable with `--ignored breakout_trial_runs_in_sandbox`. This
+exercises draft creation, the queue, the real Bubblewrap/native runner and
+persisted mock results. Also run the required sandbox suite above under the
+same profile. A failing check leaves deployment verification outstanding.
 
 ## Backtest radar metrics
 
@@ -111,5 +165,4 @@ charged to the trade. A breakeven is included in the win-rate denominator. The
 fees alone. It does not resimulate fills or sizing under a new fee schedule.
 
 Undefined axes have null value and score with a reason. Older results without
-the array retain their original summary. The production feeds worker still
-needs the sandbox adapter tracked in #489 to generate completed results.
+the array retain their original summary.
