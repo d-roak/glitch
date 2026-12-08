@@ -58,7 +58,7 @@ docker compose run --rm --no-deps -T --entrypoint sh strategy-runner -eu -c '
     test "$(cat /sys/fs/cgroup/cpu.max)" = "100000 100000"
     test ! -w /
     test ! -w /run/glitch-runner
-    test -w /tmp
+    test ! -w /tmp
     test ! -e /var/lib/glitch
     test ! -e /run/secrets
     test ! -S /var/run/docker.sock
@@ -133,10 +133,10 @@ request("/api/strategies", 403, draft, credential="0" * 64)
 request("/api/strategies", 403, draft, origin="https://unexpected.test")
 draft = json.loads(request("/api/strategies", 201, draft))
 start = int(datetime.datetime(2026, 2, 27, tzinfo=datetime.timezone.utc).timestamp()) * 1_000
-def enqueue(draft):
+def enqueue(draft, params=None):
     trial = json.loads(request(f"/api/strategies/{draft['id']}/backtests", 202, {
         "version": draft["version"], "feed_id": "hl-btc-1h", "start": start,
-        "end": start + 48 * 3_600_000, "fee_bps": 4.5, "params": None,
+        "end": start + 48 * 3_600_000, "fee_bps": 4.5, "params": params,
     }))
     return f"/api/backtests/{trial['backtest_id']}"
 
@@ -157,12 +157,12 @@ def make_draft(name, body):
     return json.loads(request("/api/strategies", 201, {"name": name, "source": source}))
 
 
-def run_trial(draft):
-    return await_trial(enqueue(draft))
+def run_trial(draft, params=None):
+    return await_trial(enqueue(draft, params))
 
 
-def run_source(name, body):
-    return run_trial(make_draft(name, body))
+def run_source(name, body, params=None):
+    return run_trial(make_draft(name, body), params)
 
 
 def restart_count():
@@ -201,9 +201,6 @@ assert not os.path.exists('/var/lib/glitch/mock/jobs.sqlite3')
 assert not os.path.exists('/var/lib/glitch')
 assert not os.path.exists('/run/secrets')
 assert not os.path.exists('/var/run/docker.sock')
-assert not os.path.exists('/tmp/job-marker')
-with open('/tmp/job-marker', 'w') as stream:
- stream.write('previous job')
 for attempt in (socket.socket, lambda: socket.socket(socket.AF_UNIX), os.fork):
  try:
   attempt()
@@ -257,49 +254,74 @@ except MemoryError:
  pass
 else:
  raise AssertionError('address space limit did not apply')
-try:
- open('/tmp/size', 'wb').write(b'x' * (2 * 1024 * 1024))
-except OSError as error:
- assert error.errno == errno.EFBIG
-else:
- raise AssertionError('file size limit did not apply')
 return array('b', [0] * len(batch.candles))
 """.replace("HOST_CANARY", repr(os.environ["GLITCH_SMOKE_HOST_PATH"])))
 assert result["state"] == "done", result
 before = wait_for_restart(before)
-result = run_source("Fresh lifetime", """
-import os
-assert not os.path.exists('/tmp/job-marker')
-return array('b', [0] * len(batch.candles))
-""")
-assert result["state"] == "done", result
-before = wait_for_restart(before)
-result = run_source("Fresh prefix scratch", """
-import os
+# Read the baseline while the runner is idle. No trusted helper runs beside a worker.
+stat_command = (
+    "import json, os; s = os.stat('/tmp'); "
+    "print(json.dumps([s.st_ino, s.st_mtime_ns, s.st_ctime_ns]))"
+)
+deadline = time.monotonic() + 5
+while time.monotonic() < deadline:
+    idle = subprocess.run(
+        ["docker", "compose", "exec", "-T", "strategy-runner", "python3", "-I", "-B", "-c", stat_command],
+        capture_output=True, text=True,
+    )
+    if idle.returncode == 0:
+        break
+    time.sleep(0.1)
+else:
+    raise AssertionError(idle.stderr)
+baseline = json.loads(idle.stdout)
+result = run_source("Prefix filesystem and resource isolation", """
+import errno, os
 paths = [
  '/tmp', '/', '/app', '/dev', '/dev/mqueue', '/dev/shm', '/dev/pts',
  '/run', '/run/glitch-runner', '/var/tmp', '/proc', '/sys', '/home',
 ]
-with open('/proc/self/mountinfo') as mounts:
- paths.extend(line.split()[4] for line in mounts)
-for directory in sorted(set(paths)):
- if not os.path.isdir(directory):
-  continue
- marker = os.path.join(directory, 'glitch-prefix-marker')
- if len(batch.candles) == 48:
-  if directory == '/tmp':
-   with open(marker, 'x') as stream:
-    stream.write('full-run state')
-  else:
+if len(batch.candles) == 48:
+ pressure = bytearray(b'x') * (8 * 1024 * 1024)
+ assert sum(range(1_000_000)) > len(pressure)
+ for directory in paths:
+  if not os.path.isdir(directory):
+   continue
+  for index in range(3):
+   marker = os.path.join(directory, 'glitch-prefix-marker-' + str(index))
    try:
     with open(marker, 'x') as stream:
      stream.write('full-run state')
-   except OSError:
-    pass
+   except OSError as error:
+    assert error.errno in (errno.EACCES, errno.EROFS, errno.EPERM, errno.ENOENT)
+   else:
+    raise AssertionError('full pass allocated an inode: ' + marker)
+ try:
+  os.utime('/tmp', (1, 1))
+ except PermissionError:
+  pass
  else:
-  assert not os.path.exists(marker), marker
+  raise AssertionError('full pass changed scratch timestamps')
+for action in (
+ lambda: os.listdir('/proc'), lambda: os.listdir('/sys'), lambda: os.listdir('/etc'),
+ lambda: open('/proc/self/status'), lambda: open('/etc/passwd'),
+ lambda: open('/sys/fs/cgroup/cpu.stat'), lambda: open('/sys/fs/cgroup/memory.current'),
+ lambda: open('/sys/fs/cgroup/memory.peak'), lambda: open('/sys/fs/cgroup/memory.events'),
+):
+ try:
+  action()
+ except PermissionError:
+  pass
+ else:
+  raise AssertionError('worker read an out-of-policy path')
+if len(batch.candles) < 48:
+ stat = os.stat('/tmp')
+ assert [stat.st_ino, stat.st_mtime_ns, stat.st_ctime_ns] == params['metadata']
+ for directory in paths:
+  for index in range(3):
+   assert not os.path.exists(os.path.join(directory, 'glitch-prefix-marker-' + str(index)))
 return array('b', [0] * len(batch.candles))
-""")
+""", {"metadata": baseline})
 assert result["state"] == "done", result
 result = run_source("Causal funding cutoffs", """
 assert all(event.time_ms < batch.candles[-1].end_ms for event in batch.funding)

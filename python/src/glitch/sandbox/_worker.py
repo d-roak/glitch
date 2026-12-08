@@ -12,6 +12,7 @@ import sys
 from array import array
 from dataclasses import dataclass
 from decimal import Decimal
+from pathlib import Path
 from types import ModuleType
 
 
@@ -45,7 +46,7 @@ class _PathBeneath(ctypes.Structure):
     _fields_ = [("allowed_access", ctypes.c_uint64), ("parent_fd", ctypes.c_int32)]
 
 
-def _restrict_writes(seccomp: ctypes.CDLL) -> None:
+def _restrict_filesystem(seccomp: ctypes.CDLL) -> None:
     libc = ctypes.CDLL(None, use_errno=True)
     libc.syscall.restype = ctypes.c_long
 
@@ -61,26 +62,26 @@ def _restrict_writes(seccomp: ctypes.CDLL) -> None:
     if libc.syscall(create, None, 0, 1) < 3:  # LANDLOCK_CREATE_RULESET_VERSION
         raise RuntimeError("Strategy worker requires Landlock ABI 3 or later")
 
-    # Handle all ABI 3 filesystem changes. Leave execute/read policy to the
-    # container and seccomp. Permit ordinary files and directories in scratch.
-    write_file = 1 << 1
-    remove_dir, remove_file, make_dir, make_reg = 1 << 4, 1 << 5, 1 << 7, 1 << 8
-    refer, truncate = 1 << 13, 1 << 14
-    scratch_access = write_file | remove_dir | remove_file | make_dir | make_reg | refer | truncate
-    handled = ctypes.c_uint64(write_file | (((1 << 15) - 1) & ~((1 << 4) - 1)))
+    # Handle every ABI 3 filesystem right and grant only file and directory
+    # reads. The worker's already-open stdio descriptors are its only I/O pipes.
+    read_access = (1 << 2) | (1 << 3)
+    handled = ctypes.c_uint64((1 << 15) - 1)
     ruleset = libc.syscall(create, ctypes.byref(handled), ctypes.sizeof(handled), 0)
     if ruleset < 0:
-        raise OSError(ctypes.get_errno(), "Could not create the strategy write ruleset")
+        raise OSError(ctypes.get_errno(), "Could not create the strategy filesystem ruleset")
     try:
-        scratch = os.open("/tmp", os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW)
-        try:
-            rule = _PathBeneath(scratch_access, scratch)
-            if libc.syscall(add_rule, ruleset, 1, ctypes.byref(rule), 0) != 0:  # LANDLOCK_RULE_PATH_BENEATH
-                raise OSError(ctypes.get_errno(), "Could not authorize strategy scratch")
-        finally:
-            os.close(scratch)
+        # Resolve the system library directory aliases before installing the policy.
+        paths = {Path(path).resolve(strict=True) for path in ("/app", "/usr/local/lib", "/lib", "/usr/lib")}
+        for path in sorted(paths):
+            directory = os.open(path, os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW)
+            try:
+                rule = _PathBeneath(read_access, directory)
+                if libc.syscall(add_rule, ruleset, 1, ctypes.byref(rule), 0) != 0:  # LANDLOCK_RULE_PATH_BENEATH
+                    raise OSError(ctypes.get_errno(), "Could not authorize the strategy runtime files")
+            finally:
+                os.close(directory)
         if libc.syscall(restrict_self, ruleset, 0) != 0:
-            raise OSError(ctypes.get_errno(), "Could not enforce the strategy write ruleset")
+            raise OSError(ctypes.get_errno(), "Could not enforce the strategy filesystem ruleset")
     finally:
         os.close(ruleset)
 
@@ -110,7 +111,7 @@ def _restrict() -> None:
     seccomp.seccomp_rule_add_array.restype = ctypes.c_int
     seccomp.seccomp_syscall_resolve_name.argtypes = [ctypes.c_char_p]
     seccomp.seccomp_syscall_resolve_name.restype = ctypes.c_int
-    _restrict_writes(seccomp)
+    _restrict_filesystem(seccomp)
     seccomp.seccomp_load.argtypes = [ctypes.c_void_p]
     seccomp.seccomp_release.argtypes = [ctypes.c_void_p]
     seccomp.seccomp_release.restype = None
@@ -119,14 +120,13 @@ def _restrict() -> None:
         raise RuntimeError("Could not initialize sandbox syscall filter")
     try:
         allow = 0x7FFF0000  # SCMP_ACT_ALLOW
-        # CPython, read-only module imports, and ordinary files on private tmpfs.
-        # IPC objects, executable launches, process creation and sockets are denied.
+        # CPython, read-only module imports, and stdio pipes.
+        # File mutation, IPC objects, process creation and sockets are denied.
         for name in b"""
             read write readv writev close lseek pread64 pwrite64
             fstat newfstatat statx stat lstat getdents64 openat access faccessat faccessat2
             readlink readlinkat getcwd chdir fchdir
-            mkdir mkdirat unlink unlinkat rmdir rename renameat renameat2
-            truncate ftruncate fsync fdatasync umask dup dup2 dup3
+            dup dup2 dup3
             mmap munmap mprotect mremap madvise brk
             clock_gettime clock_getres clock_nanosleep nanosleep gettimeofday
             futex rt_sigaction rt_sigprocmask rt_sigreturn sigaltstack restart_syscall

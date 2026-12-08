@@ -88,7 +88,6 @@ services:
     memswap_limit: 128m
     pids_limit: 16
     tmpfs:
-      - /tmp:rw,noexec,nosuid,nodev,size=8m,nr_inodes=256,mode=0700,uid=10001,gid=10001
       - /dev/mqueue:ro,noexec,nosuid,nodev,size=4k,mode=0555
     volumes:
       - strategy-socket:/run/glitch-runner:ro

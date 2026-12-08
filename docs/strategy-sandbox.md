@@ -16,7 +16,7 @@ secret mounts. The project supports one feeds instance and one runner.
 
 Docker starts the runner with networking disabled. Each start accepts one job
 and exits. Docker's restart policy starts the next lifetime with fresh process
-namespaces and scratch storage. To avoid Docker's restart backoff, the trusted
+namespaces and process state. To avoid Docker's restart backoff, the trusted
 runner waits until it has been up for at least 10.1 seconds before exiting.
 A following trial may wait for that restart. A missing runner times out after
 13 seconds and the trial fails without a result.
@@ -31,14 +31,15 @@ other processes into a runner that can accept strategies. An allowlist
 seccomp filter denies sockets, process creation and IPC before authored code
 runs. Only read-only descriptor queries are allowed through `fcntl`, which
 prevents the worker from using inherited pipes to direct asynchronous signals
-at PID 1. Each worker installs a Landlock filesystem policy before loading
-the draft. It requires Landlock ABI 3 or later and allows only ordinary file
-and directory changes under `/tmp`. The runner masks `/dev/mqueue` with a
-read-only mount and clears scratch between evaluations of the same job. A closed socket cancels active
-work. The runner has a 12-second job budget, and each worker has a two CPU
-second limit. The Compose cgroup limits memory to 128 MiB with no swap, CPU
-to one core, and PID count to 16. The root filesystem is read-only and private
-scratch has an 8 MiB limit. Per-worker limits also cap virtual address space,
+at PID 1. Each worker requires Landlock ABI 3 or later and installs a
+filesystem policy before loading the draft. It permits reads of the Python
+runtime, system libraries and `/app`. The worker cannot open files or list
+directories under `/proc`, `/sys` or `/etc` and cannot write to the filesystem.
+The runner has no writable scratch, checks that `/tmp` is read-only, and masks
+`/dev/mqueue` with a read-only mount. A closed socket cancels active work.
+The runner has a 12-second job budget, and each worker has a two CPU second
+limit. The Compose cgroup limits memory to 128 MiB with no swap, CPU to one
+core, and PID count to 16. Per-worker limits also cap virtual address space,
 file size and descriptors. Before accepting a job, the supervisor checks
 the actual cgroup v2 memory, swap, CPU and PID limits, verifies loopback is
 the only interface, and rejects a writable message-queue mount.
@@ -61,8 +62,11 @@ to the two services via the named volume. Keep the runner's default Docker
 seccomp and host LSM profile enabled. A kernel-level escape could expose other
 containers, including feeds archives, ledgers and the jobs database, as well
 as host files, credentials or the Docker daemon. Containerization
-does not provide a separate kernel. Use a dedicated host or VM to limit that
-exposure.
+does not provide a separate kernel. Landlock restricts file content and directory
+enumeration. Some metadata such as stat information and timing remains
+observable to workers. The worker cannot change directory metadata on the
+read-only filesystem or read shared cgroup counters. Use a dedicated host
+or VM to limit the scope of a kernel escape.
 
 From the same Compose project, `docker compose stop strategy-runner` disables
 backtest execution while leaving feeds available. Restart it with
@@ -75,8 +79,10 @@ CI builds both images and exercises the deployed mock HTTP path from draft to
 persisted result. The same check asserts the actual runner cgroup limits, lack
 of network and sensitive mounts, the restart boundary, seccomp and worker limits,
 lookahead rejection, bounded output, timeout and missing-runner behavior.
-CI also attempts to pass markers from the full evaluation to its prefixes
-and verifies Landlock denies writes to an otherwise writable test mount.
+CI attempts inode creation and timestamp changes while the full evaluation
+uses CPU and memory. It verifies prefixes see unchanged metadata and cannot
+read the cgroup counters. It also checks both read and write denial on a
+test-only mount, and proves a blocked Landlock syscall prevents execution.
 
 ## Backtest radar metrics
 

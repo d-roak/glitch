@@ -7,7 +7,6 @@ import json
 import os
 import select
 import selectors
-import shutil
 import signal
 import socket
 import stat
@@ -32,21 +31,13 @@ class InvalidSignals(Exception):
 
 
 def _evaluate(payload: bytes, count: int, check: Callable[[], None]) -> bytes:
-    # The worker may write anywhere on this bounded tmpfs. Scrub between
-    # cutoffs so a full run cannot leave data for its shorter replays.
-    scratch = Path("/tmp")
-    for path in scratch.iterdir():
-        if path.is_dir() and not path.is_symlink():
-            shutil.rmtree(path)
-        else:
-            path.unlink()
     with subprocess.Popen(
         [sys.executable, "-I", "-S", "-B", "/app/worker.py"],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
         env={},
-        cwd=scratch,
+        cwd="/app",
         close_fds=True,
     ) as process:
         try:
@@ -161,8 +152,8 @@ def main() -> None:
     signal.signal(signal.SIGINT, _stop)
     started = monotonic()
     _verify_runtime(Path("/sys/fs/cgroup"), Path("/sys/class/net"), Path("/dev/mqueue"))
-    if any(Path("/tmp").iterdir()):
-        raise RuntimeError("Strategy runner requires fresh scratch storage")
+    if not os.statvfs("/tmp").f_flag & os.ST_RDONLY:
+        raise RuntimeError("Strategy runner requires a read-only /tmp")
     # Workers run as the same non-root UID. Hide the trusted parent's memory
     # and descriptors, including the job socket, from /proc and ptrace.
     if ctypes.CDLL(None).prctl(4, 0, 0, 0, 0) != 0:  # PR_SET_DUMPABLE
