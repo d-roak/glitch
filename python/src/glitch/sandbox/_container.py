@@ -8,6 +8,7 @@ import os
 import select
 import selectors
 import shutil
+import signal
 import socket
 import struct
 import subprocess
@@ -15,6 +16,7 @@ import sys
 from collections.abc import Callable
 from pathlib import Path
 from time import monotonic, sleep
+from types import FrameType
 
 # The runner image copies only this package and the technique input types.
 from ._protocol import HOUR_MS, MAX_BARS, MAX_INPUT, SOCKET_PATH, WALL_SECONDS, read_frame, write_frame
@@ -127,7 +129,16 @@ def _job(conn: socket.socket) -> None:
     write_frame(conn, output, check_time)
 
 
+def _stop(signum: int, frame: FrameType | None) -> None:
+    raise SystemExit(0)
+
+
 def main() -> None:
+    if os.getpid() != 1:
+        raise RuntimeError("Strategy runner must be PID 1 in its private PID namespace")
+    # Linux gives PID 1 special signal semantics. Handle Docker shutdown explicitly.
+    signal.signal(signal.SIGTERM, _stop)
+    signal.signal(signal.SIGINT, _stop)
     started = monotonic()
     if any(Path("/tmp").iterdir()):
         raise RuntimeError("Strategy runner requires fresh scratch storage")

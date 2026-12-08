@@ -38,13 +38,14 @@ docker compose exec -T lab sh -eu -c '
     test ! -S /var/run/docker.sock
     test ! -w /
     test ! -w /var/lib/glitch-lab
+    test ! -e /run/glitch-runner
     test ! -e /run/secrets/feeds-proxy-token
 '
 docker inspect "$(docker compose ps -q lab)" \
     --format '{{.HostConfig.ReadonlyRootfs}} {{.HostConfig.NanoCpus}} {{.HostConfig.Memory}} {{.HostConfig.PidsLimit}}' |
     grep -Fx 'true 1000000000 536870912 64'
 
-docker compose exec -T strategy-runner sh -eu -c '
+docker compose run --rm --no-deps -T --entrypoint sh strategy-runner -eu -c '
     test "$(id -u)" = 10001
     grep -Eq "^CapEff:[[:space:]]+0+$" /proc/self/status
     grep -Eq "^NoNewPrivs:[[:space:]]+1$" /proc/self/status
@@ -61,6 +62,22 @@ docker compose exec -T strategy-runner sh -eu -c '
     test ! -S /var/run/docker.sock
     test ! -S /run/docker.sock
 '
+
+docker compose run --rm --no-deps -T --entrypoint python3 strategy-runner -I -S -B - \
+    < deploy/check-runner-cgroups.py
+
+cat > "$token_directory/test.compose.yaml" <<'YAML'
+services:
+  feeds:
+    image: ${COMPOSE_PROJECT_NAME}-feeds-test
+    build:
+      target: feeds-test
+YAML
+docker compose -f compose.yaml -f "$token_directory/test.compose.yaml" run --build --no-deps --rm -T \
+    --entrypoint /usr/local/bin/glitch-feeds-tests -e GLITCH_BACKTEST_PYTHON=/usr/local/bin/python3 \
+    feeds breakout_trial_runs_in_sandbox --ignored
+
+docker compose exec -T feeds python3 -I -B - < deploy/check-runner-accounting.py
 
 python3 - <<'PY'
 import datetime
@@ -81,8 +98,10 @@ def request(path, status, payload=None, *, host="glitch.test", origin="https://g
     ]
     if method != "GET":
         command += ["-X", method]
+    if payload is not None or method != "GET":
+        command += ["-H", f"Origin: {origin}"]
     if payload is not None:
-        command += ["-H", f"Origin: {origin}", "--json", json.dumps(payload)]
+        command += ["--json", json.dumps(payload)]
     header = ""
     if credential is not None:
         command += ["-H", "@-"]
@@ -107,12 +126,15 @@ request("/api/strategies", 403, draft, credential="0" * 64)
 request("/api/strategies", 403, draft, origin="https://unexpected.test")
 draft = json.loads(request("/api/strategies", 201, draft))
 start = int(datetime.datetime(2026, 2, 27, tzinfo=datetime.timezone.utc).timestamp()) * 1_000
-def run_trial(draft):
+def enqueue(draft):
     trial = json.loads(request(f"/api/strategies/{draft['id']}/backtests", 202, {
         "version": draft["version"], "feed_id": "hl-btc-1h", "start": start,
         "end": start + 48 * 3_600_000, "fee_bps": 4.5, "params": None,
     }))
-    path = f"/api/backtests/{trial['backtest_id']}"
+    return f"/api/backtests/{trial['backtest_id']}"
+
+
+def await_trial(path):
     deadline = time.monotonic() + 35
     while time.monotonic() < deadline:
         result = json.loads(request(path, 200))
@@ -122,11 +144,18 @@ def run_trial(draft):
     raise AssertionError(f"Trial still pending: {result}")
 
 
-def run_source(name, body):
+def make_draft(name, body):
     source = "from array import array\nclass Test:\n def signal(self, batch, params):\n"
     source += "\n".join("  " + line for line in body.strip().splitlines())
-    draft = json.loads(request("/api/strategies", 201, {"name": name, "source": source}))
-    return run_trial(draft)
+    return json.loads(request("/api/strategies", 201, {"name": name, "source": source}))
+
+
+def run_trial(draft):
+    return await_trial(enqueue(draft))
+
+
+def run_source(name, body):
+    return run_trial(make_draft(name, body))
 
 
 def restart_count():
@@ -172,15 +201,46 @@ for attempt in (socket.socket, lambda: socket.socket(socket.AF_UNIX), os.fork):
   pass
  else:
   raise AssertionError('socket or process creation allowed')
-for name in ('shmget', 'memfd_create'):
- libc = ctypes.CDLL('libc.so.6', use_errno=True)
- assert getattr(libc, name)(0, 0, 0) == -1 and ctypes.get_errno() == errno.EPERM
+libc = ctypes.CDLL('libc.so.6', use_errno=True)
+for name, arguments in (
+ ('shmget', (0, 0, 0)), ('msgget', (0, 0)), ('semget', (0, -1, 0)),
+ ('mq_open', (b'/invalid/name', 0)), ('memfd_create', (b'probe', 0)),
+):
+ assert getattr(libc, name)(*arguments) == -1 and ctypes.get_errno() == errno.EPERM
+assert os.getppid() == 1
+for action in (lambda: os.listdir('/proc/1/fd'), lambda: open('/proc/1/mem', 'r+b')):
+ try:
+  action()
+ except PermissionError:
+  pass
+ else:
+  raise AssertionError('PID 1 is accessible')
+for fd in range(3, 64):
+ try:
+  os.fstat(fd)
+ except OSError as error:
+  assert error.errno == errno.EBADF
+ else:
+  raise AssertionError('worker inherited a descriptor')
 try:
- os.listdir('/proc/' + str(os.getppid()) + '/fd')
-except PermissionError:
- pass
+ open('/app/worker.py', 'wb')
+except OSError as error:
+ assert error.errno in (errno.EROFS, errno.EACCES)
 else:
- raise AssertionError('supervisor descriptors are accessible')
+ raise AssertionError('worker file is writable')
+import fcntl, signal
+flags = fcntl.fcntl(1, fcntl.F_GETFL)
+for command, argument in (
+ (fcntl.F_SETOWN, 1), (getattr(fcntl, 'F_SETOWN_EX', 15), 0),
+ (fcntl.F_SETSIG, signal.SIGSTOP), (fcntl.F_SETLEASE, fcntl.F_WRLCK),
+ (fcntl.F_NOTIFY, 1), (fcntl.F_SETFL, flags | os.O_ASYNC),
+):
+ try:
+  fcntl.fcntl(1, command, argument)
+ except PermissionError as error:
+  assert error.errno == errno.EPERM
+ else:
+  raise AssertionError('signal-capable fcntl command allowed')
 try:
  bytearray(256 * 1024 * 1024)
 except MemoryError:
@@ -203,10 +263,46 @@ assert not os.path.exists('/tmp/job-marker')
 return array('b', [0] * len(batch.candles))
 """)
 assert result["state"] == "done", result
+before = wait_for_restart(before)
+result = run_source("Causal funding cutoffs", """
+assert all(event.time_ms < batch.candles[-1].end_ms for event in batch.funding)
+return array('b', [0] * len(batch.candles))
+""")
+assert result["state"] == "done", result
+
+before = wait_for_restart(before)
+path = enqueue(make_draft("Cancel running strategy", "import time\ntime.sleep(30)"))
+container = subprocess.check_output(
+    ["docker", "compose", "ps", "--all", "-q", "strategy-runner"], text=True
+).strip()
+deadline = time.monotonic() + 14
+while time.monotonic() < deadline:
+    top = subprocess.run(["docker", "top", container, "-eo", "args"], capture_output=True, text=True)
+    if "/app/worker.py" in top.stdout:
+        break
+    time.sleep(0.1)
+else:
+    raise AssertionError("strategy worker did not start")
+request(f"{path}/cancel", 202, method="POST")
+result = await_trial(path)
+assert result["state"] == "cancelled" and result["summary"] is None, result
+deadline = time.monotonic() + 4
+while time.monotonic() < deadline:
+    top = subprocess.run(["docker", "top", container, "-eo", "args"], capture_output=True, text=True)
+    if "/app/worker.py" not in top.stdout:
+        break
+    time.sleep(0.1)
+else:
+    raise AssertionError("cancelled worker survived the closed job socket")
 wait_for_restart(before)
 
 for name, source, error in (
     ("Hangs", "import time\ntime.sleep(30)", "wall-clock budget"),
+    ("CPU bound", "while True: pass", "before returning valid signals"),
+    ("Invalid signals", "return array('b', [2] * len(batch.candles))", "before returning valid signals"),
+    ("Wrong return type", "return [0] * len(batch.candles)", "before returning valid signals"),
+    ("Future funding", "return array('b', [int(len(batch.funding) > 12)] * len(batch.candles))",
+     "Lookahead check failed"),
     ("Oversized result", "return array('b', [0] * 100000)", "before returning valid signals"),
     ("Future data", "return array('b', [int(len(batch.candles) == 48)] * len(batch.candles))",
      "Lookahead check failed"),
@@ -229,7 +325,7 @@ request(studies, 403, **(lab | {"credential": None}))
 request(studies, 403, **(lab | {"credential": token}))
 request(studies, 403, **(lab | {"host": "unexpected.test"}))
 request(studies, 403, **lab, extra_header=f"X-Glitch-Proxy-Token: {lab_token}\n")
-request(studies, 405, **lab, method="POST")
+request(studies, 405, **lab, method="POST", origin="https://lab.test")
 
 connectors = json.loads(request("/api/connectors", 200))["connectors"]
 binance = next(connector for connector in connectors if connector["kind"] == "binance_klines")

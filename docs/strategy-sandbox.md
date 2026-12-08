@@ -23,9 +23,15 @@ A following trial may wait for that restart. A missing runner times out after
 
 The runner sends each evaluation to a disposable process over pipes. That
 process inherits only those pipes and a null stderr, and starts with an empty
-environment. The supervisor disables dumpability before accepting data to
-protect its memory and socket descriptors. An allowlist seccomp filter denies
-sockets, process creation and IPC before authored code runs. The runner clears
+environment. The supervisor is PID 1 and disables dumpability before
+accepting data. The worker shares its UID 10001, so the protection of PID 1
+uses the kernel's non-dumpable process checks even when Yama is permissive.
+There is no init wrapper or healthcheck process in the runner. Do not exec
+other processes into a runner that can accept strategies. An allowlist
+seccomp filter denies sockets, process creation and IPC before authored code
+runs. Only read-only descriptor queries are allowed through `fcntl`, which
+prevents the worker from using inherited pipes to direct asynchronous signals
+at PID 1. The runner clears
 scratch between evaluations of the same job. A closed socket cancels active
 work. The runner has a 12-second job budget, and each worker has a two CPU
 second limit. The Compose cgroup limits memory to 128 MiB with no swap, CPU
@@ -37,8 +43,9 @@ Inputs are limited to 4 MiB, 10,000 hourly candles and 65,536 source characters.
 The runner accepts only exact-length signal vectors. It checks prefixes at
 roughly 25%, 50%, 75% and one bar before the end, deduplicating short histories
 and excluding funding from each prefix's next open onward. It reports the first
-mismatch and aborts. Agreement applies only to sampled cutoffs. The trusted
-feeds supervisor computes native paper fills and metrics from the validated
+mismatch and aborts. Agreement applies only to sampled cutoffs. Feeds
+validates the response format and relies on the runner for the prefix check.
+The trusted feeds supervisor computes native paper fills and metrics from the validated
 signals, caps its report, and leaves results in the existing journal with
 `live_eligible: false`.
 
@@ -48,14 +55,17 @@ Treat authored Python as hostile and the image, feeds supervisor, Docker
 daemon, Linux kernel and host operator as trusted. Socket access is scoped
 to the two services via the named volume. Keep the runner's default Docker
 seccomp and host LSM profile enabled. A kernel-level escape could expose other
-containers, host files and credentials, or the Docker daemon. Containerization
+containers, including feeds archives, ledgers and the jobs database, as well
+as host files, credentials or the Docker daemon. Containerization
 does not provide a separate kernel. Use a dedicated host or VM to limit that
 exposure.
 
 From the same Compose project, `docker compose stop strategy-runner` disables
 backtest execution while leaving feeds available. Restart it with
 `docker compose up -d strategy-runner`. A feeds container restart clears a
-listener file left by a hard shutdown. Keep the archive volume on rollback.
+listener file left if the feeds supervisor is killed before accepting the
+runner connection. Until feeds restarts, a stale listener causes subsequent
+jobs to fail closed. Keep the archive volume on rollback.
 
 CI builds both images and exercises the deployed mock HTTP path from draft to
 persisted result. The same check asserts the actual runner cgroup limits, lack

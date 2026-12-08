@@ -56,3 +56,12 @@ COPY config/data-feeds.toml /opt/glitch/data-feeds.toml
 COPY --chmod=0555 deploy/feeds-entrypoint.sh /usr/local/bin/feeds-entrypoint
 USER 10001:10001
 ENTRYPOINT ["/usr/local/bin/feeds-entrypoint"]
+
+FROM feeds-build AS feeds-test-build
+RUN cargo test --locked --release -p glitch-feeds --no-run --message-format=json > /tmp/feeds-tests.json \
+    && python3 -c 'import json,shutil; artifacts = map(json.loads, open("/tmp/feeds-tests.json")); binary = next(a["executable"] for a in artifacts if a.get("executable") and a["target"]["name"] == "glitch-feeds" and a["profile"]["test"]); shutil.copy2(binary, "/tmp/glitch-feeds-tests")'
+
+FROM feeds AS feeds-test
+COPY --from=feeds-test-build /tmp/glitch-feeds-tests /usr/local/bin/glitch-feeds-tests
+
+FROM feeds AS default

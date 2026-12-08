@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ctypes
 import errno
+import fcntl
 import json
 import os
 import resource
@@ -30,6 +31,15 @@ class Funding:
     rate: Decimal
 
 
+class _ArgCompare(ctypes.Structure):
+    _fields_ = [
+        ("arg", ctypes.c_uint),
+        ("op", ctypes.c_uint),
+        ("datum_a", ctypes.c_uint64),
+        ("datum_b", ctypes.c_uint64),
+    ]
+
+
 def _restrict() -> None:
     for kind, limit in (
         (resource.RLIMIT_CPU, 2),
@@ -45,6 +55,14 @@ def _restrict() -> None:
     seccomp.seccomp_init.argtypes = [ctypes.c_uint32]
     seccomp.seccomp_init.restype = ctypes.c_void_p
     seccomp.seccomp_rule_add.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_int, ctypes.c_uint]
+    seccomp.seccomp_rule_add_array.argtypes = [
+        ctypes.c_void_p,
+        ctypes.c_uint32,
+        ctypes.c_int,
+        ctypes.c_uint,
+        ctypes.POINTER(_ArgCompare),
+    ]
+    seccomp.seccomp_rule_add_array.restype = ctypes.c_int
     seccomp.seccomp_syscall_resolve_name.argtypes = [ctypes.c_char_p]
     seccomp.seccomp_load.argtypes = [ctypes.c_void_p]
     seccomp.seccomp_release.argtypes = [ctypes.c_void_p]
@@ -61,7 +79,7 @@ def _restrict() -> None:
             fstat newfstatat statx stat lstat getdents64 openat access faccessat faccessat2
             readlink readlinkat getcwd chdir fchdir
             mkdir mkdirat unlink unlinkat rmdir rename renameat renameat2
-            truncate ftruncate fsync fdatasync umask fcntl dup dup2 dup3
+            truncate ftruncate fsync fdatasync umask dup dup2 dup3
             mmap munmap mprotect mremap madvise brk
             clock_gettime clock_getres clock_nanosleep nanosleep gettimeofday
             futex rt_sigaction rt_sigprocmask rt_sigreturn sigaltstack restart_syscall
@@ -71,6 +89,15 @@ def _restrict() -> None:
             number = seccomp.seccomp_syscall_resolve_name(name)
             if number < 0 or seccomp.seccomp_rule_add(context, allow, number, 0):
                 raise RuntimeError("Could not configure sandbox syscall filter")
+        # Descriptor queries are enough for the worker. Mutating commands can
+        # register async signals for the parent via the shared pipe.
+        number = seccomp.seccomp_syscall_resolve_name(b"fcntl")
+        if number < 0:
+            raise RuntimeError("Could not resolve fcntl for the sandbox syscall filter")
+        for command in (fcntl.F_GETFD, fcntl.F_GETFL):
+            condition = _ArgCompare(1, 4, command, 0)  # SCMP_CMP_EQ
+            if seccomp.seccomp_rule_add_array(context, allow, number, 1, ctypes.byref(condition)):
+                raise RuntimeError("Could not configure sandbox fcntl restrictions")
         if seccomp.seccomp_load(context):
             raise RuntimeError("Could not load sandbox syscall filter")
     finally:
