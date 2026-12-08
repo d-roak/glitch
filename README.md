@@ -1,4 +1,8 @@
-# Glitch quant
+<p align="center">
+  <img src="glitch.gif" alt="Glitch">
+</p>
+
+# Glitch Trading
 
 ## Operator commands
 
@@ -7,8 +11,6 @@ Install the `glitch` executable with `cargo install --locked --path crates/glitc
 Run `uv run glitch-lab --help` for lab commands and
 `uv run glitch-lab research-polymarket --output reports/polymarket-scenarios.json`
 to generate synthetic diagnostics in an existing output directory.
-
-![Glitch](glitch.gif)
 
 Hyperliquid perpetual and international Polymarket research with cost-aware tests and controlled execution libraries.
 
