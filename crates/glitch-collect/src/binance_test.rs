@@ -199,7 +199,7 @@ fn polling_records_window_timings_and_venue_close() {
     let feed = Feed::new("BTCUSDT", "1m").unwrap();
     let close = START + 60_000;
     assert!(matches!(
-        Unit::poll(feed, START, close + 4_999),
+        Unit::poll(feed.clone(), START, close + 4_999),
         Err(Failure::Declaration)
     ));
     let unit = Unit::poll(feed, START, close + 5_000).unwrap();
@@ -426,4 +426,25 @@ fn monthly_archive_urls_and_cache_keys_keep_identical_symbols_apart() {
         keys.iter().collect::<std::collections::BTreeSet<_>>().len(),
         keys.len()
     );
+}
+
+#[test]
+fn configured_spot_symbol_stays_on_binance_archive() {
+    let feed = Feed::new("ETHUSDT", "1h").unwrap();
+    let unit = Unit::new(feed, "2025-01-01").unwrap();
+    assert_eq!(
+        unit.archive_url(),
+        "https://data.binance.vision/data/spot/daily/klines/ETHUSDT/1h/ETHUSDT-1h-2025-01-01.zip"
+    );
+    for invalid in [
+        "A",
+        "A/B",
+        "A%B",
+        "ETHUSDT?x",
+        "ethusdt",
+        "ABC\0",
+        &"A".repeat(33),
+    ] {
+        assert!(Feed::new(invalid, "1h").is_err());
+    }
 }

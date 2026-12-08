@@ -86,7 +86,7 @@ where
             if archive_bytes(&directory)?.saturating_add(DAY_RESERVE) > limit {
                 return Err("Binance archive has insufficient space within its byte budget".into());
             }
-            let unit = Unit::new(spot, &format!("{}-{day:02}", self.period))?;
+            let unit = Unit::new(spot.clone(), &format!("{}-{day:02}", self.period))?;
             let windows = (self.collect)(&unit, &directory, allow_rest)?;
             // The archive download and REST fallback have distinct source windows.
             // Disable fallback for older days once a published archive is found.

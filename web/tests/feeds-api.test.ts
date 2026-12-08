@@ -160,12 +160,12 @@ test("reads connector terms and submits the accepted version with feed creation"
     kind: "binance_klines", label: "Binance Spot", endpoint: "https://data.binance.vision",
     terms_notice: { version: "binance-vision-v1", text: "Review the dataset terms.", url: "https://example.test/terms" },
     params_schema: { properties: {
-      id: { pattern: "^user-" }, instrument: { enum: ["BTCUSDT"] },
+      id: { pattern: "^user-" }, instrument: { pattern: "^[A-Z0-9]{2,32}$" },
       interval_minutes: { enum: [60] }, start: { minimum_date: "2017-08-18" },
     } },
   }
   const input = {
-    id: "user-spot", connector: connector.kind, instrument: "BTCUSDT",
+    id: "user-spot", connector: connector.kind, instrument: "ETHUSDT",
     interval_minutes: 60, start: "2025-01-31", terms_acceptance: connector.terms_notice.version,
   }
   const client = createFeedsClient(async (path, request) => {

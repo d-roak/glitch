@@ -68,3 +68,9 @@ Candles retain the exact venue close in UTC microseconds, including the
 source's millisecond precision for REST and pre-2025 ZIPs. #442 can use the
 bucket boundary and retrieval time to compute ingest latency independently
 of HTTP round-trip time. Polling public data leaves trading eligibility false.
+
+Dashboard-managed Spot feeds accept symbols such as `ETHUSDT` in Add feed.
+Enter the Binance symbol without a separator. The registry checks its format
+(2–32 uppercase ASCII letters or digits) at creation. Sync checks data
+availability when it fetches the selected period from Binance. Choose a start
+date when the pair was trading on Binance.
