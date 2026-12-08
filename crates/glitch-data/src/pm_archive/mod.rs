@@ -1,4 +1,5 @@
 //! Versioned, local-only Polymarket research archives.
+pub mod cost_ledger;
 mod records;
 
 use glitch_canon::{DecimalString, Strict, sha256_hex};
