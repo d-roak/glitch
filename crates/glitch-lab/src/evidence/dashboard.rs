@@ -1,6 +1,9 @@
 //! Dashboard attempts share the gate ledger without becoming gate declarations.
 
-use glitch_store::{Error, Registry, Table, TrialAppend};
+use std::collections::BTreeSet;
+
+use glitch_store::{Error, Record, Registry, Table, TrialAppend};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::trials::{Entry, Event, all_entries, trial_count};
@@ -151,25 +154,154 @@ pub fn total_trials(registry: &Registry) -> Result<u32, Error> {
     trial_count(&all_entries(&registry.records(Table::LedgerEntries)?)?)
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LinkTarget {
+    Run,
+    Ledger,
+    Inspection,
+}
+
+impl LinkTarget {
+    fn table(self) -> Table {
+        match self {
+            Self::Run => Table::Runs,
+            Self::Ledger => Table::LedgerEntries,
+            Self::Inspection => Table::Inspections,
+        }
+    }
+}
+
+const LINK_PREFIX: &str = "strategy_evidence:";
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct StrategyLink {
+    identity: String,
+    strategy_id: String,
+    target: LinkTarget,
+    record_id: String,
+    digest: String,
+}
+
+/// Associate an existing record without changing its bytes or trial count.
+/// A ledger link applies to the whole declaration, including its funnel idea.
+pub fn link_strategy(
+    registry: &mut Registry,
+    at_ms: i64,
+    strategy_id: &str,
+    target: LinkTarget,
+    record_id: i64,
+) -> Result<(), Error> {
+    if strategy_id.is_empty()
+        || strategy_id.len() > 80
+        || !strategy_id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    {
+        return Err(Error::InvalidIdentity);
+    }
+    let record = registry
+        .get(target.table(), record_id)?
+        .ok_or(Error::InvalidIdentity)?;
+    let (digest, key) = match target {
+        LinkTarget::Ledger => {
+            let entry: Entry = serde_json::from_str(&record.payload_json)?;
+            let digest = entry.declaration_sha256;
+            let key = format!("ledger:{digest}");
+            (digest, key)
+        }
+        LinkTarget::Run => (
+            record.payload_sha256.clone(),
+            format!("run:{record_id}:{}", record.payload_sha256),
+        ),
+        LinkTarget::Inspection => (
+            record.payload_sha256.clone(),
+            format!("inspection:{record_id}:{}", record.payload_sha256),
+        ),
+    };
+    let link = StrategyLink {
+        identity: format!("{LINK_PREFIX}{strategy_id}:{key}"),
+        strategy_id: strategy_id.into(),
+        target,
+        record_id: record_id.to_string(),
+        digest,
+    };
+    registry.get_or_append(
+        Table::Artifacts,
+        at_ms,
+        &link.identity,
+        &serde_json::to_value(&link)?,
+    )?;
+    Ok(())
+}
+
+fn strategy_links(registry: &Registry, strategy: &str) -> Result<Vec<StrategyLink>, Error> {
+    let prefix = format!("{LINK_PREFIX}{strategy}:");
+    let mut links = Vec::new();
+    for row in registry.records(Table::Artifacts)? {
+        let payload: Value = serde_json::from_str(&row.payload_json)?;
+        if payload
+            .get("identity")
+            .and_then(Value::as_str)
+            .is_some_and(|id| id.starts_with(&prefix))
+        {
+            links.push(serde_json::from_value(payload)?);
+        }
+    }
+    Ok(links)
+}
+
+fn evidence_record(row: &Record) -> Value {
+    json!({
+        "id": row.id.to_string(),
+        "payload_json": row.payload_json,
+        "payload_sha256": row.payload_sha256,
+    })
+}
+
 pub fn strategy_evidence(
     registry: &Registry,
     strategy: &str,
     include_ledger: bool,
 ) -> Result<Value, Error> {
+    let links = strategy_links(registry, strategy)?;
     let ledger = registry.records(Table::LedgerEntries)?;
     let entries = all_entries(&ledger)?;
     let mut runs = Vec::new();
-    let mut identities = std::collections::BTreeSet::new();
+    let mut identities = BTreeSet::new();
+    let mut run_links = BTreeSet::new();
+    let mut inspection_links = BTreeSet::new();
+    for link in &links {
+        match link.target {
+            LinkTarget::Run => {
+                run_links.insert((link.record_id.as_str(), link.digest.as_str()));
+            }
+            LinkTarget::Ledger => {
+                identities.insert(link.digest.clone());
+            }
+            LinkTarget::Inspection => {
+                inspection_links.insert((link.record_id.as_str(), link.digest.as_str()));
+            }
+        }
+    }
     let outcomes = terminal_outcomes(&entries);
     for row in registry.records(Table::Runs)? {
         let payload: Value = serde_json::from_str(&row.payload_json)?;
-        if payload.get("strategy_id").and_then(Value::as_str) == Some(strategy) {
-            let identity = payload.get("identity").and_then(Value::as_str);
+        let id = row.id.to_string();
+        if payload.get("strategy_id").and_then(Value::as_str) == Some(strategy)
+            || run_links.contains(&(id.as_str(), row.payload_sha256.as_str()))
+        {
+            let identity = payload
+                .get("kind")
+                .filter(|kind| *kind == KIND)
+                .and_then(|_| payload.get("identity"))
+                .and_then(Value::as_str);
             if let Some(identity) = identity {
                 identities.insert(identity.to_owned());
             }
             runs.push(json!({
-                "id": row.id.to_string(),
+                "id": id,
                 "payload_sha256": row.payload_sha256,
                 "outcome": identity.and_then(|id| outcomes.get(id)),
                 "run": payload,
@@ -179,18 +311,34 @@ pub fn strategy_evidence(
     let total = trial_count(&entries)?;
     if include_ledger {
         let mut linked = Vec::new();
+        let mut ideas = Vec::new();
         for (row, entry) in ledger.iter().zip(&entries) {
             if identities.contains(&entry.declaration_sha256) {
-                linked.push(json!({
-                    "id": row.id.to_string(),
-                    "payload_json": row.payload_json,
-                    "payload_sha256": row.payload_sha256,
-                }));
+                linked.push(evidence_record(row));
+                if let Event::IdeaWritten { idea, .. } = &entry.event {
+                    ideas.push(json!({
+                        "idea": idea,
+                        "declaration_sha256": entry.declaration_sha256,
+                        "ledger_id": row.id.to_string(),
+                    }));
+                }
             }
         }
-        return Ok(json!({"runs": runs, "n_trials_to_date": total, "ledger": linked}));
+        let inspections: Vec<_> = registry
+            .records(Table::Inspections)?
+            .iter()
+            .filter(|row| {
+                inspection_links
+                    .contains(&(row.id.to_string().as_str(), row.payload_sha256.as_str()))
+            })
+            .map(evidence_record)
+            .collect();
+        return Ok(json!({
+            "runs": runs, "n_trials_to_date": total, "ledger": linked,
+            "ideas": ideas, "inspections": inspections,
+        }));
     }
-    Ok(json!({"runs": runs, "n_trials_to_date": total}))
+    Ok(json!({ "runs": runs, "n_trials_to_date": total }))
 }
 
 pub(crate) fn terminal_outcomes(entries: &[Entry]) -> std::collections::BTreeMap<&str, &Value> {
