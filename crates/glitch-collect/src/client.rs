@@ -17,6 +17,7 @@ pub(crate) struct RawResponse {
     pub(crate) status: u16,
     pub(crate) bytes: Vec<u8>,
     pub(crate) received_ms: u64,
+    pub(crate) round_trip_ms: u64,
 }
 
 pub(crate) fn epoch_ms() -> Result<u64, Error> {
@@ -96,6 +97,14 @@ impl PublicClient {
         Self::with_endpoint(String::new(), Pacer::dex_screener()?)
     }
 
+    pub(crate) fn coinbase() -> Result<Self, Error> {
+        Self::with_endpoint(String::new(), Pacer::coinbase()?)
+    }
+
+    pub(crate) fn halt_geographic(&mut self) {
+        self.halt = Some(Halt::GeoBlocked);
+    }
+
     pub(crate) fn get_raw(
         &mut self,
         url: &str,
@@ -103,7 +112,8 @@ impl PublicClient {
         scope: &mut BudgetScope<'_>,
         deadline: Instant,
     ) -> Result<RawResponse, Error> {
-        let response = self.request(self.http.get(url), weight, scope, Some(deadline))?;
+        let (response, started) =
+            self.request(self.http.get(url), weight, scope, Some(deadline))?;
         let status = response.status().as_u16();
         let body = read_body(response, 1024 * 1024);
         let bytes = match (body, status) {
@@ -115,6 +125,8 @@ impl PublicClient {
             status,
             bytes,
             received_ms: epoch_ms()?,
+            round_trip_ms: u64::try_from(started.elapsed().as_millis())
+                .map_err(|_| Error::InvalidPacing)?,
         })
     }
 
@@ -133,7 +145,7 @@ impl PublicClient {
         weight: u64,
         scope: &mut BudgetScope<'_>,
     ) -> Result<Vec<u8>, Error> {
-        let response = self.request(builder, weight, scope, None)?;
+        let (response, _) = self.request(builder, weight, scope, None)?;
         match response.status().as_u16() {
             200..=299 => read_body(response, MAX_BYTES),
             429 => Err(Error::RateLimited),
@@ -148,7 +160,7 @@ impl PublicClient {
         weight: u64,
         scope: &mut BudgetScope<'_>,
         deadline: Option<Instant>,
-    ) -> Result<Response, Error> {
+    ) -> Result<(Response, Instant), Error> {
         match self.halt {
             Some(Halt::RateLimited) => return Err(Error::RateLimited),
             Some(Halt::GeoBlocked) => return Err(Error::GeoBlocked),
@@ -159,6 +171,7 @@ impl PublicClient {
         } else {
             self.pacer.admit(weight, scope)?;
         }
+        let started = Instant::now();
         let response = builder.header(CONTENT_TYPE, "application/json").send()?;
         let status = response.status().as_u16();
         match status {
@@ -175,7 +188,7 @@ impl PublicClient {
             }
             _ => {}
         }
-        Ok(response)
+        Ok((response, started))
     }
 }
 

@@ -90,10 +90,10 @@ impl PacingState {
         Ok(())
     }
 
-    fn wait(&self, now: f64, weight: u64) -> f64 {
+    fn wait(&self, now: f64, weight: u64, spacing: f64) -> f64 {
         let mut wait = (self.cooldown_until - now).max(0.0);
         if let Some(&(last, _)) = self.events.last() {
-            wait = wait.max(last + SPACING - now);
+            wait = wait.max(last + spacing - now);
         }
         let mut total = self.events.iter().map(|event| event.1).sum::<u64>() + weight;
         for &(time, reserved) in &self.events {
@@ -118,6 +118,7 @@ impl PacingState {
 
 pub(crate) struct Pacer {
     path: PathBuf,
+    spacing: f64,
 }
 
 impl Pacer {
@@ -129,19 +130,30 @@ impl Pacer {
         let home = std::env::home_dir().ok_or(Error::MissingHome)?;
         Ok(Self {
             path: home.join(".cache/glitch").join(name),
+            spacing: SPACING,
         })
+    }
+
+    pub(crate) fn coinbase() -> Result<Self, Error> {
+        let mut pacer = Self::shared_file("coinbase-rate-limit.json")?;
+        pacer.spacing = 1.0;
+        Ok(pacer)
     }
 
     pub(crate) fn dex_screener() -> Result<Self, Error> {
         let home = std::env::home_dir().ok_or(Error::MissingHome)?;
         Ok(Self {
             path: home.join(".cache/glitch/dex-screener-rate-limit.json"),
+            spacing: SPACING,
         })
     }
 
     #[cfg(test)]
     pub(crate) fn at(path: PathBuf) -> Self {
-        Self { path }
+        Self {
+            path,
+            spacing: SPACING,
+        }
     }
 
     fn locked_state(&self) -> Result<(File, PacingState, f64), Error> {
@@ -206,7 +218,7 @@ impl Pacer {
             }
             state.events.retain(|&(time, _)| now - time < WINDOW);
             state.last_time = now;
-            let wait = state.wait(now, weight);
+            let wait = state.wait(now, weight, self.spacing);
             if wait <= 0.0 {
                 state.events.push((now, weight));
                 state.save(&mut file)?;
