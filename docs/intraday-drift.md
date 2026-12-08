@@ -86,8 +86,35 @@ No financial amount crosses this boundary. Hyperliquid inputs must be
 labeled as proxies for Chainlink or Binance settlement in any downstream
 study. Fixture tests cover the arithmetic and input rejection.
 
-Remaining work includes bar-return logistic features with liquidity
-interactions, funding-clock indicators, study declarations, integration
-with the purged evaluator and UTC-day permutation, and durable ledger
-entries including failed trials. Any run on previously inspected history
-is exploratory.
+## Funding-clock indicators
+
+[Hyperliquid's funding documentation](https://hyperliquid.gitbook.io/hyperliquid-docs/trading/funding)
+specifies hourly payments. The [perpetuals API reference](https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/api/info-endpoint/perpetuals#retrieve-predicted-funding-rates-for-different-venues)
+shows the scheduled next funding time for the native perpetual venue.
+[Kim and Hansen](https://arxiv.org/abs/2607.09426) motivate clock-phase
+diagnostics with their Binance perpetual study. Glitch uses a calendar
+hypothesis around the Hyperliquid schedule, with no coefficient or funding
+effect taken from that study.
+
+For an as-of schedule with next funding boundary `F`, the prior scheduled
+boundary is `F − 1 hour`. At decision time `t`, the before indicator is one
+on `[F − 5 minutes, F)`. The after indicator is one on
+`[F − 1 hour, F − 55 minutes)`. Outside each window its indicator is zero.
+The fixed grid contains the positive and negative sign for each indicator.
+The window is one five-minute bar wide on each side, with the boundary
+assigned to the after window of the new cycle. The caller supplies the
+schedule observable during the current cycle and refreshes it at rollover.
+A missing eligible schedule leaves the trial observation unavailable, even
+outside the active windows. A downstream declaration must substantiate the
+historical schedule and bind each input to its native BTC, ETH or SOL series.
+
+The features are signed, dimensionless integers. They use decision time
+and the scheduled clock only, with no financial amounts or float conversions.
+Hyperliquid returns used with these features must be labeled as proxies for
+Chainlink or Binance settlement. The fixture checks establish feature
+arithmetic and input rejection.
+
+Remaining work includes bar-return logistic features with a liquidity
+interaction, study declarations, integration with probability mapping,
+the purged evaluator and UTC-day permutation, and durable ledger entries
+including failed trials. Any run on previously inspected history is exploratory.
