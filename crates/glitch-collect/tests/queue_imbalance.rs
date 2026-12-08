@@ -153,16 +153,16 @@ fn logistic_walk_forward_scores_matched_rows_and_purges_boundary_labels() {
     };
     let report = walk_forward("BTC", "bbo", 30_000, &plan, &pairs).unwrap();
     assert_eq!(report.len(), 4);
-    assert!(report[0].scores.is_none());
-    assert!(report[1].scores.is_none());
-    assert_eq!(report[2].training_rows, 2);
-    let scores = report[2].scores.as_ref().unwrap();
+    assert!(report.first().unwrap().scores.is_none());
+    assert!(report.get(1).unwrap().scores.is_none());
+    assert_eq!(report.get(2).unwrap().training_rows, 2);
+    let scores = report.get(2).unwrap().scores.as_ref().unwrap();
     assert_eq!(scores.rows, 3);
     assert!(scores.logistic_brier < scores.no_signal_brier);
-    let prefix = walk_forward("BTC", "bbo", 30_000, &plan, &pairs[..9]).unwrap();
+    let prefix = walk_forward("BTC", "bbo", 30_000, &plan, pairs.get(..9).unwrap()).unwrap();
     assert_eq!(
         serde_json::to_value(prefix).unwrap(),
-        serde_json::to_value(&report[..3]).unwrap()
+        serde_json::to_value(report.get(..3).unwrap()).unwrap()
     );
     assert!(walk_forward("ETH", "bbo", 30_000, &plan, &pairs).is_err());
     assert!(
