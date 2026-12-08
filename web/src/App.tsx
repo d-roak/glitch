@@ -179,7 +179,7 @@ export default function App() {
             {[dataNav, nav, systemNav].map((items, index) => (
               <SidebarGroup key={index}>
                 {index === 0 && <SidebarGroupLabel>Data</SidebarGroupLabel>}
-                {index === 2 && <SidebarGroupLabel>System</SidebarGroupLabel>}
+                {index === 2 && <SidebarGroupLabel>Containers</SidebarGroupLabel>}
                 <SidebarGroupContent>
                   <SidebarMenu>
                     {items.map(item => (
