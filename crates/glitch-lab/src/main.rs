@@ -9,6 +9,7 @@ use glitch_lab::{
 
 mod gate_command;
 mod idea_command;
+mod polymarket_costs;
 mod solana_fills;
 
 fn main() -> ExitCode {
@@ -128,6 +129,19 @@ fn main() -> ExitCode {
             }
         };
     }
+    if args
+        .peek()
+        .is_some_and(|command| command == "polymarket-costs")
+    {
+        let paths: Vec<_> = args.skip(1).map(PathBuf::from).collect();
+        return match polymarket_costs::run(&paths) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("glitch-lab: {error}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     if args.peek().is_some_and(|command| command == "solana-fills") {
         let paths: Vec<_> = args.skip(1).map(PathBuf::from).collect();
         return match solana_fills::run(&paths) {
@@ -165,6 +179,7 @@ fn main() -> ExitCode {
     eprintln!("       glitch-lab sharpe-report <declaration.toml> <registry.sqlite3>");
     eprintln!("       {MULTITEST_USAGE}");
     eprintln!("       {}", solana_fills::USAGE);
+    eprintln!("       {}", polymarket_costs::USAGE);
     eprintln!("       glitch-lab validate-series <archive.json>");
     eprintln!("       {SERVE_USAGE}");
     eprintln!("       {}", glitch_lab::seed_mock::USAGE);
