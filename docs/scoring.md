@@ -8,6 +8,7 @@ the supplied timestamps and source tags. The study that assembles the rows must
 verify those facts against archived inputs.
 
 The config, dataset, and every row must agree on `label_source`.
+Use `synthetic` for fabricated outcomes.
 Use `hyperliquid_proxy` for candle or tick substitutions, even when studying the
 same underlying asset as a Polymarket contract. The report carries that tag.
 Use `polymarket_settlement` only for outcomes verified against the contract's
