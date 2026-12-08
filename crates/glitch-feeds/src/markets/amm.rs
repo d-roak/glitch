@@ -173,9 +173,9 @@ pub(super) fn quotes(now: i64, latest: i64, size: Dec, window: i64) -> Result<Va
         }));
     }
     let mut venues = vec![json!({"venue": ID, "fee": pool.fee(), "points": points})];
-    venues.extend(evm_quotes::market_venues().map(|venue| {
+    venues.extend(evm_quotes::market_venue_ids().map(|venue| {
         json!({
-            "venue": venue["id"], "fee": {"label": "Exact-base quote history unavailable"},
+            "venue": venue, "fee": {"label": "Exact-base quote history unavailable"},
             "points": [{"sample_time_ms": latest, "bid": unsupported(), "ask": unsupported()}],
         })
     }));
@@ -193,9 +193,9 @@ pub(super) fn depth(now: i64, latest: i64) -> Result<Value> {
         "time_basis": TIME_BASIS, "fee": pool.fee(),
         "bids": pool.depth_side(mid, false)?, "asks": pool.depth_side(mid, true)?,
     })];
-    venues.extend(evm_quotes::market_venues().map(|venue| {
+    venues.extend(evm_quotes::market_venue_ids().map(|venue| {
         json!({
-            "venue": venue["id"], "status": "not_supported", "bids": [], "asks": [],
+            "venue": venue, "status": "not_supported", "bids": [], "asks": [],
         })
     }));
     Ok(
