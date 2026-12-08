@@ -68,7 +68,7 @@ pub(crate) fn html_text(text: &str) -> String {
         .replace('\'', "&#39;")
 }
 
-fn markdown_text(text: &str) -> String {
+pub(crate) fn markdown_text(text: &str) -> String {
     let mut escaped = String::new();
     for ch in text.chars() {
         if matches!(ch, '\r' | '\n') {

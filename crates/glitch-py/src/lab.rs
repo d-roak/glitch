@@ -1,7 +1,7 @@
 use std::fs;
 
 use glitch_lab::{
-    compare::Comparison,
+    compare::{Comparison, leaderboard::command as leaderboard},
     tearsheet,
     viewer::{SERVE_USAGE, serve_command},
 };
@@ -12,7 +12,10 @@ const COMPARE_USAGE: &str = "glitch-lab compare INPUT [--json]";
 const REPORT_USAGE: &str = "glitch-lab report INPUT [--format html|markdown] [--json]";
 
 fn usage() -> String {
-    format!("Usage: {COMPARE_USAGE}\n       {REPORT_USAGE}\n       {SERVE_USAGE}\n")
+    format!(
+        "Usage: {COMPARE_USAGE}\n       {REPORT_USAGE}\n       {SERVE_USAGE}\n       {}\n",
+        leaderboard::USAGE
+    )
 }
 
 #[pyfunction]
@@ -37,6 +40,12 @@ pub(crate) fn lab_main(py: Python<'_>, argv: Vec<String>) -> PyResult<String> {
 }
 
 fn run(argv: &[String]) -> Result<String, Box<dyn std::error::Error>> {
+    if let Some((command, options)) = argv.split_first()
+        && command == "leaderboard"
+    {
+        let output = leaderboard::run(options)?;
+        return Ok(format!("{}\n", output.trim_end()));
+    }
     if matches!(argv, [command] if command == "research-polymarket") {
         return crate::binary_scenarios::report();
     }

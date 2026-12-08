@@ -2,6 +2,7 @@ use std::io;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+use glitch_lab::compare::leaderboard::command as leaderboard;
 use glitch_lab::viewer::{SERVE_USAGE, maker_competition_html, serve_command};
 use glitch_lab::{
     evidence::TrialLedger, maker_report, series_quality::Report, study::StudyDeclaration,
@@ -16,6 +17,19 @@ mod solana_fills;
 
 fn main() -> ExitCode {
     let mut args = std::env::args_os().skip(1).peekable();
+    if args.peek().is_some_and(|command| command == "leaderboard") {
+        let options: Vec<_> = args.skip(1).collect();
+        return match leaderboard::run(&options) {
+            Ok(output) => {
+                println!("{}", output.trim_end());
+                ExitCode::SUCCESS
+            }
+            Err(error) => {
+                eprintln!("glitch-lab: {error}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     if args.peek().is_some_and(|command| command == "declare") {
         let options: Vec<_> = args.skip(1).map(PathBuf::from).collect();
         return match declare_command::run(&options) {
@@ -218,6 +232,7 @@ fn main() -> ExitCode {
     eprintln!("       glitch-lab sharpe-report <declaration.toml> <registry.sqlite3>");
     eprintln!("       {}", declare_command::USAGE);
     eprintln!("       {MULTITEST_USAGE}");
+    eprintln!("       {}", leaderboard::USAGE);
     eprintln!("       {}", solana_fills::USAGE);
     eprintln!("       {}", polymarket_costs::USAGE);
     eprintln!("       glitch-lab validate-series <archive.json>");
