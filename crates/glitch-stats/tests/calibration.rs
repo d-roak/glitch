@@ -345,3 +345,114 @@ fn platt_outputs_are_open_and_nondecreasing_even_at_bounds() {
         .insert("extra".into(), true.into());
     assert!(serde_json::from_value::<calibration::PlattReport>(json).is_err());
 }
+
+fn beta_block(start: i64, size: usize, positives: [usize; 3]) -> Dataset {
+    let rows = [0.25, 0.5, 0.75]
+        .into_iter()
+        .zip(positives)
+        .flat_map(|(model, wins)| (0..size).map(move |index| (model, index < wins)))
+        .zip(start..)
+        .map(|((model, outcome), time)| Row {
+            label_source: LabelSource::Synthetic,
+            forecast_at_ms: time,
+            settles_at_ms: time + 1,
+            outcome,
+            model,
+            market_mid: None,
+            market_ask: None,
+            normal_scenario: None,
+        })
+        .collect();
+    Dataset {
+        label_source: LabelSource::Synthetic,
+        rows,
+    }
+}
+
+#[test]
+fn beta_recovers_asymmetry_and_improves_held_out_scores() {
+    let fit = beta_block(0, 39, [3, 13, 27]);
+    let test = beta_block(200, 39, [3, 13, 27]);
+    let report = calibration::evaluate_beta(&config(), &fit, &test).unwrap();
+    assert!((report.a - 2.0).abs() < 1e-8);
+    assert!((report.b - 1.0).abs() < 1e-8);
+    assert!(report.intercept.abs() < 1e-8);
+    assert!((report.before.model.brier - 0.1891025641025641).abs() < 1e-12);
+    let expected = [1.0 / 13.0, 1.0 / 3.0, 9.0 / 13.0];
+    let expected_brier = expected.into_iter().map(|p| p * (1.0 - p)).sum::<f64>() / 3.0;
+    assert!((report.after.model.brier - expected_brier).abs() < 1e-12);
+    let control = calibration::evaluate(&config(), &fit, &test).unwrap();
+    assert!(report.after.model.brier < control.after.model.brier);
+    assert!(report.after.model.log_loss < control.after.model.log_loss);
+}
+
+#[test]
+fn beta_preserves_identity_and_ignores_adversarial_test_rows() {
+    let fit = beta_block(0, 12, [3, 6, 9]);
+    let mut test = beta_block(200, 12, [3, 6, 9]);
+    let report = calibration::evaluate_beta(&config(), &fit, &test).unwrap();
+    assert_eq!(report.a.to_bits(), 1.0_f64.to_bits());
+    assert_eq!(report.b.to_bits(), 1.0_f64.to_bits());
+    assert_eq!(report.intercept.to_bits(), 0.0_f64.to_bits());
+    assert_eq!(
+        report.before.model.brier.to_bits(),
+        report.after.model.brier.to_bits()
+    );
+    for row in &mut test.rows {
+        row.outcome = !row.outcome;
+        row.model = 0.99;
+    }
+    let changed = calibration::evaluate_beta(&config(), &fit, &test).unwrap();
+    assert_eq!(report.a.to_bits(), changed.a.to_bits());
+    assert_eq!(report.b.to_bits(), changed.b.to_bits());
+    assert_eq!(report.intercept.to_bits(), changed.intercept.to_bits());
+}
+
+#[test]
+fn beta_rejects_leakage_invalid_forecasts_and_unidentified_fits() {
+    let test = beta_block(200, 12, [3, 6, 9]);
+    for (fit, expected) in [
+        (beta_block(164, 12, [3, 6, 9]), Error::Chronology),
+        (block(0, 0.0, 0.8), Error::Probability),
+        (block(0, 0.2, 0.8), Error::UnidentifiedBeta),
+        (beta_block(0, 12, [0, 0, 0]), Error::UnidentifiedBeta),
+    ] {
+        assert_eq!(
+            calibration::evaluate_beta(&config(), &fit, &test).unwrap_err(),
+            expected
+        );
+    }
+    let fit = beta_block(0, 12, [3, 6, 9]);
+    assert!(matches!(
+        calibration::evaluate_beta(&config(), &fit, &beta_block(199, 12, [3, 6, 9])),
+        Err(Error::Chronology)
+    ));
+}
+
+#[test]
+fn beta_outputs_stay_open_at_extremes_and_report_schema_is_strict() {
+    let test = block(200, f64::from_bits(1), 1.0 - f64::EPSILON / 2.0);
+    let fit = beta_block(0, 39, [3, 13, 27]);
+    let report = calibration::evaluate_beta(&config(), &fit, &test).unwrap();
+    let predictions: Vec<_> = report
+        .after
+        .isotonic
+        .iter()
+        .map(|step| step.low_probability)
+        .collect();
+    assert!(
+        matches!(predictions.as_slice(), [low, high] if 0.0 < *low && low < high && *high < 1.0)
+    );
+
+    let mut json = serde_json::to_value(report).unwrap();
+    json.as_object_mut()
+        .unwrap()
+        .insert("extra".into(), true.into());
+    assert!(serde_json::from_value::<calibration::BetaReport>(json).is_err());
+
+    let decreasing = beta_block(0, 12, [9, 6, 3]);
+    let report = calibration::evaluate_beta(&config(), &decreasing, &test).unwrap();
+    assert_eq!(report.a.to_bits(), 0.0_f64.to_bits());
+    assert_eq!(report.b.to_bits(), 0.0_f64.to_bits());
+    assert!(report.a_at_bound && report.b_at_bound);
+}

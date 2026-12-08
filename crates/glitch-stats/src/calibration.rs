@@ -7,7 +7,7 @@ use crate::scoring::{self, Dataset, IsotonicBlock, ScoreError};
 
 const MIN_SLOPE: f64 = 1.0 / 64.0;
 const MAX_SLOPE: f64 = 64.0;
-const MAX_PLATT_INTERCEPT: f64 = 64.0;
+const MAX_INTERCEPT: f64 = 64.0;
 const MIN_ISOTONIC_STEP_ROWS: usize = 200;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -48,6 +48,24 @@ pub struct PlattReport {
     pub after: scoring::Report,
 }
 
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct BetaReport {
+    pub cutoff_ms: i64,
+    pub fit_rows: usize,
+    /// Coefficient of ln(p), represented in IEEE-754 binary64.
+    pub a: f64,
+    /// Coefficient of -ln(1 - p), represented in IEEE-754 binary64.
+    pub b: f64,
+    /// Log-odds offset, represented in IEEE-754 binary64.
+    pub intercept: f64,
+    pub a_at_bound: bool,
+    pub b_at_bound: bool,
+    pub intercept_at_bound: bool,
+    pub before: scoring::Report,
+    pub after: scoring::Report,
+}
+
 /// A single, predeclared isotonic trial.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -78,6 +96,8 @@ pub enum Error {
     Unidentified,
     #[error("Platt fit requires both label classes and at least two distinct logits")]
     UnidentifiedPlatt,
+    #[error("beta fit requires both label classes and at least three distinct forecasts")]
+    UnidentifiedBeta,
     #[error("isotonic minimum must be at least {MIN_ISOTONIC_STEP_ROWS} rows per step")]
     IsotonicMinimum,
     #[error("isotonic step has {rows} rows, below the declared minimum of {minimum}")]
@@ -135,7 +155,7 @@ pub fn evaluate_platt(
     }
 
     let intercept_for = |slope| {
-        minimize_convex(-MAX_PLATT_INTERCEPT, MAX_PLATT_INTERCEPT, |intercept| {
+        minimize_convex(-MAX_INTERCEPT, MAX_INTERCEPT, |intercept| {
             points
                 .iter()
                 .map(|&(x, y)| logistic_residual(slope * x + intercept, y))
@@ -172,10 +192,114 @@ pub fn evaluate_platt(
         slope,
         intercept,
         slope_at_bound: slope == 0.0 || slope == MAX_SLOPE,
-        intercept_at_bound: intercept.abs() == MAX_PLATT_INTERCEPT,
+        intercept_at_bound: intercept.abs() == MAX_INTERCEPT,
         before,
         after,
     })
+}
+
+/// Fit a monotone beta map on earlier settled rows and score the fixed
+/// map on the exact same later rows as the uncalibrated forecasts.
+pub fn evaluate_beta(config: &Config, fit: &Dataset, test: &Dataset) -> Result<BetaReport, Error> {
+    validate_fit(config, fit)?;
+    let (a, b, intercept) = fit_beta(fit)?;
+    let (before, after) = score_pair(config, test, |p| {
+        validate_probability(p)?;
+        Ok(if (a, b, intercept) == (1.0, 1.0, 0.0) {
+            p
+        } else {
+            open_probability(sigmoid(a * p.ln() - b * (-p).ln_1p() + intercept))
+        })
+    })?;
+    Ok(BetaReport {
+        cutoff_ms: config.cutoff_ms,
+        fit_rows: fit.rows.len(),
+        a,
+        b,
+        intercept,
+        a_at_bound: a == 0.0 || a == MAX_SLOPE,
+        b_at_bound: b == 0.0 || b == MAX_SLOPE,
+        intercept_at_bound: intercept.abs() == MAX_INTERCEPT,
+        before,
+        after,
+    })
+}
+
+struct BetaPoint {
+    log_p: f64,
+    negative_log_complement: f64,
+    positives: f64,
+    negatives: f64,
+}
+
+impl BetaPoint {
+    fn residual(&self, a: f64, b: f64, intercept: f64) -> f64 {
+        let logit = a * self.log_p + b * self.negative_log_complement + intercept;
+        self.negatives * sigmoid(logit) - self.positives * sigmoid(-logit)
+    }
+}
+
+fn fit_beta(fit: &Dataset) -> Result<(f64, f64, f64), Error> {
+    if !fit.rows.iter().any(|row| row.outcome) || !fit.rows.iter().any(|row| !row.outcome) {
+        return Err(Error::UnidentifiedBeta);
+    }
+
+    // Group repeated probabilities without changing the likelihood.
+    let mut rows: Vec<_> = fit.rows.iter().collect();
+    rows.sort_unstable_by(|left, right| left.model.total_cmp(&right.model));
+    let points: Vec<_> = rows
+        .chunk_by(|left, right| left.model == right.model)
+        .filter_map(|group| {
+            let p = group.first()?.model;
+            let positives = group.iter().filter(|row| row.outcome).count();
+            Some(BetaPoint {
+                log_p: p.ln(),
+                negative_log_complement: -(-p).ln_1p(),
+                positives: positives as f64,
+                negatives: (group.len() - positives) as f64,
+            })
+        })
+        .collect();
+    if points.len() < 3 {
+        return Err(Error::UnidentifiedBeta);
+    }
+
+    // Each profiled loss remains convex. Its derivative is the partial
+    // derivative at the bounded optimum of the coefficients profiled out.
+    let intercept_for = |a, b| {
+        minimize_convex(-MAX_INTERCEPT, MAX_INTERCEPT, |intercept| {
+            points
+                .iter()
+                .map(|point| point.residual(a, b, intercept))
+                .sum()
+        })
+    };
+    let b_for = |a| {
+        minimize_convex(0.0, MAX_SLOPE, |b| {
+            let intercept = intercept_for(a, b);
+            points
+                .iter()
+                .map(|point| point.negative_log_complement * point.residual(a, b, intercept))
+                .sum()
+        })
+    };
+    let a = minimize_convex(0.0, MAX_SLOPE, |a| {
+        let b = b_for(a);
+        let intercept = intercept_for(a, b);
+        points
+            .iter()
+            .map(|point| point.log_p * point.residual(a, b, intercept))
+            .sum()
+    });
+    let b = b_for(a);
+    let intercept = intercept_for(a, b);
+    Ok(
+        if (a - 1.0).abs() <= 1e-12 && (b - 1.0).abs() <= 1e-12 && intercept.abs() <= 1e-12 {
+            (1.0, 1.0, 0.0)
+        } else {
+            (a, b, intercept)
+        },
+    )
 }
 
 /// Fit PAV on the earlier rows and reject the entire trial if any step
