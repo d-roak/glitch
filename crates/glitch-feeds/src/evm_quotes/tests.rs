@@ -187,3 +187,45 @@ fn empty_logs_and_rate_limit_are_distinct() {
         }
     }
 }
+
+#[test]
+fn swap_batch_handles_full_width_deltas_and_rejects_excess_logs() {
+    for oversized in [false, true] {
+        let result = sample(
+            &mut |request| {
+                let mut reply = mock_rpc(request.clone())?;
+                if request["method"] == "eth_getLogs" {
+                    let data = format!(
+                        "0x7{}8{}{}",
+                        "f".repeat(63),
+                        "0".repeat(63),
+                        "0".repeat(192)
+                    );
+                    reply["result"][0]["data"] = json!(data);
+                    if oversized {
+                        reply["result"] = json!(vec![reply["result"][0].clone(); 257]);
+                    }
+                }
+                Ok(reply)
+            },
+            1,
+            &MOCK_VENUES,
+            MOCK_DIRECTIONS,
+        )
+        .unwrap();
+        let body = json!(result);
+        let batch = &body["swap_logs"][0];
+        if oversized {
+            assert_eq!(batch["reason"], "invalid_response");
+        } else {
+            assert_eq!(
+                batch["swaps"][1]["amount_in"],
+                "57896044618658097711785492504343953926634992332820282019728792003956564819967"
+            );
+            assert_eq!(
+                batch["swaps"][1]["amount_out"],
+                "57896044618658097711785492504343953926634992332820282019728792003956564819968"
+            );
+        }
+    }
+}
