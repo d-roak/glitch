@@ -7,7 +7,6 @@ import select
 import socket
 from dataclasses import dataclass
 from pathlib import Path
-from struct import unpack
 from threading import Event
 from time import monotonic
 from typing import TypedDict, Unpack
@@ -99,7 +98,7 @@ def _run(
                         _check_deadline(cancel, deadline)
 
                     write_frame(conn, payload, check)
-                    output = read_frame(conn, max(9, len(bars) + 1), check)
+                    output = read_frame(conn, len(bars) + 1, check)
             finally:
                 if bound:
                     socket_path.unlink()
@@ -109,11 +108,6 @@ def _run(
         raise SandboxError("Strategy exceeded its wall-clock budget")
     if output == b"E":
         raise SandboxError("Strategy failed before returning valid signals")
-    if len(output) == 9 and output[:1] == b"L":
-        prefix, index = unpack("!II", output[1:])
-        if not 0 <= index < prefix < len(bars):
-            raise SandboxError("Strategy runner returned an invalid cutoff")
-        raise LookaheadViolation(prefix, index)
     return _decode(output, len(bars))
 
 
@@ -134,4 +128,13 @@ def backtest(
     if not 2 <= len(bars) <= MAX_BARS or len(funding) > MAX_BARS or len(source) > 65536:
         raise SandboxError("Strategy input falls outside the supported size limits")
     signals = _run(source, bars, funding, params, cancel, socket_path)
+    count = len(bars)
+    for prefix in sorted({max(1, count // 4), count // 2, count * 3 // 4, count - 1}):
+        end = bars[prefix - 1][0] + HOUR_MS
+        truncated = _run(source, bars[:prefix], [row for row in funding if row[0] < end], params, cancel, socket_path)
+        for index, (actual, expected) in enumerate(zip(truncated, signals[:prefix], strict=True)):
+            if actual != expected:
+                raise LookaheadViolation(prefix, index)
+    if cancel.is_set():
+        raise SandboxCancelled("Strategy run cancelled")
     return replay_hourly(bars, funding, signals, statistics=True, **config)

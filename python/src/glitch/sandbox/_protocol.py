@@ -1,4 +1,4 @@
-"""Bounded framing for the private one-job runner connection."""
+"""Bounded framing for the private single-evaluation runner connection."""
 
 import os
 import select

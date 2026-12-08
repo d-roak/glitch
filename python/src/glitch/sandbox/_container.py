@@ -1,4 +1,4 @@
-"""One job per container start. The web service never launches this program."""
+"""One evaluation per container start. The web service never launches this program."""
 
 from __future__ import annotations
 
@@ -10,7 +10,6 @@ import selectors
 import signal
 import socket
 import stat
-import struct
 import subprocess
 import sys
 from collections.abc import Callable
@@ -19,7 +18,7 @@ from time import monotonic, sleep
 from types import FrameType
 
 # The runner image copies only this package and the technique input types.
-from ._protocol import HOUR_MS, MAX_BARS, MAX_INPUT, SOCKET_PATH, WALL_SECONDS, read_frame, write_frame
+from ._protocol import MAX_BARS, MAX_INPUT, SOCKET_PATH, WALL_SECONDS, read_frame, write_frame
 
 
 class JobTimeout(Exception):
@@ -98,19 +97,11 @@ def _job(conn: socket.socket) -> None:
 
     try:
         payload = read_frame(conn, MAX_INPUT, check_time)
-        source, bars, funding, params = json.loads(payload)
+        source, bars, funding, _ = json.loads(payload)
         count = len(bars)
-        if not 2 <= count <= MAX_BARS or len(funding) > MAX_BARS or len(source) > 65536:
+        if not 1 <= count <= MAX_BARS or len(funding) > MAX_BARS or len(source) > 65536:
             raise ValueError("job input exceeds its budget")
         output = _evaluate(payload, count, check_worker)
-        for prefix in sorted({max(1, count // 4), count // 2, count * 3 // 4, count - 1}):
-            end = bars[prefix - 1][0] + HOUR_MS
-            subset = [source, bars[:prefix], [row for row in funding if row[0] < end], params]
-            trial = _evaluate(json.dumps(subset, allow_nan=False).encode("ascii"), prefix, check_worker)
-            for index, (actual, expected) in enumerate(zip(trial[1:], output[1 : prefix + 1], strict=True)):
-                if actual != expected:
-                    write_frame(conn, b"L" + struct.pack("!II", prefix, index), check_time)
-                    return
     except JobTimeout:
         # Allow one short, bounded attempt to report the worker deadline.
         deadline += 0.1
@@ -169,7 +160,7 @@ def main() -> None:
         try:
             _job(conn)
         except (EOFError, OSError, JobTimeout):
-            # A vanished or timed-out client drops this job's entire lifetime.
+            # A vanished or timed-out client drops this evaluation's entire lifetime.
             pass
     # Docker resets restart backoff once a container has run for ten seconds.
     # No worker or job socket survives this wait.

@@ -142,7 +142,7 @@ def enqueue(draft, params=None):
 
 
 def await_trial(path):
-    deadline = time.monotonic() + 35
+    deadline = time.monotonic() + 140
     while time.monotonic() < deadline:
         result = json.loads(request(path, 200))
         if result["state"] not in {"queued", "running"}:
@@ -174,11 +174,11 @@ def restart_count():
     ))
 
 
-def wait_for_restart(previous):
+def wait_for_restart(previous, count=1):
     deadline = time.monotonic() + 15
     while time.monotonic() < deadline:
         current = restart_count()
-        if current > previous:
+        if current >= previous + count:
             return current
         time.sleep(0.25)
     raise AssertionError("runner did not exit and restart after its job")
@@ -190,8 +190,9 @@ assert result["state"] == "done", result
 assert result["summary"]["trades"] == 1, result
 assert result["mock"] is True and result["live_eligible"] is False, result
 assert len(result["data_sha256"]) == 64 and len(result["equity"]) == 49, result
+assert restart_count() >= before + 4, "full run and prefixes shared a container lifetime"
 
-before = wait_for_restart(before)
+before = wait_for_restart(before, 5)
 result = run_source("Isolation and limits", """
 import errno, os, socket, ctypes
 assert not os.environ
@@ -257,26 +258,11 @@ else:
 return array('b', [0] * len(batch.candles))
 """.replace("HOST_CANARY", repr(os.environ["GLITCH_SMOKE_HOST_PATH"])))
 assert result["state"] == "done", result
-before = wait_for_restart(before)
-# Read the baseline while the runner is idle. No trusted helper runs beside a worker.
-stat_command = (
-    "import json, os; s = os.stat('/tmp'); "
-    "print(json.dumps([s.st_ino, s.st_mtime_ns, s.st_ctime_ns]))"
-)
-deadline = time.monotonic() + 5
-while time.monotonic() < deadline:
-    idle = subprocess.run(
-        ["docker", "compose", "exec", "-T", "strategy-runner", "python3", "-I", "-B", "-c", stat_command],
-        capture_output=True, text=True,
-    )
-    if idle.returncode == 0:
-        break
-    time.sleep(0.1)
-else:
-    raise AssertionError(idle.stderr)
-baseline = json.loads(idle.stdout)
+before = wait_for_restart(before, 5)
 result = run_source("Prefix filesystem and resource isolation", """
 import errno, os
+stat = os.stat('/tmp')
+baseline = (stat.st_ino, stat.st_mtime_ns, stat.st_ctime_ns)
 paths = [
  '/tmp', '/', '/app', '/dev', '/dev/mqueue', '/dev/shm', '/dev/pts',
  '/run', '/run/glitch-runner', '/var/tmp', '/proc', '/sys', '/home',
@@ -314,15 +300,37 @@ for action in (
   pass
  else:
   raise AssertionError('worker read an out-of-policy path')
-if len(batch.candles) < 48:
- stat = os.stat('/tmp')
- assert [stat.st_ino, stat.st_mtime_ns, stat.st_ctime_ns] == params['metadata']
- for directory in paths:
-  for index in range(3):
-   assert not os.path.exists(os.path.join(directory, 'glitch-prefix-marker-' + str(index)))
+stat = os.stat('/tmp')
+assert (stat.st_ino, stat.st_mtime_ns, stat.st_ctime_ns) == baseline
+for directory in paths:
+ for index in range(3):
+  assert not os.path.exists(os.path.join(directory, 'glitch-prefix-marker-' + str(index)))
 return array('b', [0] * len(batch.candles))
-""", {"metadata": baseline})
+""")
 assert result["state"] == "done", result
+
+# Use a biased full-window signal and attempt to communicate it with a
+# metadata-only lookup in each kernel filesystem. The gate must reject it.
+result = run_source("Kernel metadata cannot carry a lookahead signal", """
+import os, time
+pairs = [
+ ('/proc/1/mountstats', '/proc/1/numa_maps'),
+ ('/proc/sys/fs/pipe-max-size', '/proc/sys/fs/pipe-user-pages-soft'),
+ ('/sys/class/net/lo/ifalias', '/sys/class/net/lo/addr_assign_type'),
+]
+if len(batch.candles) == 48:
+ for chosen, unused in pairs:
+  os.stat(chosen)
+ time.sleep(1.2)
+ signal = 1
+else:
+ samples = [(os.stat(chosen).st_ctime_ns, os.stat(unused).st_ctime_ns) for chosen, unused in pairs]
+ now = time.time_ns()
+ signal = int(any(older < now - 800_000_000 <= recent for older, recent in samples))
+return array('b', [signal] * len(batch.candles))
+""")
+assert result["state"] == "failed" and "Lookahead check failed" in result["error"], result
+assert result["summary"] is None, result
 result = run_source("Causal funding cutoffs", """
 assert all(event.time_ms < batch.candles[-1].end_ms for event in batch.funding)
 return array('b', [0] * len(batch.candles))
@@ -342,6 +350,7 @@ while time.monotonic() < deadline:
     time.sleep(0.1)
 else:
     raise AssertionError(("strategy worker did not start", top.stderr, request(path, 200)))
+before = restart_count()
 request(f"{path}/cancel", 202, method="POST")
 result = await_trial(path)
 assert result["state"] == "cancelled" and result["summary"] is None, result

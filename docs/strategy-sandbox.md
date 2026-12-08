@@ -9,17 +9,21 @@ using −1, 0, or 1. Prices and funding use `Decimal`.
 
 The trusted feeds supervisor reads the archive and sends only the selected
 hourly rows, parameters and draft source. The channel is a Unix stream socket
-in a dedicated named volume. Feeds creates the listener for one job and
-unlinks it immediately after accepting the runner. The runner mounts the
+in a dedicated named volume. Feeds creates a listener for each evaluation
+and unlinks it immediately after accepting the runner. The runner mounts the
 volume read-only and has no Docker API, archive, ledger, job database or
 secret mounts. The project supports one feeds instance and one runner.
 
-Docker starts the runner with networking disabled. Each start accepts one job
-and exits. Docker's restart policy starts the next lifetime with fresh process
-namespaces and process state. To avoid Docker's restart backoff, the trusted
-runner waits until it has been up for at least 10.1 seconds before exiting.
-A following trial may wait for that restart. A missing runner times out after
-13 seconds and the trial fails without a result.
+Docker starts the runner with networking disabled. Each lifetime accepts one
+evaluation, whether it is the full window or a prefix, and then exits. Docker
+restarts it with fresh process and network namespaces and fresh container
+mounts. No evaluation shares a procfs mount with its predecessor. The trusted
+runner waits until it has been up for at least 10.1 seconds to avoid Docker's
+restart backoff. Feeds allows up to 13 seconds for each runner to connect and
+12 seconds for each evaluation to respond. It fails the trial if any runner
+is unavailable. The Rust service gives the full backtest supervisor 130 seconds,
+including archive reads and native replay, so backtests can take longer than
+a single evaluation.
 
 The runner sends each evaluation to a disposable process over pipes. That
 process inherits only those pipes and a null stderr, and starts with an empty
@@ -45,13 +49,12 @@ the actual cgroup v2 memory, swap, CPU and PID limits, verifies loopback is
 the only interface, and rejects a writable message-queue mount.
 
 Inputs are limited to 4 MiB, 10,000 hourly candles and 65,536 source characters.
-The runner accepts only exact-length signal vectors. It checks prefixes at
+Feeds accepts only exact-length signal vectors. It checks prefixes at
 roughly 25%, 50%, 75% and one bar before the end, deduplicating short histories
 and excluding funding from each prefix's next open onward. It reports the first
-mismatch and aborts. Agreement applies only to sampled cutoffs. Feeds
-validates the response format and relies on the runner for the prefix check.
-The trusted feeds supervisor computes native paper fills and metrics from the validated
-signals, caps its report, and leaves results in the existing journal with
+mismatch and aborts. Agreement applies only to sampled cutoffs. The trusted
+feeds supervisor compares the vectors and computes native paper fills and
+metrics from the validated signals, caps its report, and leaves results in the existing journal with
 `live_eligible: false`.
 
 ## Threat model and operations
@@ -63,10 +66,12 @@ seccomp and host LSM profile enabled. A kernel-level escape could expose other
 containers, including feeds archives, ledgers and the jobs database, as well
 as host files, credentials or the Docker daemon. Containerization
 does not provide a separate kernel. Landlock restricts file content and directory
-enumeration. Some metadata such as stat information and timing remains
-observable to workers. The worker cannot change directory metadata on the
-read-only filesystem or read shared cgroup counters. Use a dedicated host
-or VM to limit the scope of a kernel escape.
+enumeration. A metadata lookup can instantiate a procfs inode even without
+write access. Each evaluation gets its own container mounts, and workers
+cannot read shared cgroup counters. They can still observe clocks, their own
+latency, and some metadata. The sampled comparison cannot establish causality
+or rule out timing channels through the shared kernel or host. Use a dedicated
+host or VM to limit the scope of a kernel escape.
 
 From the same Compose project, `docker compose stop strategy-runner` disables
 backtest execution while leaving feeds available. Restart it with
@@ -81,8 +86,10 @@ of network and sensitive mounts, the restart boundary, seccomp and worker limits
 lookahead rejection, bounded output, timeout and missing-runner behavior.
 CI attempts inode creation and timestamp changes while the full evaluation
 uses CPU and memory. It verifies prefixes see unchanged metadata and cannot
-read the cgroup counters. It also checks both read and write denial on a
-test-only mount, and proves a blocked Landlock syscall prevents execution.
+read the cgroup counters. Another test primes metadata through `stat` in
+`/proc`, `/proc/sys` and `/sys` and checks that feeds still rejects the biased
+signal. CI also checks read and write denial on a test-only mount and proves
+a blocked Landlock syscall prevents execution.
 
 ## Backtest radar metrics
 
