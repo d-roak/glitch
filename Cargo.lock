@@ -628,6 +628,8 @@ name = "glitch-polymarket"
 version = "0.1.0"
 dependencies = [
  "dec",
+ "glitch-engine",
+ "glitch-num",
  "proptest",
 ]
 

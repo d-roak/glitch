@@ -5,6 +5,7 @@ use dec::{Context, Rounding};
 pub mod binary_book;
 mod costs;
 mod execution_risk;
+pub mod shared_binary;
 pub use execution_risk::{
     EXECUTION_RISK_ENGINE_ID, ExecutionRiskGrid, ExecutionRiskPricing, ExecutionRiskReport,
     ExecutionRiskRow, PairedBooks, RiskPoint,
