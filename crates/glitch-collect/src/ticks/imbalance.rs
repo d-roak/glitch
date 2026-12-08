@@ -6,6 +6,12 @@ use glitch_data::tick::schema::{self, ParsedMessage, parse_message};
 use glitch_num::{Dec, NumError, py_context::PyContext};
 use serde_json::Value;
 
+mod logistic;
+pub use logistic::{
+    ArchiveReport, EvaluationError, FoldReport, FoldScores, LogisticPlan, evaluate_archive,
+    walk_forward,
+};
+
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error(transparent)]

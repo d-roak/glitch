@@ -314,6 +314,24 @@ fn samples_delayed_as_of_quotes_and_retains_unavailable_decisions() {
     assert!(result.rows[1].pair.is_none());
     assert!(result.rows[2].pair.is_none());
 
+    use glitch_collect::ticks::imbalance::{ArchiveReport, LogisticPlan, evaluate_archive};
+    let report = evaluate_archive(
+        dir.path(),
+        &result.plan,
+        &LogisticPlan {
+            imbalance_edges: vec![],
+            spread_edges: vec![],
+        },
+    )
+    .unwrap();
+    assert_eq!(report.summary_sha256, result.archive.summary_sha256);
+    assert_eq!(report.unavailable_triggers, [2000, 3000]);
+    assert!(report.folds[0].scores.is_none());
+    let mut serialized = serde_json::to_value(report).unwrap();
+    assert!(serde_json::from_value::<ArchiveReport>(serialized.clone()).is_ok());
+    serialized["unknown"] = json!(true);
+    assert!(serde_json::from_value::<ArchiveReport>(serialized).is_err());
+
     fs::write(dir.path().join("events-0000.jsonl.gz"), b"changed").unwrap();
     assert!(
         sample_archive(
