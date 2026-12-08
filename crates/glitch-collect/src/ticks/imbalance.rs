@@ -8,8 +8,8 @@ use serde_json::Value;
 
 mod logistic;
 pub use logistic::{
-    ArchiveReport, EvaluationError, FoldReport, FoldScores, LogisticPlan, evaluate_archive,
-    walk_forward,
+    ArchiveReport, EvaluationError, FoldReport, FoldScores, LogisticPlan, ThresholdControlScores,
+    evaluate_archive, walk_forward,
 };
 
 #[derive(Debug, thiserror::Error)]
