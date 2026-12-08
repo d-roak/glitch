@@ -123,7 +123,7 @@ fn rejects_bad_grid_and_unknown_fields() {
 fn chronological_declaration() -> glitch_lab::lead_lag::ChronologicalDeclaration {
     serde_json::from_value(json!({
         "estimator": declaration(),
-        "early": replay(Value::Null)["request"],
+        "early": replay(Value::Null).get("request").unwrap(),
         "later_start_ms": 451,
     }))
     .unwrap()
@@ -140,8 +140,8 @@ fn later_replay(mut quotes: Value) -> Value {
         }
     }
     let mut input = replay(quotes);
-    input["request"]["start_ms"] = json!(451);
-    input["request"]["end_ms"] = json!(801);
+    *input.pointer_mut("/request/start_ms").unwrap() = json!(451);
+    *input.pointer_mut("/request/end_ms").unwrap() = json!(801);
     input
 }
 
@@ -151,7 +151,12 @@ fn chronological_comparison_retains_all_lags_and_distinguishes_changed_peaks() {
 
     let early = serde_json::from_value(replay(quotes())).unwrap();
     let mut later = later_replay(quotes());
-    for quote in later["quotes"]["follower"].as_array_mut().unwrap() {
+    for quote in later
+        .pointer_mut("/quotes/follower")
+        .unwrap()
+        .as_array_mut()
+        .unwrap()
+    {
         // Keep the source lag but shorten the receipt lag in the second block.
         quote["receipt_ms"] = json!(quote["receipt_ms"].as_u64().unwrap() - 10);
     }
@@ -178,8 +183,14 @@ fn chronological_comparison_retains_all_lags_and_distinguishes_changed_peaks() {
     }
 
     let mut serialized = serde_json::to_value(report).unwrap();
-    assert_eq!(serialized["evidence_class"], "exploratory");
-    serialized["extra"] = json!(true);
+    assert_eq!(
+        serialized.get("evidence_class"),
+        Some(&json!("exploratory"))
+    );
+    serialized
+        .as_object_mut()
+        .unwrap()
+        .insert("extra".into(), json!(true));
     assert!(
         serde_json::from_value::<glitch_lab::lead_lag::ChronologicalReport>(serialized).is_err()
     );
@@ -212,7 +223,7 @@ fn chronological_comparison_rejects_overlap_mismatched_inputs_and_retains_unavai
     assert!(evaluate_chronological(&declaration, &later, &early).is_err());
 
     let mut drifted = later_replay(Value::Null);
-    drifted["request"]["max_quote_gap_ms"] = json!(111);
+    *drifted.pointer_mut("/request/max_quote_gap_ms").unwrap() = json!(111);
     assert!(
         evaluate_chronological(
             &declaration,
@@ -222,7 +233,9 @@ fn chronological_comparison_rejects_overlap_mismatched_inputs_and_retains_unavai
         .is_err()
     );
     let mut different_archive = later_replay(Value::Null);
-    different_archive["archive"]["summary_sha256"] = json!("c".repeat(64));
+    *different_archive
+        .pointer_mut("/archive/summary_sha256")
+        .unwrap() = json!("c".repeat(64));
     assert!(
         evaluate_chronological(
             &declaration,
