@@ -175,3 +175,50 @@ fn http_uses_shared_access_checks_and_disables_market_sources_outside_mock() -> 
     assert_eq!(api.respond(post, b"", "localhost").0, 405);
     Ok(())
 }
+
+#[test]
+fn pamm_ladder_preserves_observed_sizes_and_block_time() -> Result<()> {
+    let market = mock()?;
+    let (_, catalog) = market.route("/api/markets", "", NOW)?;
+    assert_eq!(catalog["markets"][1]["pair"], "ETH-USDC");
+    assert_eq!(catalog["markets"][1]["venues"][1]["kind"], "pamm");
+    let path = "/api/markets/ETH-USDC/venues/mock-pamm-b";
+    let (_, book) = market.route(&format!("{path}/book"), "", NOW)?;
+    assert_eq!(book["status"], "stale");
+    assert_eq!(book["source_time_ms"], 1_735_689_600_000_i64);
+    assert_eq!(book["block"], "0x1500000");
+    assert_eq!(book["quotes"].as_array().map(Vec::len), Some(4));
+    assert_eq!(book["quotes"][0]["size"], "0.098000000000000000");
+    assert_eq!(book["quotes"][0]["ask"]["price"], "2551.02040816");
+    assert_eq!(book["quotes"][0]["bid"]["status"], "missing");
+    assert_eq!(book["quotes"][1]["size"], "0.100000000000000000");
+    assert_eq!(book["quotes"][1]["bid"]["price"], "2480.00000000");
+    assert_eq!(book["quotes"][1]["ask"]["status"], "missing");
+    assert_eq!(book["failures"].as_array().map(Vec::len), Some(2));
+    assert_eq!(book["failures"][0]["reason"], "reverted");
+    assert_eq!(book["failures"][1]["amount_in_atomic"], "12500000000");
+    for (path, query) in [
+        (format!("{path}/candles"), "interval=1h"),
+        (format!("{path}/trades"), ""),
+        (format!("{path}/stats"), ""),
+        ("/api/markets/ETH-USDC/depth".to_owned(), ""),
+        (
+            "/api/markets/ETH-USDC/quotes".to_owned(),
+            "size=1&window=5m",
+        ),
+    ] {
+        let (code, response) = market.route(&path, query, NOW)?;
+        assert_eq!(code, 200);
+        assert_eq!(response["label"], "MOCK DATA");
+        assert_eq!(response["status"], "not_supported");
+        assert!(response.get("reference_mid").is_none());
+    }
+    assert_eq!(market.route(&format!("{path}/candles"), "", NOW)?.0, 400);
+    assert_eq!(
+        market
+            .route("/api/markets/ETH-USDC/venues/unknown/book", "", NOW)?
+            .0,
+        404
+    );
+    Ok(())
+}

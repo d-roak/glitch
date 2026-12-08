@@ -5,7 +5,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::{
-    Result,
+    Result, evm_quotes,
     http::{Response, error},
 };
 
@@ -98,9 +98,11 @@ impl MarketData {
             }
             return Ok(mock_response(json!({
                 "markets": [{"pair": "BTC-USD", "base": "BTC", "quote": "USD",
-                    "venues": VENUES.map(Venue::metadata)}],
+                    "venues": VENUES.map(Venue::metadata)},
+                    {"pair": evm_quotes::MOCK_PAIR, "base": "ETH", "quote": "USDC",
+                    "venues": evm_quotes::market_venues()}],
                 "retention_ms": RETENTION, "quote_sample_ms": MINUTE,
-                "comparison": "synthetic USD; mock Binance USDC valued at 1 USD; spot and perpetual are distinct instruments",
+                "comparison": "BTC-USD uses synthetic USD; mock Binance USDC valued at 1 USD; spot and perpetual are distinct instruments",
             })));
         }
 
@@ -108,6 +110,35 @@ impl MarketData {
         let segments: Vec<_> = route.split('/').collect();
         let latest = now / MINUTE * MINUTE;
         let result = match segments.as_slice() {
+            [evm_quotes::MOCK_PAIR, "quotes"] if quote_query(query).is_some() => unsupported(),
+            [evm_quotes::MOCK_PAIR, "quotes"] => {
+                return Ok(error(
+                    400,
+                    "expected positive base size and window=5m,15m,1h,4h,24h",
+                ));
+            }
+            [evm_quotes::MOCK_PAIR, "depth"] if query.is_empty() => unsupported(),
+            [evm_quotes::MOCK_PAIR, "venues", venue, resource]
+                if evm_quotes::has_market_venue(venue) =>
+            {
+                match *resource {
+                    "book" if query.is_empty() => evm_quotes::market_ladder(venue, now)?,
+                    "trades" | "stats" if query.is_empty() => unsupported(),
+                    "candles"
+                        if query
+                            .strip_prefix("interval=")
+                            .and_then(candle_interval)
+                            .is_some() =>
+                    {
+                        unsupported()
+                    }
+                    "candles" => return Ok(error(400, "expected interval=5m,15m,1h,4h")),
+                    "book" | "stats" | "trades" => {
+                        return Ok(error(400, "resource does not accept query parameters"));
+                    }
+                    _ => return Ok(error(404, "unknown market resource")),
+                }
+            }
             ["BTC-USD", "quotes"] => {
                 let Some((size, window)) = quote_query(query) else {
                     return Ok(error(
@@ -140,7 +171,7 @@ impl MarketData {
                     _ => return Ok(error(404, "unknown market resource")),
                 }
             }
-            ["BTC-USD", "depth"] => {
+            ["BTC-USD" | evm_quotes::MOCK_PAIR, "depth"] => {
                 return Ok(error(400, "depth does not accept query parameters"));
             }
             _ => return Ok(error(404, "unknown market route")),
@@ -227,6 +258,10 @@ fn reference_view(book: &Book, mid: Dec, now: i64) -> Value {
     })
 }
 
+fn unsupported() -> Value {
+    json!({"status": "not_supported"})
+}
+
 fn mock_response(mut value: Value) -> Response {
     if let Some(fields) = value.as_object_mut() {
         drop(fields.insert("mock".into(), json!(true)));
@@ -310,7 +345,7 @@ fn sample_times(latest: i64, window: i64) -> impl Iterator<Item = i64> {
     (0..=((latest - first) / MINUTE)).map(move |index| first + index * MINUTE)
 }
 
-fn freshness(source: i64, now: i64) -> &'static str {
+pub(crate) fn freshness(source: i64, now: i64) -> &'static str {
     match now.checked_sub(source) {
         Some(0..=STALE_AFTER) => "ok",
         Some(age) if age > STALE_AFTER => "stale",
