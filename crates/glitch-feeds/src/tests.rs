@@ -1896,5 +1896,7 @@ fn evm_quote_fixture_requires_mock_mode_and_authorized_origin() -> Result<()> {
         response.get("live_eligible"),
         Some(&serde_json::json!(false))
     );
+    assert_eq!(response["swap_logs"][0]["status"], "observed");
+    assert_eq!(response["swap_logs"][1]["status"], "not_supported");
     Ok(())
 }
