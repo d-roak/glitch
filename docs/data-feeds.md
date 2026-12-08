@@ -28,6 +28,9 @@ per feed runs at a time. A repeat sync
 after termination can create a new job. If a queued declaration becomes
 unavailable, the worker cancels that job.
 
+The [market data API](market-data-api.md) serves the mock venue catalog, books,
+trades, candles, stats, size quotes and cumulative depth from the same server.
+
 ## Registry and coverage
 
 Each `[[feeds]]` entry declares `id`, `venue`, `source`, `instrument`,

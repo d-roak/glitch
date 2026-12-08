@@ -131,6 +131,24 @@ assert 'id="root"' in request("/", 200)
 assert json.loads(request("/api/health", 200))["mock"] is True
 request("/api/health", 403, host="unexpected.test")
 request("/", 403, credential=None)
+markets_path = "/api/markets"
+request(markets_path, 403, credential=None)
+request(markets_path, 403, credential="0" * 64)
+request(markets_path, 403, host="unexpected.test")
+request(markets_path, 403, extra_header="Origin: https://unexpected.test\n")
+request(markets_path, 405, method="POST")
+catalog = json.loads(request(markets_path, 200))
+assert catalog["mock"] and catalog["label"] == "MOCK DATA"
+assert len(catalog["markets"][0]["venues"]) == 3
+market_path = f'{markets_path}/{catalog["markets"][0]["pair"]}'
+book = json.loads(request(f"{market_path}/venues/hyperliquid/book", 200))
+assert book["status"] == "ok" and book["bids"] and book["asks"]
+candles = json.loads(request(f"{market_path}/venues/coinbase/candles?interval=15m", 200))
+assert candles["candles"] and candles["interval_ms"] == 900_000
+quotes = json.loads(request(f"{market_path}/quotes?size=0.1&window=5m", 200))
+assert len(quotes["ranking"]) == 3 and all(len(venue["points"]) == 5 for venue in quotes["venues"])
+depth = json.loads(request(f"{market_path}/depth", 200))
+assert depth["reference_mid"]["venue"] == "coinbase" and len(depth["venues"]) == 3
 template = json.loads(request("/api/strategies/breakout", 200))
 draft = {"name": "Container smoke test", "source": template["source"]}
 request("/api/strategies", 403, draft, credential=None)

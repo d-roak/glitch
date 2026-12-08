@@ -513,6 +513,7 @@ mod tests {
             root: PathBuf::from("fixture-archive"),
             queue,
             min_free_bytes: 0,
+            markets: None,
             mock,
         })
     }
