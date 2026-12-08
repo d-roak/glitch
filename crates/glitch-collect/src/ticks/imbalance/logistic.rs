@@ -40,6 +40,18 @@ pub struct FoldScores {
     pub rows: usize,
     pub logistic_brier: f64,
     pub no_signal_brier: f64,
+    /// Absent in reports written before the matched direction control was added.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub threshold_control: Option<ThresholdControlScores>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ThresholdControlScores {
+    pub up_calls: usize,
+    pub down_calls: usize,
+    pub abstentions: usize,
+    pub brier: f64,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -97,6 +109,7 @@ struct Row {
     end_ms: u64,
     features: [f64; 3],
     up: bool,
+    threshold_call: Option<bool>,
 }
 
 fn statistical_feature(value: Dec) -> Result<f64, NumError> {
@@ -155,16 +168,38 @@ fn score(training: &[Row], test: &[Row]) -> Option<FoldScores> {
         }
     }
     let [a, b, c] = slopes;
-    let loss: f64 = test
-        .iter()
-        .map(|row| {
-            (predict([intercept, a, b, c], row.features, scales) - f64::from(row.up)).powi(2)
-        })
-        .sum();
+    let mut loss = 0.0;
+    let mut control = ThresholdControlScores {
+        up_calls: 0,
+        down_calls: 0,
+        abstentions: 0,
+        brier: 0.0,
+    };
+    for row in test {
+        let label = f64::from(row.up);
+        loss += (predict([intercept, a, b, c], row.features, scales) - label).powi(2);
+        let control_probability = match row.threshold_call {
+            Some(true) => {
+                control.up_calls += 1;
+                1.0
+            }
+            Some(false) => {
+                control.down_calls += 1;
+                0.0
+            }
+            None => {
+                control.abstentions += 1;
+                0.5
+            }
+        };
+        control.brier += (control_probability - label).powi(2);
+    }
+    control.brier /= test.len() as f64;
     Some(FoldScores {
         rows: test.len(),
         logistic_brier: loss / test.len() as f64,
         no_signal_brier: 0.25,
+        threshold_control: Some(control),
     })
 }
 
@@ -200,6 +235,8 @@ pub fn walk_forward(
     // Validate the entire input before splitting it, including global ordering.
     fit(0, pairs)?;
     let zero = Dec::parse("0")?;
+    let up_threshold = Dec::parse("0.6")?;
+    let down_threshold = Dec::parse("-0.6")?;
     let mut prior = Vec::<Row>::new();
     let mut folds = Vec::new();
     let mut seen = 0;
@@ -220,14 +257,23 @@ pub fn walk_forward(
                 missing_adjustments += 1;
                 continue;
             };
+            let imbalance = pair.start.imbalance;
+            let threshold_call = if imbalance.compare(&up_threshold).is_ge() {
+                Some(true)
+            } else if imbalance.compare(&down_threshold).is_le() {
+                Some(false)
+            } else {
+                None
+            };
             test.push(Row {
                 end_ms: pair.end_ms,
                 features: [
-                    statistical_feature(pair.start.imbalance)?,
+                    statistical_feature(imbalance)?,
                     statistical_feature(pair.start.spread)?,
                     statistical_feature(estimate.adjustment)?,
                 ],
                 up: direction == Ordering::Greater,
+                threshold_call,
             });
         }
         let training_rows = prior.partition_point(|row| row.end_ms < start_ms);

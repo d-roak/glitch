@@ -151,16 +151,22 @@ time horizons and an explicit fixed optimizer (256 full-batch steps of 0.5
 on mean log loss with an L2 slope penalty of 0.01). Each feature is scaled
 by the larger of one and its maximum absolute value in training. Each
 scored block reports mean squared probability error (Brier score) for the
-model and a constant 0.5 on identical rows.
+model, a constant 0.5, and a fixed threshold direction control on identical
+rows. The control forecasts 1 at signed imbalance ≥ 0.6, 0 at imbalance
+≤ −0.6, and 0.5 inside those limits. Its report includes up calls, down calls
+and abstentions so readers can see how much of the score comes from calls.
 [Gould and Bonart, §5.3](https://arxiv.org/pdf/1512.03492).
 
 Price and label accounting stays decimal. The three statistical inputs
 are rounded half-even to 12 decimal places, then converted to finite
 `f64` only if their shortest decimal representations round-trip exactly
-to those rounded values. Scales, optimizer state, probabilities and Brier
-scores use `f64`. The frozen probe used cost-adjusted markouts following a
-threshold signal. Its aggregate results are historical context for this
-direction study and have no corresponding Brier score. Existing recordings
+to those rounded values. The control compares decimal imbalance directly
+to its fixed thresholds. Scales, optimizer state, probabilities and Brier
+scores use `f64`. The direction control borrows the frozen probe's thresholds
+and applies them at the delayed feature timestamp, on the fitted model's
+eligible non-flat midpoint rows at each declared horizon. The historical
+probe triggered before the delay and reported cost-adjusted quote markouts.
+Those published aggregates remain historical context. Existing recordings
 are exploratory. The walk-forward fixtures exercise accounting and causality.
 
 Use `glitch_collect::ticks::imbalance::evaluate_archive` to run a single
