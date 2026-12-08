@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 
 use dec::{Context, Rounding};
+pub mod binary_book;
 mod costs;
 mod paper;
 pub use costs::{COST_GRID_ENGINE_ID, CostGrid, CostMetrics, CostReport, CostRole, CostRow};
