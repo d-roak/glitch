@@ -29,8 +29,18 @@ No dashboard code needs to change. Point the admin gateway's existing
   configuration. Docker Engine API v1.44 and its native PTY are sufficient
   on Linux 6.8 x86-64.
 - Link to `/?container=<exact-name>` on the terminal origin to preselect a
-  container from the allowed running inventory. The operator still clicks
-  Connect to start the session. The broker checks the name again at connect.
+  container from the allowed running inventory. A scoped link shows only
+  that container, with Connect disabled if it is unavailable. The terminal
+  without a container in the URL shows the full allowed inventory. The broker
+  checks the name and target again when the operator clicks Connect.
+- Docker tmpfs mounts and ordinary local volumes are allowed. The broker
+  inspects each volume and requires the built-in local driver with no driver
+  options. This rejects local-driver volumes backed by host binds or network
+  filesystems. Bind mounts are disabled by default. To permit one, list its
+  exact absolute host source in `TERMINAL_BIND_SOURCES` as a comma-separated
+  list. Only private propagation is allowed. Review the source and its
+  descendants for host data, sockets, nested mounts and symlinks before
+  approving it.
 - The stock Caddy image has no maintained built-in limiter for failed Basic
   Auth attempts. This overlay does not throttle password guesses. The
   community [rate-limit module](https://github.com/mholt/caddy-ratelimit/issues/82)
@@ -63,9 +73,10 @@ The shell can read or change data, including mounted data, and reach services
 where the container has access. Allowlisting a target grants that access to
 trusted operators. Keep credential-bearing and control-plane containers off
 the list. The broker excludes terminal infrastructure and socket proxies by
-name or Compose service and rejects privileged targets, host/shared
-namespaces, added capabilities or device grants, and mounts with a Docker
-socket path. It exposes inventory,
+name or Compose service and rejects privileged targets, host/shared namespaces, added capabilities or device grants, missing default
+path protections, and security options outside the default profile and
+the accepted no-new-privileges settings. Direct Docker and containerd socket
+paths are rejected. It exposes inventory,
 interactive exec, and PTY resize. It has no container lifecycle or file APIs.
 
 Four attached or opening sessions can occupy the broker at once. User input

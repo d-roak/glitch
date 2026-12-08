@@ -2,7 +2,7 @@ import { randomUUID, timingSafeEqual } from 'node:crypto'
 import { createServer } from 'node:http'
 import { pathToFileURL } from 'node:url'
 import { WebSocketServer } from 'ws'
-import { docker, eligible, reservedName } from './docker.mjs'
+import { absolutePath, docker, eligible, reservedName } from './docker.mjs'
 
 const namePattern = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/
 const userPattern = /^[a-zA-Z0-9_.@-]{1,128}$/
@@ -25,8 +25,11 @@ export function configuration(env) {
       || reservedName(name))) {
     throw new Error('Invalid terminal allowlist')
   }
+  const bindSources = (env.TERMINAL_BIND_SOURCES ?? '').split(',').map(path => path.trim()).filter(Boolean)
+  if (bindSources.some(path => !absolutePath(path))) throw new Error('Invalid terminal bind sources')
   return {
     origin: origin.origin, secret: env.TERMINAL_SHARED_KEY, names: new Set(names),
+    bindSources: new Set(bindSources),
     idleMs: seconds(env.TERMINAL_IDLE_SECONDS, 300),
     maxMs: seconds(env.TERMINAL_MAX_SECONDS, 1800),
   }
@@ -120,7 +123,7 @@ export function broker(config, engine = docker, audit = line => console.log(line
     try {
       const names = []
       for (const name of config.names) {
-        if (eligible(await engine.inspect(name), name)) names.push(name)
+        if (await eligible(await engine.inspect(name), name, engine.inspectVolume, config.bindSources)) names.push(name)
       }
       res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
         .end(JSON.stringify(names))
@@ -167,7 +170,7 @@ export function broker(config, engine = docker, audit = line => console.log(line
       let stopRelay
       try {
         const info = await engine.inspect(name)
-        if (!eligible(info, name)) return end('container unavailable')
+        if (!await eligible(info, name, engine.inspectVolume, config.bindSources)) return end('container unavailable')
         if (reason) return
         session = await engine.open(info.Id)
         if (reason) return

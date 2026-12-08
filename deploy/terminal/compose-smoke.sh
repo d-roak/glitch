@@ -9,7 +9,7 @@ target_image=alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f
 target_id=
 cleanup() {
   "${compose[@]}" down --volumes
-  if [[ -n "$target_id" ]]; then docker rm -f "$target_id"; fi
+  if [[ -n "$target_id" ]]; then docker rm -fv "$target_id"; fi
   rm -r "$test_dir"
 }
 trap cleanup EXIT
@@ -24,7 +24,7 @@ export TERMINAL_ALLOWLIST="glitch-smoke-target-$suffix"
 export TERMINAL_IDLE_SECONDS=3 TERMINAL_MAX_SECONDS=7
 export TERMINAL_TEST_CA="$test_dir/root.crt"
 
-target_id=$(docker run -d --name "$TERMINAL_ALLOWLIST" --network none "$target_image" sleep 600)
+target_id=$(docker run -d --name "$TERMINAL_ALLOWLIST" --network none --volume /data --tmpfs /scratch "$target_image" sleep 600)
 "${compose[@]}" up -d --build
 export TERMINAL_TEST_BROKER
 TERMINAL_TEST_BROKER=$("${compose[@]}" ps -q terminal-broker)

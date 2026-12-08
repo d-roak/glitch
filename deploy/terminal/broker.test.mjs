@@ -17,9 +17,11 @@ const info = {
     Privileged: false, ReadonlyRootfs: false, NetworkMode: 'bridge', PidMode: '',
     IpcMode: 'private', UsernsMode: '', UTSMode: '', CgroupnsMode: 'private',
     Tmpfs: { '/tmp': 'rw' }, GroupAdd: ['12'],
-    CapAdd: null, Devices: [], DeviceRequests: null, DeviceCgroupRules: null,
+    CapAdd: null, Devices: [], DeviceRequests: null, DeviceCgroupRules: null, SecurityOpt: null,
+    MaskedPaths: ['/proc/kcore', '/sys/firmware'],
+    ReadonlyPaths: ['/proc/sys', '/proc/sysrq-trigger'],
   },
-  Mounts: [{ Type: 'volume', Destination: '/data' }],
+  Mounts: [],
   Config: { User: '', Labels: null },
 }
 
@@ -27,30 +29,88 @@ test('configuration requires authentication and defaults to an empty allowlist',
   assert.throws(() => configuration({ TERMINAL_ORIGIN: origin }))
   const env = { TERMINAL_ORIGIN: origin, TERMINAL_SHARED_KEY: secret }
   assert.equal(configuration(env).names.size, 0)
+  assert.equal(configuration(env).bindSources.size, 0)
+  assert.deepEqual([...configuration({ ...env, TERMINAL_BIND_SOURCES: '/srv/data,/srv/cache' }).bindSources],
+    ['/srv/data', '/srv/cache'])
+  for (const path of ['relative', '/srv/../etc', '/srv//data', '/srv/data/']) {
+    assert.throws(() => configuration({ ...env, TERMINAL_BIND_SOURCES: path }), path)
+  }
   for (const name of ['glitch-terminal-broker', 'terminal', 'terminal-broker', 'sidecar_socket-proxy-2']) {
     assert.throws(() => configuration({ ...env, TERMINAL_ALLOWLIST: name }), name)
   }
 })
 
-test('ordinary containers qualify and infrastructure or unsafe Docker configurations are excluded', () => {
-  assert(eligible(info, 'sandbox'))
-  assert(!eligible(info, 'SandBox'))
-  assert(!eligible({ ...info, Id: 'invalid' }, 'sandbox'))
-  assert(!eligible({ ...info, State: { ...info.State, Paused: true } }, 'sandbox'))
-  assert(!eligible({ ...info, State: { ...info.State, Running: false } }, 'sandbox'))
-  assert(!eligible({ ...info, Mounts: [{ Source: '/var/run/docker.sock', Destination: '/socket' }] }, 'sandbox'))
+test('ordinary containers qualify and infrastructure or unsafe Docker configurations are excluded', async () => {
+  assert(await eligible(info, 'sandbox'))
+  assert(!await eligible(info, 'SandBox'))
+  assert(!await eligible({ ...info, Id: 'invalid' }, 'sandbox'))
+  assert(!await eligible({ ...info, State: { ...info.State, Paused: true } }, 'sandbox'))
+  assert(!await eligible({ ...info, State: { ...info.State, Running: false } }, 'sandbox'))
+  assert(!await eligible({ ...info, Mounts: [{ Source: '/var/run/docker.sock', Destination: '/socket' }] }, 'sandbox'))
   for (const [field, value] of [
     ['Privileged', true], ['NetworkMode', 'host'], ['NetworkMode', 'container:other'],
     ['PidMode', 'host'], ['UTSMode', 'host'], ['UsernsMode', 'host'], ['CgroupnsMode', 'host'],
     ['CapAdd', ['SYS_ADMIN']], ['Devices', [{ PathOnHost: '/dev/sda' }]],
+    ['DeviceCgroupRules', ['a *:* rwm']], ['MaskedPaths', []], ['ReadonlyPaths', []],
+    ...['systempaths=unconfined', 'seccomp=unconfined', 'apparmor=unconfined', 'label=disable']
+      .map(option => ['SecurityOpt', [option]]),
   ]) {
-    assert(!eligible({ ...info, HostConfig: { ...info.HostConfig, [field]: value } }, 'sandbox'), field)
+    assert(!await eligible({ ...info, HostConfig: { ...info.HostConfig, [field]: value } }, 'sandbox'), field)
+  }
+  for (const field of Object.keys(info.HostConfig)) {
+    if (['ReadonlyRootfs', 'Tmpfs', 'GroupAdd'].includes(field)) continue
+    const host = { ...info.HostConfig }
+    delete host[field]
+    assert(!await eligible({ ...info, HostConfig: host }, 'sandbox'), 'missing ' + field)
   }
   for (const service of ['terminal', 'terminal-broker', 'terminal-proxy', 'socket-proxy']) {
-    assert(!eligible({
+    assert(!await eligible({
       ...info, Config: { Labels: { 'com.docker.compose.service': service } },
     }, 'sandbox'), service)
   }
+})
+
+test('bind mounts require exact operator approval and private propagation', async () => {
+  const bindSources = new Set(['/srv/terminal-data'])
+  async function bind(Source, Propagation = 'rprivate') {
+    return eligible({ ...info, Mounts: [{ Type: 'bind', Source, Destination: '/data', Propagation }] },
+      'sandbox', undefined, bindSources)
+  }
+  assert(await bind('/srv/terminal-data'))
+  for (const path of ['/', '/run', '/var/run', '/etc', '/proc', '/var/lib/docker',
+    '/run/containerd/containerd.sock', '/var/run/docker.sock', '/srv',
+    '/srv/terminal-data/child', '/srv/terminal-data/../terminal-data']) {
+    assert(!await bind(path), path)
+  }
+  assert(!await bind('/srv/terminal-data', 'rshared'))
+  assert(await eligible({ ...info, Mounts: [{ Type: 'tmpfs', Source: '', Destination: '/scratch' }] }, 'sandbox'))
+})
+
+const localVolume = {
+  Type: 'volume', Name: 'terminal-data', Driver: 'local',
+  Source: '/var/lib/docker/volumes/terminal-data/_data', Destination: '/data',
+}
+const volumeInfo = {
+  Name: localVolume.Name, Driver: 'local', Scope: 'local', Mountpoint: localVolume.Source, Options: null,
+}
+
+test('volumes require matching local metadata and no driver options', async () => {
+  async function accepts(volume, mount = localVolume) {
+    return eligible({ ...info, Mounts: [mount] }, 'sandbox', async name => {
+      assert.equal(name, localVolume.Name)
+      return volume
+    })
+  }
+  assert(await accepts(volumeInfo))
+  assert(await accepts({ ...volumeInfo, Options: {} }))
+  for (const volume of [
+    null, { ...volumeInfo, Name: 'different' }, { ...volumeInfo, Driver: 'external' },
+    { ...volumeInfo, Scope: 'global' }, { ...volumeInfo, Mountpoint: '/run' },
+    { ...volumeInfo, Options: undefined }, { ...volumeInfo, Options: [] },
+    { ...volumeInfo, Options: { type: 'none', o: 'bind', device: '/run' } },
+  ]) assert(!await accepts(volume))
+  assert(!await accepts(volumeInfo, { ...localVolume, Driver: 'external' }))
+  assert(!await accepts(volumeInfo, { ...localVolume, Name: '../info' }))
 })
 
 test('broker gates upgrades, binds sessions to inspected IDs and validates resize', async t => {
@@ -147,4 +207,29 @@ test('four live sessions fill the cap and disconnect releases a slot without ins
   await once(replacement, 'message')
   assert.deepEqual(stops, ['attachment closed'])
   assert.equal(audit.filter(record => record.event === 'terminal_session_end').length, 1)
+})
+
+test('inventory and exec verify volume options independently', async t => {
+  let volume = volumeInfo
+  const inspected = []
+  const engine = {
+    inspect: async () => ({ ...info, Mounts: [localVolume] }),
+    inspectVolume: async name => { inspected.push(name); return volume },
+    open: async () => assert.fail('exec started against an unsafe volume'),
+  }
+  const audit = []
+  const { server, shutdown } = broker({ origin, secret, names: new Set(['sandbox']) }, engine,
+    line => audit.push(JSON.parse(line)))
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(shutdown)
+  const address = '127.0.0.1:' + server.address().port
+  const inventory = 'http://' + address + '/api/containers'
+  assert.deepEqual(await (await fetch(inventory, { headers })).json(), ['sandbox'])
+  volume = { ...volumeInfo, Options: { type: 'none', o: 'bind', device: '/' } }
+  const ws = new WebSocket('ws://' + address + '/api/exec?container=sandbox', { headers, origin })
+  await once(ws, 'close')
+  assert.equal(audit.at(-1).reason, 'container unavailable')
+  assert.deepEqual(await (await fetch(inventory, { headers })).json(), [])
+  assert.deepEqual(inspected, Array(3).fill(localVolume.Name))
 })
