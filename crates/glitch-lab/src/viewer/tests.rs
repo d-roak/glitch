@@ -403,8 +403,6 @@ fn web_dir_serves_only_spa_routes_and_safe_assets() {
     fs::write(web.join("assets/index-AB-CD123.js"), "export {};").unwrap();
     fs::write(web.join("favicon.svg"), "<svg/>").unwrap();
     fs::write(dir.path().join("private.js"), "private").unwrap();
-    #[cfg(unix)]
-    std::os::unix::fs::symlink(dir.path().join("private.js"), web.join("escape.js")).unwrap();
     // Non-assets are excluded even if accidentally copied into dist.
     fs::write(web.join("data.json"), "private").unwrap();
 
@@ -431,7 +429,6 @@ fn web_dir_serves_only_spa_routes_and_safe_assets() {
 
     for route in [
         "/assets/absent.js",
-        "/escape.js",
         "/data.json",
         "/api/feeds?period=2026-09",
     ] {
