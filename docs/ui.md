@@ -15,8 +15,17 @@ The sidebar's primary colour is white, not shadcn's default blue.
   do not add `minimumReleaseAgeExclude` entries without an owner decision.
 - Add components with `pnpm dlx shadcn@latest add <name>` from `web/`; review the generated files like any other code.
 - The `cn` helper is the canonical `clsx` + `tailwind-merge` pair (not the `cn` package).
-- Build: `cd web && pnpm install --frozen-lockfile --ignore-scripts && pnpm run build` (keep Node under 1.5 GB:
-  `NODE_OPTIONS=--max-old-space-size=1536`). Output is `web/dist` (git-ignored).
+- Build on the viewer host:
+
+  ```sh
+  cd web
+  pnpm install --frozen-lockfile --ignore-scripts
+  NODE_OPTIONS=--max-old-space-size=1536 pnpm run build
+  ```
+
+  The build writes to the ignored `web/dist` directory. CI uses Node 24 and the pnpm version pinned in
+  `package.json`, then runs type checking, lint, Node's built-in unit test runner, the same capped build
+  and `pnpm audit --prod --audit-level high`.
 
 ## Direct dependencies
 | Package | Licence | Why |

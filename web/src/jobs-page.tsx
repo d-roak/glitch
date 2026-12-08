@@ -1,0 +1,57 @@
+import type { LegacyColumnDef as ColumnDef } from "@tanstack/react-table/legacy"
+import { Button } from "@/components/ui/button"
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { formatUtc, isActiveJob } from "@/lib/feed-format"
+import type { Job } from "@/lib/feeds-api"
+import { Meter, StatusBadge } from "./dashboard-status"
+import { DashboardTable } from "./dashboard-table"
+
+export function JobTable({ jobs, cancel }: { jobs: Job[]; cancel?: (job: Job) => React.ReactNode }) {
+  const columns: ColumnDef<Job>[] = [
+    { accessorKey: "id", header: "Job", cell: ({ row }) => `#${row.original.id}` },
+    { accessorKey: "feed", header: "Feed" },
+    { accessorKey: "period", header: "Period" },
+    { id: "submitted", header: "Submitted", cell: ({ row }) => formatUtc(row.original.created_at * 1000) },
+    { id: "status", header: "Status", cell: ({ row }) => <StatusBadge state={row.original.state} /> },
+    { id: "progress", header: "Progress", cell: ({ row: { original: job } }) => (
+      <Meter label={`Progress for job ${job.id}`} caption={`${job.buckets_done} / ${job.buckets_total} buckets`}
+        value={job.buckets_total ? 100 * job.buckets_done / job.buckets_total : null} />
+    ) },
+    { accessorKey: "error", header: "Error", cell: ({ row }) => (
+      <span className="block max-w-60 whitespace-normal">{row.original.error ?? "—"}</span>
+    ) },
+  ]
+  if (cancel) columns.push({ id: "cancel", header: "Action", cell: ({ row }) => cancel(row.original) })
+  return <div className="overflow-hidden rounded-lg border"><DashboardTable data={jobs} columns={columns} empty="No jobs to show." /></div>
+}
+
+export function JobsPage({ jobs, cancel, cancelDisabledReason, pending }: {
+  jobs: Job[]
+  cancel: (id: number) => void
+  cancelDisabledReason: string | null
+  pending: boolean
+}) {
+  const active = jobs.filter(isActiveJob)
+  return (
+    <Card>
+      <CardHeader><CardTitle className="text-lg">Sync jobs</CardTitle></CardHeader>
+      <CardContent>
+        <Tabs defaultValue="active">
+          <TabsList>
+            <TabsTrigger value="active">Active ({active.length})</TabsTrigger>
+            <TabsTrigger value="recent">Recent ({jobs.length - active.length})</TabsTrigger>
+          </TabsList>
+          <TabsContent value="active" className="mt-2">
+            {cancelDisabledReason && active.length > 0 && <p className="mb-3 text-xs text-muted-foreground">{cancelDisabledReason}</p>}
+            <JobTable jobs={active} cancel={job => (
+              <Button size="sm" variant="destructive" aria-label={`Cancel job ${job.id}`}
+                disabled={pending || cancelDisabledReason !== null} onClick={() => cancel(job.id)}>Cancel</Button>
+            )} />
+          </TabsContent>
+          <TabsContent value="recent" className="mt-2"><JobTable jobs={jobs.filter(job => !isActiveJob(job))} /></TabsContent>
+        </Tabs>
+      </CardContent>
+    </Card>
+  )
+}

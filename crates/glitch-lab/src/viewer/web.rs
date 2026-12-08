@@ -1,0 +1,120 @@
+use std::{collections::BTreeMap, fs, io, path::Path};
+
+/// Load the trusted build output once at startup. Request paths only select keys
+/// from this snapshot and are never interpreted as filesystem paths.
+pub(super) struct WebBundle {
+    index: File,
+    files: BTreeMap<String, File>,
+}
+
+pub(super) struct File {
+    pub body: Vec<u8>,
+    pub content_type: &'static str,
+    pub cache_control: &'static str,
+}
+
+impl WebBundle {
+    pub fn load(root: &Path) -> io::Result<Self> {
+        let index = root.join("index.html");
+        if !fs::symlink_metadata(&index)?.is_file() {
+            return Err(io::Error::other("--web-dir requires a regular index.html"));
+        }
+        let mut files = BTreeMap::new();
+        load_assets(root, "", &mut files)?;
+        let assets = root.join("assets");
+        match fs::symlink_metadata(&assets) {
+            Ok(metadata) if metadata.is_dir() => load_assets(&assets, "assets/", &mut files)?,
+            Ok(_) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+        Ok(Self {
+            index: File::load(&index, "text/html; charset=utf-8", false)?,
+            files,
+        })
+    }
+
+    pub fn get(&self, path: &str) -> Option<&File> {
+        let detail = path.strip_prefix("/feeds/").is_some_and(|id| {
+            !id.is_empty()
+                && id.len() <= 80
+                && id
+                    .bytes()
+                    .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+        });
+        if matches!(path, "/" | "/index.html" | "/feeds" | "/jobs") || detail {
+            return Some(&self.index);
+        }
+        self.files.get(path)
+    }
+}
+
+fn load_assets(
+    directory: &Path,
+    prefix: &str,
+    files: &mut BTreeMap<String, File>,
+) -> io::Result<()> {
+    for entry in fs::read_dir(directory)? {
+        let entry = entry?;
+        if !entry.file_type()?.is_file() {
+            continue;
+        }
+        let name = entry.file_name();
+        let Some(name) = name.to_str().filter(|name| {
+            !name.starts_with('.')
+                && name
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
+        }) else {
+            continue;
+        };
+        if let Some(content_type) = content_type(name) {
+            let immutable = prefix == "assets/" && hashed_asset(name);
+            files.insert(
+                format!("/{prefix}{name}"),
+                File::load(&entry.path(), content_type, immutable)?,
+            );
+        }
+    }
+    Ok(())
+}
+
+impl File {
+    fn load(path: &Path, content_type: &'static str, immutable: bool) -> io::Result<Self> {
+        Ok(Self {
+            body: fs::read(path)?,
+            content_type,
+            cache_control: if immutable {
+                "public, max-age=31536000, immutable"
+            } else {
+                "no-store"
+            },
+        })
+    }
+}
+
+fn hashed_asset(name: &str) -> bool {
+    name.rsplit_once('.')
+        .and_then(|(stem, _)| stem.split_at_checked(stem.len().checked_sub(8)?))
+        .is_some_and(|(stem, suffix)| {
+            stem.ends_with('-')
+                && suffix
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+        })
+}
+
+fn content_type(name: &str) -> Option<&'static str> {
+    Some(match name.rsplit_once('.')?.1 {
+        "css" => "text/css; charset=utf-8",
+        "js" => "text/javascript; charset=utf-8",
+        "woff" => "font/woff",
+        "woff2" => "font/woff2",
+        "svg" => "image/svg+xml",
+        "png" => "image/png",
+        "webp" => "image/webp",
+        "jpg" | "jpeg" => "image/jpeg",
+        "ico" => "image/x-icon",
+        _ => return None,
+    })
+}

@@ -1,46 +1,152 @@
-import { DatabaseIcon, ListChecksIcon, FlaskConicalIcon } from "lucide-react"
-
+import { lazy, Suspense, useEffect, useState, type CSSProperties } from "react"
+import { Activity, CircleAlert, Database, FlaskConical, ListChecks, ScrollText, Terminal } from "lucide-react"
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import { Breadcrumb, BreadcrumbItem, BreadcrumbList, BreadcrumbPage } from "@/components/ui/breadcrumb"
+import { Button } from "@/components/ui/button"
+import { Separator } from "@/components/ui/separator"
 import {
-  Sidebar,
-  SidebarContent,
-  SidebarGroup,
-  SidebarGroupContent,
-  SidebarGroupLabel,
-  SidebarHeader,
-  SidebarInset,
-  SidebarMenu,
-  SidebarMenuButton,
-  SidebarMenuItem,
-  SidebarProvider,
-  SidebarTrigger,
+  Sidebar, SidebarContent, SidebarGroup, SidebarGroupContent, SidebarHeader, SidebarInset,
+  SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarProvider, SidebarTrigger,
 } from "@/components/ui/sidebar"
+import { Skeleton } from "@/components/ui/skeleton"
 import { TooltipProvider } from "@/components/ui/tooltip"
+import { createFeedsClient, type FeedDetail as Detail, type FeedSummary, type HealthEntry, type Job } from "@/lib/feeds-api"
+import { formatAge, isActiveJob } from "@/lib/feed-format"
+import { FeedsPage } from "./feeds-page"
+import { JobsPage } from "./jobs-page"
 
+const FeedDetail = lazy(() => import("./feed-detail").then(module => ({ default: module.FeedDetail })))
+const api = createFeedsClient()
 const nav = [
-  { title: "Feeds", icon: DatabaseIcon, href: "/", active: true },
-  { title: "Jobs", icon: ListChecksIcon, href: "/jobs", active: false },
-  { title: "Studies", icon: FlaskConicalIcon, href: "/studies/", active: false },
+  { title: "Feeds", icon: Database, href: "/feeds", spa: true },
+  { title: "Studies", icon: FlaskConical, href: "/studies/" },
+  { title: "Runs", icon: Terminal, href: "/studies/runs" },
+  { title: "Ledger", icon: ScrollText, href: "/studies/ledger" },
+  { title: "Jobs", icon: ListChecks, href: "/jobs", spa: true },
 ]
 
+function message(error: unknown) {
+  return error instanceof Error ? error.message : String(error)
+}
+
+function feedId(path: string) {
+  const match = /^\/feeds\/([^/]+)\/?$/.exec(path)
+  if (!match) return null
+  try { return decodeURIComponent(match[1]) } catch { return match[1] }
+}
+
+interface Snapshot {
+  feeds: FeedSummary[]
+  banner: string | null
+  jobs: Job[]
+  cancelDisabledReason: string | null
+  health: HealthEntry[]
+  errors: string[]
+}
+
 export default function App() {
+  const [path, setPath] = useState(window.location.pathname)
+  const [period, setPeriod] = useState(() => new Date().toISOString().slice(0, 7))
+  const [snapshot, setSnapshot] = useState<Snapshot | null>(null)
+  const [detailResult, setDetail] = useState<{ id: string; period: string; data: Detail | null; error: string | null } | null>(null)
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const [actionError, setActionError] = useState<string | null>(null)
+  const [receipt, setReceipt] = useState<string | null>(null)
+  const [pending, setPending] = useState<string | null>(null)
+  const [revision, refresh] = useState(0)
+  const id = feedId(path)
+  const currentDetail = detailResult?.id === id && detailResult?.period === period ? detailResult : null
+  const jobsPage = path === "/jobs" || path === "/jobs/"
+  const title = jobsPage ? "Jobs" : "Feeds"
+
+  useEffect(() => {
+    const onPop = () => setPath(window.location.pathname)
+    window.addEventListener("popstate", onPop)
+    return () => window.removeEventListener("popstate", onPop)
+  }, [])
+
+  useEffect(() => {
+    let closed = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let shouldPoll = false
+    async function load() {
+      try {
+        const list = await api.list(period)
+        if (closed) return
+        const [jobs, health, detail] = await Promise.allSettled([
+          api.jobs(), api.health(), id ? api.detail(id, period) : Promise.resolve(null),
+        ])
+        if (closed) return
+        const errors = []
+        if (jobs.status === "rejected") errors.push(`Jobs: ${message(jobs.reason)}`)
+        if (health.status === "rejected") errors.push(`Health: ${message(health.reason)}`)
+        setSnapshot({
+          ...list, errors,
+          jobs: jobs.status === "fulfilled" ? jobs.value.jobs : [],
+          cancelDisabledReason: jobs.status === "fulfilled" ? jobs.value.cancelDisabledReason : "Jobs API unavailable.",
+          health: health.status === "fulfilled" ? health.value.feeds : [],
+        })
+        if (id) setDetail({ id, period, data: detail.status === "fulfilled" ? detail.value : null,
+          error: detail.status === "rejected" ? message(detail.reason) : null })
+        setLoadError(null)
+        shouldPoll = jobs.status === "rejected" || jobs.value.jobs.some(isActiveJob) || list.feeds.some(feed => feed.status === "syncing")
+        if (shouldPoll) {
+          timer = setTimeout(load, 3000)
+        }
+      } catch (error) {
+        if (!closed) {
+          setLoadError(message(error))
+          if (shouldPoll) timer = setTimeout(load, 3000)
+        }
+      }
+    }
+    void load()
+    return () => { closed = true; clearTimeout(timer) }
+  }, [period, id, revision])
+
+  function navigate(href: string) {
+    window.history.pushState(null, "", href)
+    setPath(href)
+  }
+
+  async function mutate(key: string, operation: () => Promise<string>) {
+    setPending(key)
+    setActionError(null)
+    setReceipt(null)
+    try {
+      setReceipt(await operation())
+      refresh(value => value + 1)
+    } catch (error) {
+      setActionError(message(error))
+    } finally {
+      setPending(null)
+    }
+  }
+
+  const stalled = snapshot?.health.filter(feed => feed.follow_state === "stalled") ?? []
+
   return (
     <TooltipProvider>
-      <SidebarProvider>
+      <SidebarProvider style={{ "--sidebar-width": "11rem" } as CSSProperties}>
         <Sidebar>
-          <SidebarHeader className="px-4 py-3 text-sm font-semibold">Glitch</SidebarHeader>
+          <SidebarHeader className="flex-row items-center gap-2 px-4 py-4 font-semibold">
+            <Activity className="size-4" aria-hidden="true" /> Glitch
+          </SidebarHeader>
           <SidebarContent>
             <SidebarGroup>
-              <SidebarGroupLabel>Research</SidebarGroupLabel>
               <SidebarGroupContent>
                 <SidebarMenu>
-                  {nav.map((item) => (
+                  {nav.map(item => (
                     <SidebarMenuItem key={item.title}>
-                      <SidebarMenuButton asChild isActive={item.active}>
-                        <a href={item.href}>
-                          <item.icon />
-                          <span>{item.title}</span>
+                      <SidebarMenuButton asChild isActive={title === item.title}>
+                        <a href={item.href} aria-current={title === item.title ? "page" : undefined} onClick={event => {
+                          if (item.spa && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey && event.button === 0) {
+                            event.preventDefault()
+                            navigate(item.href)
+                          }
+                        }}>
+                          <item.icon /><span>{item.title}</span>
                         </a>
                       </SidebarMenuButton>
                     </SidebarMenuItem>
@@ -50,27 +156,44 @@ export default function App() {
             </SidebarGroup>
           </SidebarContent>
         </Sidebar>
-        <SidebarInset>
-          <header className="flex h-12 items-center gap-2 border-b px-4">
+        <SidebarInset className="min-w-0">
+          <header className="flex min-h-12 flex-wrap items-center gap-2 border-b px-4 py-2">
             <SidebarTrigger />
-            <span className="text-sm text-muted-foreground">Data feeds</span>
-            <Badge variant="outline" className="ml-auto">
-              live eligible: false
-            </Badge>
+            <Separator orientation="vertical" className="mx-1 data-[orientation=vertical]:h-4" />
+            <Breadcrumb><BreadcrumbList><BreadcrumbItem><BreadcrumbPage>{title}</BreadcrumbPage></BreadcrumbItem></BreadcrumbList></Breadcrumb>
+            <div className="ml-auto flex flex-wrap items-center gap-2">
+              <span data-dashboard-host className="hidden text-xs text-muted-foreground sm:inline">{window.location.host}</span>
+              <Badge variant="outline">{loadError || snapshot?.errors.length ? "API error" : stalled.length ? "Stalled feeds" : snapshot ? "Research only" : "Loading"}</Badge>
+              <Badge variant="outline">Live eligibility: false</Badge>
+            </div>
           </header>
-          <main className="p-6">
-            <Card>
-              <CardHeader>
-                <CardTitle>Feeds</CardTitle>
-                <CardDescription>
-                  Scaffold only. The Feeds page, Jobs page and the demo dataset are built on this shell.
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="text-sm text-muted-foreground">
-                Dark theme only, shadcn/ui components, no external requests at runtime.
-              </CardContent>
-            </Card>
-          </main>
+          <section className="grid min-w-0 gap-4 p-3 sm:p-5" aria-labelledby="page-title">
+            <h1 id="page-title" className="text-2xl font-semibold tracking-tight">{jobsPage ? "Jobs" : "Data feeds"}</h1>
+            {snapshot?.banner && <Alert><AlertTitle>DEMO DATA</AlertTitle><AlertDescription>{snapshot.banner}</AlertDescription></Alert>}
+            {stalled.length > 0 && <Alert variant="destructive">
+              <CircleAlert aria-hidden="true" /><AlertTitle>Stalled feeds</AlertTitle>
+              <AlertDescription>{stalled.map(feed => `${feed.id} (${formatAge(feed.data_age_seconds)})`).join(", ")}</AlertDescription>
+            </Alert>}
+            {(loadError || actionError || Boolean(snapshot?.errors.length)) && <Alert variant="destructive" role="alert">
+              <CircleAlert aria-hidden="true" /><AlertTitle>Dashboard request failed</AlertTitle>
+              <AlertDescription>
+                {[loadError, actionError, ...(snapshot?.errors ?? [])].filter(Boolean).map(error => <p key={error}>{error}</p>)}
+                <Button className="mt-2" size="sm" variant="outline" onClick={() => { setActionError(null); refresh(value => value + 1) }}>Refresh data</Button>
+              </AlertDescription>
+            </Alert>}
+            {receipt && <p role="status" className="text-sm">{receipt} <Button variant="link" onClick={() => navigate("/jobs")}>View jobs</Button></p>}
+            {!snapshot && !loadError && <Skeleton className="h-64 w-full" />}
+            {snapshot && (jobsPage ? (
+              <JobsPage jobs={snapshot.jobs} cancelDisabledReason={snapshot.cancelDisabledReason} pending={pending !== null}
+                cancel={jobId => void mutate(String(jobId), async () => { await api.cancel(jobId); return `Cancelled job #${jobId}.` })} />
+            ) : (
+              <FeedsPage period={period} setPeriod={value => { setPeriod(value); setSnapshot(null) }} feeds={snapshot.feeds} jobs={snapshot.jobs} pending={pending}
+                open={id => navigate(`/feeds/${encodeURIComponent(id)}`)}
+                sync={id => void mutate(id, async () => { const result = await api.sync(id, period); return `Sync accepted as job #${result.job_id}.` })} />
+            ))}
+          </section>
+          {id && <Suspense fallback={<p role="status" className="p-4 text-sm">Opening feed detail…</p>}><FeedDetail id={id} detail={currentDetail?.data ?? null} loading={!currentDetail && !loadError}
+            error={currentDetail?.error ?? loadError} close={() => navigate("/feeds")} /></Suspense>}
         </SidebarInset>
       </SidebarProvider>
     </TooltipProvider>

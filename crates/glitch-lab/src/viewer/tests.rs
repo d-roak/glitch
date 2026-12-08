@@ -349,7 +349,7 @@ fn maker_competition_route_renders_the_same_sensitivity_as_static_export() {
     let fixture = include_str!("../../../glitch-engine/tests/fixtures/maker-competition-v1.json");
     fs::write(&path, fixture.replace("thin-queue", "<script>")).unwrap();
     let viewer = Viewer::open_with_archive(&db, None, None, None, Some(&path)).unwrap();
-    assert!(response(&viewer, "GET", "/", HOST).contains("href=\"/maker-competition\""));
+    assert!(response(&viewer, "GET", "/", HOST).contains("href=\"/studies/maker-competition\""));
     let html = response(&viewer, "GET", "/maker-competition", HOST);
     let hosted_export = maker_competition_html(&path).unwrap().replacen(
         HOST_MARKER,
@@ -391,4 +391,83 @@ fn dashboard_shell_preserves_study_routes_and_shows_unconfigured_feeds() {
     let html = response(&viewer, "GET", "/feeds", HOST);
     assert!(html.contains("Feed coverage is not configured"));
     assert!(!html.contains("<script>"));
+}
+
+#[test]
+fn web_bundle_serves_spa_assets_and_canonical_study_routes() {
+    let dir = tempfile::tempdir().unwrap();
+    let registry = dir.path().join("registry.db");
+    drop(Registry::open_rw(&registry).unwrap());
+    let web = dir.path().join("dist");
+    fs::create_dir_all(web.join("assets")).unwrap();
+    fs::write(web.join("index.html"), "<main>Dashboard app</main>").unwrap();
+    fs::write(web.join("assets/index-Ab1-_XyZ.js"), "console.log('test')").unwrap();
+    fs::write(web.join("assets/plain.css"), "html {}").unwrap();
+    fs::write(web.join("favicon.svg"), "<svg/>").unwrap();
+    fs::write(web.join("assets/private.json"), "{}").unwrap();
+    let mut viewer = Viewer::open(&registry, None, None).unwrap();
+    viewer.enable_web(&web).unwrap();
+
+    for path in [
+        "/",
+        "/feeds",
+        "/feeds/btc-1m?period=2024-02",
+        "/jobs",
+        "/index.html",
+    ] {
+        let html = response(&viewer, "GET", path, HOST);
+        assert!(html.starts_with("HTTP/1.1 200"));
+        assert!(html.ends_with("<main>Dashboard app</main>"));
+        assert!(html.contains("Cache-Control: no-store"));
+        assert!(html.contains("Content-Security-Policy: default-src 'self'; connect-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-ancestors 'none'"));
+        assert!(html.contains("Referrer-Policy: no-referrer"));
+        assert!(html.contains("X-Content-Type-Options: nosniff"));
+    }
+
+    let asset = response(&viewer, "GET", "/assets/index-Ab1-_XyZ.js", HOST);
+    assert!(asset.contains("Content-Type: text/javascript; charset=utf-8"));
+    assert!(asset.contains("Cache-Control: public, max-age=31536000, immutable"));
+    assert!(asset.ends_with("console.log('test')"));
+    assert!(
+        response(&viewer, "GET", "/assets/plain.css", HOST).contains("Cache-Control: no-store")
+    );
+    assert!(response(&viewer, "GET", "/favicon.svg", HOST).contains("Content-Type: image/svg+xml"));
+
+    for path in [
+        "/assets/missing.js",
+        "/assets/private.json",
+        "/api/feeds",
+        "/api/jobs",
+        "/studies/run/999",
+        "/feeds/..",
+        "/assets/../index.html",
+        "/assets/%2e%2e/index.html",
+        "/feeds/a%2fb",
+        "/feeds/a\\b",
+        "//feeds",
+        "/unknown",
+    ] {
+        assert!(
+            response(&viewer, "GET", path, HOST).starts_with("HTTP/1.1 404"),
+            "{path}"
+        );
+    }
+
+    for (old, canonical, heading) in [
+        ("/studies", "/studies/", "Studies"),
+        ("/runs", "/studies/runs", "Runs"),
+        ("/ledger", "/studies/ledger", "Ledger"),
+        ("/funnel", "/studies/funnel", "Hypothesis funnel"),
+    ] {
+        let redirect = response(&viewer, "GET", old, HOST);
+        assert!(redirect.starts_with("HTTP/1.1 308"));
+        assert!(redirect.contains(&format!("Location: {canonical}\r\n")));
+        let rendered = response(&viewer, "GET", canonical, HOST);
+        assert!(rendered.starts_with("HTTP/1.1 200"));
+        assert!(rendered.contains(&format!("<h1>{heading}</h1>")));
+    }
+    assert!(
+        response(&viewer, "POST", "/assets/index-Ab1-_XyZ.js", HOST).starts_with("HTTP/1.1 405")
+    );
+    assert!(response(&viewer, "GET", "/feeds", "other.example").starts_with("HTTP/1.1 403"));
 }
