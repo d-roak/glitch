@@ -286,7 +286,7 @@ impl<'a> Leaderboard<'a> {
         let title = escape(self.study);
         let metric = escape(&self.metric);
         let summary = escape(&self.summary);
-        let evidence = escape(&self.evidence);
+        let evidence = escape(self.evidence);
         let adjusted = escape(&self.selection_adjusted);
         let mut output = if html {
             format!(
