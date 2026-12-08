@@ -56,11 +56,17 @@ export interface FeedSummary {
   } | null
 }
 
+interface HistoryPoint {
+  at_ms: number
+  ingest_latency_ms: number | null
+  data_age_seconds: number
+}
+
 export interface FeedDetail extends FeedSummary {
   gapRanges?: { start: number; end: number }[]
   buckets?: { expected: number[]; covered: number[]; gaps: number[] }
   jobs: Job[]
-  history?: { at_ms: number; ingest_latency_ms: number; data_age_seconds: number }[]
+  history?: HistoryPoint[]
   quarantine_reasons?: string[]
 }
 
@@ -134,6 +140,22 @@ function isConnector(value: unknown): value is Connector {
     && record(instrument) && Array.isArray(instrument.enum) && instrument.enum.every(item => typeof item === "string")
     && record(interval_minutes) && Array.isArray(interval_minutes.enum) && interval_minutes.enum.every(Number.isSafeInteger)
     && record(start) && typeof start.minimum_date === "string"
+}
+
+function isHistory(value: unknown): value is HistoryPoint[] {
+  const nonnegativeInteger = (input: unknown): input is number =>
+    typeof input === "number" && Number.isSafeInteger(input) && input >= 0
+  let previous = -1
+  if (!Array.isArray(value)) return false
+  for (const point of value) {
+    if (!record(point) || !nonnegativeInteger(point.at_ms) || point.at_ms <= previous
+      || point.at_ms > 8.64e15 || !nonnegativeInteger(point.data_age_seconds)
+      || (point.ingest_latency_ms !== null && !nonnegativeInteger(point.ingest_latency_ms))) {
+      return false
+    }
+    previous = point.at_ms
+  }
+  return true
 }
 
 function isJob(value: unknown): value is Job {
@@ -226,7 +248,11 @@ export function createFeedsClient(fetcher: typeof fetch = (...args) => fetch(...
       if (!isFeed(result)) {
         throw new Error("Feed API returned invalid feed detail")
       }
-      return { ...result, jobs: listOf(result, "jobs", isJob) }
+      const { history } = result as FeedSummary & { history?: unknown }
+      if (history !== undefined && !isHistory(history)) {
+        throw new Error("Feed API returned invalid feed history")
+      }
+      return { ...result, history, jobs: listOf(result, "jobs", isJob) }
     },
     async jobs(): Promise<JobList> {
       if (demo) {

@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use crate::{
     Period, Queue, Registry, Result, coinbase,
     coverage::{ArchiveCoverage, Buckets, Feed, FetcherName, valid_id},
-    freshness::{FetchedWindow, Freshness, calculate},
+    freshness::{FetchedWindow, Freshness, calculate, history},
     queue::{Job, Noop},
     user_feeds::{self, Create, Edit, Mutation},
 };
@@ -375,12 +375,12 @@ impl Api {
         feed: &Feed,
         enabled: Option<bool>,
         period: Period,
-        history: &[Job],
+        job_history: &[Job],
         detail: bool,
         now: i64,
     ) -> Result<Value> {
         let id = feed.id.as_str();
-        let jobs: Vec<_> = history.iter().filter(|job| job.feed == id).collect();
+        let jobs: Vec<_> = job_history.iter().filter(|job| job.feed == id).collect();
         let period_label = period.to_string();
         let latest = jobs
             .iter()
@@ -458,6 +458,7 @@ impl Api {
         }
         if detail {
             drop(value.insert("jobs".into(), json!(jobs)));
+            drop(value.insert("history".into(), json!(history(now, &windows))));
         }
         Ok(Value::Object(value))
     }
