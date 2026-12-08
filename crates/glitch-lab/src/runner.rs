@@ -35,6 +35,8 @@ pub enum StudyError {
     InvalidEvaluatorDigest,
     #[error("evaluator identity differs from the frozen declaration")]
     EvaluatorMismatch,
+    #[error("dataset {dataset_id} changed after declaration")]
+    DatasetChanged { dataset_id: String },
     #[error("study declaration timestamp does not match the registry row")]
     InvalidDeclarationTimestamp,
     #[error("invalid or out-of-order outcome at registry event {0}")]
@@ -189,6 +191,7 @@ pub fn run_study(
     let events = registry.records(Table::RunEvents)?;
     let mut tail = events.last().map(|row| row.id);
     let outcomes = read_outcomes(&run, &declaration, &events)?;
+    preflight_datasets(&declaration.cells, catalog, files)?;
     let pending = declaration.cells.iter().skip(outcomes.len());
     let study_id = study_id.to_string();
 
@@ -302,6 +305,47 @@ fn seed(declaration_digest: &str, cell_id: &str) -> String {
         declaration_digest.as_bytes(),
         cell_id.as_bytes(),
     ])
+}
+
+fn preflight_datasets(
+    cells: &[Cell],
+    catalog: &DatasetCatalog,
+    files: &BTreeMap<String, DatasetFiles>,
+) -> Result<(), StudyError> {
+    let mut verified = BTreeSet::new();
+    for cell in cells {
+        let id = cell.dataset.id();
+        let Some(record) = catalog.get(id) else {
+            continue;
+        };
+        let changed = || StudyError::DatasetChanged {
+            dataset_id: id.into(),
+        };
+        if record != &cell.dataset {
+            return Err(changed());
+        }
+        if let Some((data, provenance)) = files.get(id)
+            && verified.insert(id)
+        {
+            for (path, hash) in [
+                (data, record.content_sha256()),
+                (provenance, record.provenance_sha256()),
+            ] {
+                match verify_file(path, hash) {
+                    Err(CatalogError::HashMismatch { .. }) => return Err(changed()),
+                    // The cell binding records unavailable or unreadable inputs.
+                    Ok(())
+                    | Err(
+                        CatalogError::MissingFile(_)
+                        | CatalogError::NotRegularFile(_)
+                        | CatalogError::Read { .. },
+                    ) => {}
+                    Err(error) => return Err(error.into()),
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 fn verified_data(

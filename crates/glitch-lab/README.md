@@ -68,7 +68,12 @@ implementation. The runner compares digests and cannot inspect a Rust closure.
 
 Call `run_study` with that ID, the local catalog and paths for each dataset and
 its provenance. The evaluator receives the exact verified dataset bytes and a
-deterministic seed digest. Keep evaluation offline and free of side effects.
+deterministic seed digest. Before evaluating any cell, the runner compares the
+registered records with the declaration and verifies bound content and provenance
+hashes. Drift detected in this preflight returns `StudyError::DatasetChanged`
+without appending outcomes. Missing files still produce unavailable outcomes.
+The runner rechecks inputs when it binds each cell. Keep evaluation offline and
+free of side effects.
 The runner stores completed, unavailable and untestable outcomes in declaration
 order. It uses the declaration timestamp for those logical records. After
 interruption, use the same registry and inputs. Committed outcomes are terminal,
