@@ -13,7 +13,8 @@ export GLITCH_FEEDS_PROXY_TOKEN_FILE="$token_directory/token"
 export GLITCH_LAB_PROXY_TOKEN_FILE="$token_directory/lab-token"
 cleanup() {
     local status=$?
-    if (( status != 0 )); then docker compose logs --tail 100 feeds lab smoke-proxy || true; fi
+    # Caddy can include injected proxy tokens in upstream error logs.
+    if (( status != 0 )); then docker compose logs --tail 100 feeds lab || true; fi
     docker compose down --volumes || status=$?
     if "$proxy_network_created"; then docker network rm "$GLITCH_PROXY_NETWORK" || status=$?; fi
     rm -rf -- "$token_directory"
