@@ -7,7 +7,7 @@ import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, Di
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Skeleton } from "@/components/ui/skeleton"
-import { createFeedsClient, type FeedSummary } from "@/lib/feeds-api"
+import { createFeedsClient, loadBacktestArchives, type DatasetSummary } from "@/lib/feeds-api"
 import { activeRun, createStrategiesClient, parseBacktest, strategyHref, type Backtest, type Id, type RunEntry, type Strategy, type StrategyDetail } from "@/lib/strategies-api"
 import { PythonEditor } from "./python-editor"
 import { RunStatus, StrategyResult } from "./strategy-results"
@@ -135,7 +135,7 @@ function StrategyList({ navigate }: { navigate: (href: string) => void }) {
 }
 
 function BacktestForm({ feeds, version, dirty, disabled, start }: {
-  feeds: FeedSummary[]; version: string; dirty: boolean; disabled: boolean; start: (form: FormData) => void
+  feeds: DatasetSummary[]; version: string; dirty: boolean; disabled: boolean; start: (form: FormData) => void
 }) {
   const [feed, setFeed] = useState("")
   return <Card>
@@ -240,7 +240,7 @@ function StrategyWorkspace({ id, navigate }: { id: string; navigate: (href: stri
   const [feedError, setFeedError] = useState<string | null>(null)
   const [notice, setNotice] = useState("")
   const [busy, setBusy] = useState(false)
-  const [feeds, setFeeds] = useState<FeedSummary[]>([])
+  const [feeds, setFeeds] = useState<DatasetSummary[]>([])
   const [retry, setRetry] = useState(0)
   const [revision, setRevision] = useState(0)
   const [selected, setSelected] = useState("")
@@ -262,9 +262,9 @@ function StrategyWorkspace({ id, navigate }: { id: string; navigate: (href: stri
       }
     }
     void load()
-    feedsApi.list(new Date().toISOString().slice(0, 7)).then(result => {
+    loadBacktestArchives(feedsApi, new Date().toISOString().slice(0, 7)).then(archives => {
       if (!closed) {
-        setFeeds(result.feeds.filter(({ feed, enabled }) => enabled !== false && feed.dataset === "candles" && feed.interval_minutes === 60 && feed.format === "hyperliquid_candles" && Boolean(feed.archive)))
+        setFeeds(archives)
         setFeedError(null)
       }
     }, error => { if (!closed) setFeedError(errorText(error)) })
