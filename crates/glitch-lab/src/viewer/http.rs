@@ -5,7 +5,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use super::{HOST_MARKER, Viewer, html_text};
+use super::{HOST_MARKER, Viewer, feeds, html_text};
 
 const LIMIT: usize = 8192;
 const TIMEOUT: Duration = Duration::from_secs(2);
@@ -138,24 +138,56 @@ impl Viewer {
                 "Use the listener address shown by glitch-lab",
             );
         }
+        let page = match self.feed_reader.as_deref() {
+            Some(reader) => feeds::render_route(path, reader),
+            None => feeds::render_demo(path),
+        };
+        match page {
+            Ok(Some(body)) => {
+                let script = if self.feed_reader.is_some() {
+                    "; script-src 'unsafe-inline'; connect-src 'self'"
+                } else {
+                    "; script-src 'unsafe-inline'"
+                };
+                return html_reply(output, expected_host, &body, script);
+            }
+            Ok(None) => {}
+            Err(error) => return reply(output, error.status, "", &html_text(&error.message)),
+        }
         match self.get(path) {
-            Some(body) => html_reply(output, expected_host, body),
+            Some(body) => html_reply(output, expected_host, body, ""),
             None => reply(output, "404 Not Found", "", "Page not found"),
         }
     }
 }
 
-fn html_reply(output: impl Write, host: &str, body: &str) -> io::Result<()> {
+fn html_reply(output: impl Write, host: &str, body: &str, script: &str) -> io::Result<()> {
     let host = format!("<span class=\"host\">{}</span>", html_text(host));
-    reply(output, "200 OK", "", &body.replacen(HOST_MARKER, &host, 1))
+    write_reply(
+        output,
+        "200 OK",
+        "",
+        &body.replacen(HOST_MARKER, &host, 1),
+        script,
+    )
 }
 
-fn reply(mut output: impl Write, status: &str, headers: &str, body: &str) -> io::Result<()> {
+fn reply(output: impl Write, status: &str, headers: &str, body: &str) -> io::Result<()> {
+    write_reply(output, status, headers, body, "")
+}
+
+fn write_reply(
+    mut output: impl Write,
+    status: &str,
+    headers: &str,
+    body: &str,
+    script: &str,
+) -> io::Result<()> {
     write!(
         output,
         "HTTP/1.1 {status}\r\n{headers}Content-Type: text/html; charset=utf-8\r\n\
          Content-Length: {}\r\nConnection: close\r\nCache-Control: no-store\r\n\
-         Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'\r\n\
+         Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'{script}\r\n\
          X-Content-Type-Options: nosniff\r\n\r\n{body}",
         body.len()
     )

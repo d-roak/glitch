@@ -106,3 +106,27 @@ td .badge + .badge { margin-inline-start: .25rem; }
     nav { display: flex; flex-wrap: wrap; }
     nav a { padding: .3rem .45rem; }
 }
+
+.filters { margin-bottom: 1rem; padding: .8rem; display: flex; align-items: end; flex-wrap: wrap; gap: .7rem; }
+label { display: grid; gap: .2rem; color: var(--subtle); font-size: .8rem; font-weight: 650; }
+input, select, button { font: inherit; color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: .35rem; padding: .35rem .5rem; }
+button { cursor: pointer; font-weight: 650; }
+button:enabled:hover { background: var(--highlight); }
+button:disabled { color: var(--subtle); cursor: default; }
+progress { display: block; width: 7rem; height: .55rem; margin-block: .2rem; accent-color: var(--accent); }
+.panel, .error { padding: .85rem; }
+.error:empty, [role=status]:empty { display: none; }
+.stack { display: grid; gap: .25rem; }
+.health { margin-bottom: 1rem; border-radius: .45rem; }
+.health ul { margin-block: .35rem 0; }
+.feed-table table { font-size: .85rem; min-width: 58rem; }
+.feed-table :is(td, th) { padding: .5rem; overflow-wrap: normal; }
+.feed-table :is(td, th):nth-child(4), .feed-table td .number { white-space: nowrap; }
+.feed-table td:nth-child(6) { max-width: 9rem; }
+.feed-table td:nth-child(10) { min-width: 8rem; }
+.feed-table progress { width: 4.5rem; }
+.feed-table small { display: block; font-size: .75rem; }
+.filters { border: 1px solid var(--line); border-radius: .55rem; background: var(--panel); }
+.demo-notice { margin-bottom: 1rem; color: var(--subtle); }
+.demo-notice strong { margin-inline-end: .45rem; }
+.feed-table .stack small { max-width: 13rem; }

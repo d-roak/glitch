@@ -1,0 +1,21 @@
+{
+  "jobs": [
+    {
+      "id": 12,
+      "period": "30d",
+      "state": "running",
+      "feed": "eth-5m",
+      "buckets_done": 8,
+      "buckets_total": 10
+    },
+    {
+      "id": 11,
+      "period": "30d",
+      "state": "failed",
+      "error": "Fixture archive failed integrity validation.",
+      "feed": "eth-5m",
+      "buckets_done": 2,
+      "buckets_total": 10
+    }
+  ]
+}

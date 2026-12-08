@@ -1,0 +1,4 @@
+[
+  {"feed_id":"eth-5m","follow_state":"lagging","data_age_seconds":1204},
+  {"feed_id":"btc-ticks","follow_state":"stalled","data_age_seconds":100084}
+]

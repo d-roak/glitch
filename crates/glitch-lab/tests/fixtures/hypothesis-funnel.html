@@ -106,6 +106,30 @@ td .badge + .badge { margin-inline-start: .25rem; }
     nav { display: flex; flex-wrap: wrap; }
     nav a { padding: .3rem .45rem; }
 }
+
+.filters { margin-bottom: 1rem; padding: .8rem; display: flex; align-items: end; flex-wrap: wrap; gap: .7rem; }
+label { display: grid; gap: .2rem; color: var(--subtle); font-size: .8rem; font-weight: 650; }
+input, select, button { font: inherit; color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: .35rem; padding: .35rem .5rem; }
+button { cursor: pointer; font-weight: 650; }
+button:enabled:hover { background: var(--highlight); }
+button:disabled { color: var(--subtle); cursor: default; }
+progress { display: block; width: 7rem; height: .55rem; margin-block: .2rem; accent-color: var(--accent); }
+.panel, .error { padding: .85rem; }
+.error:empty, [role=status]:empty { display: none; }
+.stack { display: grid; gap: .25rem; }
+.health { margin-bottom: 1rem; border-radius: .45rem; }
+.health ul { margin-block: .35rem 0; }
+.feed-table table { font-size: .85rem; min-width: 58rem; }
+.feed-table :is(td, th) { padding: .5rem; overflow-wrap: normal; }
+.feed-table :is(td, th):nth-child(4), .feed-table td .number { white-space: nowrap; }
+.feed-table td:nth-child(6) { max-width: 9rem; }
+.feed-table td:nth-child(10) { min-width: 8rem; }
+.feed-table progress { width: 4.5rem; }
+.feed-table small { display: block; font-size: .75rem; }
+ .filters { border: 1px solid var(--line); border-radius: .55rem; background: var(--panel); }
+.demo-notice { margin-bottom: 1rem; color: var(--subtle); }
+.demo-notice strong { margin-inline-end: .45rem; }
+.feed-table .stack small { max-width: 13rem; }
 </style></head><body><aside><a class="brand" href="/">Glitch <span>Lab</span></a><nav aria-label="Research views"><a href="/feeds">Feeds</a><a href="/studies">Studies</a><a href="/runs">Runs</a><a href="/ledger">Ledger</a><a href="/jobs">Jobs</a><a href="/compare">Compare</a><a href="/funnel" aria-current="page">Funnel</a></nav></aside><header><span class="host">Local snapshot</span><span class="badge safe">Research only</span><strong>Live eligible: false</strong></header><main><h1>Hypothesis funnel</h1><p>Paper research · Live eligible: false.</p><section><h2>synthetic</h2><p>Bar lengths use log₁₀(count + 1). The final stage requires all declared gates.</p><ol class="funnel"><li><span>Hypotheses written</span> <strong>2</strong><div aria-hidden="true"><i style="width:100.00%"></i></div></li><li><span>Coded and backtested</span> <strong>2</strong><div aria-hidden="true"><i style="width:100.00%"></i></div></li><li><span>Profitable after 2× costs</span> <strong>2</strong><div aria-hidden="true"><i style="width:100.00%"></i></div></li><li><span>Unseen data gate (Sharpe ≥ 0.5)</span> <strong>1</strong><div aria-hidden="true"><i style="width:63.09%"></i></div></li><li><span>Profitable in 5 of 6 windows</span> <strong>1</strong><div aria-hidden="true"><i style="width:63.09%"></i></div></li><li><span>t > 3 and DSR ≥ 0.95</span> <strong>1</strong><div aria-hidden="true"><i style="width:63.09%"></i></div></li></ol><h3>Journal and rejection reasons</h3><details><summary>first · Passed</summary><p>An edge &lt;persists&gt;</p><p><strong>Rationale</strong> Signals may be serially correlated</p><p><strong>Failure mode</strong> The edge may vanish after costs</p><p>Declaration SHA-256 <code>fcf91144ec29bd17f4f5091f432c383941fd5dbb78ee988e177a0285064bbde1</code></p><p>Trials to date at writing: 0 · at trial start: 8</p><p>Proposer <strong>synthetic-proposer</strong> · Knowledge cutoff <code>1038</code> (UTC Unix ms)</p><ul></ul><h4>Baseline ladder · PASS</h4><p>Excess over breakout_8: 0.03261 · Required: &gt; 0</p><table><thead><tr><th>Rule</th><th>Net total</th><th>Net by window (1–6)</th></tr></thead><tbody><tr><th scope="row">Candidate</th><td>0.04239</td><td>0.00698 · 0.00654 · 0.00691 · 0.00769 · 0.00631 · 0.00796</td></tr><tr><th scope="row">always_long</th><td>0.00461</td><td>0.00030 · 0.00010 · 0.00187 · 0.00223 · 0.00371 · -0.00360</td></tr><tr><th scope="row">sma_2_8</th><td>0.00157</td><td>0.00014 · -0.00034 · -0.00283 · 0.00057 · 0.00129 · 0.00274</td></tr><tr><th scope="row">sma_4_16</th><td>0.00731</td><td>-0.00034 · 0.00198 · 0.00161 · 0.00109 · 0.00371 · -0.00074</td></tr><tr><th scope="row">momentum_4</th><td>0.00488</td><td>0.00094 · 0.00018 · -0.00227 · 0.00226 · 0.00103 · 0.00274</td></tr><tr><th scope="row">mean_reversion_8</th><td>-0.01676</td><td>-0.00281 · -0.00247 · -0.00036 · -0.00328 · -0.00331 · -0.00453</td></tr><tr><th scope="row">breakout_8</th><td>0.00978</td><td>0.00145 · 0.00157 · 0.00070 · 0.00248 · 0.00274 · 0.00084</td></tr><tr><th scope="row">random_direction</th><td>-0.00381</td><td>-0.00240 · -0.00044 · 0.00005 · 0.00057 · -0.00011 · -0.00148</td></tr></tbody></table><p><strong>Frozen inputs</strong></p><pre>{
   &quot;controls&quot;: [
     &quot;shift_one_bar&quot;

@@ -371,7 +371,7 @@ fn maker_competition_route_renders_the_same_sensitivity_as_static_export() {
 }
 
 #[test]
-fn dashboard_shell_preserves_study_routes_and_shows_unconfigured_feeds() {
+fn dashboard_shell_preserves_study_routes() {
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("registry.db");
     drop(Registry::open_rw(&db).unwrap());
@@ -379,7 +379,6 @@ fn dashboard_shell_preserves_study_routes_and_shows_unconfigured_feeds() {
     for (path, title) in [
         ("/studies", "Studies"),
         ("/runs", "Runs"),
-        ("/feeds", "Data feeds"),
         ("/jobs", "Jobs"),
     ] {
         let html = response(&viewer, "GET", path, HOST);
@@ -388,7 +387,4 @@ fn dashboard_shell_preserves_study_routes_and_shows_unconfigured_feeds() {
         assert!(html.contains("Live eligible: false"));
         assert!(html.contains(HOST));
     }
-    let html = response(&viewer, "GET", "/feeds", HOST);
-    assert!(html.contains("Feed coverage is not configured"));
-    assert!(!html.contains("<script>"));
 }

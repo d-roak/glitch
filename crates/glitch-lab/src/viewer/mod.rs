@@ -1,6 +1,10 @@
 //! Read-only HTTP views of a settled local lab registry snapshot.
 
 mod archive;
+mod feeds;
+#[cfg(test)]
+mod feeds_tests;
+mod freshness;
 mod funnel;
 mod http;
 mod maker;
@@ -20,6 +24,7 @@ use crate::{
     tearsheet::{self, html_text},
 };
 
+pub use feeds::{DashboardError, FeedReader, render_route as render_feed_dashboard};
 pub use http::parse_bind;
 pub use maker::maker_competition_html;
 
@@ -93,7 +98,7 @@ pub enum ViewerError {
 pub struct Viewer {
     index: String,
     run_index: String,
-    feeds_placeholder: String,
+    feed_reader: Option<Box<dyn FeedReader>>,
     jobs_placeholder: String,
     runs: BTreeMap<i64, String>,
     ledger: String,
@@ -304,11 +309,7 @@ impl Viewer {
         Ok(Self {
             index: page("Studies", &index),
             run_index: page("Runs", &run_index),
-            feeds_placeholder: page_in(
-                "Feeds",
-                "Data feeds",
-                "<p>Feed coverage is not configured.</p>",
-            ),
+            feed_reader: None,
             jobs_placeholder: page("Jobs", "<p>Feed jobs are not configured.</p>"),
             runs,
             ledger: page("Ledger", &ledger),
@@ -329,11 +330,18 @@ impl Viewer {
         http::serve(self, bind, keep_running)
     }
 
+    /// Attach an in-process reader for the feed service's GET JSON responses.
+    /// The hosting service owns the same-origin JSON routes and all mutations.
+    #[must_use]
+    pub fn with_feed_reader(mut self, reader: impl FeedReader + 'static) -> Self {
+        self.feed_reader = Some(Box::new(reader));
+        self
+    }
+
     fn get(&self, path: &str) -> Option<&str> {
         match path {
             "/" | "/studies" => Some(&self.index),
             "/runs" => Some(&self.run_index),
-            "/feeds" => Some(&self.feeds_placeholder),
             "/jobs" => Some(&self.jobs_placeholder),
             "/funnel" => Some(self.funnel_html()),
             "/ledger" => Some(&self.ledger),

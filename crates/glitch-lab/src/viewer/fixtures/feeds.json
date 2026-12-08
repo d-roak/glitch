@@ -1,0 +1,136 @@
+{
+  "feeds": [
+    {
+      "feed": {
+        "id": "btc-5m",
+        "venue": "Binance",
+        "source": "Vision archive",
+        "instrument": "BTCUSDT",
+        "dataset": "Candles",
+        "interval_minutes": 5,
+        "fetcher": "noop"
+      },
+      "status": "complete",
+      "follow_state": "live",
+      "last_bucket_end": "2026-12-08T12:00:00Z",
+      "data_age_seconds": 4,
+      "lag_intervals": 0,
+      "ingest_latency_p50_ms": 1820,
+      "ingest_latency_p95_ms": 2420,
+      "source_rtt_ms": 201,
+      "covered_count": 288,
+      "expected_count": 288
+    },
+    {
+      "feed": {
+        "id": "eth-5m",
+        "venue": "Binance",
+        "source": "Vision archive",
+        "instrument": "ETHUSDT",
+        "dataset": "Candles",
+        "interval_minutes": 5,
+        "fetcher": "noop"
+      },
+      "status": "syncing",
+      "follow_state": "lagging",
+      "last_bucket_end": "2026-12-08T11:40:00Z",
+      "data_age_seconds": 1204,
+      "lag_intervals": 4,
+      "ingest_latency_p50_ms": 2400,
+      "ingest_latency_p95_ms": 4900,
+      "source_rtt_ms": 311,
+      "covered_count": 173,
+      "expected_count": 288
+    },
+    {
+      "feed": {
+        "id": "btc-funding",
+        "venue": "Hyperliquid",
+        "source": "Funding archive",
+        "instrument": "BTC",
+        "dataset": "Funding history",
+        "interval_minutes": 60,
+        "fetcher": "noop"
+      },
+      "status": "partial",
+      "stale": false,
+      "follow_state": "not following",
+      "last_bucket_end": "2026-12-08T10:00:00Z",
+      "clock_skew": false,
+      "covered_count": 71,
+      "expected_count": 144,
+      "data_age_seconds": 7204
+    },
+    {
+      "feed": {
+        "id": "sol-5m",
+        "venue": "Binance",
+        "source": "Vision archive",
+        "instrument": "SOLUSDT",
+        "dataset": "Candles",
+        "interval_minutes": 5,
+        "fetcher": "noop"
+      },
+      "status": "empty",
+      "follow_state": "not following",
+      "covered_count": 0,
+      "expected_count": 288
+    },
+    {
+      "feed": {
+        "id": "btc-ticks",
+        "venue": "Hyperliquid",
+        "source": "Public recording",
+        "instrument": "BTC",
+        "dataset": "Trades",
+        "interval_minutes": 1,
+        "fetcher": "noop"
+      },
+      "status": "failed",
+      "follow_state": "stalled",
+      "last_bucket_end": "2026-12-07T08:12:00Z",
+      "data_age_seconds": 100084,
+      "lag_intervals": 1668,
+      "ingest_latency_p50_ms": 7200,
+      "ingest_latency_p95_ms": 10800,
+      "source_rtt_ms": 420,
+      "covered_count": 65,
+      "expected_count": 288
+    },
+    {
+      "feed": {
+        "id": "eth-ticks",
+        "venue": "Hyperliquid",
+        "source": "Public recording",
+        "instrument": "ETH",
+        "dataset": "Trades",
+        "interval_minutes": 1,
+        "fetcher": null
+      },
+      "status": "no-fetcher",
+      "reason": "Public recording has no historical fetcher.",
+      "retention_limited": true,
+      "follow_state": "n/a",
+      "covered_count": 23,
+      "expected_count": 288
+    },
+    {
+      "feed": {
+        "id": "sol-book",
+        "venue": "Hyperliquid",
+        "source": "Public recording",
+        "instrument": "SOL",
+        "dataset": "Book snapshots",
+        "interval_minutes": 1,
+        "fetcher": null
+      },
+      "status": "partial",
+      "stale": true,
+      "follow_state": "not following",
+      "last_bucket_end": "2026-12-08T12:10:00Z",
+      "clock_skew": true,
+      "covered_count": 10,
+      "expected_count": 288
+    }
+  ]
+}
