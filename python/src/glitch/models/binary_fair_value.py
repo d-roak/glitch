@@ -89,6 +89,13 @@ class ProbabilityBounds:
             raise ValueError("Paper probability bounds are never live eligible")
 
 
+def _estimator_input(value: Decimal) -> float:
+    converted = float(value)
+    if not math.isfinite(converted) or Decimal(str(converted)) != value:
+        raise ValueError("Estimator input must round-trip through float")
+    return converted
+
+
 def scenario_up(
     market: ScenarioMarket,
     *,
@@ -125,23 +132,17 @@ def scenario_up(
     if basis_uncertainty < abs(futures_price - oracle_price):
         raise ValueError("Basis uncertainty must cover the observed futures/oracle price difference")
 
-    def estimator_input(value: Decimal) -> float:
-        converted = float(value)
-        if not math.isfinite(converted) or Decimal(str(converted)) != value:
-            raise ValueError("Estimator input must round-trip through float")
-        return converted
-
-    horizon = estimator_input(Decimal(market.end_ms - now_ms) / 1000)
+    horizon = _estimator_input(Decimal(market.end_ms - now_ms) / 1000)
     if horizon <= market.twap_seconds:
         raise ValueError("The final averaging window requires unavailable verified partial-TWAP state")
     if market.twap_seconds and twap_uncertainty <= 0:
         raise ValueError("TWAP scenarios require an explicit positive averaging uncertainty allowance")
-    scale = estimator_input(volatility_per_sqrt_second) * math.sqrt(horizon)
+    scale = _estimator_input(volatility_per_sqrt_second) * math.sqrt(horizon)
     displacement = futures_price - market.strike
     allowance = basis_uncertainty + twap_uncertainty
     normal = NormalDist()
-    lower_cdf = normal.cdf(estimator_input(displacement - allowance) / scale)
-    upper_cdf = normal.cdf(estimator_input(displacement + allowance) / scale)
+    lower_cdf = normal.cdf(_estimator_input(displacement - allowance) / scale)
+    upper_cdf = normal.cdf(_estimator_input(displacement + allowance) / scale)
     # The shortest decimal representation preserves each float on conversion back.
     lower = max(ZERO, Decimal(str(lower_cdf)) - probability_uncertainty)
     upper = min(ONE, Decimal(str(upper_cdf)) + probability_uncertainty)
