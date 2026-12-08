@@ -10,21 +10,6 @@ pub(super) struct RunSummary {
     pub inherited_trials: &'static str,
 }
 
-impl RunSummary {
-    pub fn trial_label(&self) -> String {
-        let trials = match self.recorded_trials.zip(self.declared_cells) {
-            Some((recorded, declared)) => {
-                format!("{recorded} recorded / {declared} declared cells")
-            }
-            None => "see archived ledger index".into(),
-        };
-        format!(
-            "Trials: {trials}. Inherited trials: {}. Live eligible: false.",
-            self.inherited_trials
-        )
-    }
-}
-
 #[derive(Serialize)]
 pub(super) struct LedgerEntry {
     pub id: String,

@@ -1,7 +1,7 @@
 use std::{error::Error, fs, path::PathBuf, time::SystemTime};
 
 use glitch_canon::Strict;
-use glitch_lab::{evidence::Idea, gate, study::StudyDeclaration, viewer::Viewer};
+use glitch_lab::{evidence::Idea, gate, study::StudyDeclaration, viewer::funnel_html};
 use glitch_store::Registry;
 
 pub const USAGE: &str = "glitch-lab ideas write <idea.json> <declaration.toml> <registry.sqlite3>
@@ -21,9 +21,7 @@ pub fn run(args: &[PathBuf]) -> Result<String, Box<dyn Error>> {
             idea.write(&study, &mut Registry::open_rw(registry)?, now)?;
             Ok(study.sha256().to_owned())
         }
-        [operation, registry] if operation.as_os_str() == "funnel" => {
-            Ok(Viewer::open(registry, None, None)?.funnel_html().to_owned())
-        }
+        [operation, registry] if operation.as_os_str() == "funnel" => Ok(funnel_html(registry)?),
         _ => Err(USAGE.into()),
     }
 }

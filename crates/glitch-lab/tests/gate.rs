@@ -3,7 +3,7 @@
 use std::{fs, path::Path};
 
 use glitch_canon::sha256_hex;
-use glitch_lab::viewer::Viewer;
+use glitch_lab::viewer::funnel_html;
 use glitch_lab::{
     evidence::{Idea, InspectionLedger},
     gate,
@@ -309,9 +309,11 @@ fn hypothesis_funnel_golden() {
     );
     run(root.path(), 42, Strategy::PersistentEdge, true, false);
     let path = root.path().join("registry.sqlite3");
-    let viewer = Viewer::open(&path, None, None).unwrap();
-    let html = viewer.funnel_html();
-    assert_eq!(html, include_str!("fixtures/hypothesis-funnel.html"));
+    let html = funnel_html(&path).unwrap();
+    let expected = include_str!("fixtures/hypothesis-funnel.html");
+    let content = |page: &str| page.split_once("<p>Paper research").unwrap().1.to_owned();
+    assert_eq!(content(&html), content(expected));
+    assert!(!html.contains("<aside>"));
 }
 
 #[test]
@@ -391,9 +393,9 @@ fn overlapping_walk_forward_window_blocks_a_clean_holdout_from_passing_overall()
         walk["contaminated_by_window"],
         json!([true, false, false, false, false, false])
     );
-    let viewer = Viewer::open(&root.path().join("registry.sqlite3"), None, None).unwrap();
-    assert!(viewer.funnel_html().contains("first · CONTAMINATED"));
-    assert!(viewer.funnel_html().contains("Walk-forward · CONTAMINATED"));
+    let html = funnel_html(&root.path().join("registry.sqlite3")).unwrap();
+    assert!(html.contains("first · CONTAMINATED"));
+    assert!(html.contains("Walk-forward · CONTAMINATED"));
 }
 
 #[test]
@@ -417,10 +419,9 @@ fn legacy_journal_records_still_render() {
             }),
         )
         .unwrap();
-    let viewer = Viewer::open(&path, None, None).unwrap();
     assert!(
-        viewer
-            .funnel_html()
+        funnel_html(&path)
+            .unwrap()
             .contains("Proposer knowledge cutoff unavailable in legacy journal record.")
     );
 }

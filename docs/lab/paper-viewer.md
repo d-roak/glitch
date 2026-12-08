@@ -2,19 +2,24 @@
 
 Run the read-only viewer on a settled registry snapshot:
 
-    glitch-lab serve /path/to/registry.sqlite
+    glitch-lab serve /path/to/registry.sqlite --web-dir web/dist
 
 The Studies index groups imported snapshots by study ID. Native declarations
 are listed by registry run ID. Run pages keep the evidence badge, trial count
 or archive index, and the live eligibility flag. Keep the imported
 content-addressed store at `artifacts/` beside the registry to display its
 archived results. Missing or corrupt report artifacts are shown as unavailable.
-The viewer reads and renders once at startup, and HTTP requests use those
-pre-rendered pages.
+The server snapshots the registry at startup. The dashboard reads run detail
+from `/api/lab/runs/:id` and the hypothesis journal from `/api/lab/funnel`.
+Open a run at `/run/:id` or the hypothesis funnel at `/funnel`. Those paths
+work with the deployed router. Older `/studies/run/:id` and `/studies/funnel`
+links redirect to them. Without `--web-dir`, the server serves the JSON API
+and redirects only. The offline `ideas funnel` and maker competition HTML
+exports remain available.
 
 ## Optional completed-outcome metrics
 
-The same renderer reads the following keys in a completed cell's `metrics`
+The server accepts the following keys in a completed cell's `metrics`
 or at the top level of an imported result JSON with these fields:
 
 | Key | Shape |

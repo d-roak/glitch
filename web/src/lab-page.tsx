@@ -1,24 +1,21 @@
 import { useEffect, useState } from "react"
 import type { LegacyColumnDef as ColumnDef } from "@tanstack/react-table/legacy"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
-import { Badge } from "@/components/ui/badge"
+import { Evidence, JsonBlock } from "./lab-report-ui"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Progress } from "@/components/ui/progress"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { FunnelPage, RunPage } from "./evidence-pages"
 import { DashboardTable } from "./dashboard-table"
 import { readLab, type Comparison, type LabPath, type LedgerEntry, type MakerReport, type RunSummary } from "@/lib/lab-api"
-
-function Evidence({ value }: { value: string }) {
-  return <Badge variant={value === "STALE" || value === "QUARANTINED" ? "destructive" : "outline"}>{value}</Badge>
-}
 
 function RunsTable({ runs, studyIndex, demo }: { runs: RunSummary[]; studyIndex: boolean; demo: boolean }) {
   const columns: ColumnDef<RunSummary>[] = [
     { id: "run", header: "Run", cell: ({ row }) => {
       const run = row.original
       const label = `Run ${run.id}`
-      return demo ? label : <a className="underline underline-offset-4" href={`/studies/run/${encodeURIComponent(run.id)}`}>{label}</a>
+      return demo && run.id !== "2" ? label : <a className="underline underline-offset-4" href={`/run/${encodeURIComponent(run.id)}`}>{label}</a>
     } },
     { id: "evidence", header: "Evidence", cell: ({ row }) => <Evidence value={row.original.evidence} /> },
     { id: "trials", header: "Trial record", cell: ({ row }) => {
@@ -54,16 +51,12 @@ function Studies({ runs, quality, maker, demo }: { runs: RunSummary[]; quality: 
         <CardContent><RunsTable runs={[...versions].reverse()} studyIndex demo={demo} /></CardContent>
       </Card>
     ))}
-    {(quality || maker || !demo) && <div className="flex flex-wrap gap-4 text-sm">
-      {!demo && <a className="underline underline-offset-4" href="/studies/funnel">Hypothesis funnel</a>}
+    <div className="flex flex-wrap gap-4 text-sm">
+      <a className="underline underline-offset-4" href="/funnel">Hypothesis funnel</a>
       {quality && <a className="underline underline-offset-4" href="/series-quality">Series quality</a>}
       {maker && <a className="underline underline-offset-4" href="/maker-competition">Maker competition</a>}
-    </div>}
+    </div>
   </>
-}
-
-function JsonBlock({ text }: { text: string }) {
-  return <pre className="overflow-auto whitespace-pre-wrap break-all rounded-md border p-3 text-xs">{text}</pre>
 }
 
 function Ledger({ trials, inspections }: { trials: LedgerEntry[]; inspections: LedgerEntry[] }) {
@@ -149,6 +142,10 @@ function Report({ result }: { result: Loaded }) {
       </Card>
     case "/maker-competition":
       return <MakerCompetition report={result.data} />
+    case "/funnel":
+      return <FunnelPage report={result.data} />
+    default:
+      return <RunPage run={result.data} />
   }
 }
 
