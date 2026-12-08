@@ -308,5 +308,11 @@ fn eth_market_exposes_pool_history_and_marginal_depth() -> Result<()> {
     );
     assert_eq!(depth["venues"][1]["status"], "not_supported");
     assert_eq!(depth["venues"][1]["asks"], json!([]));
+    for (resource, query) in [("candles", "interval=1h"), ("trades", ""), ("stats", "")] {
+        let (code, response) =
+            market.route(&format!("{path}/venues/mock-amm/{resource}"), query, NOW)?;
+        assert_eq!(code, 200);
+        assert_eq!(response["status"], "not_supported");
+    }
     Ok(())
 }
