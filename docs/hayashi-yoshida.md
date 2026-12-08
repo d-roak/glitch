@@ -27,8 +27,32 @@ and counts are integers. The API accepts no monetary values. A future adapter
 must keep raw prices in exact arithmetic, document and check its conversion
 boundary, and split streams at recording gaps before evaluation.
 
-The synthetic tests cover lag direction and interval accounting. Archive
-loading, source and receipt clock diagnostics, delayed features, chronological
-stability, and timestamp and blocked-placebo trials are still open. No market
-recordings have been evaluated by this module. Any Hyperliquid series used
-later is a venue-local proxy for an external settlement source.
+## Reading archived observations
+
+Use `glitch_collect::ticks::lead_lag::read_pair` with a local finalized capture
+and a `PairRequest` declaring BTC's follower (ETH or SOL), an inclusive
+receipt-time window and quote-gap, source-age and clock-divergence limits in
+milliseconds. Both markets must be declared in the verified archive. The
+adapter returns the verified archive hashes alongside the request.
+
+Both BBO streams must span the window within the declared limits on one
+connection. The adapter withholds paired quotes on gaps, invalid BBOs, receipt
+or source time reversals and excessive clock divergence. It records source
+and receipt timestamps separately and preserves timestamp ties in archive
+order. Maximum receipt age combines exchange clock offset and transport lag.
+Wall/monotonic divergence measures recorder clock behavior. Neither quantity
+identifies true one-way latency or provides a bound on exchange clock offset.
+
+Each midpoint is the exact decimal average of the best bid and ask, encoded
+as a string. This adapter uses no binary64 values. The estimator still needs
+an explicit, checked conversion to dimensionless levels and a timestamp tie
+policy. The adapter's receipt-time bounds are an input to a retrospective
+study, with the separate delayed order-flow replay available for causal
+feature construction.
+
+Synthetic fixtures check interval accounting, lag direction, exact midpoint
+accounting and archive coverage. The declared cross-asset feature and target
+study, paired clock sensitivity, chronological stability and placebo trials
+remain open. No market recordings have been evaluated by this module.
+Hyperliquid BBO observations are venue-local proxies for external settlement
+sources.
