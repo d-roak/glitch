@@ -4,7 +4,7 @@ use serde_json::json;
 
 use crate::{CandleWindow, InfoRequest, client::RawResponse};
 
-use super::{CaptureError, Feed, HOUR, Interval, Window, archive};
+use super::{CaptureError, Feed, HOUR, Interval, Page, Window, archive};
 
 /// Archive a synthetic provider response using the normal request, decoder,
 /// and manifest. An empty response is retained as a coverage failure.
@@ -35,6 +35,46 @@ pub fn capture(
             end_time: end - 1,
         },
     };
+    let response = RawResponse {
+        status: 200,
+        bytes: payload(market, interval, window, empty)?,
+        received_ms,
+        round_trip_ms: 18 + start / feed.step_ms() % 17,
+    };
+    let request = request.body()?;
+    fs::create_dir(directory)?;
+    archive::write(&directory.join("request.json"), &request)?;
+    archive::record(
+        feed,
+        window,
+        directory,
+        &request,
+        received_ms.saturating_sub(response.round_trip_ms),
+        &response,
+    )
+}
+
+/// Parse an in-memory wire-format example without creating archive evidence.
+pub fn candle_sample(
+    market: &str,
+    interval: Interval,
+    start_ms: u64,
+) -> Result<Page, CaptureError> {
+    let feed = Feed::candles(market, interval)?;
+    let end_ms = start_ms.saturating_add(interval.step_ms());
+    let window = Window::new(start_ms, end_ms)?;
+    let bytes = payload(market, Some(interval), window, false)?;
+    Ok(feed.decode(window, end_ms, &bytes, &glitch_canon::sha256_hex(&bytes))?)
+}
+
+fn payload(
+    market: &str,
+    interval: Option<Interval>,
+    window: Window,
+    empty: bool,
+) -> Result<Vec<u8>, serde_json::Error> {
+    let start = window.start_ms();
+    let end = window.end_ms();
     let step = interval.map_or(HOUR, Interval::step_ms);
     let rows: Vec<_> = (start..end)
         .step_by(step as usize)
@@ -49,23 +89,7 @@ pub fn capture(
             }
         })
         .collect();
-    let response = RawResponse {
-        status: 200,
-        bytes: serde_json::to_vec(&rows)?,
-        received_ms,
-        round_trip_ms: 18 + start / step % 17,
-    };
-    let request = request.body()?;
-    fs::create_dir(directory)?;
-    archive::write(&directory.join("request.json"), &request)?;
-    archive::record(
-        feed,
-        window,
-        directory,
-        &request,
-        received_ms.saturating_sub(response.round_trip_ms),
-        &response,
-    )
+    serde_json::to_vec(&rows)
 }
 
 /// Timing from a validated response, or from the deliberately empty mock page.

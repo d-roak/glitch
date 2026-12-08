@@ -27,6 +27,7 @@ Open `http://127.0.0.1:8080/feeds` and look for the **MOCK DATA** banner. Under 
 
   Candle opens must be ordered, unique, UTC interval-aligned and inside the requested window. Volume is in base units. Sync archives this wire JSON and records coverage only for validated rows. The URL is configuration for the mock workflow.
 - **Binance Spot** accepts a symbol such as `ETHUSDT`. The shared mock transport uses Binance-format ZIP archives and checksum responses for historical days, with REST klines for unpublished recent days. Test endpoint parses one mock REST kline in memory.
+- **Hyperliquid perpetual candles** offers the collector’s declared markets and intervals from one minute to one day. Test endpoint parses one synthetic candle in memory. Backfill archives provider-format candle snapshots with validation manifests and records coverage for closed buckets. It uses the fixed endpoint as a source label in mock mode.
 - **Coinbase Exchange** uses the existing candle parser and page archive.
 
 Open **Archive** to choose a UTC month or inclusive date range, then select **Backfill** on the series. Use **Jobs** to track, cancel or retry backfills. Open a feed’s details under **Feeds** to disable or remove it. Removal keeps archive evidence and job history. These mock payloads are deterministic examples. They do not establish that a real provider lists a symbol or indexes a pool. The mock server makes no provider requests, marks its archive root, and stores its SQLite registry within that root.

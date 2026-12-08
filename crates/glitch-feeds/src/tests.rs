@@ -1195,13 +1195,13 @@ fn rest_migration_keeps_v2_pool_endpoints_and_lifecycle_flags() -> Result<()> {
 }
 
 #[test]
-fn usd_m_migration_keeps_v3_rest_feed_and_can_create_futures_feed() -> Result<()> {
+fn hyperliquid_migration_preserves_v4_settings_and_tombstones() -> Result<()> {
     use serde_json::json;
 
     let db = Connection::open_in_memory()?;
     db.execute_batch(
         "
-        PRAGMA user_version=3;
+        PRAGMA user_version=4;
         CREATE TABLE user_feeds (
             id TEXT PRIMARY KEY NOT NULL, connector TEXT NOT NULL, instrument TEXT NOT NULL,
             interval_minutes INTEGER NOT NULL, start TEXT NOT NULL, enabled INTEGER NOT NULL,
@@ -1209,7 +1209,9 @@ fn usd_m_migration_keeps_v3_rest_feed_and_can_create_futures_feed() -> Result<()
         ) STRICT;
         INSERT INTO user_feeds VALUES
             ('user-rest','rest_candles','ETH-USD',60,'2024-01-01',0,0,NULL,
-             'https://candles.example/ohlcv');
+             'https://candles.example/ohlcv'),
+            ('user-removed','binance_usd_m_klines','BTCUSDT',60,'2024-01-01',0,1,
+             'binance-vision-v1',NULL);
         ",
     )?;
     let queue = Queue::new(db)?;
@@ -1220,6 +1222,7 @@ fn usd_m_migration_keeps_v3_rest_feed_and_can_create_futures_feed() -> Result<()
         rest.feed.endpoint.as_deref(),
         Some("https://candles.example/ohlcv")
     );
+    assert_eq!(feeds.len(), 1);
     let futures: user_feeds::Create = serde_json::from_value(json!({
         "id": "user-futures", "connector": "binance_usd_m_klines",
         "instrument": "ETHUSDT", "interval_minutes": 60, "start": "2024-01-01",
@@ -1230,6 +1233,12 @@ fn usd_m_migration_keeps_v3_rest_feed_and_can_create_futures_feed() -> Result<()
         queue.create_user_feed(&futures)?,
         user_feeds::Mutation::Applied
     ));
+    let deleted: (bool, String) = queue.db()?.query_row(
+        "SELECT deleted, terms_acceptance FROM user_feeds WHERE id='user-removed'",
+        [],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    assert_eq!(deleted, (true, "binance-vision-v1".into()));
     assert_eq!(queue.user_feeds()?.len(), 2);
     Ok(())
 }
@@ -1411,6 +1420,17 @@ fn mock_connectors_parse_test_and_sync_through_the_dashboard_api() -> Result<()>
             .pointer("/connectors/4/params_schema/properties/instrument/enum"),
         Some(&json!(["BTCUSDT", "ETHUSDT", "SOLUSDT"]))
     );
+    assert_eq!(
+        connectors
+            .1
+            .pointer("/connectors/5/params_schema/properties/interval_minutes/enum"),
+        Some(&json!([1, 5, 15, 60, 240, 1440]))
+    );
+    assert!(
+        !user_feeds::connectors(false)
+            .to_string()
+            .contains("hyperliquid_candles")
+    );
     let definitions = [
         json!({"id":"user-pool", "connector":"uniswap_v3",
             "instrument":"0x0000000000000000000000000000000000001234",
@@ -1425,7 +1445,28 @@ fn mock_connectors_parse_test_and_sync_through_the_dashboard_api() -> Result<()>
             "interval_minutes":60, "start":"2024-02-28"}),
         json!({"id":"user-usdm", "connector":"binance_usd_m_klines", "instrument":"SOLUSDT",
             "interval_minutes":60, "start":"2024-02-28", "terms_acceptance":"binance-vision-v1"}),
+        json!({"id":"user-hl", "connector":"hyperliquid_candles",
+            "instrument":"xyz:NVDA", "interval_minutes":60, "start":"2024-02-28"}),
     ];
+    let hyperliquid: user_feeds::Create = serde_json::from_value(definitions[5].clone())?;
+    assert!(hyperliquid.valid(true));
+    assert!(!hyperliquid.valid(false));
+    for (field, invalid) in [
+        ("instrument", json!("NVDA")),
+        ("interval_minutes", json!(30)),
+        ("endpoint", json!("https://example.com/info")),
+    ] {
+        let mut input = definitions[5].clone();
+        drop(
+            input
+                .as_object_mut()
+                .ok_or("invalid test definition")?
+                .insert(field.into(), invalid),
+        );
+        let body = serde_json::to_vec(&input)?;
+        assert_eq!(request("POST", "/api/connectors/test", &body).0, 400);
+        assert_eq!(request("POST", "/api/feeds", &body).0, 400);
+    }
     let mut invalid = definitions[0].clone();
     for endpoint in [
         "http://subgraph.example/uniswap",
@@ -1496,13 +1537,36 @@ fn mock_connectors_parse_test_and_sync_through_the_dashboard_api() -> Result<()>
         assert_eq!(
             evidence.1.get("covered_count"),
             Some(&json!(
-                if matches!(id, "user-btc" | "user-rest" | "user-usdm") {
+                if matches!(id, "user-btc" | "user-rest" | "user-usdm" | "user-hl") {
                     72
                 } else {
                     3
                 }
             ))
         );
+        if id == "user-hl" {
+            assert_eq!(sample.1.pointer("/rows/0/trades"), Some(&json!(5)));
+            let job = api
+                .queue
+                .list()?
+                .into_iter()
+                .find(|job| job.feed == id)
+                .ok_or("missing job")?;
+            let start = date("2024-02-28")?;
+            let archive = root
+                .path()
+                .join("feeds/hyperliquid")
+                .join(id)
+                .join(job.id.to_string())
+                .join(start.to_string());
+            let payload: serde_json::Value =
+                serde_json::from_slice(&fs::read(archive.join("response.json"))?)?;
+            let manifest: serde_json::Value =
+                serde_json::from_slice(&fs::read(archive.join("manifest.json"))?)?;
+            assert_eq!(payload.pointer("/0/s"), Some(&json!("xyz:NVDA")));
+            assert_eq!(payload.pointer("/0/i"), Some(&json!("1h")));
+            assert_eq!(manifest.get("status"), Some(&json!("validated")));
+        }
         if id == "user-usdm" {
             assert_eq!(
                 evidence.1.pointer("/feed/source"),

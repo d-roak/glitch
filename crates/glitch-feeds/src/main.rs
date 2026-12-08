@@ -384,10 +384,11 @@ impl Api {
                 },
             };
             let result = match fetcher {
-                FetcherName::MockHyperliquid => {
+                FetcherName::MockHyperliquid if self.mock => {
                     coinbase::disk_guard(&self.root, self.min_free_bytes)
                         .and_then(|()| mock::hyperliquid(feed, &self.root, period, now, work))
                 }
+                FetcherName::MockHyperliquid => Err("mock Hyperliquid requires mock mode".into()),
                 FetcherName::UniswapV3 | FetcherName::RestCandles if self.mock => {
                     let format = match fetcher {
                         FetcherName::UniswapV3 => custom_candles::WireFormat::Uniswap,
