@@ -44,3 +44,22 @@ trial total. `GET /api/strategies/{id}/evidence` also returns their ledger
 records with their original payload text and hash. These endpoints continue to
 serve evidence after a strategy is deleted. Lab's Runs and Ledger views display
 dashboard records once their snapshot has been refreshed.
+
+Use the offline Lab CLI to associate other evidence when a strategy is known.
+Run it against the directory containing the same `registry.sqlite3` that
+feeds uses. For example, link ledger record 17 to the `breakout` strategy:
+
+```sh
+glitch-lab link-strategy 17 --kind ledger --strategy breakout --home /path/to/registry-directory
+```
+
+Record IDs are local to the registry and to the chosen kind (`run`, `ledger`,
+or `inspection`). A ledger link covers all events for that declaration,
+including its funnel idea. Links are append-only and idempotent. Verify the
+strategy ID and record before linking. The command records operator-supplied
+associations and does not infer a match from names or timestamps.
+
+The strategy's `/evidence` response includes `ideas` and `inspections` along
+with `runs`, `ledger` and `n_trials_to_date`. Inspection and ledger rows
+include their original payload text and hash. Linking evidence leaves the
+global trial count and historical gate inputs intact.

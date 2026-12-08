@@ -907,6 +907,99 @@ mod tests {
     }
 
     #[test]
+    fn strategy_api_exposes_explicit_research_links_without_rewriting_history() -> Result<()> {
+        use glitch_lab::registry_command;
+        use glitch_store::{Registry as EvidenceRegistry, Table};
+
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("registry.sqlite3");
+        let registry = EvidenceRegistry::open_rw(&path)?;
+        let run = registry.append(Table::Runs, 1, &json!({"summary": "legacy run"}))?;
+        let inspection = registry.append(
+            Table::Inspections,
+            2,
+            &json!({"observation": "legacy inspection"}),
+        )?;
+        let idea = registry.append(Table::LedgerEntries, 3, &json!({
+            "declaration_sha256": "frozen",
+            "event": {
+                "event": "idea_written", "inputs": {}, "n_trials_to_date": 0,
+                "idea": {"id": "idea-a", "run": "cohort", "hypothesis": "test", "rationale": "reason", "failure_mode": "failure"}
+            },
+        }))?;
+        let gate = registry.append(
+            Table::LedgerEntries,
+            4,
+            &json!({
+                "declaration_sha256": "frozen",
+                "event": {"event": "gate_started", "n_trials_to_date": 1},
+            }),
+        )?;
+        let frozen = registry
+            .get(Table::LedgerEntries, idea)?
+            .ok_or("missing idea")?;
+
+        let link = |id: i64, kind: &str| -> Result<()> {
+            let args = [
+                id.to_string(),
+                "--kind".into(),
+                kind.into(),
+                "--strategy".into(),
+                "breakout".into(),
+                "--home".into(),
+                dir.path().display().to_string(),
+                "--json".into(),
+            ];
+            let result = registry_command::dispatch("link-strategy", &args)
+                .ok_or("missing link-strategy command")?
+                .map_err(|error| error.to_string())?;
+            assert_eq!(serde_json::from_str::<Value>(&result)?["status"], "linked");
+            Ok(())
+        };
+        link(run, "run")?;
+        link(inspection, "inspection")?;
+        link(idea, "ledger")?;
+        link(gate, "ledger")?;
+        assert!(link(run + 1, "run").is_err());
+        assert_eq!(registry.records(Table::Artifacts)?.len(), 3);
+
+        let queue = Queue::open(
+            Connection::open_in_memory()?,
+            Some(EvidenceRegistry::open_rw(&path)?),
+        )?;
+        let api = api(queue, true)?;
+        let (status, evidence) = send(&api, "GET", "/api/strategies/breakout/evidence", None, true);
+        assert_eq!(status, 200);
+        assert_eq!(evidence["n_trials_to_date"], 1);
+        assert_eq!(evidence["runs"][0]["run"]["summary"], "legacy run");
+        assert_eq!(evidence["ideas"][0]["idea"]["id"], "idea-a");
+        assert_eq!(evidence["ledger"][0]["payload_json"], frozen.payload_json);
+        assert_eq!(
+            evidence["ledger"][0]["payload_sha256"],
+            frozen.payload_sha256
+        );
+        assert_eq!(evidence["ledger"].as_array().map(Vec::len), Some(2));
+        let stored = registry
+            .get(Table::Inspections, inspection)?
+            .ok_or("missing inspection")?;
+        assert_eq!(
+            evidence["inspections"][0]["payload_sha256"],
+            stored.payload_sha256
+        );
+        let (status, runs) = send(&api, "GET", "/api/strategies/breakout/runs", None, true);
+        assert_eq!(status, 200);
+        assert_eq!(runs["runs"], evidence["runs"]);
+        let (status, other) = send(&api, "GET", "/api/strategies/funding/evidence", None, true);
+        assert_eq!(status, 200);
+        for key in ["runs", "ledger", "ideas", "inspections"] {
+            assert_eq!(other[key], json!([]));
+        }
+        assert_eq!(other["n_trials_to_date"], 1);
+        registry.verify()?;
+        Ok(())
+    }
+
+    #[test]
     fn legacy_backfill_and_new_replay_share_lab_trial_numbers() -> Result<()> {
         use glitch_lab::evidence::dashboard;
         use glitch_store::{Registry as EvidenceRegistry, Table};

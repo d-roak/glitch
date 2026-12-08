@@ -1,11 +1,19 @@
 //! Offline commands for creating and inspecting a local research registry.
 
-use std::{error::Error, fs, io::Write, path::Path};
+use std::{error::Error, fs, io::Write, path::Path, time::SystemTime};
 
 use glitch_store::{ArtifactStore, Registry};
 use serde_json::{Map, Value, json};
 
-use crate::{declaration, evidence::TrialLedger, seed_mock::REGISTRY, study::StudyDeclaration};
+use crate::{
+    declaration,
+    evidence::{
+        TrialLedger,
+        dashboard::{self, LinkTarget},
+    },
+    seed_mock::REGISTRY,
+    study::StudyDeclaration,
+};
 
 const USAGES: &[(&str, &str)] = &[
     ("init", "glitch-lab init [--home PATH] [--json]"),
@@ -17,6 +25,10 @@ const USAGES: &[(&str, &str)] = &[
     (
         "ledger",
         "glitch-lab ledger STUDY_ID [--home PATH] [--export PATH] [--json]",
+    ),
+    (
+        "link-strategy",
+        "glitch-lab link-strategy RECORD_ID --kind run|ledger|inspection --strategy STRATEGY_ID [--home PATH] [--json]",
     ),
     ("verify", "glitch-lab verify [--home PATH] [--json]"),
 ];
@@ -38,6 +50,8 @@ fn run(command: &str, args: &[String], usage: &str) -> Result<String, Box<dyn Er
     let mut export = None;
     let mut as_json = false;
     let mut target = None;
+    let mut strategy = None;
+    let mut kind = None;
     let mut args = args.iter().map(String::as_str);
     while let Some(arg) = args.next() {
         match arg {
@@ -45,11 +59,22 @@ fn run(command: &str, args: &[String], usage: &str) -> Result<String, Box<dyn Er
             "--export" if command == "ledger" && export.is_none() => {
                 export = Some(path_argument(args.next(), usage)?);
             }
+            "--strategy" if command == "link-strategy" && strategy.is_none() => {
+                strategy = Some(args.next().ok_or(usage)?);
+            }
+            "--kind" if command == "link-strategy" && kind.is_none() => {
+                kind = Some(match args.next() {
+                    Some("run") => LinkTarget::Run,
+                    Some("ledger") => LinkTarget::Ledger,
+                    Some("inspection") => LinkTarget::Inspection,
+                    _ => return Err(format!("Usage: {usage}").into()),
+                });
+            }
             "--json" if !as_json => as_json = true,
             value
                 if !value.starts_with('-')
                     && target.is_none()
-                    && matches!(command, "declare" | "plan" | "ledger") =>
+                    && matches!(command, "declare" | "plan" | "ledger" | "link-strategy") =>
             {
                 target = Some(value);
             }
@@ -85,6 +110,21 @@ fn run(command: &str, args: &[String], usage: &str) -> Result<String, Box<dyn Er
             } else {
                 plan(study)?
             }
+        }
+        ("link-strategy", Some(record)) => {
+            let strategy = strategy.ok_or(usage)?;
+            let kind = kind.ok_or(usage)?;
+            if !registry.is_file() {
+                return Err("expected an initialized registry".into());
+            }
+            let mut db = Registry::open_rw(&registry)?;
+            let now = i64::try_from(
+                SystemTime::now()
+                    .duration_since(SystemTime::UNIX_EPOCH)?
+                    .as_millis(),
+            )?;
+            dashboard::link_strategy(&mut db, now, strategy, kind, record.parse()?)?;
+            json!({"status": "linked", "strategy_id": strategy, "record_id": record, "kind": kind})
         }
         ("verify", None) => {
             let db = Registry::open_ro(&registry)?;
