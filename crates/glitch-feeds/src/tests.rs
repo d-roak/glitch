@@ -1160,6 +1160,41 @@ fn binance_symbol_migration_retains_existing_terms_and_tombstones() -> Result<()
 }
 
 #[test]
+fn rest_migration_keeps_v2_pool_endpoints_and_lifecycle_flags() -> Result<()> {
+    let mut db = Connection::open_in_memory()?;
+    db.execute_batch(
+        "
+        PRAGMA user_version=2;
+        CREATE TABLE user_feeds (
+            id TEXT PRIMARY KEY NOT NULL, connector TEXT NOT NULL, instrument TEXT NOT NULL,
+            interval_minutes INTEGER NOT NULL, start TEXT NOT NULL, enabled INTEGER NOT NULL,
+            deleted INTEGER NOT NULL, terms_acceptance TEXT, endpoint TEXT
+        ) STRICT;
+        INSERT INTO user_feeds VALUES
+            ('user-pool','uniswap_v3','0x0000000000000000000000000000000000001234',
+             1440,'2024-01-01',0,1,NULL,'https://subgraph.example/uniswap');
+        ",
+    )?;
+    crate::user_feeds::migrate(&mut db)?;
+    let saved = db.query_row(
+        "SELECT endpoint, enabled, deleted FROM user_feeds WHERE id='user-pool'",
+        [],
+        |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, bool>(1)?,
+                row.get::<_, bool>(2)?,
+            ))
+        },
+    )?;
+    assert_eq!(
+        saved,
+        ("https://subgraph.example/uniswap".into(), false, true)
+    );
+    Ok(())
+}
+
+#[test]
 fn mock_feeds_use_provider_parsers_and_read_api_over_inclusive_ranges() -> Result<()> {
     use serde_json::json;
 
@@ -1324,11 +1359,20 @@ fn mock_connectors_parse_test_and_sync_through_the_dashboard_api() -> Result<()>
         connectors.1.pointer("/connectors/2/kind"),
         Some(&json!("uniswap_v3"))
     );
+    assert_eq!(
+        connectors
+            .1
+            .pointer("/connectors/3/params_schema/properties/endpoint/title"),
+        Some(&json!("REST HTTPS endpoint"))
+    );
     let definitions = [
         json!({"id":"user-pool", "connector":"uniswap_v3",
             "instrument":"0x0000000000000000000000000000000000001234",
             "interval_minutes":1440, "start":"2024-02-28",
             "endpoint":"https://subgraph.example/uniswap"}),
+        json!({"id":"user-rest", "connector":"rest_candles",
+            "instrument":"ETH-USD", "interval_minutes":60, "start":"2024-02-28",
+            "endpoint":"https://candles.example/ohlcv"}),
         json!({"id":"user-eth", "connector":"binance_klines", "instrument":"ETHUSDT",
             "interval_minutes":1440, "start":"2024-02-28", "terms_acceptance":"binance-vision-v1"}),
         json!({"id":"user-btc", "connector":"coinbase_candles", "instrument":"BTC-USD",
@@ -1362,13 +1406,17 @@ fn mock_connectors_parse_test_and_sync_through_the_dashboard_api() -> Result<()>
         let body = serde_json::to_vec(&definition)?;
         let sample = request("POST", "/api/connectors/test", &body);
         assert_eq!(sample.0, 200, "{sample:?}");
-        let close = if id == "user-pool" { "101" } else { "102" };
+        let close = match id {
+            "user-pool" => "101",
+            "user-rest" => "201",
+            _ => "102",
+        };
         assert_eq!(sample.1.pointer("/rows/0/close"), Some(&json!(close)));
         assert_eq!(request("GET", &detail, b"").0, 404);
         assert!(!root.path().join("feeds").exists() || id != "user-pool");
         assert_eq!(request("POST", "/api/feeds", &body).0, 201);
         let edit = br#"{"endpoint":"https://new.example/uniswap"}"#;
-        if id == "user-pool" {
+        if matches!(id, "user-pool" | "user-rest") {
             assert_eq!(request("PATCH", &path, edit).0, 200);
             assert_eq!(
                 request("GET", &detail, b"").1.pointer("/feed/endpoint"),
@@ -1378,7 +1426,7 @@ fn mock_connectors_parse_test_and_sync_through_the_dashboard_api() -> Result<()>
         let sync = format!("{path}/sync");
         let period = br#"{"period":"2024-02-28..2024-03-01"}"#;
         assert_eq!(request("POST", &sync, period).0, 202);
-        if id == "user-pool" {
+        if matches!(id, "user-pool" | "user-rest") {
             assert_eq!(request("PATCH", &path, edit).0, 409);
         }
         assert!(api.run_next()?);
@@ -1391,7 +1439,11 @@ fn mock_connectors_parse_test_and_sync_through_the_dashboard_api() -> Result<()>
         assert_eq!(evidence.1.get("live_eligible"), Some(&json!(false)));
         assert_eq!(
             evidence.1.get("covered_count"),
-            Some(&json!(if id == "user-btc" { 72 } else { 3 }))
+            Some(&json!(if matches!(id, "user-btc" | "user-rest") {
+                72
+            } else {
+                3
+            }))
         );
         assert_eq!(request("PATCH", &path, br#"{"enabled":false}"#).0, 200);
         assert_eq!(request("POST", &sync, period).0, 409);

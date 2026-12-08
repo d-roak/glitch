@@ -65,11 +65,11 @@ function FeedControls({ enabled, endpoint, canEditEndpoint, setEndpoint, setEnab
       const value = new FormData(event.currentTarget).get("endpoint")
       if (typeof value === "string") void run(() => setEndpoint(value))
     }}>
-      <label className="grid min-w-0 flex-1 gap-1.5 text-sm">Subgraph HTTPS endpoint
+      <label className="grid min-w-0 flex-1 gap-1.5 text-sm">HTTPS endpoint
         <Input name="endpoint" key={endpoint} defaultValue={endpoint} type="url" required disabled={busy} />
       </label>
       <Button size="sm" type="submit" variant="outline" disabled={busy}>Save endpoint</Button>
-    </form> : <p className="break-all text-sm text-muted-foreground">Subgraph endpoint · {endpoint}</p>)}
+    </form> : <p className="break-all text-sm text-muted-foreground">HTTPS endpoint · {endpoint}</p>)}
     {confirm && <p className="text-sm">Remove this feed from the dashboard? Its archive and job history are kept.</p>}
     <div className="flex flex-wrap gap-2">
       {confirm ? <>

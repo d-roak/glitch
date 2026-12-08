@@ -2,12 +2,12 @@ mod backtests;
 mod binance;
 mod coinbase;
 mod coverage;
+mod custom_candles;
 mod freshness;
 mod http;
 mod mock;
 mod queue;
 mod strategies;
-mod uniswap;
 mod user_feeds;
 
 use std::{
@@ -385,14 +385,23 @@ impl Api {
                     coinbase::disk_guard(&self.root, self.min_free_bytes)
                         .and_then(|()| mock::hyperliquid(feed, &self.root, period, now, work))
                 }
-                FetcherName::UniswapV3 if self.mock => uniswap::Uniswap {
-                    feed,
-                    root: &self.root,
-                    period,
-                    min_free_bytes: self.min_free_bytes,
+                FetcherName::UniswapV3 | FetcherName::RestCandles if self.mock => {
+                    let format = match fetcher {
+                        FetcherName::UniswapV3 => custom_candles::WireFormat::Uniswap,
+                        _ => custom_candles::WireFormat::Rest,
+                    };
+                    custom_candles::CustomCandles {
+                        format,
+                        feed,
+                        root: &self.root,
+                        period,
+                        min_free_bytes: self.min_free_bytes,
+                    }
+                    .run(work)
                 }
-                .run(work),
-                FetcherName::UniswapV3 => Err("Uniswap requires mock mode".into()),
+                FetcherName::UniswapV3 | FetcherName::RestCandles => {
+                    Err("custom candle feeds require mock mode".into())
+                }
                 FetcherName::Noop => Noop.run(work),
                 FetcherName::CoinbaseCandles => Coinbase {
                     feed,
