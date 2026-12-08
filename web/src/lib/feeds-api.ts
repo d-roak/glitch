@@ -264,9 +264,10 @@ export function createFeedsClient(fetcher: typeof fetch = (...args) => fetch(...
       if (demo) {
         return demo.jobs()
       }
+      const result = await body(await request("/api/jobs"))
       return {
-        jobs: listOf(await body(await request("/api/jobs")), "jobs", isJob),
-        cancelDisabledReason: noCancel,
+        jobs: listOf(result, "jobs", isJob),
+        cancelDisabledReason: record(result) && result.cancel_queued === true ? null : noCancel,
       }
     },
     async health(): Promise<{ feeds: HealthEntry[] }> {
@@ -292,10 +293,15 @@ export function createFeedsClient(fetcher: typeof fetch = (...args) => fetch(...
       return { job_id: result.job_id }
     },
     async cancel(jobId: number): Promise<void> {
-      if (!demo) {
-        throw new Error(noCancel)
+      if (!Number.isSafeInteger(jobId) || jobId < 1) throw new Error("Invalid job ID")
+      if (demo) {
+        demo.cancel(jobId)
+        return
       }
-      demo.cancel(jobId)
+      const result = await body(await request(`/api/jobs/${jobId}/cancel`, { method: "POST" }))
+      if (!record(result) || result.cancelled !== true) {
+        throw new Error("Feed API returned an invalid cancellation receipt")
+      }
     },
   }
 }

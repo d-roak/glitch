@@ -40,6 +40,12 @@ fn job(row: &rusqlite::Row<'_>) -> rusqlite::Result<Job> {
     })
 }
 
+pub(crate) enum Cancel {
+    Cancelled,
+    NotQueued,
+    Missing,
+}
+
 pub(crate) struct Queue(Mutex<Connection>);
 
 impl Queue {
@@ -247,6 +253,28 @@ impl Queue {
         )?;
         tx.commit()?;
         Ok(())
+    }
+
+    pub fn cancel_queued(&self, id: i64) -> Result<Cancel> {
+        let db = self.db()?;
+        let changed = db.execute(
+            "UPDATE feed_jobs SET state='cancelled', finished_at=unixepoch()
+             WHERE id=?1 AND state='queued'",
+            [id],
+        )?;
+        if changed == 1 {
+            return Ok(Cancel::Cancelled);
+        }
+        let state: Option<String> = db
+            .query_row("SELECT state FROM feed_jobs WHERE id=?1", [id], |row| {
+                row.get(0)
+            })
+            .optional()?;
+        Ok(match state.as_deref() {
+            Some("cancelled") => Cancel::Cancelled,
+            Some(_) => Cancel::NotQueued,
+            None => Cancel::Missing,
+        })
     }
 
     pub fn cancel_unavailable(&self, id: i64) -> Result<()> {

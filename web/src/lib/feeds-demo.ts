@@ -205,7 +205,9 @@ export function createDemoFeeds(initialPeriod: string, now: () => number) {
     cancel(id: number) {
       jobs()
       const job = records.find(({ job }) => job.id === id)?.job
-      if (!job || !active(job)) throw new Error("Job is no longer active")
+      if (!job) throw new Error("Unknown job")
+      if (job.state === "cancelled") return
+      if (job.state !== "queued") throw new Error("Only queued jobs can be cancelled")
       job.state = "cancelled"
       job.finished_at = Math.floor(now() / 1000)
     },
