@@ -18,6 +18,7 @@ Use the Rust operator CLI and Python research package for new work.
 
 - [Solana memecoin paper pipeline](solana-memecoin.md): Glitch core, public data limits, and study evidence.
 - [International Polymarket](polymarket.md): contract rules, fee-aware paired outcomes, capped entries, synthetic tests and the HTTP 451 live-access blocker.
+- [Deferred Polymarket inputs](polymarket-research-backlog.md): unstarted open-interest, liquidation, sentiment and on-chain ideas.
 - [Polymarket synthetic results](experiments/polymarket-scenarios-001.md): 60 deterministic accounting checks, with no market-profit claim.
 - [Public-wallet and copy-trading research](polymarket-copy-trading.md): screening hypotheses, delayed-copy protocol and reasons wallet profits may not be reproducible.
 - [Internet research ledger](experiments/internet-research-001.md): published ideas, all attempted comparisons and source-quality remarks.
