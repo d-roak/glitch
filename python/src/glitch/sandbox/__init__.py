@@ -12,6 +12,7 @@ from pathlib import Path
 from threading import Event
 from time import monotonic
 from typing import TypedDict, Unpack
+from uuid import uuid4
 
 from glitch.engine import replay_hourly
 
@@ -19,6 +20,7 @@ HOUR_MS = 3_600_000
 MAX_BARS = 10_000
 MAX_INPUT = 4 * 1024 * 1024
 WALL_SECONDS = 12.0
+MEMORY_BYTES = 128 * 1024 * 1024
 
 type Bar = tuple[int, str, str, str, str]
 type Funding = tuple[int, str]
@@ -33,7 +35,7 @@ class SandboxCancelled(SandboxError):
     """The operator cancelled the run."""
 
 
-@dataclass(frozen=True)
+@dataclass
 class LookaheadViolation(SandboxError):
     prefix_bars: int
     mismatch_bar: int
@@ -75,6 +77,8 @@ def _command() -> list[str]:
         "--disable-userns",
         "--die-with-parent",
         "--clearenv",
+        "--hostname",
+        "glitch-strategy",
         "--cap-drop",
         "ALL",
     ]
@@ -99,6 +103,36 @@ def _command() -> list[str]:
         )
     )
     return command
+
+
+def _scoped_command(command: list[str]) -> list[str]:
+    scope = f"glitch-strategy-{uuid4().hex}.scope"
+    memory = str(MEMORY_BYTES)
+    return [
+        "/usr/bin/systemd-run",
+        "--user",
+        "--scope",
+        "--quiet",
+        "--collect",
+        f"--unit={scope}",
+        f"--property=MemoryMax={memory}",
+        "--property=MemorySwapMax=0",
+        f"--property=RuntimeMaxSec={WALL_SECONDS}s",
+        "--property=TimeoutStopSec=1s",
+        "--",
+        "/usr/bin/python3.12",
+        "-I",
+        "-S",
+        "-B",
+        str(Path(__file__).resolve().with_name("_scope.py")),
+        scope,
+        memory,
+        *command,
+    ]
+
+
+def _scope_environment() -> dict[str, str]:
+    return {"XDG_RUNTIME_DIR": f"/run/user/{os.getuid()}"}
 
 
 def _check_deadline(cancel: Event, deadline: float) -> None:
@@ -156,11 +190,11 @@ def _run(
         raise SandboxError("Strategy exceeded its input budget")
     try:
         process = subprocess.Popen(
-            _command(),
+            _scoped_command(_command()),
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
-            env={},
+            env=_scope_environment(),
             close_fds=True,
             start_new_session=True,
         )
@@ -177,7 +211,7 @@ def _run(
                 except ProcessLookupError:
                     pass
     if process.returncode:
-        raise SandboxError("Sandbox setup failed or the strategy failed before returning signals")
+        raise SandboxError("Sandbox or memory scope setup failed, or the strategy failed before returning signals")
     return _decode(output, len(bars))
 
 

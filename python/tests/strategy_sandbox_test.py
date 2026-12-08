@@ -1,6 +1,8 @@
 import json
 import os
 import subprocess
+from collections.abc import Iterator
+from contextlib import contextmanager
 from decimal import Decimal
 from pathlib import Path
 from threading import Event, Timer
@@ -9,6 +11,7 @@ from time import monotonic
 import pytest
 from glitch.sandbox import (
     HOUR_MS,
+    MEMORY_BYTES,
     Bar,
     LookaheadViolation,
     ReplayConfig,
@@ -16,6 +19,8 @@ from glitch.sandbox import (
     SandboxError,
     _decode,
     _run,
+    _scope_environment,
+    _scoped_command,
     backtest,
 )
 
@@ -37,8 +42,13 @@ def strategy(body: str) -> str:
 
 @pytest.fixture(scope="module")
 def bubblewrap() -> None:
+    def unavailable(reason: str) -> None:
+        if os.environ.get("GLITCH_REQUIRE_SANDBOX_TESTS") == "1":
+            pytest.fail(reason)
+        pytest.skip(reason)
+
     if not Path("/usr/bin/bwrap").is_file():
-        pytest.skip("Bubblewrap is not installed")
+        unavailable("Bubblewrap is not installed")
     probe = subprocess.run(
         [
             "/usr/bin/bwrap",
@@ -57,8 +67,18 @@ def bubblewrap() -> None:
         check=False,
     )
     if "No permissions to create new namespace" in probe.stderr or "Operation not permitted" in probe.stderr:
-        pytest.skip("Host policy blocks Bubblewrap namespaces")
+        unavailable("Host policy blocks Bubblewrap namespaces")
     assert "execvp /no-such-executable: No such file or directory" in probe.stderr
+    scope = subprocess.run(
+        _scoped_command(["/usr/bin/true"]),
+        env=_scope_environment(),
+        capture_output=True,
+        text=True,
+        timeout=5,
+        check=False,
+    )
+    if scope.returncode != 0:
+        unavailable(f"Cannot create a verified user memory scope: {scope.stderr.strip()}")
 
 
 def test_cancel_before_launch() -> None:
@@ -106,6 +126,7 @@ def test_host_boundary(bubblewrap: None, tmp_path: Path, monkeypatch: pytest.Mon
         source = strategy(
             "import errno, os, socket\n"
             "assert not os.environ\n"
+            "assert os.uname().nodename == 'glitch-strategy'\n"
             "assert not os.path.exists(params[0])\n"
             "assert not any(os.path.exists(p) for p in ('/proc', '/home', '/etc', '/root'))\n"
             "try:\n os.fstat(params[1])\nexcept OSError as error:\n assert error.errno == errno.EBADF\n"
@@ -158,6 +179,80 @@ def test_process_and_memory_limits(bubblewrap: None) -> None:
 def test_rejects_unusable_strategy(bubblewrap: None, body: str, error: str) -> None:
     with pytest.raises(SandboxError, match=error):
         _run(strategy(body), BARS, [], None, Event(), monotonic() + 8)
+
+
+@pytest.mark.parametrize(
+    ("name", "arguments"),
+    [
+        ("shmget", "0, 0, 0"),
+        ("msgget", "0x715ba, 0"),
+        ("semget", "0, -1, 0"),
+        ("mq_open", "b'/invalid/name', 0"),
+        ("memfd_create", "b'probe', -1"),
+    ],
+)
+def test_ipc_allocators_are_denied(bubblewrap: None, name: str, arguments: str) -> None:
+    source = strategy(
+        "import ctypes, errno\n"
+        "libc = ctypes.CDLL('/lib/x86_64-linux-gnu/libc.so.6', use_errno=True)\n"
+        f"assert libc.{name}({arguments}) == -1\n"
+        "assert ctypes.get_errno() == errno.EPERM\n"
+        "return array('b', [0] * len(batch.candles))"
+    )
+    assert _run(source, BARS, [], None, Event(), monotonic() + 5) == [0] * len(BARS)
+
+
+def test_memory_scope_enforces_kernel_limit(bubblewrap: None) -> None:
+    # Trusted test program, with no worker RLIMIT_AS, exercises the cgroup itself.
+    command = _scoped_command(
+        ["/usr/bin/python3.12", "-I", "-S", "-c", f"bytearray({MEMORY_BYTES + 16 * 1024 * 1024})"]
+    )
+    result = subprocess.run(
+        command,
+        env=_scope_environment(),
+        capture_output=True,
+        timeout=8,
+        check=False,
+    )
+    assert result.returncode == -9, result.stderr.decode()
+
+
+@pytest.mark.parametrize(
+    ("expected", "actual"),
+    [
+        (f"--property=MemoryMax={MEMORY_BYTES}", f"--property=MemoryMax={MEMORY_BYTES - 4096}"),
+        ("--property=MemorySwapMax=0", "--property=MemorySwapMax=4096"),
+    ],
+)
+def test_memory_scope_refuses_unverified_limits(
+    bubblewrap: None,
+    tmp_path: Path,
+    expected: str,
+    actual: str,
+) -> None:
+    marker = tmp_path / "launched"
+    command = _scoped_command(["/usr/bin/touch", str(marker)])
+    # Change the limit applied by systemd while keeping the trusted check intact.
+    command[command.index(expected)] = actual
+    result = subprocess.run(
+        command,
+        env=_scope_environment(),
+        capture_output=True,
+        timeout=5,
+        check=False,
+    )
+    assert b"Sandbox memory scope could not be verified" in result.stderr
+    assert result.returncode != 0
+    assert not marker.exists()
+
+
+def test_lookahead_violation_unwinds_through_contextmanager() -> None:
+    @contextmanager
+    def enclosing_trial() -> Iterator[None]:
+        yield
+
+    with pytest.raises(LookaheadViolation, match="bar 3 on replay of 6 bars"), enclosing_trial():
+        raise LookaheadViolation(6, 3)
 
 
 def test_wall_timeout_and_cancellation(bubblewrap: None) -> None:

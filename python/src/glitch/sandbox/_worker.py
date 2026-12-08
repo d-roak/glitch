@@ -49,28 +49,27 @@ def _restrict() -> None:
     seccomp.seccomp_load.argtypes = [ctypes.c_void_p]
     seccomp.seccomp_release.argtypes = [ctypes.c_void_p]
     seccomp.seccomp_release.restype = None
-    context = seccomp.seccomp_init(0x7FFF0000)  # SCMP_ACT_ALLOW
+    context = seccomp.seccomp_init(0x00050000 | errno.EPERM)  # SCMP_ACT_ERRNO
     if not context:
         raise RuntimeError("Could not initialize sandbox syscall filter")
     try:
-        for name in (
-            b"clone",
-            b"clone3",
-            b"fork",
-            b"vfork",
-            b"socket",
-            b"socketpair",
-            b"io_uring_setup",
-            b"ptrace",
-            b"process_vm_readv",
-            b"process_vm_writev",
-            b"pidfd_getfd",
-            b"add_key",
-            b"request_key",
-            b"keyctl",
-        ):
+        allow = 0x7FFF0000  # SCMP_ACT_ALLOW
+        # CPython, read-only module imports, and ordinary files on private tmpfs.
+        # IPC objects, executable launches, process creation and sockets are denied.
+        for name in b"""
+            read write readv writev close lseek pread64 pwrite64
+            fstat newfstatat statx stat lstat getdents64 openat access faccessat faccessat2
+            readlink readlinkat getcwd chdir fchdir
+            mkdir mkdirat unlink unlinkat rmdir rename renameat renameat2
+            truncate ftruncate fsync fdatasync umask fcntl dup dup2 dup3
+            mmap munmap mprotect mremap madvise brk
+            clock_gettime clock_getres clock_nanosleep nanosleep gettimeofday
+            futex rt_sigaction rt_sigprocmask rt_sigreturn sigaltstack restart_syscall
+            getrandom getpid gettid getppid getuid geteuid getgid getegid uname
+            exit exit_group
+        """.split():
             number = seccomp.seccomp_syscall_resolve_name(name)
-            if number < 0 or seccomp.seccomp_rule_add(context, 0x00050000 | errno.EPERM, number, 0):
+            if number < 0 or seccomp.seccomp_rule_add(context, allow, number, 0):
                 raise RuntimeError("Could not configure sandbox syscall filter")
         if seccomp.seccomp_load(context):
             raise RuntimeError("Could not load sandbox syscall filter")
