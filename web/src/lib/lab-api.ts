@@ -82,9 +82,9 @@ const demo: LabReports = {
     strategies: [{
       id: "Example candidate", quote_unit: "USDC", stress_gate_passed: false,
       levels: [
-        { relative_intensity: "0.5x", net_profit: "10", fill_count: 7, blocked_loss_reserve: "1" },
-        { relative_intensity: "1x", net_profit: "-2", fill_count: 4, blocked_loss_reserve: "2" },
-        { relative_intensity: "2x", net_profit: "-5", fill_count: 1, blocked_loss_reserve: "3" },
+        { relative_intensity: "0x", net_profit: "10", fill_count: 7, blocked_loss_reserve: "1" },
+        { relative_intensity: "0.5x", net_profit: "-2", fill_count: 4, blocked_loss_reserve: "2" },
+        { relative_intensity: "1x", net_profit: "-5", fill_count: 1, blocked_loss_reserve: "3" },
       ],
     }],
   },

@@ -431,12 +431,12 @@ fn maker_competition_route_renders_the_same_sensitivity_as_static_export() {
     assert_eq!(data.pointer("/model/seed").unwrap().as_u64(), Some(437));
     assert_eq!(data.pointer("/strategies/0/id").unwrap(), "<script>");
     assert_eq!(
-        data.pointer("/strategies/0/levels/0/relative_intensity")
+        data.pointer("/strategies/0/levels/1/relative_intensity")
             .unwrap(),
         "0.5x"
     );
     assert_eq!(
-        data.pointer("/strategies/0/levels/1/blocked_loss_reserve")
+        data.pointer("/strategies/0/levels/2/blocked_loss_reserve")
             .unwrap(),
         "2.50"
     );
