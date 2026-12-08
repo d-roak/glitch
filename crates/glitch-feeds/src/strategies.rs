@@ -108,6 +108,9 @@ pub fn route(api: &Api, method: &str, path: &str, query: &str, body: &[u8]) -> R
     if matches!(method, "GET" | "DELETE") && !body.is_empty() {
         return Ok(error(400, "unexpected body"));
     }
+    if path == "/api/backtests/archives" && method == "GET" && query.is_empty() {
+        return backtests::catalog(api);
+    }
     if path == "/api/backtests" || path.starts_with("/api/backtests/") {
         return backtests::route(&api.queue, method, path, query, body);
     }
@@ -129,15 +132,7 @@ pub fn route(api: &Api, method: &str, path: &str, query: &str, body: &[u8]) -> R
     };
     if let Some(id) = tail.strip_suffix("/backtests").filter(|id| valid_id(id)) {
         return if method == "POST" {
-            backtests::enqueue(
-                &api.queue,
-                id,
-                body,
-                &backtests::RegistryArchives {
-                    registry: &api.registry,
-                    mock: api.mock,
-                },
-            )
+            backtests::enqueue(&api.queue, id, body, api)
         } else {
             Ok(error(405, "method not allowed"))
         };

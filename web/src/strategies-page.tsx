@@ -9,8 +9,7 @@ import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, Di
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Skeleton } from "@/components/ui/skeleton"
-import { createFeedsClient, loadBacktestArchives, type DatasetSummary } from "@/lib/feeds-api"
-import { activeRun, createStrategiesClient, parseBacktest, strategyHref, type Backtest, type Id, type RunEntry, type Strategy, type StrategyDetail } from "@/lib/strategies-api"
+import { activeRun, createStrategiesClient, parseBacktest, strategyHref, type Backtest, type BacktestArchive, type Id, type RunEntry, type Strategy, type StrategyDetail } from "@/lib/strategies-api"
 import { RunStatus, StrategyResult } from "./strategy-results"
 import { PerformanceRadar } from "./performance-radar"
 
@@ -21,7 +20,6 @@ function PythonEditor(props: ComponentProps<typeof LazyPythonEditor>) {
 }
 
 const api = createStrategiesClient()
-const feedsApi = createFeedsClient()
 const templates = {
   "Flat baseline": `from array import array
 
@@ -143,12 +141,16 @@ function StrategyList({ navigate }: { navigate: (href: string) => void }) {
   </div>
 }
 
-function BacktestForm({ feeds, version, dirty, disabled, start }: {
-  feeds: DatasetSummary[]; version: string; dirty: boolean; disabled: boolean; start: (form: FormData) => void
+function BacktestForm({ feeds, mock, version, dirty, disabled, start }: {
+  feeds: BacktestArchive[]; mock: boolean; version: string; dirty: boolean; disabled: boolean; start: (form: FormData) => void
 }) {
-  const [feed, setFeed] = useState("")
+  const [selected, setFeed] = useState("")
+  const archive = feeds.find(({ id }) => id === selected) ?? feeds[0]
+  const feed = archive?.id ?? ""
+  const utc = (ms: number) => new Date(ms).toISOString().slice(0, 16)
   return <Card>
     <CardHeader><CardTitle>Backtest <code className="text-sm">{version.slice(0, 12)}</code></CardTitle>
+      {mock && <Badge variant="outline" className="w-fit">MOCK</Badge>}
       <CardDescription>{dirty ? "This run uses the saved source. Save a new version to run your draft." : "Choose an hourly archive and UTC hours. The end is exclusive."}</CardDescription>
     </CardHeader>
     <CardContent>
@@ -160,14 +162,21 @@ function BacktestForm({ feeds, version, dirty, disabled, start }: {
       }}>
         <div className="grid gap-2 text-sm font-medium">
           <label htmlFor="backtest-feed">Hourly candle feed</label>
-          <Options id="backtest-feed" value={feed} onChange={setFeed} placeholder={feeds.length ? "Select a feed" : "No hourly feeds available"}
-            options={feeds.map(({ feed }) => ({ value: feed.id, label: feed.id }))} />
+          <Options id="backtest-feed" value={feed} onChange={setFeed} placeholder="No hourly archives with coverage"
+            options={feeds.map(({ id }) => ({ value: id, label: id }))} />
         </div>
-        <div className="grid grid-cols-2 gap-3">
-          <label className="grid gap-2 text-sm font-medium">Start (UTC)<Input name="start" type="datetime-local" step={3600} required /></label>
-          <label className="grid gap-2 text-sm font-medium">End (UTC)<Input name="end" type="datetime-local" step={3600} required /></label>
+        {archive && <details className="text-sm text-muted-foreground" open={archive.ranges.length === 1}>
+          <summary>Available UTC ranges ({archive.ranges.length})</summary>
+          <ul className="mt-1 max-h-32 overflow-auto">
+            {archive.ranges.map(([from, to]) => <li key={from}>{utc(from).replace("T", " ")} → {utc(to).replace("T", " ")}</li>)}
+          </ul>
+        </details>}
+        <div key={feed} className="grid grid-cols-2 gap-3">
+          <label className="grid gap-2 text-sm font-medium">Start (UTC)<Input name="start" type="datetime-local" step={3600} defaultValue={archive && utc(archive.start)} required /></label>
+          <label className="grid gap-2 text-sm font-medium">End (UTC)<Input name="end" type="datetime-local" step={3600} defaultValue={archive && utc(archive.end)} required /></label>
         </div>
-        <label className="grid gap-2 text-sm font-medium">Fee (basis points)<Input name="fee_bps" type="number" step="any" min="0" max="10000" required /></label>
+        <label className="grid gap-2 text-sm font-medium">Fee (basis points)<Input key={String(mock)} name="fee_bps" type="number" step="any" min="0" max="10000" defaultValue={mock ? "4.5" : undefined} required /></label>
+        {mock && <p className="text-sm text-muted-foreground">Mock replay assumes zero funding.</p>}
         <label className="grid gap-2 text-sm font-medium">Parameters (JSON)
           <textarea name="params" defaultValue="{}" required rows={3}
             className="rounded-md border bg-input/30 px-3 py-2 font-mono text-sm focus-visible:outline-ring" />
@@ -270,7 +279,8 @@ function StrategyWorkspace({ id, tab, navigate }: { id: string; tab: string; nav
   const [feedError, setFeedError] = useState<string | null>(null)
   const [notice, setNotice] = useState("")
   const [busy, setBusy] = useState(false)
-  const [feeds, setFeeds] = useState<DatasetSummary[]>([])
+  const [feeds, setFeeds] = useState<BacktestArchive[]>([])
+  const [mock, setMock] = useState(false)
   const [retry, setRetry] = useState(0)
   const [revision, setRevision] = useState(0)
   const [selected, setSelected] = useState("")
@@ -292,13 +302,21 @@ function StrategyWorkspace({ id, tab, navigate }: { id: string; tab: string; nav
       }
     }
     void load()
-    loadBacktestArchives(feedsApi, new Date().toISOString().slice(0, 7)).then(archives => {
-      if (!closed) {
+    let timer: ReturnType<typeof setTimeout>
+    async function loadArchives() {
+      try {
+        const { archives, mock } = await api.archives()
+        if (closed) return
         setFeeds(archives)
+        setMock(mock)
         setFeedError(null)
+        if (mock && !archives.length) timer = setTimeout(() => { void loadArchives() }, 3000)
+      } catch (error) {
+        if (!closed) setFeedError(errorText(error))
       }
-    }, error => { if (!closed) setFeedError(errorText(error)) })
-    return () => { closed = true }
+    }
+    void loadArchives()
+    return () => { closed = true; clearTimeout(timer) }
   }, [id, retry])
 
   async function action(operation: () => Promise<void>) {
@@ -389,7 +407,7 @@ function StrategyWorkspace({ id, tab, navigate }: { id: string; tab: string; nav
       )}
       {tab === "backtests" && <div className="grid gap-2">
           <Failure error={feedError} />
-          <BacktestForm feeds={feeds} version={version} dirty={dirty && !historical} disabled={busy}
+          <BacktestForm feeds={feeds} mock={mock} version={version} dirty={dirty && !historical} disabled={busy}
             start={form => void action(async () => {
               const run = await api.start(id, parseBacktest(version, form))
               setSelected(String(run))

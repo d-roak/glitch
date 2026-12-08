@@ -7,6 +7,7 @@ pub mod binance;
 mod client;
 pub mod coinbase;
 pub mod hyperliquid_history;
+pub mod mock_candles;
 pub mod observe;
 mod pacing;
 pub mod solana;

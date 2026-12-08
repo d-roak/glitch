@@ -108,10 +108,19 @@ impl WireFormat {
             Self::Rest => {
                 let rows: Vec<_> = (start..end)
                     .step_by(usize::try_from(interval)?)
-                    .map(|minute| json!({
-                        "start_ms": minute * MINUTE_MS,
-                        "open": "200", "high": "202", "low": "199", "close": "201", "volume": "50",
-                    }))
+                    .map(|minute| {
+                        let time = minute * MINUTE_MS;
+                        let [open, high, low, close] = if interval == 60 {
+                            glitch_collect::mock_candles::prices(time.unsigned_abs(), 3_600_000)
+                        } else {
+                            [100, 102, 99, 101]
+                        };
+                        json!({
+                            "start_ms": time, "open": (open + 100).to_string(),
+                            "high": (high + 100).to_string(), "low": (low + 100).to_string(),
+                            "close": (close + 100).to_string(), "volume": "50",
+                        })
+                    })
                     .collect();
                 Ok(serde_json::to_vec(&json!({
                     "symbol": instrument, "interval_minutes": interval, "candles": rows,

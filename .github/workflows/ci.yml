@@ -24,6 +24,8 @@ jobs:
           GLITCH_FEEDS_PROXY_TOKEN_FILE: /dev/null
         run: docker compose -f compose.yaml -f deploy/proxy.compose.yaml config --quiet
       - name: Build and check the feeds, Lab and strategy runner containers
+        env:
+          GLITCH_DASHBOARD_BROWSER_SMOKE: "1"
         run: bash deploy/check-feeds-container.sh
 
   verify:

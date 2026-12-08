@@ -61,12 +61,26 @@ impl SandboxRunner {
 
         // Private files bound launch I/O without blocking the cancellation loop.
         // Stdin is a lease: closing it (also on service exit) cancels the supervisor.
+        let mock_bars =
+            if work.archive.mock && !work.archive.path.starts_with("feeds/mock-backtests") {
+                Some(crate::backtests::mock_bars(&work).map_err(|error| {
+                    let message = error.to_string();
+                    if message.starts_with("Hourly archive has a coverage gap") {
+                        message
+                    } else {
+                        "Mock hourly archive page missing or invalid".into()
+                    }
+                })?)
+            } else {
+                None
+            };
         let mut input = tempfile::NamedTempFile::new()?;
         serde_json::to_writer(
             &mut input,
             &json!({
                 "root": work.archive_root,
                 "archive": work.archive,
+                "mock_bars": mock_bars,
                 "request": work.request,
                 "fee_bps": work.request.fee_bps.to_string(),
                 "source": work.source,

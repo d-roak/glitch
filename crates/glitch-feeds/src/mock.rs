@@ -299,54 +299,6 @@ fn archive_size(path: &Path) -> Result<u64> {
     })
 }
 
-pub(crate) fn backtest_path(id: &str) -> std::path::PathBuf {
-    Path::new("feeds/mock-backtests").join(format!("{id}.json"))
-}
-
-/// Materialize a deterministic two-day hourly fixture per eligible archive ID.
-pub(crate) fn prepare_backtests(root: &Path, registry: &crate::coverage::Registry) -> Result<()> {
-    for feed in registry.0.values() {
-        if feed.hourly_backtest_archive().is_none() {
-            continue;
-        }
-        write_backtest_fixture(root, feed, 48)?;
-    }
-    Ok(())
-}
-
-pub(crate) fn write_backtest_fixture(root: &Path, feed: &Feed, hours: i64) -> Result<()> {
-    let start = crate::coverage::date(&feed.start)? * MINUTE_MS;
-    let hour = 60 * MINUTE_MS;
-    let mut candles = Vec::new();
-    let mut funding = Vec::new();
-    for index in 0..hours {
-        let time = start + index * hour;
-        let open = 100 + (index - 23).max(0);
-        candles.push(serde_json::json!({
-            "start_ms": time, "end_ms": time + hour,
-            "open": open.to_string(), "high": (open + 1).to_string(),
-            "low": (open - 1).to_string(), "close": (open + 1).to_string(),
-            "volume": "12", "trades": 5,
-        }));
-        funding.push(serde_json::json!({"time_ms": time, "rate": "0.0001", "premium": "0"}));
-    }
-    let path = root.join(backtest_path(&feed.id));
-    let parent = path.parent().ok_or("missing mock backtest directory")?;
-    fs::create_dir_all(parent)?;
-    let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
-    serde_json::to_writer(
-        &mut tmp,
-        &serde_json::json!({
-            "schema_version": 1, "mock": true, "network": "mock", "source": "glitch-feeds/mock-backtest-v1",
-            "coin": feed.instrument, "interval": "1h",
-            "start_ms": start, "end_ms": start + hours * hour, "fetched_at_ms": start + hours * hour,
-            "candles": candles, "funding": funding,
-        }),
-    )?;
-    tmp.persist(path)?;
-    Ok(())
-}
-
 #[cfg(test)]
 #[allow(clippy::indexing_slicing, clippy::unwrap_used)]
 mod tests {

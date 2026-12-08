@@ -105,7 +105,14 @@ def _main(path: Path) -> None:
     try:
         job = json.loads(path.read_bytes())
         request = job["request"]
-        bars, funding = _load(Path(job["root"]), job["archive"], request["start"], request["end"])
+        bars: list[Bar]
+        funding: list[Funding]
+        if job.get("mock_bars") is not None and job["archive"]["mock"] is True:
+            bars = [(t, open_, high, low, close) for t, open_, high, low, close in job["mock_bars"]]
+            # The dashboard's mock candle replay assumes zero funding.
+            funding = [(bar[0], "0") for bar in bars]
+        else:
+            bars, funding = _load(Path(job["root"]), job["archive"], request["start"], request["end"])
         digest = sha256(json.dumps([bars, funding], separators=(",", ":")).encode("ascii")).hexdigest()
         payload = backtest(
             job["source"],

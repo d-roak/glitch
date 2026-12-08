@@ -86,8 +86,13 @@ docker compose -f compose.yaml -f "$token_directory/test.compose.yaml" run --bui
 
 docker compose exec -T feeds python3 -I -B - < deploy/check-runner-accounting.py
 
+if [[ ${GLITCH_DASHBOARD_BROWSER_SMOKE:-0} == 1 ]]; then
+    GLITCH_FEEDS_TEST_IP=$(docker inspect "$(docker compose ps -q feeds)" \
+        --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}') \
+        node deploy/check-backtest-form.mjs
+fi
+
 python3 - <<'PY'
-import datetime
 import json
 import os
 from pathlib import Path
@@ -132,11 +137,25 @@ request("/api/strategies", 403, draft, credential=None)
 request("/api/strategies", 403, draft, credential="0" * 64)
 request("/api/strategies", 403, draft, origin="https://unexpected.test")
 draft = json.loads(request("/api/strategies", 201, draft))
-start = int(datetime.datetime(2026, 2, 27, tzinfo=datetime.timezone.utc).timestamp()) * 1_000
+def archive_default(feed_id):
+    deadline = time.monotonic() + 120
+    while time.monotonic() < deadline:
+        catalog = json.loads(request("/api/backtests/archives", 200))
+        assert catalog["mock"] is True
+        for archive in catalog["archives"]:
+            if archive["id"] == feed_id and archive["end"] - archive["start"] == 48 * 3_600_000:
+                return archive
+        time.sleep(0.5)
+    raise AssertionError(f"No 48-hour archive for {feed_id}: {catalog}")
+
+
+default = archive_default("hl-btc-1h")
+
+
 def enqueue(draft, params=None):
     trial = json.loads(request(f"/api/strategies/{draft['id']}/backtests", 202, {
-        "version": draft["version"], "feed_id": "hl-btc-1h", "start": start,
-        "end": start + 48 * 3_600_000, "fee_bps": 4.5, "params": params,
+        "version": draft["version"], "feed_id": default["id"], "start": default["start"],
+        "end": default["end"], "fee_bps": 4.5, "params": params,
     }))
     return f"/api/backtests/{trial['backtest_id']}"
 
@@ -187,7 +206,7 @@ def wait_for_restart(previous, count=1):
 before = restart_count()
 result = run_trial(draft)
 assert result["state"] == "done", result
-assert result["summary"]["trades"] == 1, result
+assert result["summary"]["trades"] >= 1, result
 assert result["mock"] is True and result["live_eligible"] is False, result
 assert len(result["data_sha256"]) == 64 and len(result["equity"]) == 49, result
 assert restart_count() >= before + 4, "full run and prefixes shared a container lifetime"

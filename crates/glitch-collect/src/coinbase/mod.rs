@@ -262,7 +262,9 @@ impl Backfill {
             .rev()
             .map(|slot| {
                 let start = self.window.start + slot * self.granularity;
-                [start, 99, 103, 100, 102, 12]
+                let [open, high, low, close] =
+                    crate::mock_candles::prices(start * 1000, self.granularity * 1000);
+                [start, low, high, open, close, 12]
             })
             .collect();
         Ok(PageResponse {

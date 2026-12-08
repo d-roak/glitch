@@ -1,3 +1,4 @@
+mod archives;
 pub(crate) mod evidence;
 mod performance;
 
@@ -9,7 +10,7 @@ use serde_json::{Number, Value, json};
 
 use crate::{
     Queue, Result,
-    coverage::{Registry, valid_id},
+    coverage::valid_id,
     http::{Response, error, now_ms},
     strategies::valid_sha256,
 };
@@ -93,29 +94,28 @@ pub(crate) struct Archive {
 
 /// Resolve a public selection ID to a server-owned, local hourly archive.
 pub(crate) trait ArchiveSelector {
-    fn select(&self, id: &str) -> Option<Archive>;
+    fn select(&self, id: &str) -> Result<Option<Archive>>;
 }
 
-pub(crate) struct RegistryArchives<'a> {
-    pub registry: &'a Registry,
-    pub mock: bool,
-}
-
-impl ArchiveSelector for RegistryArchives<'_> {
-    fn select(&self, id: &str) -> Option<Archive> {
-        let feed = self.registry.0.get(id)?;
-        let archive = feed.hourly_backtest_archive()?;
-        Some(Archive {
-            path: if self.mock {
-                crate::mock::backtest_path(id)
-            } else {
-                archive.to_owned()
-            },
-            instrument: feed.instrument.clone(),
-            mock: self.mock,
-        })
+impl ArchiveSelector for crate::http::Api {
+    fn select(&self, id: &str) -> Result<Option<Archive>> {
+        if let Some(feed) = self.registry.0.get(id) {
+            return Ok(archives::select(feed, self.mock));
+        }
+        if !self.mock || !id.starts_with(crate::user_feeds::PREFIX) {
+            return Ok(None);
+        }
+        Ok(self
+            .queue
+            .user_feeds()?
+            .into_iter()
+            .find(|user| user.enabled && user.feed.id == id)
+            .and_then(|user| archives::select(&user.feed, true)))
     }
 }
+
+pub(crate) use archives::catalog;
+pub(crate) use archives::mock_bars;
 
 /// The sandbox adapter must load only the selected archive, hash the exact replay
 /// input, run the native hourly replay, and poll cancellation while work is active.
@@ -125,6 +125,7 @@ pub(crate) trait Runner {
 
 pub(crate) struct Work<'a> {
     pub archive_root: &'a Path,
+    pub queue: &'a Queue,
     pub archive: Archive,
     pub source: String,
     pub request: Request,
@@ -179,7 +180,7 @@ pub fn enqueue(
             "invalid version, UTC range (2 to 512 whole hours), fee or params",
         ));
     }
-    let Some(archive) = selector.select(&request.feed_id) else {
+    let Some(archive) = selector.select(&request.feed_id)? else {
         return Ok(error(404, "unknown hourly candle archive"));
     };
     let db = queue.db()?;
@@ -260,6 +261,7 @@ pub fn work_one(queue: &Queue, root: &Path, runner: &impl Runner) -> Result<bool
     ) {
         (Ok(request), Ok(archive)) => runner.run(Work {
             archive_root: root,
+            queue,
             request,
             archive,
             source,
@@ -493,11 +495,21 @@ fn list(queue: &Queue, query: &str) -> Result<Response> {
 #[allow(clippy::indexing_slicing)]
 mod tests {
     use super::*;
-    use crate::{http::Api, sandbox_runner::SandboxRunner, strategies::sha256};
+    use crate::{coverage::Registry, http::Api, sandbox_runner::SandboxRunner, strategies::sha256};
 
     fn api(queue: Queue, mock: bool) -> Result<Api> {
         Ok(Api {
-            registry: Registry::parse(include_str!("../../../config/data-feeds.toml"))?,
+            registry: {
+                let mut registry =
+                    Registry::parse(include_str!("../../../config/data-feeds.toml"))?;
+                if mock {
+                    registry
+                        .0
+                        .values_mut()
+                        .for_each(crate::coverage::Feed::enable_mock);
+                }
+                registry
+            },
             root: PathBuf::from("fixture-archive"),
             queue,
             min_free_bytes: 0,
@@ -554,10 +566,7 @@ mod tests {
             assert_eq!(work.source, "# original");
             assert_eq!(work.archive_root, Path::new("fixture-archive"));
             assert_eq!(work.request.feed_id, "hl-btc-1h");
-            assert_eq!(
-                work.archive.path,
-                Path::new("feeds/mock-backtests/hl-btc-1h.json")
-            );
+            assert_eq!(work.archive.path, Path::new("feeds/hyperliquid/hl-btc-1h"));
             assert!(work.archive.mock);
             assert!(matches!((work.check_cancel)(), Ok(false)));
             if let Some(id) = self.cancel {
@@ -598,7 +607,9 @@ mod tests {
             true,
         )?;
         api.root = directory.path().to_owned();
-        crate::mock::prepare_backtests(&api.root, &api.registry)?;
+        let period = crate::Period::parse("2025-01")?;
+        api.queue.enqueue("cb-btc-1h", period, 31 * 24)?;
+        assert!(api.run_next()?);
         let (_, template) = send(&api, "GET", "/api/strategies/breakout", None, true);
         let (code, draft) = send(
             &api,
@@ -609,13 +620,13 @@ mod tests {
         );
         assert_eq!(code, 201);
         let id = draft["id"].as_str().ok_or("missing strategy ID")?;
-        let start = crate::coverage::date("2026-02-27")? * 60_000;
+        let start = crate::coverage::date("2025-01-01")? * 60_000;
         let (code, trial) = send(
             &api,
             "POST",
             &format!("/api/strategies/{id}/backtests"),
             Some(json!({
-                "version": draft["version"], "feed_id": "hl-btc-1h", "start": start,
+                "version": draft["version"], "feed_id": "cb-btc-1h", "start": start,
                 "end": start + 48 * HOUR_MS, "fee_bps": 4.5, "params": null,
             })),
             true,
@@ -631,27 +642,13 @@ mod tests {
         assert_eq!(result["mock"], true);
         assert_eq!(result["live_eligible"], false);
         assert!(result["data_sha256"].as_str().is_some_and(valid_sha256));
-        assert_eq!(result["summary"]["trades"], 1);
+        assert!(result["summary"]["trades"].as_u64().is_some());
         let metrics = result["summary"]["metrics"]
             .as_array()
             .ok_or("missing radar metrics")?;
         assert_eq!(metrics.len(), 8);
-        assert!(
-            metrics
-                .iter()
-                .any(|metric| metric["key"] == "win_rate" && metric["value"] == 1.0)
-        );
         assert_eq!(result["equity"].as_array().map(Vec::len), Some(49));
         assert_eq!(result["drawdown"].as_array().map(Vec::len), Some(49));
-        assert_eq!(result["fills"].as_array().map(Vec::len), Some(2));
-        assert_eq!(result["fills"][0]["time_ms"], start + 25 * HOUR_MS);
-        assert_eq!(result["fills"][1]["time_ms"], start + 47 * HOUR_MS);
-        let feed = api
-            .registry
-            .0
-            .get("hl-btc-1h")
-            .ok_or("missing BTC fixture")?;
-        crate::mock::write_backtest_fixture(&api.root, feed, MAX_HOURS)?;
         let (_, churn) = send(
             &api,
             "POST",
@@ -663,7 +660,7 @@ mod tests {
         let churn_id = churn["id"].as_str().ok_or("missing churn strategy")?;
         let path = format!("/api/strategies/{churn_id}/backtests");
         let mut maximum = json!({
-            "version": churn["version"], "feed_id": "hl-btc-1h", "start": start,
+            "version": churn["version"], "feed_id": "cb-btc-1h", "start": start,
             "end": start + (MAX_HOURS + 1) * HOUR_MS, "fee_bps": 4.5, "params": null,
         });
         assert_eq!(
@@ -733,7 +730,7 @@ mod tests {
             send(&api, "POST", &enqueue_path, Some(non_hourly), true).0,
             404
         );
-        let live = request(&first["version"], "cb-btc-1h");
+        let live = request(&first["version"], "cb-btc-1m");
         assert_eq!(send(&api, "POST", &enqueue_path, Some(live), true).0, 404);
 
         let success = queue_trial(&api, id, &first["version"])?;

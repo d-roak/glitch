@@ -1572,7 +1572,8 @@ fn mock_connectors_parse_test_and_sync_through_the_dashboard_api() -> Result<()>
         assert_eq!(sample.0, 200, "{sample:?}");
         let close = match id {
             "user-pool" => "101",
-            "user-rest" => "201",
+            "user-rest" => "207",
+            "user-btc" | "user-usdm" | "user-hl" => "107",
             _ => "102",
         };
         if id == "user-funding" {
