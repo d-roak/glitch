@@ -24,3 +24,85 @@ jobs:
           GLITCH_FEEDS_PROXY_TOKEN_FILE: /dev/null
         run: docker compose -f compose.yaml -f deploy/proxy.compose.yaml config --quiet
       - name: Build and check the feeds, Lab and strategy runner containers
+        run: bash deploy/check-feeds-container.sh
+
+  verify:
+    needs: [feeds-container]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Require feeds, Lab and strategy runner checks
+        env:
+          FEEDS_RESULT: ${{ needs.feeds-container.result }}
+        run: test "$FEEDS_RESULT" = success
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verify the append-only golden archive
+        env:
+          GOLDEN_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: python3 -m tools.golden.export verify --base "$GOLDEN_BASE"
+      - uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4 # v10.1.0
+        with:
+          version: "0.10.9"
+          python-version: "3.12"
+          enable-cache: true
+      - name: Set up Rust
+        run: rustup toolchain install --no-self-update
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: |
+            ~/.cargo/registry/cache
+            ~/.cargo/registry/index
+            target
+          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', '**/Cargo.lock', '.github/workflows/ci.yml') }}
+      - name: Install verification tools
+        run: |
+          cargo install --locked --root target/ci-tools --version 1.59.0 just
+          cargo install --locked --root target/ci-tools --version 0.9.152 cargo-nextest
+          cargo install --locked --root target/ci-tools --version 0.22.3 cargo-deny
+          cargo install --locked --root target/ci-tools --version 0.23.0 cargo-audit
+          echo "$PWD/target/ci-tools/bin" >> "$GITHUB_PATH"
+      - name: Fetch locked Rust dependencies
+        run: |
+          cargo fetch --locked
+          cargo fetch --locked --manifest-path crates/glitch-parity/Cargo.toml
+      - name: Verify
+        run: just verify
+      - name: Audit dependencies
+        run: just audit
+
+  web:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24.22.3"
+          package-manager-cache: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: web/package.json
+          run_install: false
+      - name: Install locked dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Type check
+        run: pnpm run typecheck
+      - name: Lint
+        run: pnpm run lint
+      - name: Unit tests
+        run: pnpm test
+      - name: Build
+        env:
+          NODE_OPTIONS: --max-old-space-size=1536
+        run: pnpm run build
+      - name: Audit production dependencies
+        run: pnpm audit --prod --audit-level high
