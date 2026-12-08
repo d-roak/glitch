@@ -11,3 +11,15 @@ export function saveStrategyKey(onSave: () => (() => void) | undefined): KeyBind
     },
   }
 }
+
+export function strategyActionKey(key: string, getAction: () => (() => void) | undefined): KeyBinding {
+  return {
+    key,
+    run: () => {
+      const action = getAction()
+      if (!action) return false
+      action()
+      return true
+    },
+  }
+}
