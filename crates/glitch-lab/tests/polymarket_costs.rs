@@ -142,6 +142,22 @@ fn invalid_pins_leave_no_publication_or_artifacts() {
 }
 
 #[test]
+fn summary_accepts_a_payload_file_named_publish() {
+    let fixture = Fixture::new();
+    fs::rename(&fixture.inputs[0], fixture.directory.path().join("publish")).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_glitch-lab"))
+        .current_dir(fixture.directory.path())
+        .args(["polymarket-costs", "publish"])
+        .args(&fixture.inputs[1..])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let summary: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(summary["bands"].as_array().unwrap().len(), 20);
+    assert!(!fixture.registry().exists());
+}
+
+#[test]
 fn rejects_a_conflicting_registry_identity() {
     let fixture = Fixture::new();
     let identity = format!(

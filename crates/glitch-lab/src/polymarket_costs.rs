@@ -12,7 +12,9 @@ pub const USAGE: &str = "glitch-lab polymarket-costs <payload.json> <manifest.js
 
 pub fn run(args: &[PathBuf]) -> Result<(), Box<dyn std::error::Error>> {
     let (inputs, destination) = match args {
-        [operation, inputs @ .., registry, artifacts] if operation.as_os_str() == "publish" => {
+        [operation, inputs @ .., registry, artifacts]
+            if inputs.len() == 5 && operation.as_os_str() == "publish" =>
+        {
             (inputs, Some((registry, artifacts)))
         }
         inputs => (inputs, None),
