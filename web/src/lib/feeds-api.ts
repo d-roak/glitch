@@ -95,7 +95,7 @@ export interface Connector {
   params_schema: {
     properties: {
       id: { pattern: string }
-      instrument: { enum: string[] }
+      instrument: { enum: string[] } | { pattern: string }
       interval_minutes: { enum: number[] }
       start: { minimum_date: string }
     }
@@ -143,7 +143,8 @@ function isConnector(value: unknown): value is Connector {
     || typeof terms.url !== "string" || !terms.url.startsWith("https://"))) return false
   const { id, instrument, interval_minutes, start } = value.params_schema.properties
   return record(id) && typeof id.pattern === "string"
-    && record(instrument) && Array.isArray(instrument.enum) && instrument.enum.every(item => typeof item === "string")
+    && record(instrument) && (typeof instrument.pattern === "string"
+      || (Array.isArray(instrument.enum) && instrument.enum.every(item => typeof item === "string")))
     && record(interval_minutes) && Array.isArray(interval_minutes.enum) && interval_minutes.enum.every(Number.isSafeInteger)
     && record(start) && typeof start.minimum_date === "string"
 }

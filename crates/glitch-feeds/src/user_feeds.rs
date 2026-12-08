@@ -1,3 +1,4 @@
+use glitch_collect::binance::{SPOT_SYMBOL_PATTERN, valid_spot_symbol};
 use rusqlite::{OptionalExtension, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -17,10 +18,31 @@ struct Connector {
     kind: &'static str,
     label: &'static str,
     endpoint: &'static str,
-    instruments: &'static [&'static str],
+    instrument: Instrument,
     intervals: &'static [i64],
     earliest: &'static str,
     terms: Option<&'static str>,
+}
+
+enum Instrument {
+    Listed(&'static [&'static str]),
+    BinanceSpot,
+}
+
+impl Instrument {
+    fn accepts(&self, symbol: &str) -> bool {
+        match self {
+            Self::Listed(symbols) => symbols.contains(&symbol),
+            Self::BinanceSpot => valid_spot_symbol(symbol),
+        }
+    }
+
+    fn schema(&self) -> Value {
+        match self {
+            Self::Listed(symbols) => json!({"type": "string", "enum": symbols}),
+            Self::BinanceSpot => json!({"type": "string", "pattern": SPOT_SYMBOL_PATTERN}),
+        }
+    }
 }
 
 const CONNECTORS: &[Connector] = &[
@@ -28,7 +50,7 @@ const CONNECTORS: &[Connector] = &[
         kind: COINBASE,
         label: "Coinbase Exchange",
         endpoint: "https://api.exchange.coinbase.com",
-        instruments: &["BTC-USD", "ETH-USD"],
+        instrument: Instrument::Listed(&["BTC-USD", "ETH-USD"]),
         intervals: &[1, 60],
         earliest: "2020-01-01",
         terms: None,
@@ -37,7 +59,7 @@ const CONNECTORS: &[Connector] = &[
         kind: BINANCE,
         label: "Binance Spot",
         endpoint: "https://data.binance.vision",
-        instruments: &["BTCUSDT"],
+        instrument: Instrument::BinanceSpot,
         intervals: &[1, 5, 15, 60, 240, 1440],
         earliest: "2017-08-18",
         terms: Some(BINANCE_TERMS),
@@ -62,7 +84,7 @@ impl Create {
                 && self.id.starts_with(PREFIX)
                 && self.id.len() > PREFIX.len()
                 && valid_id(&self.id)
-                && connector.instruments.contains(&self.instrument.as_str())
+                && connector.instrument.accepts(&self.instrument)
                 && connector.intervals.contains(&self.interval_minutes)
                 && self.start.as_str() >= connector.earliest
                 && date(&self.start).is_ok()
@@ -88,7 +110,7 @@ pub(crate) fn connectors() -> Value {
         let mut properties = serde_json::Map::from_iter([
             ("id".into(), json!({"type": "string", "pattern": r"^user-[a-z0-9\-]{1,75}$"})),
             ("connector".into(), json!({"const": connector.kind})),
-            ("instrument".into(), json!({"type": "string", "enum": connector.instruments})),
+            ("instrument".into(), connector.instrument.schema()),
             ("interval_minutes".into(), json!({"type": "integer", "enum": connector.intervals})),
             ("start".into(), json!({"type": "string", "format": "date", "minimum_date": connector.earliest})),
         ]);
@@ -115,12 +137,17 @@ pub(crate) fn connectors() -> Value {
 
 pub(crate) fn migrate(db: &mut rusqlite::Connection) -> Result<()> {
     let tx = db.transaction()?;
-    let migrated: bool = tx.query_row(
+    let version: i64 = tx.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if version >= 1 {
+        tx.commit()?;
+        return Ok(());
+    }
+    let has_terms: bool = tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM pragma_table_info('user_feeds') WHERE name='terms_acceptance')",
         [], |row| row.get(0),
     )?;
-    if !migrated {
-        tx.execute_batch("
+    tx.execute_batch(
+        "
             CREATE TABLE user_feeds_next (
                 id TEXT PRIMARY KEY NOT NULL,
                 connector TEXT NOT NULL,
@@ -134,17 +161,26 @@ pub(crate) fn migrate(db: &mut rusqlite::Connection) -> Result<()> {
                     (connector='coinbase_candles' AND instrument IN ('BTC-USD','ETH-USD')
                        AND interval_minutes IN (1,60) AND terms_acceptance IS NULL)
                     OR
-                    (connector='binance_klines' AND instrument='BTCUSDT'
+                    (connector='binance_klines' AND length(instrument) BETWEEN 2 AND 32
+                       AND instr(instrument, char(0))=0 AND instrument NOT GLOB '*[^A-Z0-9]*'
                        AND interval_minutes IN (1,5,15,60,240,1440)
                        AND terms_acceptance IS 'binance-vision-v1')
                 )
             ) STRICT;
-            INSERT INTO user_feeds_next (id, connector, instrument, interval_minutes, start, enabled, deleted)
-                SELECT id, connector, instrument, interval_minutes, start, enabled, deleted FROM user_feeds;
-            DROP TABLE user_feeds;
-            ALTER TABLE user_feeds_next RENAME TO user_feeds;
-        ")?;
-    }
+        ",
+    )?;
+    let terms = if has_terms {
+        "terms_acceptance"
+    } else {
+        "NULL"
+    };
+    tx.execute_batch(&format!(
+        "INSERT INTO user_feeds_next (id, connector, instrument, interval_minutes, start, enabled, deleted, terms_acceptance)
+         SELECT id, connector, instrument, interval_minutes, start, enabled, deleted, {terms} FROM user_feeds;
+         DROP TABLE user_feeds;
+         ALTER TABLE user_feeds_next RENAME TO user_feeds;"
+    ))?;
+    tx.pragma_update(None, "user_version", 1)?;
     tx.commit()?;
     Ok(())
 }

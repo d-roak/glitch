@@ -946,10 +946,22 @@ fn binance_registry_migrates_and_preserves_sync_evidence() -> Result<()> {
         }
         Ok(request("POST", "/api/feeds", &serde_json::to_vec(&definition)?).0)
     };
-    assert_eq!(create("user-spot", "BTCUSDT", None)?, 400);
-    assert_eq!(create("user-spot", "BTCUSDT", Some(&json!("stale")))?, 400);
-    assert_eq!(create("user-spot", "BTC-USD", Some(version))?, 400);
-    assert_eq!(create("user-spot", "BTCUSDT", Some(version))?, 201);
+    assert_eq!(
+        descriptor.pointer("/connectors/1/params_schema/properties/instrument/pattern"),
+        Some(&json!("^[A-Z0-9]{2,32}$"))
+    );
+    assert_eq!(create("user-spot", "ETHUSDT", None)?, 400);
+    assert_eq!(create("user-spot", "ETHUSDT", Some(&json!("stale")))?, 400);
+    for invalid in [
+        "BTC-USD",
+        "ethusdt",
+        "../BTCUSDT",
+        "BTCUSDT&limit=1",
+        "ÉTHUSDT",
+    ] {
+        assert_eq!(create("user-spot", invalid, Some(version))?, 400);
+    }
+    assert_eq!(create("user-spot", "ETHUSDT", Some(version))?, 201);
     assert_eq!(create("user-deleted", "BTCUSDT", Some(version))?, 409);
 
     let item = "/api/feeds/user-spot";
@@ -975,6 +987,7 @@ fn binance_registry_migrates_and_preserves_sync_evidence() -> Result<()> {
     )?);
     let detail = "/api/feeds/user-spot?period=2025-01";
     let summary = request("GET", detail, b"").1;
+    assert_eq!(summary.pointer("/feed/instrument"), Some(&json!("ETHUSDT")));
     assert_eq!(summary.get("covered_count"), Some(&json!(24)));
     assert_eq!(summary.get("source_rtt_ms"), Some(&json!(37)));
 
@@ -1042,5 +1055,40 @@ fn cancel_api_only_cancels_queued_jobs() -> Result<()> {
         queued,
         api.queue.enqueue("base", Period::parse("2024-03")?, 2)?
     );
+    Ok(())
+}
+
+#[test]
+fn binance_symbol_migration_retains_existing_terms_and_tombstones() -> Result<()> {
+    let mut db = Connection::open_in_memory()?;
+    db.execute_batch(
+        "
+        CREATE TABLE user_feeds (
+            id TEXT PRIMARY KEY NOT NULL, connector TEXT NOT NULL, instrument TEXT NOT NULL,
+            interval_minutes INTEGER NOT NULL, start TEXT NOT NULL, enabled INTEGER NOT NULL,
+            deleted INTEGER NOT NULL, terms_acceptance TEXT,
+            CHECK(connector='binance_klines' AND instrument='BTCUSDT')
+        ) STRICT;
+        INSERT INTO user_feeds VALUES
+            ('user-active','binance_klines','BTCUSDT',60,'2024-01-01',1,0,'binance-vision-v1'),
+            ('user-tombstone','binance_klines','BTCUSDT',60,'2024-01-01',0,1,'binance-vision-v1');
+    ",
+    )?;
+    crate::user_feeds::migrate(&mut db)?;
+    crate::user_feeds::migrate(&mut db)?;
+    assert_eq!(
+        db.query_row(
+            "SELECT count(*) FROM user_feeds WHERE terms_acceptance='binance-vision-v1'",
+            [],
+            |row| row.get::<_, i64>(0)
+        )?,
+        2
+    );
+    let queue = Queue::new(db)?;
+    let feeds = queue.user_feeds()?;
+    assert_eq!(feeds.len(), 1);
+    let active = feeds.first().ok_or("missing migrated Binance feed")?;
+    assert_eq!(active.feed.id, "user-active");
+    assert!(active.enabled);
     Ok(())
 }

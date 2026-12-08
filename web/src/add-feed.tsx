@@ -19,6 +19,7 @@ export function AddFeed({ connectors, create }: {
   const [pending, setPending] = useState(false)
   const [error, setError] = useState("")
   const connector = choices.find(choice => choice.kind === kind)
+  const instrumentSchema = connector?.params_schema.properties.instrument
   const terms = connector?.terms_notice
   const canCreate = connector && instrument && interval && (!terms || acceptedTerms) && !pending
 
@@ -98,10 +99,20 @@ export function AddFeed({ connectors, create }: {
               <div className="grid grid-cols-2 gap-3">
                 <div className="grid gap-1.5">
                   <label htmlFor="feed-instrument">Pair</label>
-                  <Select value={instrument} onValueChange={setInstrument} disabled={pending}>
-                    <SelectTrigger id="feed-instrument"><SelectValue placeholder="Choose pair" /></SelectTrigger>
-                    <SelectContent>{connector.params_schema.properties.instrument.enum.map(value => <SelectItem key={value} value={value}>{value}</SelectItem>)}</SelectContent>
-                  </Select>
+                  {instrumentSchema && "enum" in instrumentSchema ? (
+                    <Select value={instrument} onValueChange={setInstrument} disabled={pending}>
+                      <SelectTrigger id="feed-instrument"><SelectValue placeholder="Choose pair" /></SelectTrigger>
+                      <SelectContent>{instrumentSchema.enum.map(value => <SelectItem key={value} value={value}>{value}</SelectItem>)}</SelectContent>
+                    </Select>
+                  ) : instrumentSchema && (
+                    <Input id="feed-instrument" placeholder="ETHUSDT" value={instrument} required
+                      autoCapitalize="characters" spellCheck={false} pattern={instrumentSchema.pattern}
+                      onChange={event => setInstrument(event.target.value.toUpperCase())} disabled={pending}
+                      aria-describedby="feed-pair-hint" />
+                  )}
+                  {instrumentSchema && "pattern" in instrumentSchema && (
+                    <span id="feed-pair-hint" className="text-xs text-muted-foreground">Use the Binance symbol without a separator.</span>
+                  )}
                 </div>
                 <div className="grid gap-1.5">
                   <label htmlFor="feed-interval">Interval</label>

@@ -24,7 +24,14 @@ const HOUR_MS: u64 = 3_600_000;
 const DAY_MS: u64 = 24 * HOUR_MS;
 const POLL_OFFSET_MS: u64 = 5_000;
 const MICROSECOND_CUTOVER_MS: u64 = 1_735_689_600_000;
-const SPOT_SYMBOLS: &[&str] = &["BTCUSDT"];
+pub const SPOT_SYMBOL_PATTERN: &str = "^[A-Z0-9]{2,32}$";
+
+pub fn valid_spot_symbol(symbol: &str) -> bool {
+    (2..=32).contains(&symbol.len())
+        && symbol
+            .bytes()
+            .all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit())
+}
 const USD_M_SYMBOLS: &[&str] = &["BTCUSDT", "ETHUSDT", "SOLUSDT"];
 const INTERVALS: &[(&str, u64)] = &[
     ("1m", 60_000),
@@ -100,34 +107,31 @@ impl UsdM {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct Feed {
     usd_m: Option<UsdM>,
-    symbol: &'static str,
+    symbol: String,
     interval: &'static str,
     step_ms: u64,
 }
 
 impl Feed {
     pub fn new(symbol: &str, interval: &str) -> Result<Self, Failure> {
-        Self::declare(None, SPOT_SYMBOLS, symbol, interval)
+        if !valid_spot_symbol(symbol) {
+            return Err(Failure::Declaration);
+        }
+        Self::declare(None, symbol, interval)
     }
 
     /// Funding archives have no candle interval. Pass an empty interval for them.
     pub fn usd_m(dataset: UsdM, symbol: &str, interval: &str) -> Result<Self, Failure> {
-        Self::declare(Some(dataset), USD_M_SYMBOLS, symbol, interval)
+        if !USD_M_SYMBOLS.contains(&symbol) {
+            return Err(Failure::Declaration);
+        }
+        Self::declare(Some(dataset), symbol, interval)
     }
 
-    fn declare(
-        usd_m: Option<UsdM>,
-        symbols: &[&'static str],
-        symbol: &str,
-        interval: &str,
-    ) -> Result<Self, Failure> {
-        let symbol = symbols
-            .iter()
-            .copied()
-            .find(|candidate| *candidate == symbol);
+    fn declare(usd_m: Option<UsdM>, symbol: &str, interval: &str) -> Result<Self, Failure> {
         let interval = if usd_m == Some(UsdM::FundingRate) {
             (interval.is_empty()).then_some(("", HOUR_MS))
         } else {
@@ -136,17 +140,17 @@ impl Feed {
                 .copied()
                 .find(|candidate| candidate.0 == interval)
         };
-        let (Some(symbol), Some((interval, step_ms))) = (symbol, interval) else {
+        let Some((interval, step_ms)) = interval else {
             return Err(Failure::Declaration);
         };
         Ok(Self {
             usd_m,
-            symbol,
+            symbol: symbol.to_owned(),
             interval,
             step_ms,
         })
     }
-    pub fn freshness(self) -> Freshness {
+    pub fn freshness(&self) -> Freshness {
         if self.usd_m.is_some() {
             Freshness {
                 live: LiveCapability::None,
@@ -299,7 +303,7 @@ impl Unit {
             let start_ms = self.start_ms + (day - 1) * DAY_MS;
             Self {
                 period: format!("{}-{day:02}", self.period),
-                feed: self.feed,
+                feed: self.feed.clone(),
                 start_ms,
                 end_ms: start_ms + DAY_MS,
                 kind: UnitKind::Day,
@@ -383,7 +387,7 @@ impl Unit {
         Failure::Quarantine(Quarantine {
             source_sha256: hash.into(),
             reason,
-            instrument: Some(self.feed.symbol.into()),
+            instrument: Some(self.feed.symbol.clone()),
             row,
         })
     }
@@ -617,7 +621,7 @@ fn validate(
     hash: &str,
     source_url: &str,
 ) -> Result<Value, Failure> {
-    let instrument = unit.feed.symbol;
+    let instrument = &unit.feed.symbol;
     let rows: Vec<_> = candles
         .iter()
         .map(|row| {
@@ -921,7 +925,7 @@ fn collect(
             let archive = funding::FundingArchive {
                 schema_version: 1,
                 live_eligible: false,
-                symbol: unit.feed.symbol.into(),
+                symbol: unit.feed.symbol.clone(),
                 start_utc_ms: unit.start_ms,
                 end_utc_ms: unit.end_ms,
                 funding,
