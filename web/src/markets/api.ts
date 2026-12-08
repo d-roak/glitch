@@ -5,6 +5,9 @@ export interface Venue {
   id: string
   name: string
   kind: VenueKind
+  symbol: string
+  instrument: string
+  nativeQuote: string
 }
 
 export interface Pair {
@@ -17,56 +20,39 @@ export interface Pair {
 
 export interface Catalog {
   mock: boolean
+  disabled: boolean
+  comparison: string | null
   pairs: Pair[]
 }
 
-type Unavailable = {
-  status: "missing" | "not_supported"
-  source_time_ms: number | null
-  data: null
-}
-
-type Available<T> = {
-  status: "ok" | "stale"
-  source_time_ms: number
-  data: T
-}
-
-export type MarketData<T> = { mock: boolean } & (Unavailable | Available<T>)
+type Status = "ok" | "stale" | "missing" | "not_supported"
+export type QuoteStatus = Status | "insufficient_depth"
+export type MarketData<T> = { mock: boolean; status: Status; source_time_ms: number | null; data: T | null }
 
 export type Level = { price: number; size: number }
-export type Book = { bids: Level[]; asks: Level[] }
-export type Trade = Level & { source_time_ms: number; side: "buy" | "sell" }
+export type Book = { bids: Level[]; asks: Level[]; mid: number; imbalance: number }
+export type Trade = Level & { id: string; source_time_ms: number; side: "buy" | "sell" }
 export type Candle = { source_time_ms: number; open_time_ms: number; open: number; high: number; low: number; close: number; volume: number | null }
-type Stat = { value: number; source_time_ms: number } | null
-export type Stats = { mark: Stat; oracle: Stat; volume_24h: Stat; open_interest: Stat; funding_rate: Stat; next_funding_ms: Stat }
-export type Quote = {
-  source_time_ms: number
-  status: "ok" | "stale" | "missing" | "not_supported"
-  bid: number | null
-  ask: number | null
-  bid_bps: number | null
-  ask_bps: number | null
-}
-export type Quotes = {
-  venue: string
-  fee_label: string
-  samples: Quote[]
-}[]
+type Stat = { status: Status; value: number | null; unit: string | null; source_time_ms: number | null }
+export type Stats = { mark: Stat; oracle: Stat; volume_24h: Stat; open_interest: Stat; funding: Stat; funding_countdown: Stat }
+type QuoteSide = { status: QuoteStatus; price: number | null }
+export type Quote = { sample_time_ms: number; source_time_ms: number | null; bid: QuoteSide; ask: QuoteSide }
+type VenueQuotes = { venue: string; fee_label: string; samples: Quote[] }
+type Ranking = { venue: string; source_time_ms: number; bid_bps: number; ask_bps: number; spread_bps: number }
+type Reference = { price: number; venue: string; source_time_ms: number; status: Status }
+export type Quotes = { reference: Reference; venues: VenueQuotes[]; ranking: Ranking[] }
 export type DepthPoint = { offset_bps: number; cumulative_size: number }
 export type Depth = {
-  reference_mid: number
-  reference_venue: string
-  reference_time_ms: number
+  reference: Reference
   venues: {
     venue: string
     source_time_ms: number | null
-    status: Quote["status"]
+    status: Status
     bids: DepthPoint[]
     asks: DepthPoint[]
   }[]
 }
-export type Ladder = { size: number; bid: number | null; ask: number | null; source_time_ms: number }[]
+export type Ladder = { size: number; bid: QuoteSide; ask: QuoteSide; source_time_ms: number }[]
 
 export const marketSegment = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/
 
@@ -86,131 +72,179 @@ export function marketEndpoint(pair: string, venue?: string) {
   return `/api/markets/${encodeURIComponent(pair)}${venue ? `/venues/${encodeURIComponent(venue)}` : ""}`
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
+function invalid(): never {
+  throw new Error("Invalid market data response.")
 }
 
-function validId(value: unknown): value is string {
-  return typeof value === "string" && marketSegment.test(value)
+function object(value: unknown): Record<string, unknown> {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) invalid()
+  return value as Record<string, unknown>
 }
 
-function validVenue(value: unknown): value is Venue {
-  return isRecord(value) && validId(value.id) && typeof value.name === "string"
-    && (value.kind === "clob" || value.kind === "amm" || value.kind === "pamm")
+function text(value: unknown): string {
+  return typeof value === "string" && value.length ? value : invalid()
 }
 
-function validPair(value: unknown): value is Pair {
-  return isRecord(value) && validId(value.id) && typeof value.label === "string"
-    && typeof value.base === "string" && typeof value.quote === "string"
-    && Array.isArray(value.venues) && value.venues.every(validVenue)
+function id(value: unknown): string {
+  const name = text(value)
+  return marketSegment.test(name) ? name : invalid()
 }
 
-async function get(path: string, signal: AbortSignal): Promise<unknown> {
+function decimal(value: unknown): number {
+  if (typeof value !== "string" || !/^-?\d+(?:\.\d+)?$/.test(value)) invalid()
+  const number = Number(value)
+  return Number.isFinite(number) ? number : invalid()
+}
+
+function positive(value: unknown): number {
+  const number = decimal(value)
+  return number > 0 ? number : invalid()
+}
+
+function timestamp(value: unknown): number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= 8.64e15
+    ? value : invalid()
+}
+
+function sourceTime(value: unknown): number | null {
+  return value == null ? null : timestamp(value)
+}
+
+function status(value: unknown): Status {
+  return value === "ok" || value === "stale" || value === "missing" || value === "not_supported" ? value : invalid()
+}
+
+function list<T>(value: unknown, parse: (row: Record<string, unknown>) => T): T[] {
+  return Array.isArray(value) ? value.map(row => parse(object(row))) : invalid()
+}
+
+async function get(path: string, signal: AbortSignal) {
   const response = await fetch(path, { signal, headers: { Accept: "application/json" } })
   if (response.status === 404) throw new Error("Market data endpoint unavailable (404).")
   if (!response.ok) throw new Error(`Market data request failed (HTTP ${response.status}).`)
   if (!response.headers.get("content-type")?.includes("application/json")) {
     throw new Error("Market data endpoint returned a non-JSON response.")
   }
-  return response.json()
+  const value = object(await response.json())
+  if (typeof value.mock !== "boolean") invalid()
+  return { value, mock: value.mock }
 }
 
 export async function getCatalog(path: string, signal: AbortSignal): Promise<Catalog> {
-  const value = await get(path, signal)
-  if (!isRecord(value) || typeof value.mock !== "boolean" || !Array.isArray(value.pairs) || !value.pairs.every(validPair)) {
-    throw new Error("Invalid market catalog.")
-  }
-  return { mock: value.mock, pairs: value.pairs }
-}
-
-export function validTime(value: unknown): value is number {
-  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= 8.64e15
-}
-
-export async function getMarketData<T>(
-  path: string, signal: AbortSignal, validData: (data: unknown) => data is T,
-): Promise<MarketData<T>> {
-  const value = await get(path, signal)
-  if (isRecord(value) && typeof value.mock === "boolean") {
-    const { mock, status, source_time_ms, data } = value
-    if ((status === "missing" || status === "not_supported") && data === null
-      && (source_time_ms === null || validTime(source_time_ms))) return { mock, status, source_time_ms, data }
-    if ((status === "ok" || status === "stale") && validTime(source_time_ms) && validData(data)) {
-      return { mock, status, source_time_ms, data }
+  const { value, mock } = await get(path, signal)
+  const displayNames = new Map([["hyperliquid", "Hyperliquid"], ["binance", "Binance"], ["coinbase", "Coinbase"]])
+  const pairs = list(value.markets, row => {
+    const base = text(row.base), quote = text(row.quote)
+    return {
+      id: id(row.pair), base, quote, label: `${base}/${quote}`,
+      venues: list<Venue>(row.venues, venue => {
+        const { kind } = venue
+        if (kind !== "clob" && kind !== "amm" && kind !== "pamm") invalid()
+        const venueId = id(venue.id)
+        return { id: venueId, kind, name: typeof venue.name === "string" ? venue.name : displayNames.get(venueId) ?? venueId,
+          symbol: text(venue.symbol), instrument: text(venue.instrument), nativeQuote: text(venue.native_quote_currency) }
+      }),
     }
+  })
+  return { mock, pairs, disabled: value.status === "not_supported", comparison: value.comparison == null ? null : text(value.comparison) }
+}
+
+function reader<T>(parse: (value: Record<string, unknown>) => T) {
+  return async (path: string, signal: AbortSignal): Promise<MarketData<T>> => {
+    const { value, mock } = await get(path, signal)
+    const freshness = value.status === undefined ? "ok" : status(value.status)
+    return { mock, status: freshness, source_time_ms: sourceTime(value.source_time_ms),
+      data: freshness === "missing" || freshness === "not_supported" ? null : parse(value) }
   }
-  throw new Error("Invalid market data response.")
 }
 
-function numeric(value: unknown): value is number {
-  return typeof value === "number" && Number.isFinite(value)
+export function parseCandles(value: Record<string, unknown>): Candle[] {
+  return list(value.candles, row => row).flatMap(row => {
+    if (status(row.status) !== "ok") return []
+    const open = positive(row.open), high = positive(row.high), low = positive(row.low), close = positive(row.close)
+    const volume = row.volume === null ? null : decimal(row.volume)
+    if (low > Math.min(open, close) || high < Math.max(open, close) || (volume !== null && volume < 0)) invalid()
+    return [{ open_time_ms: timestamp(row.start_ms), source_time_ms: timestamp(row.source_time_ms), open, high, low, close, volume }]
+  })
 }
 
-function positive(value: unknown): value is number {
-  return numeric(value) && value > 0
+export const readCandles = reader(parseCandles)
+
+function level(row: Record<string, unknown>): Level {
+  return { price: positive(row.price), size: positive(row.size) }
 }
 
-function nonnegative(value: unknown): value is number {
-  return numeric(value) && value >= 0
+export const readBook = reader<Book>(value => {
+  const imbalance = decimal(value.imbalance)
+  if (Math.abs(imbalance) > 1) invalid()
+  return { bids: list(value.bids, level), asks: list(value.asks, level), mid: positive(value.mid), imbalance }
+})
+
+export const readTrades = reader<Trade[]>(value => list(value.trades, row => {
+  const side = row.side
+  if (side !== "buy" && side !== "sell") invalid()
+  return { ...level(row), side, id: text(row.id), source_time_ms: timestamp(row.source_time_ms) }
+}))
+
+function stat(row: Record<string, unknown>, countdown = false): Stat {
+  const freshness = status(row.status)
+  const time = sourceTime(row.source_time_ms)
+  if (freshness === "missing" || freshness === "not_supported") return { status: freshness, value: null, unit: null, source_time_ms: time }
+  if (time === null) invalid()
+  return {
+    status: freshness, source_time_ms: time, unit: text(row.unit),
+    value: countdown ? timestamp(row.next_funding_time_ms) : decimal(row.value),
+  }
 }
 
-function list<T>(validate: (value: unknown) => value is T) {
-  return (value: unknown): value is T[] => Array.isArray(value) && value.every(validate)
+export const readStats = reader<Stats>(value => ({
+  mark: stat(object(value.mark)), oracle: stat(object(value.oracle)), funding: stat(object(value.funding)),
+  volume_24h: stat(object(value.volume_24h)), open_interest: stat(object(value.open_interest)),
+  funding_countdown: stat(object(value.funding_countdown), true),
+}))
+
+function reference(value: unknown): Reference {
+  const row = object(value)
+  return { price: positive(row.price), venue: id(row.venue), source_time_ms: timestamp(row.source_time_ms), status: status(row.status) }
 }
 
-export const validCandles = list((value): value is Candle => isRecord(value)
-  && validTime(value.source_time_ms) && validTime(value.open_time_ms)
-  && positive(value.open) && positive(value.close) && positive(value.low) && positive(value.high)
-  && value.low <= Math.min(value.open, value.close) && value.high >= Math.max(value.open, value.close)
-  && (value.volume === null || nonnegative(value.volume)))
-
-function level(value: unknown): value is Level {
-  return isRecord(value) && positive(value.price) && positive(value.size)
+function quoteSide(value: unknown): QuoteSide {
+  const row = object(value)
+  const freshness = row.status === "insufficient_depth" ? row.status : status(row.status)
+  return { status: freshness, price: freshness === "ok" ? positive(row.price) : null }
 }
 
-export const validBook = (value: unknown): value is Book => isRecord(value)
-  && list(level)(value.bids) && list(level)(value.asks)
+export const readQuotes = reader<Quotes>(value => ({
+  reference: reference(value.reference_mid),
+  venues: list(value.venues, row => {
+    const fee = object(row.fee)
+    return { venue: id(row.venue), fee_label: `${text(fee.label)} · ${decimal(fee.bps)} bps taker`,
+      samples: list(row.points, point => ({
+        sample_time_ms: timestamp(point.sample_time_ms), source_time_ms: sourceTime(point.source_time_ms),
+        bid: quoteSide(point.bid), ask: quoteSide(point.ask),
+      })) }
+  }),
+  ranking: list(value.ranking, row => ({
+    venue: id(row.venue), source_time_ms: timestamp(row.source_time_ms),
+    bid_bps: decimal(row.bid_bps), ask_bps: decimal(row.ask_bps), spread_bps: decimal(row.spread_bps),
+  })),
+}))
 
-export const validTrades = list((value): value is Trade => isRecord(value)
-  && validTime(value.source_time_ms) && (value.side === "buy" || value.side === "sell") && level(value))
-
-function stat(value: unknown, validValue = numeric) {
-  return value === null || (isRecord(value) && validValue(value.value) && validTime(value.source_time_ms))
+function depthPoint(row: Record<string, unknown>): DepthPoint {
+  return { offset_bps: decimal(row.offset_bps), cumulative_size: positive(row.cumulative_size) }
 }
 
-export const validStats = (value: unknown): value is Stats => isRecord(value)
-  && stat(value.mark, positive) && stat(value.oracle, positive)
-  && stat(value.volume_24h, nonnegative) && stat(value.open_interest, nonnegative)
-  && stat(value.funding_rate) && stat(value.next_funding_ms, validTime)
+export const readDepth = reader<Depth>(value => ({
+  reference: reference(value.reference_mid),
+  venues: list(value.venues, row => ({
+    venue: id(row.venue), status: status(row.status), source_time_ms: sourceTime(row.source_time_ms),
+    bids: list(row.bids, depthPoint), asks: list(row.asks, depthPoint),
+  })),
+}))
 
-function status(value: unknown): value is Quote["status"] {
-  return value === "ok" || value === "stale" || value === "missing" || value === "not_supported"
-}
-
-const validSamples = list((value): value is Quote => isRecord(value)
-  && validTime(value.source_time_ms) && status(value.status)
-  && (value.bid === null || positive(value.bid)) && (value.ask === null || positive(value.ask))
-  && (value.bid_bps === null || numeric(value.bid_bps)) && (value.ask_bps === null || numeric(value.ask_bps)))
-
-export const validQuotes = list((value): value is Quotes[number] => isRecord(value)
-  && validId(value.venue) && typeof value.fee_label === "string" && validSamples(value.samples))
-
-const validDepthPoints = list((value): value is DepthPoint => isRecord(value)
-  && numeric(value.offset_bps) && positive(value.cumulative_size))
-
-export const validDepth = (value: unknown): value is Depth => isRecord(value)
-  && positive(value.reference_mid) && validId(value.reference_venue) && validTime(value.reference_time_ms)
-  && list((venue): venue is Depth["venues"][number] => isRecord(venue) && validId(venue.venue)
-    && status(venue.status) && (venue.status === "ok" || venue.status === "stale"
-      ? validTime(venue.source_time_ms) : venue.source_time_ms === null || validTime(venue.source_time_ms))
-    && validDepthPoints(venue.bids) && validDepthPoints(venue.asks))(value.venues)
-
-export const validLadder = list((value): value is Ladder[number] => isRecord(value)
-  && positive(value.size) && validTime(value.source_time_ms)
-  && (value.bid === null || positive(value.bid)) && (value.ask === null || positive(value.ask)))
-
-export function reader<T>(validate: (value: unknown) => value is T) {
-  return (path: string, signal: AbortSignal) => getMarketData(path, signal, validate)
-}
-
-export const readDepth = reader(validDepth)
+// Shared-market integration of the pool connectors remains pending. /book for
+// these venues carries sampled quotes in base size, separate from pair depth.
+export const readLadder = reader<Ladder>(value => list(value.quotes, row => ({
+  size: positive(row.size), source_time_ms: timestamp(row.source_time_ms),
+  bid: quoteSide(row.bid), ask: quoteSide(row.ask),
+})))

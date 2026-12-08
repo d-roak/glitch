@@ -3,22 +3,16 @@ import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import {
-  marketEndpoint, readDepth, reader, validBook, validCandles, validLadder, validStats, validTrades,
+  marketEndpoint, readBook, readCandles, readDepth, readLadder, readStats, readTrades,
   type Book, type Interval, type Pair, type Stats, type Venue,
 } from "./api"
-import { number, summarizeBook, time } from "./model"
+import { groupBook, number, statusLabel, time } from "./model"
 import { controlStyle, MarketPanel, MarketResult } from "./shared"
 import { DepthChart } from "./depth"
 import { useMarket } from "./use-market"
 
 const CandleChart = lazy(() => import("./candle-chart"))
 const intervals: Interval[] = ["5m", "15m", "1h", "4h"]
-const readCandles = reader(validCandles)
-const readStats = reader(validStats)
-const readBook = reader(validBook)
-const readTrades = reader(validTrades)
-const readLadder = reader(validLadder)
-
 function Countdown({ at }: { at: number }) {
   const [now, setNow] = useState(Date.now)
   useEffect(() => {
@@ -33,7 +27,7 @@ function Countdown({ at }: { at: number }) {
 
 const fields: [keyof Stats, string][] = [
   ["mark", "Mark"], ["oracle", "Oracle"], ["volume_24h", "24h volume"], ["open_interest", "Open interest"],
-  ["funding_rate", "Funding"], ["next_funding_ms", "Next funding"],
+  ["funding", "Funding"], ["funding_countdown", "Next funding"],
 ]
 
 export function VenueMarket({ pair, venue }: { pair: Pair; venue: Venue }) {
@@ -44,17 +38,20 @@ export function VenueMarket({ pair, venue }: { pair: Pair; venue: Venue }) {
   const candles = useMarket(`${endpoint}/candles?interval=${interval}`, readCandles, 15000)
   return <>
     <MarketPanel title="Market stats">
-      <MarketResult result={stats}>{(data, stale) =>
+      <MarketResult result={stats}>{data =>
         <dl className="grid grid-cols-2 gap-3 md:grid-cols-3 2xl:grid-cols-6">
           {fields.map(([key, label]) => {
             const item = data[key]
             return <div key={key} className="min-w-0 rounded-md border p-2.5">
               <dt className="text-xs text-muted-foreground">{label}</dt>
               <dd className="break-all font-mono text-lg tabular-nums">
-                {item === null ? "—" : key === "next_funding_ms" ? stale ? "Stale" : <Countdown at={item.value} />
-                  : key === "funding_rate" ? `${number(item.value * 100)}%` : number(item.value)}
+                {item.value === null ? statusLabel[item.status] : key === "funding_countdown"
+                  ? item.status === "stale" ? "Stale" : <Countdown at={item.value} />
+                  : item.unit === "fraction_per_hour" ? `${number(item.value * 100)}%/h` : `${number(item.value)} ${item.unit}`}
               </dd>
-              {item && <dd className="text-[11px] text-muted-foreground">{time(item.source_time_ms)}</dd>}
+              {item.source_time_ms !== null && <dd className="text-[11px] text-muted-foreground">
+                {item.status === "stale" && "Stale · "}{time(item.source_time_ms)}
+              </dd>}
             </div>
           })}
         </dl>}
@@ -89,17 +86,17 @@ function VenueLiquidity({ pair, venue, endpoint }: { pair: Pair; venue: Venue; e
     {showTrades ? <MarketResult result={trades}>{data => data.length ?
       <Table aria-label="Recent trades">
         <TableHeader><TableRow><TableHead>Source (UTC)</TableHead><TableHead>Side</TableHead><TableHead>Price</TableHead><TableHead>Size</TableHead></TableRow></TableHeader>
-        <TableBody>{[...data].sort((a, b) => b.source_time_ms - a.source_time_ms).slice(0, 40).map((trade, i) =>
-          <TableRow key={i} className="font-mono text-xs"><TableCell>{time(trade.source_time_ms).slice(0, 19)}</TableCell>
+        <TableBody>{[...data].sort((a, b) => b.source_time_ms - a.source_time_ms).slice(0, 40).map(trade =>
+          <TableRow key={trade.id} className="font-mono text-xs"><TableCell>{time(trade.source_time_ms).slice(0, 19)}</TableCell>
             <TableCell>{trade.side}</TableCell><TableCell>{number(trade.price)}</TableCell><TableCell>{number(trade.size)}</TableCell></TableRow>)}</TableBody>
       </Table> : <p className="text-sm text-muted-foreground">No recent trades.</p>}</MarketResult>
       : venue.kind === "clob" ? <MarketResult result={book}>{data => <OrderBook book={data} base={pair.base} />}</MarketResult>
       : <>
         <MarketResult result={ladder}>{data => data.length ? <Table aria-label="Pool quote ladder">
-          <TableHeader><TableRow><TableHead>Size</TableHead><TableHead>Bid</TableHead><TableHead>Ask</TableHead><TableHead>Source (UTC)</TableHead></TableRow></TableHeader>
+          <TableHeader><TableRow><TableHead>Size ({pair.base})</TableHead><TableHead>Bid</TableHead><TableHead>Ask</TableHead><TableHead>Source (UTC)</TableHead></TableRow></TableHeader>
           <TableBody>{[...data].sort((a, b) => a.size - b.size).map((level, i) =>
             <TableRow key={i} className="font-mono text-xs">
-              <TableCell>{number(level.size)}</TableCell><TableCell>{number(level.bid)}</TableCell><TableCell>{number(level.ask)}</TableCell>
+              <TableCell>{number(level.size)}</TableCell><TableCell>{level.bid.price === null ? statusLabel[level.bid.status] : number(level.bid.price)}</TableCell><TableCell>{level.ask.price === null ? statusLabel[level.ask.status] : number(level.ask.price)}</TableCell>
               <TableCell>{time(level.source_time_ms).slice(0, 19)}</TableCell>
             </TableRow>)}</TableBody>
         </Table> : <p className="text-sm text-muted-foreground">No pool quotes.</p>}</MarketResult>
@@ -118,7 +115,8 @@ function PoolDepth({ pair, venue }: { pair: Pair; venue: Venue }) {
 
 function OrderBook({ book, base }: { book: Book; base: string }) {
   const [group, setGroup] = useState("raw")
-  const { bids, asks, mid, imbalance } = useMemo(() => summarizeBook(book, group === "raw" ? null : Number(group)), [book, group])
+  const { bids, asks } = useMemo(() => groupBook(book, group === "raw" ? null : Number(group)), [book, group])
+  const bidShare = (book.imbalance + 1) / 2
   const shownBids = bids.slice(0, 12)
   const shownAsks = asks.slice(0, 12)
   const max = Math.max(shownBids.at(-1)?.cumulative ?? 0, shownAsks.at(-1)?.cumulative ?? 0)
@@ -139,13 +137,13 @@ function OrderBook({ book, base }: { book: Book; base: string }) {
       <TableHeader><TableRow><TableHead>Price</TableHead><TableHead className="text-right">Size ({base})</TableHead><TableHead className="text-right">Total ({base})</TableHead></TableRow></TableHeader>
       <TableBody>
         {rows([...shownAsks].reverse(), "ask")}
-        <TableRow className="bg-muted"><TableCell colSpan={3} className="text-center font-mono tabular-nums">Mid {number(mid)}</TableCell></TableRow>
+        <TableRow className="bg-muted"><TableCell colSpan={3} className="text-center font-mono tabular-nums">Mid {number(book.mid)}</TableCell></TableRow>
         {rows(shownBids, "bid")}
       </TableBody>
     </Table>}
-    <p className="flex justify-between text-xs text-muted-foreground"><span>Bid / ask size</span><span>{imbalance === null ? "—" : `${(imbalance * 100).toFixed(1)}% / ${((1 - imbalance) * 100).toFixed(1)}%`}</span></p>
-    {imbalance !== null && <div className="h-1 overflow-hidden rounded-full bg-[#fb818a]/60" aria-hidden>
-      <div className="h-full bg-[#52d6be]" style={{ width: `${imbalance * 100}%` }} />
-    </div>}
+    <p className="flex justify-between text-xs text-muted-foreground"><span>Bid / ask size</span><span>{`${(bidShare * 100).toFixed(1)}% / ${((1 - bidShare) * 100).toFixed(1)}%`}</span></p>
+    <div className="h-1 overflow-hidden rounded-full bg-[#fb818a]/60" aria-hidden>
+      <div className="h-full bg-[#52d6be]" style={{ width: `${bidShare * 100}%` }} />
+    </div>
   </div>
 }

@@ -64,27 +64,16 @@ The candle panel displays the attribution. See the [upstream NOTICE](https://git
 
 ### Market API integration
 
-The UI adapter in `web/src/markets/api.ts` defines the response shape used by
-the browser tests while the feeds API is developed in #606 and the AMM/pAMM
-adapters in #607. Verify the actual response shapes and units before claiming
-end-to-end integration. The dashboard has no fixture fallback.
+The browser decodes the decimal strings and source timestamps documented by
+the feeds API in #606. Quotes use a base-asset size and the API's named windows.
+The table displays the server's latest ranking and fee assumptions. The depth
+chart labels the API's reference mid and uses a logarithmic base-size axis.
+Unavailable quote sides break their own chart lines, and the stats panel shows
+the units reported by each venue.
 
-- `GET /api/markets` returns `{mock,pairs}`. A pair has `id,label,base,quote,venues`.
-  Each venue has `id,name,kind`. Route IDs use letters, digits, dot, underscore
-  and hyphen, start with a letter or digit and are at most 128 characters.
-- Other endpoints return `{mock,status,source_time_ms,data}`. Source times use
-  UTC epoch milliseconds. Status is `ok`, `stale`, `missing`, or
-  `not_supported`. Missing or unsupported responses carry null data. For
-  order-book levels, the enclosing snapshot supplies the common source time.
-- Venue `/stats` returns individual timestamped values or null. Funding is a
-  fraction, next funding an epoch timestamp, mark and oracle in quote currency
-  per base unit, and 24-hour volume and open interest in quote currency.
-  `/candles?interval=` returns timestamped OHLC and nullable base volume.
-  `/trades` returns timestamped prices, base sizes and buy/sell sides.
-  Venue `/book` returns bids and asks for a CLOB, and size/bid/ask quotes with
-  their source times for AMMs and pAMMs.
-- Pair `/quotes?size=&window=` takes quote-currency size and a window in seconds.
-  Each venue returns a fee label and timestamped samples with raw and
-  reference-relative bps prices. Unavailable samples break chart lines.
-  Ranking uses the latest sample only. Pair `/depth` returns cumulative
-  base size by bps offset, with a timed reference mid and per-venue status.
+The #607 pool adapters still need integration with the shared market API.
+The pool UI expects venue `/book` to return a `quotes` list with base size,
+source time, and bid/ask objects using the same side statuses as pair quotes.
+It uses pair `/depth` for cumulative liquidity. The browser test exercises
+that proposed pool shape through a test-only API; the dashboard has no
+fixture fallback.

@@ -23,13 +23,13 @@ export function MarketsPage({ route, navigate }: {
           {venue && <Badge variant="secondary">{venueKinds[venue.kind]}</Badge>}
           {data?.mock && <Badge variant="outline">MOCK DATA</Badge>}
         </div>
-        <p className="text-sm text-muted-foreground">{venue ? venue.name : pair ? "Cross-venue quotes and liquidity" : "Compare quotes and liquidity across venues, or inspect a single market."}</p>
+        <p className="text-sm text-muted-foreground">{venue ? `${venue.name} · ${venue.instrument} · ${venue.symbol} · ${venue.nativeQuote}` : pair ? "Cross-venue quotes and liquidity" : "Compare quotes and liquidity across venues, or inspect a single market."}</p>
       </div>
       {route.pair && <MarketLink href={marketPath()} navigate={navigate} size="sm">All markets</MarketLink>}
     </div>
     {error ? <MarketNotice error={error} /> : !data ? <Skeleton className="h-48 w-full" aria-label="Loading markets" />
       : !route.pair ? <div className="grid gap-3 md:grid-cols-2 2xl:grid-cols-3">
-        {!data.pairs.length && <p className="text-sm text-muted-foreground">No markets available.</p>}
+        {!data.pairs.length && <p className="text-sm text-muted-foreground">{data.disabled ? "Market data sources are not enabled." : "No markets available."}</p>}
         {data.pairs.map(pair => <MarketPanel key={pair.id} title={pair.label}
           actions={<MarketLink href={marketPath(pair.id)} navigate={navigate} size="sm"><GitCompareArrows />Compare<ArrowUpRight /></MarketLink>}>
           <div className="flex flex-wrap gap-2">{pair.venues.map(venue =>
@@ -42,7 +42,7 @@ export function MarketsPage({ route, navigate }: {
       : <>
         <MarketNavigation pair={pair} pairs={data.pairs} venueId={venue?.id} navigate={navigate} />
         {venue ? <VenueMarket key={marketPath(pair.id, venue.id)} pair={pair} venue={venue} />
-          : <Comparison key={pair.id} pair={pair} navigate={navigate} />}
+          : <Comparison key={pair.id} pair={pair} assumption={data.comparison} navigate={navigate} />}
       </>}
   </div>
 }

@@ -1,4 +1,4 @@
-import type { Book, Candle, Level, Quote, VenueKind } from "./api.ts"
+import type { Candle, Level, Quote, VenueKind } from "./api.ts"
 
 const decimal = new Intl.NumberFormat("en-US", { maximumFractionDigits: 10 })
 export const number = (value: number | null | undefined) => value == null ? "—" : decimal.format(value)
@@ -7,7 +7,7 @@ export const time = (value: number) => new Date(value).toISOString().replace("T"
 export const colors = ["#52d6be", "#f7ab69", "#a9a0ff", "#f88bb8", "#72c5fa", "#d0d977", "#ff8c84", "#a6db98", "#e7d4a0", "#ee94ec", "#b6cadd", "#cf9c84"]
 
 export const venueKinds: Record<VenueKind, string> = { clob: "Order book", amm: "AMM", pamm: "pAMM" }
-export const statusLabel = { ok: "Available", stale: "Stale", missing: "Missing", not_supported: "Not supported" }
+export const statusLabel = { ok: "Available", stale: "Stale", missing: "Missing", not_supported: "Not supported", insufficient_depth: "Insufficient depth" }
 
 function groupedLevels(levels: Level[], step: number | null, bid: boolean) {
   const bins = new Map<number, number>()
@@ -24,19 +24,8 @@ function groupedLevels(levels: Level[], step: number | null, bid: boolean) {
   })
 }
 
-export function summarizeBook(book: Book, step: number | null) {
-  const rawBids = groupedLevels(book.bids, null, true)
-  const rawAsks = groupedLevels(book.asks, null, false)
-  const bid = rawBids[0]?.price
-  const ask = rawAsks[0]?.price
-  const bidSize = rawBids.at(-1)?.cumulative ?? 0
-  const askSize = rawAsks.at(-1)?.cumulative ?? 0
-  return {
-    bids: step ? groupedLevels(book.bids, step, true) : rawBids,
-    asks: step ? groupedLevels(book.asks, step, false) : rawAsks,
-    mid: bid !== undefined && ask !== undefined && ask >= bid ? (bid + ask) / 2 : null,
-    imbalance: bidSize > 0 && askSize > 0 ? bidSize / (bidSize + askSize) : null,
-  }
+export function groupBook(book: { bids: Level[]; asks: Level[] }, step: number | null) {
+  return { bids: groupedLevels(book.bids, step, true), asks: groupedLevels(book.asks, step, false) }
 }
 
 export function rollingAverage(candles: Candle[], period: number, intervalMs: number) {
@@ -50,12 +39,7 @@ export function rollingAverage(candles: Candle[], period: number, intervalMs: nu
 
 export function latestQuote(quotes: Quote[]) {
   return quotes.reduce<Quote | undefined>((latest, item) =>
-    !latest || item.source_time_ms >= latest.source_time_ms ? item : latest, undefined)
-}
-
-export function quoteSpread(quote: Quote | undefined) {
-  return quote?.status === "ok" && quote.bid_bps !== null && quote.ask_bps !== null
-    ? quote.ask_bps - quote.bid_bps : null
+    !latest || item.sample_time_ms >= latest.sample_time_ms ? item : latest, undefined)
 }
 
 // Limit SVG work per series. Preserve extrema and explicit gaps in each bucket.

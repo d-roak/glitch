@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { getCatalog, getMarketData, marketEndpoint, marketRoute, validBook, validCandles } from "../src/markets/api.ts"
-import { latestQuote, limitPlot, quoteSpread, rollingAverage, summarizeBook } from "../src/markets/model.ts"
+import { getCatalog, marketEndpoint, marketRoute, parseCandles, readBook, readQuotes } from "../src/markets/api.ts"
+import { groupBook, latestQuote, limitPlot, rollingAverage } from "../src/markets/model.ts"
 
 test("market direct links are bounded to catalog, pair and optional venue", () => {
   assert.deepEqual(marketRoute("/data/markets"), {})
@@ -12,49 +12,59 @@ test("market direct links are bounded to catalog, pair and optional venue", () =
   assert.equal(marketEndpoint("ETH-USDC", "pool.v1"), "/api/markets/ETH-USDC/venues/pool.v1")
 })
 
-test("market client handles unsupported, stale and malformed wire responses", async t => {
+test("market client decodes decimal strings and handles unsupported, stale and malformed wire responses", async t => {
   const cases = [
-    { mock: true, pairs: [{ id: "ETH-USDC", label: "ETH/USDC", base: "ETH", quote: "USDC", venues: [
-      { id: "book", name: "Book", kind: "clob" }, { id: "pool", name: "Pool", kind: "amm" },
-      { id: "private", name: "Private pool", kind: "pamm" },
+    { mock: true, markets: [{ pair: "ETH-USDC", base: "ETH", quote: "USDC", venues: [
+      { id: "pool", kind: "pamm", symbol: "ETH-USDC", instrument: "spot", native_quote_currency: "USDC" },
     ] }] },
-    { mock: true, status: "not_supported", source_time_ms: null, data: null },
-    { mock: true, status: "stale", source_time_ms: 99, data: { bids: [], asks: [] } },
-    { mock: true, status: "ok", source_time_ms: 100, data: { bids: [{ price: 99, size: null }], asks: [] } },
+    { mock: true, status: "not_supported" },
+    { mock: true, status: "stale", source_time_ms: 99, mid: "100", imbalance: "0",
+      bids: [{ price: "99", size: "1" }], asks: [{ price: "101", size: "1" }] },
+    { mock: true, status: "ok", source_time_ms: 100, mid: "100", imbalance: "0",
+      bids: [{ price: "99", size: null }], asks: [] },
   ]
   t.mock.method(globalThis, "fetch", async () => Response.json(cases.shift()))
   const signal = new AbortController().signal
-  assert.equal((await getCatalog("/api/markets", signal)).pairs[0].venues[2].kind, "pamm")
-  const read = () => getMarketData("/api/markets/ETH-USDC/venues/book/book", signal, validBook)
+  assert.equal((await getCatalog("/api/markets", signal)).pairs[0].venues[0].kind, "pamm")
+  const read = () => readBook("/api/markets/ETH-USDC/venues/pool/book", signal)
   assert.equal((await read()).status, "not_supported")
-  assert.equal((await read()).status, "stale")
+  const stale = await read()
+  assert.equal(stale.status, "stale")
+  assert.equal(stale.data?.mid, 100)
+  assert.equal(stale.data?.bids[0].price, 99)
   await assert.rejects(read, /Invalid market data response/)
 })
 
-test("grouping preserves displayed side and raw mid and accumulates size", () => {
-  const result = summarizeBook({
+test("grouping rounds price outward and accumulates size", () => {
+  const result = groupBook({
     bids: [{ price: 10.1, size: 2 }, { price: 10.2, size: 1 }],
     asks: [{ price: 10.6, size: 1 }, { price: 11.1, size: 2 }],
   }, 0.5)
   assert.deepEqual(result.bids, [{ price: 10, size: 3, cumulative: 3 }])
   assert.deepEqual(result.asks, [{ price: 11, size: 1, cumulative: 1 }, { price: 11.5, size: 2, cumulative: 3 }])
-  assert.ok(result.mid !== null && Math.abs(result.mid - 10.4) < 1e-12)
-  assert.equal(result.imbalance, 0.5)
-  assert.equal(summarizeBook({ bids: [], asks: result.asks }, null).mid, null)
 })
 
 test("moving averages stay missing across candle gaps", () => {
-  const candles = [0, 300, 900, 1200].map((open_time_ms, i) => ({
-    open_time_ms, source_time_ms: open_time_ms + 300, open: i + 1, high: i + 1, low: i + 1, close: i + 1, volume: null,
+  const candles = [0, 300, 900, 1200].map((start_ms, i) => ({
+    start_ms, source_time_ms: start_ms + 270, open: String(i + 1), high: String(i + 1), low: String(i + 1),
+    close: String(i + 1), volume: null, status: "ok",
   }))
-  assert.ok(validCandles(candles))
-  assert.deepEqual(rollingAverage(candles, 2, 300), [null, 1.5, null, 3.5])
+  assert.deepEqual(rollingAverage(parseCandles({ candles }), 2, 300), [null, 1.5, null, 3.5])
 })
 
-test("rankings use only the newest quote and plot reduction keeps gaps and extrema", () => {
-  const quote = { status: "ok", source_time_ms: 10, bid: 99, ask: 101, bid_bps: -2, ask_bps: 3 } as const
-  const missing = { ...quote, status: "missing", source_time_ms: 11 } as const
-  assert.equal(quoteSpread(latestQuote([missing, quote])), null)
-  assert.equal(quoteSpread(quote), 5)
+test("quotes retain independent side states and the server's bps ranking", async t => {
+  const first = { sample_time_ms: 10, source_time_ms: 9, bid: { status: "ok", price: "99" }, ask: { status: "ok", price: "101" } }
+  const short = { sample_time_ms: 20, source_time_ms: 19, bid: { status: "ok", price: "99" }, ask: { status: "insufficient_depth" } }
+  t.mock.method(globalThis, "fetch", async () => Response.json({
+    mock: true, reference_mid: { price: "100", status: "ok", venue: "base", source_time_ms: 20 },
+    venues: [
+      { venue: "short", fee: { label: "Mock", bps: "3.5" }, points: [short, first] },
+      { venue: "base", fee: { label: "Mock", bps: "2" }, points: [first] },
+    ],
+    ranking: [{ venue: "base", source_time_ms: 20, bid_bps: "-2", ask_bps: "3", spread_bps: "4.999999" }],
+  }))
+  const result = await readQuotes("/api/markets/ETH-USDC/quotes?size=0.1&window=5m", new AbortController().signal)
+  assert.deepEqual(latestQuote(result.data?.venues[0].samples ?? [])?.ask, { price: null, status: "insufficient_depth" })
+  assert.equal(result.data?.ranking[0].spread_bps, 4.999999)
   assert.deepEqual(limitPlot([[0, 1], [1, 9], [2, 3], null, [4, 8], [5, 1]], 2), [[0, 1], [1, 9], null])
 })
