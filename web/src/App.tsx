@@ -251,7 +251,14 @@ export default function App() {
           </section>
           {id && <Suspense fallback={<p role="status" className="p-4 text-sm">Opening feed detail…</p>}><FeedDetail key={path} id={id} detail={currentDetail?.data ?? null} loading={!currentDetail && !loadError}
             error={currentDetail?.error ?? loadError} close={() => navigate(archive ? "/data/archive" : "/data/feeds")}
-            setFollowing={async following => {
+            labelDataset={async label => {
+              await api.labelDataset(id, label)
+              refresh(value => value + 1)
+            }} removeDataset={async () => {
+              await api.removeDataset(id)
+              navigate("/data/archive")
+              refresh(value => value + 1)
+            }} setFollowing={async following => {
               await api.setFollowing(id, following)
               refresh(value => value + 1)
             }} setEndpoint={async endpoint => {

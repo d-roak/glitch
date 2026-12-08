@@ -251,3 +251,17 @@ test("submits a feed batch in one request and surfaces registry conflicts", asyn
   await assert.rejects(client.createBatch(feeds), /feed ID already used/)
   assert.equal(requests, 1)
 })
+
+test("labels and removes an archive entry through the datasets resource", async () => {
+  const calls: [string, string | undefined, BodyInit | null | undefined][] = []
+  const client = createFeedsClient(async (input, init) => {
+    calls.push([String(input), init?.method, init?.body])
+    return json(init?.method === "PATCH" ? { label: "February source" } : { removed: true })
+  })
+  await client.labelDataset("cb-btc-1h", "February source")
+  await client.removeDataset("cb-btc-1h")
+  assert.deepEqual(calls, [
+    ["/api/datasets/cb-btc-1h", "PATCH", '{"label":"February source"}'],
+    ["/api/datasets/cb-btc-1h", "DELETE", undefined],
+  ])
+})
