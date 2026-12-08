@@ -56,9 +56,17 @@ carries an unavailable TFI ratio. The archive frame validator rejects
 unknown trade sides at ingest. The lower-level feature API counts unknown
 sides if supplied by another adapter.
 
-This API evaluates one decision per archive scan. It has no new serialized
-config or report schema. Batched study replay, past-only integrated OFI PCA,
-a frozen declaration and trial ledger, and prospective comparison against
+For a schedule, use `replay_order_flow_batch::<1>` or
+`replay_order_flow_batch::<5>`. A batch accepts 1–32 requests for one market
+with strictly increasing decision times and delayed cutoffs. The limit bounds
+the number of window states retained during a scan. The result shares one
+archive verification record and keeps one row per decision, including
+unavailable windows. Receipts equal to a cutoff remain eligible. The first
+receipt beyond a cutoff closes that row permanently, and the verifier still
+checks the entire archive. The single-decision API uses the same replay path.
+
+Past-only integrated OFI PCA, a frozen declaration and trial ledger, and
+prospective comparison against
 the no-signal and top-of-book controls using purged validation and blocked
 permutation remain open. Treat inspected ticks as exploratory and any
 Hyperliquid price labels as settlement proxies. The Polymarket adapter needs
