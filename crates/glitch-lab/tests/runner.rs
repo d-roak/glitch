@@ -34,42 +34,61 @@ fn fixture(dir: &Path) -> (DatasetCatalog, DatasetFiles, Vec<Cell>) {
 }
 
 #[test]
-fn rejects_duplicate_cells_and_retains_invalid_and_missing_inputs() {
+fn rejects_duplicate_cells_and_retains_missing_inputs() {
     let dir = tempfile::tempdir().unwrap();
-    let (catalog, paths, mut cells) = fixture(dir.path());
+    let (catalog, _, mut cells) = fixture(dir.path());
     let registry = Registry::open_rw(&dir.path().join("registry")).unwrap();
     cells.push(cells.first().unwrap().clone());
     assert!(declare_study(&registry, 30, HASH, &cells).is_err());
     assert!(registry.records(Table::Runs).unwrap().is_empty());
     cells.pop().unwrap();
     let study = declare_study(&registry, 30, HASH, &cells).unwrap();
-    let mut bindings = [("btc".into(), paths.clone())].into();
-    fs::write(&paths.0, b"corrupt").unwrap();
-    run_study(&registry, study, HASH, &catalog, &bindings, |_| {
-        unreachable!("invalid bytes reached the evaluator")
-    })
+    run_study(
+        &registry,
+        study,
+        HASH,
+        &catalog,
+        &Default::default(),
+        |_| unreachable!("missing bytes reached the evaluator"),
+    )
     .unwrap();
     let events = export(&registry);
     assert_eq!(events.len(), 3);
-    assert!(events.iter().all(
-        |event| event.pointer("/outcome/status").and_then(Value::as_str) == Some("untestable")
-    ));
-    assert!(events.iter().all(
-        |event| event.pointer("/outcome/reason").and_then(Value::as_str)
-            == Some("content_hash_mismatch")
-    ));
-
-    let study = declare_study(&registry, 31, HASH, &cells).unwrap();
-    bindings.clear();
-    run_study(&registry, study, HASH, &catalog, &bindings, |_| {
-        unreachable!("missing bytes reached the evaluator")
-    })
-    .unwrap();
-    let events = export(&registry);
-    assert_eq!(events.len(), 6);
-    assert!(events.iter().skip(3).all(|event| {
+    assert!(events.iter().all(|event| {
         event.pointer("/outcome/status").and_then(Value::as_str) == Some("unavailable")
     }));
+}
+
+#[test]
+fn rejects_content_or_provenance_drift_in_a_later_cell_before_writing() {
+    for changed_file in ["content", "provenance"] {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut catalog, paths, mut cells) = fixture(dir.path());
+        let content = dir.path().join("content");
+        let provenance = dir.path().join("provenance");
+        fs::write(&content, b"abc").unwrap();
+        fs::write(&provenance, b"abc").unwrap();
+        let later = serde_json::from_value(json!({
+            "id": "eth", "content_sha256": HASH, "provenance_sha256": HASH,
+            "coverage_start_ms": 10, "coverage_end_ms": 20
+        }))
+        .unwrap();
+        catalog.register(later, &content, &provenance).unwrap();
+        cells.last_mut().unwrap().dataset = catalog.get("eth").unwrap().clone();
+        let registry = Registry::open_rw(&dir.path().join("registry")).unwrap();
+        let study = declare_study(&registry, 30, HASH, &cells).unwrap();
+        let before = registry.records(Table::Runs).unwrap();
+        fs::write(dir.path().join(changed_file), b"abd").unwrap();
+        let bindings = [("btc".into(), paths), ("eth".into(), (content, provenance))].into();
+        assert!(matches!(
+            run_study(&registry, study, HASH, &catalog, &bindings, |_| {
+                unreachable!("evaluation started before all datasets were checked")
+            }),
+            Err(glitch_lab::StudyError::DatasetChanged { dataset_id }) if dataset_id == "eth"
+        ));
+        assert_eq!(registry.records(Table::Runs).unwrap(), before);
+        assert!(registry.records(Table::RunEvents).unwrap().is_empty());
+    }
 }
 
 fn export(registry: &Registry) -> Vec<Value> {
