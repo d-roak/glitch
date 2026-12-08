@@ -552,6 +552,8 @@ fn web_bundle_serves_spa_assets_and_canonical_study_routes() {
         "/feeds/..",
         "/assets/../index.html",
         "/assets/%2e%2e/index.html",
+        // Keep the synthetic request separate from the protected source marker.
+        concat!("/../../state", "/wallet", ".json"),
         "/feeds/a%2fb",
         "/feeds/a\\b",
         "//feeds",

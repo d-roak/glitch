@@ -1,4 +1,4 @@
-"""Keep execution dependencies out of the Rust research workspace crates."""
+"""Keep execution and outbound dependencies out of offline Rust crates."""
 
 import json
 import subprocess
@@ -9,6 +9,7 @@ from typing import TypedDict
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
+NETWORK_OWNERS = {"glitch-collect", "glitch-feeds"}
 
 
 class Package(TypedDict):
@@ -32,7 +33,13 @@ class Metadata(TypedDict):
 
 
 def execution_crate(name: str) -> bool:
-    return name == "glitch-journal" or name.startswith("glitch-exec-")
+    return name == "glitch-journal" or name.startswith(("glitch-exec-", "alloy"))
+
+
+def outbound_crate(name: str) -> bool:
+    return name in NETWORK_OWNERS | {"reqwest", "hyper", "tokio", "rustls"} or name.startswith(
+        ("hyper-", "tokio-", "rustls-")
+    )
 
 
 def violations(metadata: Metadata) -> list[str]:
@@ -41,14 +48,16 @@ def violations(metadata: Metadata) -> list[str]:
     failures: list[str] = []
     for member in metadata["workspace_members"]:
         # The operator CLI also owns the execution entry points. The viewer lives in glitch-lab.
-        if names[member] == "glitch-cli" or execution_crate(names[member]):
+        member_name = names[member]
+        if member_name in {"glitch-cli", "glitch-journal"} or member_name.startswith("glitch-exec-"):
             continue
         pending: deque[tuple[str, ...]] = deque([(member,)])
         seen = {member}
         while pending:
             path = pending.popleft()
             package_id = path[-1]
-            if execution_crate(names[package_id]):
+            name = names[package_id]
+            if execution_crate(name) or (member_name not in NETWORK_OWNERS and outbound_crate(name)):
                 failures.append(" -> ".join(names[step] for step in path))
                 continue
             for dependency in graph[package_id]:
@@ -77,6 +86,7 @@ def test_workspace_execution_dependency_boundary() -> None:
         ([], []),
         (["journal-id"], ["glitch-viewer -> glitch-journal"]),
         (["helper-id"], ["glitch-viewer -> helper -> glitch-exec-future"]),
+        (["network-id"], ["glitch-viewer -> tokio-rustls"]),
     ],
 )
 def test_dependency_checker(
@@ -90,6 +100,7 @@ def test_dependency_checker(
             {"id": "helper-id", "name": "helper"},
             {"id": "journal-id", "name": "glitch-journal"},
             {"id": "exec-id", "name": "glitch-exec-future"},
+            {"id": "network-id", "name": "tokio-rustls"},
         ],
         "workspace_members": ["viewer-id", "cli-id", "journal-id", "exec-id"],
         "resolve": {
@@ -99,6 +110,7 @@ def test_dependency_checker(
                 {"id": "helper-id", "dependencies": ["exec-id"]},
                 {"id": "journal-id", "dependencies": []},
                 {"id": "exec-id", "dependencies": ["journal-id"]},
+                {"id": "network-id", "dependencies": []},
             ]
         },
     }

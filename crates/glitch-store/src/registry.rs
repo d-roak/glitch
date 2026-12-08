@@ -251,7 +251,10 @@ fn version(db: &Connection, allow_initialization: bool) -> Result<i32, Error> {
     let version: i32 = db.pragma_query_value(None, "user_version", |row| row.get(0))?;
     if application_id == APPLICATION_ID {
         return match version {
-            SCHEMA_VERSION => Ok(version),
+            SCHEMA_VERSION => {
+                validate_schema(db)?;
+                Ok(version)
+            }
             _ => Err(Error::UnsupportedVersion(version)),
         };
     }
@@ -267,10 +270,10 @@ fn version(db: &Connection, allow_initialization: bool) -> Result<i32, Error> {
     Err(Error::ForeignRegistry(application_id))
 }
 
-fn create_v1(db: &Connection) -> Result<(), Error> {
-    for table in Table::ALL {
-        let table = table.name();
-        db.execute_batch(&format!(
+fn table_schema(table: Table) -> [String; 4] {
+    let table = table.name();
+    [
+        format!(
             "CREATE TABLE {table} (
                 id INTEGER PRIMARY KEY CHECK (id > 0),
                 created_at_ms INTEGER NOT NULL,
@@ -278,15 +281,42 @@ fn create_v1(db: &Connection) -> Result<(), Error> {
                 payload_sha256 TEXT NOT NULL CHECK (
                     length(payload_sha256) = 64 AND payload_sha256 NOT GLOB '*[^0-9a-f]*'
                 )
-             ) STRICT;
-             CREATE TRIGGER {table}_no_update BEFORE UPDATE ON {table}
-                BEGIN SELECT RAISE(ABORT, 'append-only registry'); END;
-             CREATE TRIGGER {table}_no_delete BEFORE DELETE ON {table}
-                BEGIN SELECT RAISE(ABORT, 'append-only registry'); END;
-             CREATE TRIGGER {table}_no_replace BEFORE INSERT ON {table}
+             ) STRICT"
+        ),
+        format!(
+            "CREATE TRIGGER {table}_no_update BEFORE UPDATE ON {table}
+                BEGIN SELECT RAISE(ABORT, 'append-only registry'); END"
+        ),
+        format!(
+            "CREATE TRIGGER {table}_no_delete BEFORE DELETE ON {table}
+                BEGIN SELECT RAISE(ABORT, 'append-only registry'); END"
+        ),
+        format!(
+            "CREATE TRIGGER {table}_no_replace BEFORE INSERT ON {table}
                 WHEN EXISTS (SELECT 1 FROM {table} WHERE id = NEW.id)
-                BEGIN SELECT RAISE(ABORT, 'append-only registry'); END;"
-        ))?;
+                BEGIN SELECT RAISE(ABORT, 'append-only registry'); END"
+        ),
+    ]
+}
+
+fn validate_schema(db: &Connection) -> Result<(), Error> {
+    // Keep the v1 DDL byte-for-byte compatible with SQLite's stored definitions
+    // for existing registries, including their append-only triggers.
+    let mut expected: Vec<_> = Table::ALL.into_iter().flat_map(table_schema).collect();
+    expected.sort_unstable();
+    let mut query = db.prepare("SELECT coalesce(sql, '') FROM main.sqlite_schema ORDER BY sql")?;
+    let actual = query
+        .query_map([], |row| row.get::<_, String>(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    if actual != expected {
+        return Err(Error::InvalidRegistrySchema);
+    }
+    Ok(())
+}
+
+fn create_v1(db: &Connection) -> Result<(), Error> {
+    for statement in Table::ALL.into_iter().flat_map(table_schema) {
+        db.execute(&statement, [])?;
     }
     db.pragma_update(None, "application_id", APPLICATION_ID)?;
     db.pragma_update(None, "user_version", SCHEMA_VERSION)?;

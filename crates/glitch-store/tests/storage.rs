@@ -46,7 +46,7 @@ fn rejects_order_journals_without_modifying_them() {
     db.execute_batch("CREATE TABLE orders (client_id TEXT PRIMARY KEY, status TEXT)")
         .unwrap();
     drop(db);
-    for marker in [0, 0x4F524452] {
+    for marker in [0, 0x474C4A52] {
         let db = Connection::open(&path).unwrap();
         db.pragma_update(None, "application_id", marker).unwrap();
         drop(db);
@@ -58,6 +58,39 @@ fn rejects_order_journals_without_modifying_them() {
         assert!(matches!(
             Registry::open_ro(&path),
             Err(Error::ForeignRegistry(_))
+        ));
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+    }
+}
+
+#[test]
+fn rejects_mislabeled_or_modified_registry_schemas() {
+    let dir = tempdir().unwrap();
+    let mislabeled = dir.path().join("mislabeled.sqlite3");
+    let db = Connection::open(&mislabeled).unwrap();
+    db.execute_batch(
+        "PRAGMA application_id = 0x474C4142;
+         PRAGMA user_version = 1;
+         CREATE TABLE orders (id INTEGER PRIMARY KEY);",
+    )
+    .unwrap();
+    drop(db);
+
+    let modified = dir.path().join("modified.sqlite3");
+    drop(Registry::open_rw(&modified).unwrap());
+    let db = Connection::open(&modified).unwrap();
+    db.execute_batch("DROP TRIGGER runs_no_update").unwrap();
+    drop(db);
+
+    for path in [mislabeled, modified] {
+        let before = std::fs::read(&path).unwrap();
+        assert!(matches!(
+            Registry::open_ro(&path),
+            Err(Error::InvalidRegistrySchema)
+        ));
+        assert!(matches!(
+            Registry::open_rw(&path),
+            Err(Error::InvalidRegistrySchema)
         ));
         assert_eq!(std::fs::read(&path).unwrap(), before);
     }
