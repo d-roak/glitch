@@ -26,10 +26,16 @@ def _load(root: Path, archive: dict[str, Any], start: int, end: int) -> tuple[li
     if len(raw) > MAX_ARCHIVE_BYTES:
         raise SandboxError("Hourly archive exceeds the input size limit")
     dataset = json.loads(raw)
+    mock = archive["mock"]
+    if (mock and dataset.get("mock") is not True) or (not mock and "mock" in dataset):
+        raise SandboxError("Hourly archive mock marker does not match the selected mode")
+    network, source = (
+        ("mock", "glitch-feeds/mock-backtest-v1") if mock else ("mainnet", "https://api.hyperliquid.xyz/info")
+    )
     if (
         dataset["schema_version"] != 1
-        or dataset["network"] != "mainnet"
-        or dataset["source"] != "https://api.hyperliquid.xyz/info"
+        or dataset["network"] != network
+        or dataset["source"] != source
         or dataset["interval"] != "1h"
         or dataset["coin"] != archive["instrument"]
     ):
@@ -82,6 +88,7 @@ def _metrics(bars: list[Bar], replay: dict[str, Any]) -> dict[str, Any]:
         "equity": [{"t": t, "v": float(balance)} for t, balance in zip(times, balances, strict=True)],
         "drawdown": drawdown,
         "fills": replay["fills"],
+        "closed_pnl": [float(Decimal(value)) for value in stats["closed_pnl"]],
     }
 
 
@@ -120,8 +127,10 @@ def _main(path: Path) -> None:
         report = {"data_sha256": digest, "result": result}
     except SandboxError as error:
         report = {"data_sha256": digest, "error": str(error)}
-    except (OSError, KeyError, TypeError, ValueError, ArithmeticError, RecursionError):
-        report = {"data_sha256": digest, "error": "Hourly archive missing or invalid, or native replay rejected inputs"}
+    except Exception:
+        # Do not expose host paths or native exception details in the dashboard.
+        message = "Native hourly replay or result processing failed" if digest else "Hourly archive missing or invalid"
+        report = {"data_sha256": digest, "error": message}
     print(json.dumps(report, separators=(",", ":"), allow_nan=False), flush=True)
 
 

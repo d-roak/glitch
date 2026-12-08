@@ -19,8 +19,9 @@ def archive(tmp_path: Path) -> tuple[Path, dict[str, Any]]:
         json.dumps(
             {
                 "schema_version": 1,
-                "network": "mainnet",
-                "source": "https://api.hyperliquid.xyz/info",
+                "mock": True,
+                "network": "mock",
+                "source": "glitch-feeds/mock-backtest-v1",
                 "coin": "BTC",
                 "interval": "1h",
                 "candles": [row(t) for t in range(0, 4 * HOUR_MS, HOUR_MS)],
@@ -54,6 +55,7 @@ def test_filter_and_present_native_replay(archive: tuple[Path, dict[str, Any]]) 
     assert result["summary"]["net_return"] == -0.00048
     assert result["summary"]["max_drawdown"] == -0.00048
     assert result["summary"]["trades"] == 1
+    assert result["closed_pnl"] == [-0.048]
     assert result["fills"][0]["time_ms"] == 2 * HOUR_MS
     assert Decimal(result["fills"][0]["fee"]) == Decimal("0.024")
     assert result["fills"][1]["reduce_only"] is True
@@ -73,3 +75,14 @@ def test_reject_gap_and_outside_path(archive: tuple[Path, dict[str, Any]]) -> No
     (path.parent / "escape").symlink_to("/etc/os-release")
     with pytest.raises(SandboxError, match="inside the archive root"):
         _load(path.parent, selection | {"path": "escape"}, 0, 4 * HOUR_MS)
+
+
+def test_reject_copied_mock_archive_in_real_mode(archive: tuple[Path, dict[str, Any]]) -> None:
+    path, selection = archive
+    with pytest.raises(SandboxError, match="mock marker"):
+        _load(path.parent, selection | {"mock": False}, 0, 4 * HOUR_MS)
+    dataset = json.loads(path.read_bytes())
+    del dataset["mock"]
+    path.write_text(json.dumps(dataset))
+    with pytest.raises(SandboxError, match="mock marker"):
+        _load(path.parent, selection, 0, 4 * HOUR_MS)

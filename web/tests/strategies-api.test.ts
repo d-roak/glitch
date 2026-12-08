@@ -77,8 +77,8 @@ test("backtest inputs serialize UTC hours and a saved content hash in the exact 
     ["fee_bps", "", /fee/], ["fee_bps", "-1", /fee/], ["fee_bps", "10001", /fee/],
     ["start", "2026-02-01", /whole UTC hours/], ["start", "2026-02-30T04:00", /whole UTC hours/],
     ["start", "2026-02-01T04:30", /whole UTC hours/], ["start", "1969-12-31T23:00", /1970/],
-    ["start", "2025-01-01T00:00", /366 days/], ["end", "2026-04-01T00:00", /past/],
-    ["end", "2026-02-01T04:00", /after the start/], ["params", "[]", /JSON object/], ["params", "{", /valid JSON/],
+    ["start", "2025-01-01T00:00", /512 whole UTC hours/], ["end", "2026-04-01T00:00", /past/],
+    ["end", "2026-02-01T04:00", /2 to 512/], ["params", "[]", /JSON object/], ["params", "{", /valid JSON/],
     ["params", JSON.stringify({ value: "界".repeat(1500) }), /4,096 bytes/],
   ] as const) {
     const invalid = input()

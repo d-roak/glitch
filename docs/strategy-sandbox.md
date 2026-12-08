@@ -25,7 +25,7 @@ Each worker evaluation runs in its own systemd user scope with
 `MemoryMax=128M` and `MemorySwapMax=0`. Before launching Bubblewrap, the
 trusted launcher checks that its unique scope is active and both cgroup v2
 limits are present with the requested values. The cgroup covers all
-sandbox processes and charged kernel memory. A scope runtime limit and
+sandbox processes and charged kernel memory. A 15-second scope runtime backstop and
 short stop grace period also bound cleanup if the supervisor exits.
 
 There are hard limits of 2 CPU seconds, 128 MiB of virtual address space, one user
@@ -97,7 +97,9 @@ to the service. In the existing `glitch-feeds.service` configuration, set
 The worker launches that absolute path with an empty environment and isolated
 Python. The strategy only runs in Bubblewrap. Closing the supervisor's stdin
 lease on cancellation or server exit signals its existing process-group
-teardown. Use the existing SQLite journal for terminal states and trial counts.
+teardown. The worker allows two seconds for cleanup before forcing an
+unresponsive supervisor to exit. Use the existing SQLite journal for terminal
+states and global trial counts.
 
 Retain these settings in the feeds unit. Substitute the current archive root
 for `/path/to/data` (and retain any separately designated mock data root).
