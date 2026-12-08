@@ -58,6 +58,9 @@ impl WebBundle {
         if matches!(
             path,
             "/" | "/index.html" | "/feeds" | "/archive" | "/jobs" | "/strategies" | "/strategies/"
+        ) || matches!(
+            path.strip_suffix('/').unwrap_or(path),
+            "/system" | "/system/containers" | "/system/logs" | "/system/terminal"
         ) || detail
             || strategy
         {
@@ -182,4 +185,31 @@ pub fn http_authority(addr: std::net::SocketAddr) -> String {
         .filter(|_| addr.port() == 80)
         .unwrap_or(&authority)
         .to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dashboard_pages_load_directly() -> io::Result<()> {
+        let root = std::env::temp_dir().join(format!("glitch-web-routes-{}", std::process::id()));
+        fs::create_dir_all(&root)?;
+        fs::write(root.join("index.html"), "<!doctype html>")?;
+        let bundle = WebBundle::load(&root)?;
+        fs::remove_dir_all(&root)?;
+        for path in [
+            "/system",
+            "/system/containers",
+            "/system/logs",
+            "/system/logs/",
+            "/system/terminal",
+        ] {
+            assert!(bundle.get(path).is_some(), "{path}");
+        }
+        for path in ["/system/unknown", "/system//", "/api/system/containers"] {
+            assert!(bundle.get(path).is_none(), "{path}");
+        }
+        Ok(())
+    }
 }
