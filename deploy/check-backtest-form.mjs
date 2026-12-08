@@ -48,13 +48,13 @@ async function until(check, timeout, description) {
   assert.fail(description)
 }
 
-async function json(url, method = "GET", data, expected = 200) {
+async function json(url, method = "GET", data, expected = 200, timeout = 10_000) {
   const response = await fetch(url, {
     method,
     ...(data === undefined ? {} : {
       headers: { "content-type": "application/json" }, body: JSON.stringify(data),
     }),
-    signal: AbortSignal.timeout(10_000),
+    signal: AbortSignal.timeout(timeout),
   })
   const body = await response.text()
   assert.equal(response.status, expected, body)
@@ -72,9 +72,12 @@ try {
   const opened = await json(`${driverUrl}/session`, "POST", {
     capabilities: { alwaysMatch: {
       browserName: "chrome",
-      "goog:chromeOptions": { args: ["--headless", "--no-sandbox", "--disable-dev-shm-usage"] },
+      pageLoadStrategy: "eager",
+      "goog:chromeOptions": {
+        args: ["--headless", "--no-sandbox", "--disable-dev-shm-usage", "--remote-debugging-pipe"],
+      },
     } },
-  })
+  }, 200, 75_000)
   session = `${driverUrl}/session/${opened.value.sessionId}`
 
   await until(async () => {
