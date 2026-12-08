@@ -38,6 +38,8 @@ pub enum EvidenceError {
     DuplicateIdea,
     #[error("idea requires a run, ID, hypothesis, rationale and failure mode")]
     InvalidIdea,
+    #[error("idea requires a valid proposer model and cutoff matching the gate declaration")]
+    InvalidProposer,
     #[error("unknown trial cell")]
     UnknownCell,
     #[error("trial cell already has a result")]

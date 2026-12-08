@@ -16,6 +16,11 @@ pub struct Idea {
     pub hypothesis: String,
     pub rationale: String,
     pub failure_mode: String,
+    // Optional on decode so append-only records from older releases remain readable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proposer_model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub knowledge_cutoff: Option<u64>,
 }
 
 impl Idea {
@@ -36,6 +41,13 @@ impl Idea {
         .any(|value| value.trim().is_empty() || value.trim() != *value)
         {
             return Err(EvidenceError::InvalidIdea);
+        }
+        let gate = study.gate().ok_or(EvidenceError::InvalidProposer)?;
+        if self.proposer_model.as_deref() != Some(gate.proposer_model.as_str())
+            || self.knowledge_cutoff != Some(gate.knowledge_cutoff)
+            || !gate.has_valid_proposer()
+        {
+            return Err(EvidenceError::InvalidProposer);
         }
         let digest = study.sha256();
         registry

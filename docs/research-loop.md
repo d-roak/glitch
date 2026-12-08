@@ -62,7 +62,10 @@ the attempt in N, even if the required inputs turn out to be unavailable.
 ## Journal, freeze and gate
 
 1. Open a file-backed journal entry before trying each candidate. Keep the
-   hypothesis ID, cohort, rationale, falsifier and evidence paths. Append the
+   hypothesis ID, cohort, rationale, falsifier, evidence paths, exact proposer
+   model identifier and its knowledge cutoff. Base strategy proposals and
+   tuning only on the supplied data. Leave the attempt blocked if the model
+   cutoff is unknown. Append the
    outcome even if work is abandoned, fails or has missing data. Use one
    shared registry across cohorts and retain the whole record for every
    survivor, including declaration, artifacts, tests, verdict and owner action.
@@ -88,7 +91,10 @@ the attempt in N, even if the required inputs turn out to be unavailable.
    all seven checks: one-bar delay, at least 100 round trips, positive returns
    at doubled costs, unseen final 30% with Sharpe ≥ 0.5, positive returns in
    at least five of six walk-forward windows, t-statistic > 3, and deflated
-   Sharpe ≥ 0.95. See the [lab contract](../crates/glitch-lab/README.md#seven-gate-paper-validation)
+   Sharpe ≥ 0.95. A holdout or walk-forward evaluation window that starts
+   before the proposer cutoff makes the verdict `CONTAMINATED` and usable
+   only as exploratory evidence. Data gathered prospectively under a frozen
+   paper-forward plan is clean for this cutoff check. See the [lab contract](../crates/glitch-lab/README.md#seven-gate-paper-validation)
    for units and split details. The validator may request a separately frozen
    confirmation at doubled costs, on fresh post-cutoff data, or across the
    walk-forward windows. Count each additional attempt and use the owner
