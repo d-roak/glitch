@@ -1,6 +1,7 @@
 use serde::Serialize;
 
 pub(crate) const MINUTE_MS: i64 = 60_000;
+const DAY_MS: i64 = 24 * 60 * MINUTE_MS;
 pub(crate) const LATENCY_SAMPLES: usize = 100;
 
 #[derive(Clone, Copy)]
@@ -133,6 +134,68 @@ pub(crate) fn calculate(
     }
 }
 
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct HistoryPoint {
+    at_ms: i64,
+    ingest_latency_ms: Option<i64>,
+    data_age_seconds: i64,
+}
+
+impl HistoryPoint {
+    fn new(at_ms: i64, close_ms: i64, ingest_latency_ms: Option<i64>) -> Self {
+        Self {
+            at_ms,
+            ingest_latency_ms,
+            data_age_seconds: (at_ms - close_ms) / 1000,
+        }
+    }
+}
+
+pub(crate) fn history(now: i64, windows: &[FetchedWindow]) -> Vec<HistoryPoint> {
+    let start = now.saturating_sub(DAY_MS).max(0);
+    let mut latest_close = None;
+    let mut advances = Vec::new();
+    for window in windows {
+        let window_close = window.end * MINUTE_MS;
+        let at = window.retrieved_at_ms;
+        // Same evidence rule as `calculate`: zero means no candle was observed.
+        let close = window.last_candle_end_ms.unwrap_or(window_close);
+        if at < window_close || at > now || close <= 0 || close > at {
+            continue;
+        }
+        if at < start {
+            latest_close = latest_close.max(Some(close));
+        } else {
+            advances.push((at, std::cmp::Reverse(close)));
+        }
+    }
+    // Process the newest close first when several windows share a timestamp.
+    advances.sort_unstable();
+    let mut points = Vec::new();
+    for (at, std::cmp::Reverse(close)) in advances {
+        if latest_close.is_some_and(|latest| close <= latest) {
+            continue;
+        }
+        if points.is_empty()
+            && at > start
+            && let Some(previous) = latest_close
+        {
+            points.push(HistoryPoint::new(start, previous, None));
+        }
+        points.push(HistoryPoint::new(at, close, Some(at - close)));
+        latest_close = Some(close);
+    }
+    if let Some(close) = latest_close {
+        if points.is_empty() && start < now {
+            points.push(HistoryPoint::new(start, close, None));
+        }
+        if points.last().is_none_or(|point| point.at_ms < now) {
+            points.push(HistoryPoint::new(now, close, None));
+        }
+    }
+    points
+}
+
 fn percentile(samples: &[i64], percent: usize) -> Option<i64> {
     samples
         .len()
@@ -145,6 +208,58 @@ fn percentile(samples: &[i64], percent: usize) -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn history_uses_recorded_retrievals_and_ignores_repeats_and_skew() {
+        let start = 100 * MINUTE_MS;
+        let now = start + DAY_MS;
+        let sample = |close, at| FetchedWindow {
+            start: close - 1,
+            end: close,
+            retrieved_at_ms: at,
+            source_rtt_ms: 10,
+            last_candle_end_ms: None,
+        };
+        let windows = [
+            sample(102, start + 125_000),
+            sample(99, start - 30_000),
+            sample(101, start + 62_000),
+            sample(102, start + 130_000),
+            sample(103, start + 150_000),
+            sample(104, now + 1),
+        ];
+        assert_eq!(
+            history(now, &windows),
+            [
+                HistoryPoint::new(start, 99 * MINUTE_MS, None),
+                HistoryPoint::new(start + 62_000, 101 * MINUTE_MS, Some(2_000)),
+                HistoryPoint::new(start + 125_000, 102 * MINUTE_MS, Some(5_000)),
+                HistoryPoint::new(now, 102 * MINUTE_MS, None),
+            ],
+        );
+        assert!(history(now, &[]).is_empty());
+    }
+
+    #[test]
+    fn history_uses_the_observed_candle_close() {
+        let now = 100 * MINUTE_MS + DAY_MS;
+        let sample = |last_candle_end_ms| FetchedWindow {
+            start: 200,
+            end: 205,
+            retrieved_at_ms: 206 * MINUTE_MS,
+            source_rtt_ms: 10,
+            last_candle_end_ms: Some(last_candle_end_ms),
+        };
+        assert!(history(now, &[sample(0)]).is_empty());
+        assert_eq!(
+            history(now, &[sample(203 * MINUTE_MS)]).first(),
+            Some(&HistoryPoint::new(
+                206 * MINUTE_MS,
+                203 * MINUTE_MS,
+                Some(3 * MINUTE_MS),
+            )),
+        );
+    }
 
     #[test]
     fn following_transitions_and_recovery() {

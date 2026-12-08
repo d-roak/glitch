@@ -260,6 +260,75 @@ fn fetched_window_metrics_are_durable_and_report_measured_values() -> Result<()>
 }
 
 #[test]
+fn feed_detail_exposes_measured_history_independent_of_coverage_period() -> Result<()> {
+    use crate::freshness::FetchedWindow;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    let registry = Registry::parse(REGISTRY)?;
+    let queue = Queue::new(Connection::open_in_memory()?)?;
+    let period = Period::parse("2024-02")?;
+    let (start, _) = period.bounds();
+    queue.enqueue("base", period, 1)?;
+    let job = queue.claim()?.ok_or("missing job")?;
+    let retrieved_at_ms =
+        i64::try_from(SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis())? - 60_000;
+    queue.record_window(
+        &job,
+        5,
+        FetchedWindow {
+            start,
+            end: start + 5,
+            retrieved_at_ms,
+            source_rtt_ms: 77,
+            last_candle_end_ms: None,
+        },
+    )?;
+    let api = Api {
+        registry,
+        root: PathBuf::new(),
+        queue,
+        min_free_bytes: 0,
+    };
+    let get = |path| {
+        api.respond(
+            &format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1:8080"),
+            b"",
+            "127.0.0.1:8080",
+        )
+    };
+    let (code, body) = get("/api/feeds/base?period=2024-03");
+    assert_eq!(code, 200);
+    let Some([retrieval, response]) = body
+        .get("history")
+        .and_then(serde_json::Value::as_array)
+        .map(Vec::as_slice)
+    else {
+        return Err("expected one retrieval and one age-only history sample".into());
+    };
+    assert_eq!(
+        retrieval,
+        &serde_json::json!({
+            "at_ms": retrieved_at_ms,
+            "ingest_latency_ms": retrieved_at_ms - (start + 5) * 60_000,
+            "data_age_seconds": (retrieved_at_ms - (start + 5) * 60_000) / 1000,
+        })
+    );
+    assert_eq!(
+        response.get("ingest_latency_ms"),
+        Some(&serde_json::Value::Null)
+    );
+    let (code, list) = get("/api/feeds?period=2024-03");
+    assert_eq!(code, 200);
+    let feeds = list
+        .get("feeds")
+        .and_then(serde_json::Value::as_array)
+        .ok_or("missing feeds")?;
+    assert!(!feeds.is_empty());
+    assert!(feeds.iter().all(|feed| feed.get("history").is_none()));
+    Ok(())
+}
+
+#[test]
 fn serve_options_require_numeric_loopback_or_tailnet() {
     use crate::ServeOptions;
     for bind in [

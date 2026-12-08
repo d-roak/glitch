@@ -65,15 +65,15 @@ export function FeedDetail({ id, detail, loading, error, close }: {
                 <CardContent>
                   {detail.history?.length ? (
                     <>
-                      <p className="mb-2 text-xs text-muted-foreground">Solid line: ingest latency (ms). Dashed line: data age (s).</p>
+                      <p className="mb-2 text-xs text-muted-foreground">Dots mark ingest latency (ms) when the fetch ledger first records a newer bucket. The dashed line shows its age in seconds at each sample. Times are UTC.</p>
                       <ChartContainer config={chart} className="h-48 w-full">
                         <LineChart accessibilityLayer data={detail.history}>
                           <CartesianGrid vertical={false} />
-                          <XAxis dataKey="at_ms" tickFormatter={ms => new Date(ms).toISOString().slice(11, 16)} />
+                          <XAxis dataKey="at_ms" type="number" domain={["dataMin", "dataMax"]} tickFormatter={ms => new Date(ms).toISOString().slice(11, 16)} />
                           <YAxis yAxisId="latency" width={36} />
                           <YAxis yAxisId="age" orientation="right" width={36} />
                           <ChartTooltip content={<ChartTooltipContent labelFormatter={(_label, items) => formatUtc(items[0]?.payload?.at_ms)} />} />
-                          <Line yAxisId="latency" dataKey="ingest_latency_ms" stroke="var(--color-ingest_latency_ms)" dot={false} isAnimationActive={false} />
+                          <Line yAxisId="latency" dataKey="ingest_latency_ms" stroke="var(--color-ingest_latency_ms)" strokeWidth={0} dot={{ r: 3, fill: "var(--color-ingest_latency_ms)" }} isAnimationActive={false} />
                           <Line yAxisId="age" dataKey="data_age_seconds" stroke="var(--color-data_age_seconds)" strokeDasharray="5 4" dot={false} isAnimationActive={false} />
                         </LineChart>
                       </ChartContainer>
