@@ -57,8 +57,37 @@ statistics. Prices and financial amounts are outside the feature API.
 Hyperliquid inputs must be labeled as proxies for Chainlink or Binance
 settlement in any downstream study.
 
-Remaining work includes time-series momentum/reversal, bar-return
-logistic features with liquidity interactions, funding-clock indicators,
-study declarations, integration with the purged evaluator and UTC-day
-permutation, and durable ledger entries including failed trials. Any run on
-previously inspected history is exploratory.
+## Time-series momentum and reversal
+
+Shen, Urquhart and Wang estimate a linear regression of the last session
+return on earlier returns. In their specification combining the first and
+penultimate signals, the first includes the overnight move and has a positive
+coefficient, while the penultimate half-hour has a negative coefficient.
+The signed predictor contributions are the fitted slope times each earlier
+return. See equations (3)–(5) and Table 1 of the
+[authors' accepted manuscript](https://centaur.reading.ac.uk/100181/3/21Sep2021Bitcoin%20Intraday%20Time-Series%20Momentum.R2.pdf).
+
+Glitch adapts that signed predictor contribution to binary log odds. The
+rolling return is `r_h = ln(close_end / close_start)`, with the end at the
+latest completed five-minute boundary. Dividing by a positive same-horizon
+log-return standard deviation gives the dimensionless feature `r_h / sigma_h`.
+A fixed unit slope produces `delta_logit = c × r_h / sigma_h`, with
+`c = +1` for momentum and `c = −1` for reversal. A downstream study adds
+this offset to baseline log odds. The fixed grid crosses 1h and 4h with both
+signs. The session definition, fitted slopes and return target in the
+paper differ from these rolling windows, unit slopes and binary target.
+
+The caller supplies the return from a contiguous window and a dated scale
+for the same asset, source and horizon. A study must declare how it computes
+the scale using past available data. The API checks window alignment, scale
+horizon and timing for both inputs, and rejects invalid statistics. Log
+returns, scales and log-odds offsets are dimensionless `f64` statistics.
+No financial amount crosses this boundary. Hyperliquid inputs must be
+labeled as proxies for Chainlink or Binance settlement in any downstream
+study. Fixture tests cover the arithmetic and input rejection.
+
+Remaining work includes bar-return logistic features with liquidity
+interactions, funding-clock indicators, study declarations, integration
+with the purged evaluator and UTC-day permutation, and durable ledger
+entries including failed trials. Any run on previously inspected history
+is exploratory.

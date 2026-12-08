@@ -13,6 +13,7 @@ pub mod relative_drift;
 pub mod scoring;
 mod sharpe;
 pub mod stability;
+pub mod time_series_drift;
 pub mod validation;
 
 pub use sharpe::*;
