@@ -1,6 +1,22 @@
 export type Id = string | number
 export type RunState = "queued" | "running" | "done" | "failed" | "cancelled"
 
+export interface HypothesisDraft {
+  id: string
+  revision: number
+  hypothesis: string
+  rationale: string
+  failure_mode: string
+}
+
+export type HypothesisFields = Pick<HypothesisDraft, "hypothesis" | "rationale" | "failure_mode">
+
+export interface RunNote {
+  id: string
+  body: string
+  created_at: number
+}
+
 export interface Strategy {
   id: string
   name: string
@@ -196,9 +212,9 @@ export function createStrategiesClient(fetcher: typeof fetch = (...args) => fetc
     if (!identifier(id)) throw new Error("Invalid strategy or backtest ID.")
     return encodeURIComponent(id)
   }
-  async function request(path: string, method = "GET", data?: object): Promise<unknown> {
+  async function request(path: string, method = "GET", data?: object, signal?: AbortSignal): Promise<unknown> {
     const response = await fetcher(`/api${path}`, {
-      method, redirect: "error", cache: "no-store",
+      method, redirect: "error", cache: "no-store", signal,
       ...(data === undefined ? {} : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) }),
     })
     if (!response.ok) {
@@ -214,6 +230,32 @@ export function createStrategiesClient(fetcher: typeof fetch = (...args) => fetc
       const list = entries(await request("/strategies"), "strategies")
       if (!list.every(strategy)) invalid("strategy list")
       return list
+    },
+    async ideas(signal: AbortSignal) {
+      const ideas = entries(await request("/strategies/ideas", "GET", undefined, signal), "ideas")
+      if (!ideas.every((idea): idea is HypothesisDraft =>
+        record(idea) && typeof idea.id === "string" && positive(idea.revision)
+        && typeof idea.hypothesis === "string" && typeof idea.rationale === "string"
+        && typeof idea.failure_mode === "string",
+      )) invalid("hypothesis drafts")
+      return ideas
+    },
+    async saveIdea(fields: HypothesisFields, draft?: HypothesisDraft) {
+      if (draft) {
+        await request(`/strategies/ideas/${segment(draft.id)}`, "PUT", { ...fields, revision: draft.revision })
+      } else {
+        await request("/strategies/ideas", "POST", fields)
+      }
+    },
+    async notes(id: Id, signal: AbortSignal) {
+      const notes = entries(await request(`/backtests/${segment(id)}/notes`, "GET", undefined, signal), "notes")
+      if (!notes.every((note): note is RunNote =>
+        record(note) && typeof note.id === "string" && typeof note.body === "string" && positive(note.created_at),
+      )) invalid("run notes")
+      return notes
+    },
+    async addNote(id: Id, body: string) {
+      await request(`/backtests/${segment(id)}/notes`, "POST", { body })
     },
     async create(name: string, source: string) {
       return detail(await request("/strategies", "POST", { name, source })).id

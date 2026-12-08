@@ -154,6 +154,7 @@ impl Queue {
         }
         crate::strategies::initialize(&mut db)?;
         crate::backtests::initialize(&db)?;
+        crate::research_notes::initialize(&db)?;
         let evidence = if let Some(mut registry) = evidence {
             let identity = crate::backtests::evidence::reconcile(&db, &mut registry)?;
             Some((identity, Mutex::new(registry)))

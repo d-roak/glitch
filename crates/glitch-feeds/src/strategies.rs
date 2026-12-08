@@ -117,6 +117,14 @@ pub fn route(api: &Api, method: &str, path: &str, query: &str, body: &[u8]) -> R
     if !query.is_empty() {
         return Ok(error(400, "unexpected query"));
     }
+    if path == "/api/strategies/ideas" {
+        return crate::research_notes::ideas(&api.queue, method, None, body);
+    }
+    if let Some(tail) = path.strip_prefix("/api/strategies/ideas/")
+        && let Some(id) = backtests::positive_id(tail)
+    {
+        return crate::research_notes::ideas(&api.queue, method, Some(id), body);
+    }
     if path == "/api/strategies" {
         return match method {
             "GET" => {

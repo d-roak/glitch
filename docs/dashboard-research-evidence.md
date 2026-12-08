@@ -63,3 +63,17 @@ The strategy's `/evidence` response includes `ideas` and `inspections` along
 with `runs`, `ledger` and `n_trials_to_date`. Inspection and ledger rows
 include their original payload text and hash. Linking evidence leaves the
 global trial count and historical gate inputs intact.
+
+## Hypothesis drafts and run notes
+
+Open **Strategies → Gate status** to add or edit a hypothesis draft with a
+rationale and failure mode. Drafts are stored in the feeds jobs database.
+Two tabs editing the same draft use revision checks to prevent a silent
+overwrite. Drafts enter the Lab funnel counts through the existing journal
+workflow.
+
+Select a dashboard backtest to add a run note. Corrections are additional
+notes, and earlier notes remain visible. Notes follow the backtest attempt
+and live beside the jobs database records. Keep that database when backing
+up annotations and drafts. The same Host and Origin checks apply to these
+writes as to strategy edits.
