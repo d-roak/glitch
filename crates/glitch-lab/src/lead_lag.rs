@@ -148,8 +148,8 @@ fn failed_clock(grid: &LagGrid, clock: Clock, outcome: Outcome) -> ClockReport {
     }
 }
 
-/// Evaluate the declared grid twice on the same verified replay from
-/// `glitch_collect::ticks::lead_lag::read_pair`. Retain the last archived book
+/// Evaluate the declared grid twice on the same verified paired archive replay.
+/// Retain the last archived book
 /// at each tied timestamp independently for each clock. This is retrospective.
 /// # Errors
 /// Returns an error if the declaration's lag grid or quantum is invalid.
