@@ -74,6 +74,8 @@ pub enum StudyError {
     Chronology,
     #[error("replays must match the declared windows and originate from the same verified archive")]
     MismatchedReplay,
+    #[error("timestamp shifts must be nonempty, strictly increasing and outside the lag-grid span")]
+    ShiftGrid,
     #[error(transparent)]
     Grid(#[from] EstimateError),
     #[error("declared quantum is outside the decimal arithmetic range")]
@@ -136,14 +138,14 @@ fn evaluate_clock(
     clock: Clock,
     quantum: &Dec,
     zero: &Dec,
+    follower_shift_ms: i64,
 ) -> Option<glitch_stats::lead_lag::Report> {
     let to_levels = |quotes| levels(quotes, clock, declaration.quantum_exponent, quantum, zero);
-    estimate(
-        &declaration.grid,
-        &to_levels(&quotes.btc)?,
-        &to_levels(&quotes.follower)?,
-    )
-    .ok()
+    let mut follower = to_levels(&quotes.follower)?;
+    for sample in &mut follower {
+        sample.time_ms = sample.time_ms.checked_add(follower_shift_ms)?;
+    }
+    estimate(&declaration.grid, &to_levels(&quotes.btc)?, &follower).ok()
 }
 
 fn failed_clock(grid: &LagGrid, clock: Clock, outcome: Outcome) -> ClockReport {
@@ -161,20 +163,20 @@ fn failed_clock(grid: &LagGrid, clock: Clock, outcome: Outcome) -> ClockReport {
     }
 }
 
-/// Evaluate the declared grid twice on the same verified paired archive replay.
-/// Retain the last archived book
-/// at each tied timestamp independently for each clock. This is retrospective.
-/// # Errors
-/// Returns an error if the declaration's lag grid or quantum is invalid.
-pub fn evaluate(declaration: &Declaration, replay: &PairReplay) -> Result<Report, StudyError> {
-    let quantum = declaration.quantum()?;
-    let zero = Dec::parse("0").map_err(StudyError::Quantum)?;
-    let quotes = replay.quotes.as_ref();
-    let clocks = [Clock::Source, Clock::Receipt].map(|clock| {
+fn evaluate_clocks(
+    declaration: &Declaration,
+    quotes: Option<&PairedQuotes>,
+    quantum: &Dec,
+    zero: &Dec,
+    follower_shift_ms: i64,
+) -> [ClockReport; 2] {
+    [Clock::Source, Clock::Receipt].map(|clock| {
         let Some(quotes) = quotes else {
             return failed_clock(&declaration.grid, clock, Outcome::Unavailable {});
         };
-        let Some(result) = evaluate_clock(declaration, quotes, clock, &quantum, &zero) else {
+        let Some(result) =
+            evaluate_clock(declaration, quotes, clock, quantum, zero, follower_shift_ms)
+        else {
             return failed_clock(&declaration.grid, clock, Outcome::InvalidSamples {});
         };
         ClockReport {
@@ -191,7 +193,18 @@ pub fn evaluate(declaration: &Declaration, replay: &PairReplay) -> Result<Report
                 })
                 .collect(),
         }
-    });
+    })
+}
+
+/// Evaluate the declared grid twice on the same verified paired archive replay.
+/// Retain the last archived book at each tied timestamp independently for each clock.
+/// # Errors
+/// Returns an error if the declaration's lag grid or quantum is invalid.
+pub fn evaluate(declaration: &Declaration, replay: &PairReplay) -> Result<Report, StudyError> {
+    let quantum = declaration.quantum()?;
+    let zero = Dec::parse("0").map_err(StudyError::Quantum)?;
+    let quotes = replay.quotes.as_ref();
+    let clocks = evaluate_clocks(declaration, quotes, &quantum, &zero, 0);
     Ok(Report {
         declaration: declaration.clone(),
         archive: replay.archive.clone(),
@@ -308,5 +321,78 @@ pub fn evaluate_chronological(
         early,
         later,
         stability,
+    })
+}
+
+/// Freeze the receipt window, lag grid and timestamp shifts together.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ShiftDeclaration {
+    pub estimator: Declaration,
+    pub request: PairRequest,
+    /// Added to follower times. Strictly increasing, with magnitude greater
+    /// than the difference between the largest and smallest evaluated lag.
+    pub follower_shifts_ms: Vec<i64>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ShiftTrial {
+    pub follower_shift_ms: i64,
+    pub clocks: [ClockReport; 2],
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ShiftReport {
+    pub declaration: ShiftDeclaration,
+    pub evidence_class: EvidenceClass,
+    pub observed: Report,
+    pub placebos: Vec<ShiftTrial>,
+}
+
+/// Translate the follower's timestamps without changing its increments.
+/// Reuse the observed lag grid and report all rows for both clocks.
+/// # Errors
+/// Rejects invalid estimator or shift grids and mismatched replay requests.
+pub fn evaluate_shifts(
+    declaration: &ShiftDeclaration,
+    replay: &PairReplay,
+) -> Result<ShiftReport, StudyError> {
+    let estimator = &declaration.estimator;
+    let quantum = estimator.quantum()?;
+    let lags = &estimator.grid.lags_ms;
+    let (Some(first), Some(last)) = (lags.first(), lags.last()) else {
+        return Err(StudyError::ShiftGrid);
+    };
+    let span = first.abs_diff(*last);
+    let shifts = &declaration.follower_shifts_ms;
+    if shifts.is_empty()
+        || shifts
+            .windows(2)
+            .any(|pair| matches!(pair, [a, b] if a >= b))
+        || shifts.iter().any(|shift| shift.unsigned_abs() <= span)
+    {
+        return Err(StudyError::ShiftGrid);
+    }
+    if replay.request != declaration.request {
+        return Err(StudyError::MismatchedReplay);
+    }
+
+    let observed = evaluate(estimator, replay)?;
+    let zero = Dec::parse("0").map_err(StudyError::Quantum)?;
+    let quotes = replay.quotes.as_ref();
+    let placebos = shifts
+        .iter()
+        .map(|&follower_shift_ms| ShiftTrial {
+            follower_shift_ms,
+            clocks: evaluate_clocks(estimator, quotes, &quantum, &zero, follower_shift_ms),
+        })
+        .collect();
+    Ok(ShiftReport {
+        declaration: declaration.clone(),
+        evidence_class: EvidenceClass::Exploratory,
+        observed,
+        placebos,
     })
 }

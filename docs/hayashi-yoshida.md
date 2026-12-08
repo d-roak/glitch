@@ -88,5 +88,27 @@ The comparison is descriptive and carries an explicit exploratory label.
 
 Synthetic fixtures check distinct source and receipt peaks, changes across
 blocks, and failure retention. Delayed cross-asset features and targets,
-placebo and permutation trials, durable trial registration, and evaluation
-on real recordings remain open.
+shuffled-day placebos and 10-minute blocked permutations, durable trial
+registration, and evaluation on real recordings remain open.
+
+## Shifted-timestamp placebo
+
+Freeze a `ShiftDeclaration` before reading the specified archive window.
+Pass the matching verified replay to `evaluate_shifts`. Each signed
+millisecond shift is added to the follower's timestamps on both clocks.
+Increments, source/receipt timestamp ties and normalization stay the same.
+The original window selects the observations once. The estimator then uses
+the overlap of the translated intervals without clipping them back to the
+archive window.
+
+At grid lag θ and follower shift s, the placebo's overlap contrast is the
+original contrast evaluated at effective lag θ − s. Require |s| to exceed
+the grid span so the effective grid and the observed grid are disjoint.
+This checks sensitivity to alignment away from the original grid. It
+provides no independent null distribution or p-value. Interpret the scores
+alongside overlap counts, since large shifts can leave little or no overlap.
+
+The exploratory report records the original replay and its clock diagnostics
+along with all declared shifts and lags. A failed clock retains its rows,
+including invalid samples if a translated timestamp cannot fit in an i64.
+The synthetic regression checks interval accounting.

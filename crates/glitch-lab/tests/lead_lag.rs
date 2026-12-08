@@ -245,3 +245,109 @@ fn chronological_comparison_rejects_overlap_mismatched_inputs_and_retains_unavai
         .is_err()
     );
 }
+
+fn shift_declaration() -> glitch_lab::lead_lag::ShiftDeclaration {
+    serde_json::from_value(json!({
+        "estimator": declaration(),
+        "request": replay(Value::Null)["request"],
+        "follower_shifts_ms": [-500, 100],
+    }))
+    .unwrap()
+}
+
+#[test]
+fn shifted_placebo_preserves_every_lag_and_counts_only_shifted_overlaps() {
+    use glitch_lab::lead_lag::evaluate_shifts;
+
+    let report = evaluate_shifts(
+        &shift_declaration(),
+        &serde_json::from_value(replay(quotes())).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(report.observed.clocks[0].best_lags_ms, [10]);
+    assert_eq!(report.observed.clocks[1].best_lags_ms, [30]);
+    assert_eq!(report.placebos.len(), 2);
+
+    let negative = &report.placebos[0];
+    assert_eq!(negative.follower_shift_ms, -500);
+    let positive = &report.placebos[1];
+    assert_eq!(positive.follower_shift_ms, 100);
+    for placebo in [negative, positive] {
+        for clock in &placebo.clocks {
+            assert_eq!(
+                clock
+                    .trials
+                    .iter()
+                    .map(|trial| trial.lag_ms)
+                    .collect::<Vec<_>>(),
+                [0, 10, 20, 30]
+            );
+        }
+    }
+    for clock in &negative.clocks {
+        assert!(clock.trials.iter().all(|trial| trial.outcome
+            == Outcome::Estimated {
+                result: TrialOutcome::NoOverlap {},
+            }));
+    }
+    for (clock, index) in positive.clocks.iter().zip([1, 3]) {
+        let Outcome::Estimated {
+            result:
+                TrialOutcome::Measured {
+                    covariance,
+                    overlap_pairs,
+                    ..
+                },
+        } = clock.trials[index].outcome
+        else {
+            panic!("expected shifted increments to overlap");
+        };
+        // At the original matching lag, the +100 ms shift moves each
+        // follower increment onto the subsequent BTC interval.
+        assert_eq!(covariance, -80_000.0);
+        assert_eq!(overlap_pairs, 2);
+    }
+}
+
+#[test]
+fn shifted_placebo_rejects_overlapping_grids_and_retains_unavailable_coverage() {
+    use glitch_lab::lead_lag::{ShiftDeclaration, ShiftReport, evaluate_shifts};
+
+    let input = serde_json::from_value(replay(Value::Null)).unwrap();
+    let mut declaration = shift_declaration();
+    for shifts in [
+        vec![],
+        vec![0],
+        vec![-30],
+        vec![30],
+        vec![100, 100],
+        vec![100, -500],
+    ] {
+        declaration.follower_shifts_ms = shifts;
+        assert!(evaluate_shifts(&declaration, &input).is_err());
+    }
+    let mut declaration = shift_declaration();
+    declaration.request.end_ms += 1;
+    assert!(evaluate_shifts(&declaration, &input).is_err());
+
+    let report = evaluate_shifts(&shift_declaration(), &input).unwrap();
+    assert!(
+        report
+            .placebos
+            .iter()
+            .flat_map(|row| &row.clocks)
+            .all(|clock| {
+                clock.trials.len() == 4
+                    && clock
+                        .trials
+                        .iter()
+                        .all(|trial| trial.outcome == Outcome::Unavailable {})
+            })
+    );
+    let mut encoded = serde_json::to_value(report).unwrap();
+    encoded["placebos"][0]["extra"] = json!(true);
+    assert!(serde_json::from_value::<ShiftReport>(encoded).is_err());
+    let mut encoded = serde_json::to_value(shift_declaration()).unwrap();
+    encoded["extra"] = json!(true);
+    assert!(serde_json::from_value::<ShiftDeclaration>(encoded).is_err());
+}
