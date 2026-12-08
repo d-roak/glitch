@@ -66,7 +66,7 @@ function QuoteChart({ pair, data, visible, stale, navigate }: {
     const entry = stale || data.reference.status !== "ok" ? undefined : data.ranking.find(item => item.venue === id)
     return { id, series, quote, entry }
   }).sort((a, b) => (a.entry?.spread_bps ?? Infinity) - (b.entry?.spread_bps ?? Infinity))
-  const tightest = ranked[0]?.entry?.spread_bps
+  const tightest = ranked.filter(row => row.entry).length > 1 ? ranked[0]?.entry?.spread_bps : undefined
   return <div className="grid min-w-0 gap-4 2xl:grid-cols-[minmax(0,3fr)_minmax(360px,2fr)]">
     <div className="min-w-0 space-y-2">
       <LinePlot label={`Bid and ask quotes in ${pair.quote}`} lines={lines}

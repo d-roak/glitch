@@ -223,7 +223,10 @@ export const readQuotes = reader<Quotes>(value => ({
   reference: reference(value.reference_mid),
   venues: list(value.venues, row => {
     const fee = object(row.fee)
-    return { venue: id(row.venue), fee_label: `${text(fee.label)} · ${decimal(fee.bps)} bps taker`,
+    const label = text(fee.label)
+    const feeLabel = fee.kind === "assumed_quote_currency_taker_fee"
+      ? `${label} · ${decimal(fee.bps)} bps taker` : label
+    return { venue: id(row.venue), fee_label: feeLabel,
       samples: list(row.points, point => ({
         sample_time_ms: timestamp(point.sample_time_ms), source_time_ms: sourceTime(point.source_time_ms),
         bid: quoteSide(point.bid), ask: quoteSide(point.ask),

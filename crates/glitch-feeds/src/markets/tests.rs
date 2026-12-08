@@ -201,11 +201,6 @@ fn pamm_ladder_preserves_observed_sizes_and_block_time() -> Result<()> {
         (format!("{path}/candles"), "interval=1h"),
         (format!("{path}/trades"), ""),
         (format!("{path}/stats"), ""),
-        ("/api/markets/ETH-USDC/depth".to_owned(), ""),
-        (
-            "/api/markets/ETH-USDC/quotes".to_owned(),
-            "size=1&window=5m",
-        ),
     ] {
         let (code, response) = market.route(&path, query, NOW)?;
         assert_eq!(code, 200);
@@ -250,5 +245,74 @@ fn pamm_trades_report_block_order_token_units_and_freshness() -> Result<()> {
     assert_eq!(market.route(path, "", source)?.1["status"], "ok");
     assert_eq!(market.route(path, "", source - 1)?.1["status"], "missing");
     assert_eq!(market.route(path, "limit=2", NOW)?.0, 400);
+    Ok(())
+}
+
+#[test]
+fn amm_snapshot_quotes_exact_base_in_both_directions() -> Result<()> {
+    let pool = amm::Pool::parse(
+        r#"{"base_reserve":"1000","quote_reserve":"2500000","fee_bps":"30","source_time_ms":1800000000000}"#,
+    )?;
+    let size = Dec::parse("10")?;
+    let (bid, ask) = pool.quote(size)?;
+    assert_eq!(bid.view()["gross_price"], "2475.24752475");
+    assert_eq!(bid.view()["price"], "2467.89508599");
+    assert_eq!(ask.view()["gross_price"], "2525.25252525");
+    assert_eq!(ask.view()["price"], "2532.85107849");
+    let (_, exhausted) = pool.quote(Dec::parse("1000")?)?;
+    assert_eq!(
+        exhausted.view(),
+        json!({"status":"insufficient_depth", "available_size":"999.99999999"})
+    );
+    assert!(amm::Pool::parse(r#"{"base_reserve":"0","quote_reserve":"2500000","fee_bps":"30","source_time_ms":1800000000000}"#).is_err());
+    Ok(())
+}
+
+#[test]
+fn eth_market_exposes_pool_history_and_marginal_depth() -> Result<()> {
+    let market = mock()?;
+    let path = "/api/markets/ETH-USDC";
+    let (_, book) = market.route(&format!("{path}/venues/mock-amm/book"), "", NOW)?;
+    let (_, quotes) = market.route(&format!("{path}/quotes"), "size=0.1&window=5m", NOW)?;
+    let (_, depth) = market.route(&format!("{path}/depth"), "", NOW)?;
+    assert_eq!(quotes["reference_mid"], depth["reference_mid"]);
+    assert_eq!(quotes["reference_mid"]["venue"], "mock-amm");
+    assert_eq!(
+        quotes["venues"][0]["points"].as_array().map(Vec::len),
+        Some(5)
+    );
+    assert_eq!(
+        quotes["venues"][0]["points"][4]["bid"],
+        book["quotes"][1]["bid"]
+    );
+    assert_eq!(
+        quotes["venues"][0]["points"][4]["ask"],
+        book["quotes"][1]["ask"]
+    );
+    assert_eq!(
+        quotes["venues"][1]["points"][0]["ask"]["status"],
+        "not_supported"
+    );
+    assert_eq!(quotes["ranking"].as_array().map(Vec::len), Some(1));
+    assert_eq!(depth["venues"][0]["source_time_ms"], book["source_time_ms"]);
+    assert_eq!(depth["venues"][0]["bids"][4]["cumulative_size"], "100");
+    assert!(
+        depth["venues"][0]["bids"][4]["offset_bps"]
+            .as_str()
+            .is_some_and(|offset| offset.starts_with('-'))
+    );
+    assert!(
+        depth["venues"][0]["asks"][4]["offset_bps"]
+            .as_str()
+            .is_some_and(|offset| !offset.starts_with('-'))
+    );
+    assert_eq!(depth["venues"][1]["status"], "not_supported");
+    assert_eq!(depth["venues"][1]["asks"], json!([]));
+    for (resource, query) in [("candles", "interval=1h"), ("trades", ""), ("stats", "")] {
+        let (code, response) =
+            market.route(&format!("{path}/venues/mock-amm/{resource}"), query, NOW)?;
+        assert_eq!(code, 200);
+        assert_eq!(response["status"], "not_supported");
+    }
     Ok(())
 }

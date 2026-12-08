@@ -3,8 +3,14 @@ export async function checkMarketBrowser({ base, execute, visit, until, assert }
   await until(() => execute('return document.body.innerText.includes("MOCK DATA") && document.body.innerText.includes("mock-pamm-a")'),
     10000, "Market catalog did not render the mock feeds API")
   await visit(`${base}/data/markets/ETH-USDC`)
-  await until(() => execute('return [...document.querySelectorAll("main *")].filter(node => node.childElementCount === 0 && node.textContent === "Not supported").length >= 2'),
-    10000, "ETH/USDC quote history and depth did not report unsupported")
+  await until(() => execute(`const table = document.querySelector('[aria-label="Ranked venue quotes"]');
+    return Boolean(table?.textContent.includes("MOCK pool input fee")) && table.textContent.includes("Not supported")
+      && [...document.querySelectorAll("figure figcaption")].some(label => label.textContent.includes("Cumulative depth in ETH"))`),
+    10000, "ETH/USDC pool quotes, depth, and pAMM availability did not render")
+  await visit(`${base}/data/markets/ETH-USDC/mock-amm`)
+  await until(() => execute(`return Boolean(document.querySelector('[aria-label="Pool quote ladder"]'))
+    && document.body.innerText.includes("MOCK pool input fee") && document.body.innerText.includes("Pool depth")`),
+    10000, "AMM ladder and pool depth did not render")
   await visit(`${base}/data/markets/BTC-USD`)
   await until(() => execute('return document.body.innerText.includes("Tightest") && Boolean(document.querySelector(\'[aria-label="Ranked venue quotes"]\'))'),
     10000, "Cross-venue rankings did not load")

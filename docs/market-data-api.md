@@ -78,7 +78,30 @@ formed from transaction hash and log index. This single-block observation is
 available as a stale sample once its timestamp ages. `mock-pamm-b` has no
 configured swap source and its trades endpoint returns `not_supported`.
 
-ETH/USDC candle, stats, depth and time-series quote routes still return
-`not_supported`. A single observed block supplies neither complete candle
-intervals nor a rolling volume measure, and directional exact-input quotes
-do not establish a matched-size history or a public depth curve.
+These venues have no public depth curve or candle, stats or time-series quote
+data in the mock sampler. A single observed block supplies neither complete
+candle intervals nor a rolling volume measure, and directional exact-input
+quotes do not establish a matched-size history. Their unavailable data is
+marked `not_supported`.
+
+## Mock public AMM
+
+`ETH-USDC` also lists `mock-amm`, a synthetic constant-product pool. The
+backend parses timestamped reserve snapshots with 1,000 ETH and a deterministic
+USDC reserve. `time_basis: "synthetic_snapshot"` identifies their minute-aligned
+source times. Its `book` response includes both reserves and a two-sided
+exact-base quote ladder. The `quotes` endpoint samples the same curve once per
+minute in the requested rolling window. Only the AMM contributes to the
+ranking. pAMM history and depth rows report `not_supported`.
+
+The fixture assumes a 30 bps input fee. With base reserve `x`, quote reserve
+`y`, requested base size `q` and fee multiplier `m = 0.997`, the net average
+sell price is `y*m/(x+q*m)` and the net average buy price is `y/((x-q)*m)`.
+The gross price uses `m = 1`. Gas is excluded. Buys at or above the base
+reserve return `insufficient_depth`.
+
+Quotes and depth use the current pre-fee reserve ratio `y/x` as their
+reference. Pool depth samples the pre-fee marginal price
+`x*y/(x±q)^2` at cumulative sizes 0.01, 0.1, 1, 10 and 100 ETH.
+These are points on the pool curve. Candle, trade and stats routes remain
+unsupported because the fixture supplies reserve snapshots only.

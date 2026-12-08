@@ -338,6 +338,10 @@ pub(crate) fn market_venues() -> [Value; MOCK_VENUES.len()] {
     })
 }
 
+pub(crate) fn market_venue_ids() -> [&'static str; MOCK_VENUES.len()] {
+    MOCK_VENUES.map(|venue| venue.id)
+}
+
 pub(crate) fn has_market_venue(id: &str) -> bool {
     MOCK_VENUES.iter().any(|venue| venue.id == id)
 }
