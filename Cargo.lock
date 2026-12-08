@@ -575,6 +575,7 @@ dependencies = [
 name = "glitch-feeds"
 version = "0.1.0"
 dependencies = [
+ "glitch-canon",
  "glitch-collect",
  "glitch-num",
  "glitch-web",

@@ -134,6 +134,8 @@ impl Queue {
                 [],
             )?;
         }
+        crate::strategies::initialize(&mut db)?;
+        crate::backtests::initialize(&db)?;
         Ok(Self(Mutex::new(db)))
     }
 

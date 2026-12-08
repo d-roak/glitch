@@ -10,6 +10,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+glitch-canon = { version = "0.1.0", path = "../glitch-canon" }
 glitch-collect = { version = "0.1.0", path = "../glitch-collect" }
 glitch-num = { version = "0.1.0", path = "../glitch-num" }
 glitch-web = { version = "0.1.0", path = "../glitch-web" }

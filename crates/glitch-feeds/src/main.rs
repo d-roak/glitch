@@ -1,3 +1,4 @@
+mod backtests;
 mod binance;
 mod coinbase;
 mod coverage;
@@ -5,6 +6,7 @@ mod freshness;
 mod http;
 mod mock;
 mod queue;
+mod strategies;
 mod uniswap;
 mod user_feeds;
 
@@ -195,6 +197,25 @@ fn main() -> Result<()> {
                 })?,
         );
     }
+    let backtest_api = Arc::clone(&api);
+    drop(
+        thread::Builder::new()
+            .name("backtest-worker".into())
+            .spawn(move || {
+                loop {
+                    match backtests::work_one(
+                        &backtest_api.queue,
+                        &backtest_api.root,
+                        &backtests::Unavailable,
+                    ) {
+                        Ok(true) => continue,
+                        Ok(false) => {}
+                        Err(error) => eprintln!("backtest worker error: {error}"),
+                    }
+                    thread::sleep(Duration::from_millis(250));
+                }
+            })?,
+    );
     http::serve(&api, listener, &options.allowed_hosts, bundle.as_ref())
 }
 
