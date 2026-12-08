@@ -435,31 +435,30 @@ impl Api {
         let mut feeds = Vec::new();
         for (feed, enabled) in entries.filter(|(feed, _)| id.is_none_or(|id| id == feed.id)) {
             let windows = self.queue.windows(&feed.id)?;
-            let freshness = self.freshness(feed, now, None, &windows)?;
-            let mut value = serde_json::to_value(freshness)?;
-            value["feed"] = json!(feed);
-            value["builtin"] = json!(enabled.is_none());
-            value["enabled"] = json!(enabled.unwrap_or(true));
-            value["live_eligible"] = json!(false);
-            if feed.keep_fresh.is_some() {
-                value["following"] = json!(self.queue.following(&feed.id)?);
-            }
+            let mut freshness = self.freshness(feed, now, None, &windows)?;
             if enabled == Some(true) && rate_limited(jobs.iter().filter(|job| job.feed == feed.id))
             {
-                value["follow_state"] = json!("stalled");
+                freshness.follow_state = "stalled";
+            }
+            let mut value = serde_json::Map::from_iter([
+                ("feed".into(), json!(feed)),
+                ("builtin".into(), json!(enabled.is_none())),
+                ("enabled".into(), json!(enabled.unwrap_or(true))),
+                ("live_eligible".into(), json!(false)),
+            ]);
+            if let Value::Object(metrics) = serde_json::to_value(freshness)? {
+                value.extend(metrics);
+            }
+            if feed.keep_fresh.is_some() {
+                value.insert("following".into(), json!(self.queue.following(&feed.id)?));
             }
             if id.is_some() {
-                value["history"] = json!(history(now, &windows));
-                value["jobs"] = json!(
-                    self.queue
-                        .list()?
-                        .into_iter()
-                        .filter(|job| job.feed == feed.id)
-                        .collect::<Vec<_>>()
-                );
-                return Ok((200, value));
+                value.insert("history".into(), json!(history(now, &windows)));
+                let jobs: Vec<_> = jobs.iter().filter(|job| job.feed == feed.id).collect();
+                value.insert("jobs".into(), json!(jobs));
+                return Ok((200, Value::Object(value)));
             }
-            feeds.push(value);
+            feeds.push(Value::Object(value));
         }
         Ok(if id.is_some() {
             error(404, "unknown live feed")
@@ -494,11 +493,27 @@ impl Api {
             };
             return self
                 .feed(feed, enabled, period, &jobs, true, now)
-                .map(|row| (200, if archive { dataset_row(row) } else { row }));
+                .map(|row| {
+                    (
+                        200,
+                        if archive {
+                            dataset_row(row, &feed.id)
+                        } else {
+                            row
+                        },
+                    )
+                });
         }
         let feeds = entries
             .filter(|(feed, _)| venue.is_none_or(|venue| feed.venue == venue))
-            .map(|(feed, enabled)| self.feed(feed, enabled, period, &jobs, false, now))
+            .map(|(feed, enabled)| {
+                let row = self.feed(feed, enabled, period, &jobs, false, now)?;
+                Ok(if archive {
+                    dataset_row(row, &feed.id)
+                } else {
+                    row
+                })
+            })
             .collect::<Result<Vec<_>>>()?;
         let today = now / crate::freshness::MINUTE_MS;
         let range_end = crate::coverage::date_label(today)?;
@@ -514,14 +529,16 @@ impl Api {
         } else {
             Vec::new()
         };
-        let mut response =
-            json!({"range_start": range_start, "range_end": range_end, "presets": presets});
-        if archive {
-            response["datasets"] = json!(feeds.into_iter().map(dataset_row).collect::<Vec<_>>());
-        } else {
-            response["feeds"] = json!(feeds);
-        }
-        Ok((200, response))
+        let response = serde_json::Map::from_iter([
+            (
+                if archive { "datasets" } else { "feeds" }.into(),
+                json!(feeds),
+            ),
+            ("range_start".into(), json!(range_start)),
+            ("range_end".into(), json!(range_end)),
+            ("presets".into(), json!(presets)),
+        ]);
+        Ok((200, Value::Object(response)))
     }
 
     fn health(&self) -> Result<Value> {
@@ -702,9 +719,11 @@ fn rate_limited<'a>(mut jobs: impl Iterator<Item = &'a Job>) -> bool {
         .is_some_and(|error| error == glitch_collect::Error::RateLimited.to_string())
 }
 
-fn dataset_row(mut row: Value) -> Value {
+fn dataset_row(mut row: Value, id: &str) -> Value {
     // Keep the existing archive series key so the runner can continue using feed_id.
-    row["dataset_id"] = row["feed"]["id"].clone();
+    if let Value::Object(fields) = &mut row {
+        fields.insert("dataset_id".into(), json!(id));
+    }
     row
 }
 
