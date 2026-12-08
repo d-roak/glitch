@@ -45,7 +45,22 @@ impl WebBundle {
                         byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-'
                     })
             });
-        if matches!(path, "/" | "/index.html" | "/feeds" | "/archive" | "/jobs") || detail {
+        let strategy = path
+            .trim_end_matches('/')
+            .strip_prefix("/strategies/")
+            .is_some_and(|id| {
+                !id.is_empty()
+                    && id.len() <= 128
+                    && id
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+            });
+        if matches!(
+            path,
+            "/" | "/index.html" | "/feeds" | "/archive" | "/jobs" | "/strategies" | "/strategies/"
+        ) || detail
+            || strategy
+        {
             return Some(&self.index);
         }
         self.files.get(path)

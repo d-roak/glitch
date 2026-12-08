@@ -1117,11 +1117,24 @@ mod serving_tests {
         for path in ["/archive", "/archive/base"] {
             assert!(request(path, "glitch.droak.sh")?.ends_with("\r\n\r\ndashboard"));
         }
+        for target in [
+            "/strategies",
+            "/strategies/",
+            "/strategies/1",
+            "/strategies/abc-123/",
+        ] {
+            let strategy = request(target, "glitch.droak.sh")?;
+            assert!(strategy.starts_with("HTTP/1.1 200"), "{target}");
+            assert!(strategy.contains("script-src 'self'"));
+            assert!(strategy.ends_with("\r\n\r\ndashboard"));
+        }
         let asset = request("/assets/app-B4A1Cd23.js", "glitch.droak.sh")?;
         assert!(asset.contains("Content-Type: text/javascript"));
         assert!(asset.ends_with("export {};"));
         for target in [
             "/api/unknown",
+            "/strategies/1/edit",
+            "/strategies/%2e%2e",
             "/studies/",
             "/assets/../index.html",
             "/feeds/%2e%2e",

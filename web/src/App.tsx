@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useState, type CSSProperties } from "react"
-import { Activity, Archive, CircleAlert, Database, FlaskConical, ListChecks, ScrollText, Terminal } from "lucide-react"
+import { Activity, Archive, CircleAlert, Database, FileCode, FlaskConical, ListChecks, ScrollText, Terminal } from "lucide-react"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Breadcrumb, BreadcrumbItem, BreadcrumbList, BreadcrumbPage } from "@/components/ui/breadcrumb"
@@ -17,8 +17,10 @@ import { AddFeed } from "./add-feed"
 import { ArchivePage } from "./archive-page"
 import { FeedsPage } from "./feeds-page"
 import { labPath, labTitle } from "@/lib/lab-api"
+import { strategyPath } from "@/lib/strategies-api"
 import { JobsPage } from "./jobs-page"
 
+const StrategiesPage = lazy(() => import("./strategies-page").then(module => ({ default: module.StrategiesPage })))
 const LabPage = lazy(() => import("./lab-page").then(module => ({ default: module.LabPage })))
 const FeedDetail = lazy(() => import("./feed-detail").then(module => ({ default: module.FeedDetail })))
 const api = createFeedsClient()
@@ -27,6 +29,7 @@ const dataNav = [
   { title: "Archive", icon: Archive, href: "/archive", spa: true },
 ]
 const nav = [
+  { title: "Strategies", icon: FileCode, href: "/strategies", spa: true },
   { title: "Studies", icon: FlaskConical, href: "/studies", spa: true },
   { title: "Runs", icon: Terminal, href: "/runs", spa: true },
   { title: "Ledger", icon: ScrollText, href: "/ledger", spa: true },
@@ -71,9 +74,10 @@ export default function App() {
   const currentDetail = detailResult?.path === path && detailResult.period === period ? detailResult : null
   const jobsPage = path === "/jobs" || path === "/jobs/"
   const research = labPath(path)
+  const strategy = strategyPath(path)
   const archive = path === "/archive" || path.startsWith("/archive/")
   const mode = jobsPage ? "Jobs" : archive ? "Archive" : "Feeds"
-  const title = research ? labTitle(research) : mode
+  const title = strategy !== undefined ? "Strategies" : research ? labTitle(research) : mode
   const snapshot = loaded?.mode === mode ? loaded : null
 
   useEffect(() => {
@@ -83,7 +87,7 @@ export default function App() {
   }, [])
 
   useEffect(() => {
-    if (research) return
+    if (research || strategy !== undefined) return
     let closed = false
     let timer: ReturnType<typeof setTimeout> | undefined
     let shouldPoll = false
@@ -131,7 +135,7 @@ export default function App() {
     }
     void load()
     return () => { closed = true; clearTimeout(timer) }
-  }, [period, id, path, archive, mode, revision, research])
+  }, [period, id, path, archive, mode, revision, research, strategy])
 
   function navigate(href: string) {
     window.history.pushState(null, "", href)
@@ -194,13 +198,13 @@ export default function App() {
             <Breadcrumb><BreadcrumbList><BreadcrumbItem><BreadcrumbPage>{title}</BreadcrumbPage></BreadcrumbItem></BreadcrumbList></Breadcrumb>
             <div className="ml-auto flex flex-wrap items-center gap-2">
               <span data-dashboard-host className="hidden text-xs text-muted-foreground sm:inline">{window.location.host}</span>
-              <Badge variant="outline">{research ? "Research only" : loadError || snapshot?.errors.length ? "API error" : stalled.length ? "Stalled feeds" : snapshot ? "Research only" : "Loading"}</Badge>
+              <Badge variant="outline">{research || strategy !== undefined ? "Research only" : loadError || snapshot?.errors.length ? "API error" : stalled.length ? "Stalled feeds" : snapshot ? "Research only" : "Loading"}</Badge>
               <Badge variant="outline">Live eligibility: false</Badge>
             </div>
           </header>
           <section className="grid min-w-0 gap-4 p-3 sm:p-5" aria-labelledby="page-title">
             <h1 id="page-title" className="text-2xl font-semibold tracking-tight">{title}</h1>
-            {research ? <Suspense fallback={<Skeleton className="h-64 w-full" />}><LabPage key={research} path={research} /></Suspense> : <>
+            {strategy !== undefined ? <Suspense fallback={<Skeleton className="h-64 w-full" />}><StrategiesPage id={strategy} navigate={navigate} /></Suspense> : research ? <Suspense fallback={<Skeleton className="h-64 w-full" />}><LabPage key={research} path={research} /></Suspense> : <>
             {snapshot?.mock && <Alert><AlertTitle>MOCK DATA</AlertTitle><AlertDescription>Provider responses are generated offline.</AlertDescription></Alert>}
             {stalled.length > 0 && <Alert variant="destructive">
               <CircleAlert aria-hidden="true" /><AlertTitle>Stalled feeds</AlertTitle>
