@@ -87,8 +87,27 @@ coverage metrics and diagnostic replay. The standalone
 through the public tick schema. Both inputs use the best bid and ask queues
 only. A caller supplies the observation and receipt times, freshness limit,
 and a continuous segment ID. Use a new segment across every coverage gap and
-pass no segment for an uncovered instant. Archive-to-segment construction and
-as-of quote selection are responsibilities of the study runner.
+pass no segment for an uncovered instant. For a finalized archive, use
+`glitch_collect::ticks::sampling::sample_archive` to construct those segments
+and receive one row per declared trigger. The result carries the plan and the
+verified declaration and summary hashes.
+
+Declare a single asset and channel, strictly increasing receipt-clock trigger
+times at least one second apart, a delay of at least one second, a horizon from
+30 seconds to 5 minutes, maximum quote age, maximum coverage gap and maximum
+clock divergence. The sampler uses the last matching quote received at or
+before trigger plus delay and again one horizon later. Features become
+available at the delayed sampling instant. Source age must pass
+at both endpoints. Control events, connection changes, invalid books, source
+regressions, excessive source or receipt gaps, and jumps between the wall and
+monotonic clocks break coverage. A backwards wall clock rejects the archive
+for sampling. An endpoint between quotes requires coverage on both sides in
+the same segment. The later quote confirms coverage only. Its price never
+enters the endpoint. A break discards earlier quotes at the same receipt
+millisecond. Missing pairs remain visible in the trigger rows.
+
+The sampler reuses the archive verifier and public frame schema. It produces
+no model fit or scores. All sample values and markouts remain decimal.
 
 Gould and Bonart divide the difference in best-queue sizes by their sum.
 Stoikov writes weighted mid as `P_bid * (1 - w) + P_ask * w`, where

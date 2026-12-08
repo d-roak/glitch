@@ -13,6 +13,10 @@ use serde_json::{Value, json};
 const PONG: &str = r#"{"kind":"message","received_ms":1000,"monotonic_ns":10,"connection":1,"payload":{"channel":"pong"}}"#;
 
 fn write_archive(root: &Path, records: &str, count: u64) {
+    write_archive_spanning(root, records, count, 5, 5000);
+}
+
+fn write_archive_spanning(root: &Path, records: &str, count: u64, seconds: u64, ended_ms: u64) {
     fs::create_dir(root.join("source")).unwrap();
     let source = b"# frozen collector\n";
     fs::write(root.join("source/ticks.py"), source).unwrap();
@@ -23,7 +27,7 @@ fn write_archive(root: &Path, records: &str, count: u64) {
         "live_eligible": false,
         "coins": ["BTC", "ETH"],
         "channels": ["bbo", "l2Book", "trades"],
-        "requested_seconds": 5,
+        "requested_seconds": seconds,
         "max_raw_bytes": 1_048_576,
         "max_records": 100,
         "code_sha256": {"ticks.py": sha256_hex(source)}
@@ -36,7 +40,7 @@ fn write_archive(root: &Path, records: &str, count: u64) {
     fs::write(root.join("events-0000.jsonl.gz"), &gzip).unwrap();
     let summary = json!({
         "declaration_sha256": sha256_hex(&declaration),
-        "ended_at_ms": 5000,
+        "ended_at_ms": ended_ms,
         "live_eligible": false,
         "complete": false,
         "continuous_connection": false,
@@ -253,4 +257,145 @@ fn archive_flow_requires_fast_five_rank_books_for_depth() {
             assert_eq!(features.book.depth_denominator.to_string(), "30");
         }
     }
+}
+
+fn quote(receipt: u64, source: u64, bid: u64, ask: u64) -> Value {
+    json!({"kind":"message","received_ms":receipt,"monotonic_ns":receipt*1_000_000,
+        "connection":1,"payload":{"channel":"bbo","data":{"coin":"BTC","time":source,
+            "bbo":[{"px":bid.to_string(),"sz":"3","n":1},
+                   {"px":ask.to_string(),"sz":"1","n":1}]}}})
+}
+
+fn sampling(events: &[Value]) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let records: String = events.iter().map(|event| format!("{event}\n")).collect();
+    write_archive_spanning(dir.path(), &records, events.len() as u64, 60, 40_000);
+    dir
+}
+
+fn sampling_plan() -> Value {
+    json!({"coin":"BTC","channel":"bbo","trigger_ms":[1000, 2000, 3000],
+        "delay_ms":1000,"horizon_ms":30000,"max_age_ms":1000,"max_gap_ms":15000,"max_clock_skew_ms":250})
+}
+
+#[test]
+fn samples_delayed_as_of_quotes_and_retains_unavailable_decisions() {
+    use glitch_collect::ticks::sampling::{SamplingPlan, sample_archive};
+
+    let dir = sampling(&[
+        quote(1000, 1000, 90, 92),
+        quote(2000, 1999, 100, 102),
+        quote(2001, 2001, 102, 104),
+        quote(10_000, 10_000, 104, 106),
+        quote(20_000, 20_000, 105, 107),
+        quote(31_999, 31_999, 109, 111),
+        quote(32_001, 32_000, 199, 201),
+    ]);
+    let result = sample_archive(
+        dir.path(),
+        &serde_json::from_value::<SamplingPlan>(sampling_plan()).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(result.rows.len(), 3);
+    let first = result.rows[0].pair.as_ref().unwrap();
+    assert_eq!(
+        first
+            .start()
+            .mid()
+            .compare(&glitch_num::Dec::parse("101").unwrap()),
+        std::cmp::Ordering::Equal
+    );
+    assert_eq!(
+        first
+            .change()
+            .compare(&glitch_num::Dec::parse("9").unwrap()),
+        std::cmp::Ordering::Equal
+    );
+    assert!(result.rows[1].pair.is_none());
+    assert!(result.rows[2].pair.is_none());
+
+    fs::write(dir.path().join("events-0000.jsonl.gz"), b"changed").unwrap();
+    assert!(
+        sample_archive(
+            dir.path(),
+            &serde_json::from_value(sampling_plan()).unwrap()
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn rejects_labels_across_disconnect_or_invalid_book_or_clock_gap() {
+    use glitch_collect::ticks::sampling::sample_archive;
+
+    let mut suspended = quote(11_000, 11_000, 105, 107);
+    suspended["monotonic_ns"] = json!(10_000_000_000_u64);
+    for break_event in [
+        json!({"kind":"disconnect","received_ms":11_000,"monotonic_ns":11_000_000_000_u64,
+               "connection":1,"payload":{"reason":"timeout"}}),
+        quote(11_000, 11_000, 106, 105),
+        quote(11_000, 9_000, 105, 107),
+        suspended,
+    ] {
+        let dir = sampling(&[
+            quote(2000, 2000, 100, 102),
+            quote(10_000, 10_000, 104, 106),
+            break_event,
+            quote(20_000, 20_000, 105, 107),
+            quote(32_000, 32_000, 109, 111),
+        ]);
+        let result = sample_archive(
+            dir.path(),
+            &serde_json::from_value(sampling_plan()).unwrap(),
+        )
+        .unwrap();
+        assert!(result.rows[0].pair.is_none());
+    }
+}
+
+#[test]
+fn rejects_unknown_sampling_fields() {
+    let mut plan = sampling_plan();
+    plan["other"] = json!(1);
+    assert!(serde_json::from_value::<glitch_collect::ticks::sampling::SamplingPlan>(plan).is_err());
+}
+
+#[test]
+fn rejects_stale_endpoints_and_waits_for_confirmed_coverage() {
+    use glitch_collect::ticks::sampling::sample_archive;
+
+    for last_quote in [31_999, 32_001] {
+        let dir = sampling(&[
+            quote(2000, 2000, 100, 102),
+            quote(12_000, 12_000, 104, 106),
+            quote(22_000, 22_000, 105, 107),
+            quote(last_quote, last_quote, 109, 111),
+        ]);
+        let result = sample_archive(
+            dir.path(),
+            &serde_json::from_value(sampling_plan()).unwrap(),
+        )
+        .unwrap();
+        assert!(result.rows[0].pair.is_none());
+    }
+}
+
+#[test]
+fn archive_control_event_invalidates_quotes_at_the_same_millisecond() {
+    use glitch_collect::ticks::sampling::sample_archive;
+
+    let dir = sampling(&[
+        quote(2000, 2000, 100, 102),
+        quote(12_000, 12_000, 104, 106),
+        quote(22_000, 22_000, 105, 107),
+        quote(32_000, 32_000, 109, 111),
+        json!({"kind":"disconnect","received_ms":32_000,"monotonic_ns":32_000_000_001_u64,
+               "connection":1,"payload":{"reason":"timeout"}}),
+    ]);
+    let result = sample_archive(
+        dir.path(),
+        &serde_json::from_value(sampling_plan()).unwrap(),
+    )
+    .unwrap();
+    assert!(result.rows[0].pair.is_none());
 }

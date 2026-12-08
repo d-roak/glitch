@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use glitch_data::tick::schema::{self, parse_message};
+use glitch_data::tick::schema::{self, ParsedMessage, parse_message};
 use glitch_num::{Dec, NumError, py_context::PyContext};
 use serde_json::Value;
 
@@ -34,7 +34,7 @@ pub struct QuoteTiming {
     pub segment: Option<u64>,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct BookSample {
     coin: String,
     channel: String,
@@ -57,7 +57,14 @@ fn level_decimal(level: &Value, field: &str) -> Result<Dec, Error> {
 impl BookSample {
     /// Apply the capture schema, then qualify the quote at the sampling instant.
     pub fn from_frame(raw: &str, coin: &str, timing: QuoteTiming) -> Result<Self, Error> {
-        let parsed = parse_message(raw, &[coin])?;
+        Self::from_parsed(parse_message(raw, &[coin])?, coin, timing)
+    }
+
+    pub(super) fn from_parsed(
+        parsed: ParsedMessage,
+        coin: &str,
+        timing: QuoteTiming,
+    ) -> Result<Self, Error> {
         let source_ms = parsed.source_ms.ok_or(Error::Book)?;
         let segment = timing.segment.ok_or(Error::Quality)?;
         if source_ms > timing.received_ms
@@ -107,6 +114,13 @@ impl BookSample {
         })
     }
 
+    pub(super) fn at(&self, at_ms: u64) -> Self {
+        Self {
+            at_ms,
+            ..self.clone()
+        }
+    }
+
     pub fn mid(&self) -> Dec {
         self.mid
     }
@@ -121,6 +135,7 @@ impl BookSample {
     }
 }
 
+#[derive(Debug)]
 pub struct HorizonPair {
     start: BookSample,
     end_ms: u64,
@@ -128,11 +143,23 @@ pub struct HorizonPair {
     change: Dec,
 }
 
-fn valid_horizon(ms: u64) -> bool {
+pub(super) fn valid_horizon(ms: u64) -> bool {
     (30_000..=300_000).contains(&ms)
 }
 
 impl HorizonPair {
+    pub fn start(&self) -> &BookSample {
+        &self.start
+    }
+
+    pub fn end_ms(&self) -> u64 {
+        self.end_ms
+    }
+
+    pub fn change(&self) -> Dec {
+        self.change
+    }
+
     /// Use as-of quotes at the start and end instants in a single capture.
     pub fn new(start: BookSample, end: BookSample, horizon_ms: u64) -> Result<Self, Error> {
         if !valid_horizon(horizon_ms)
