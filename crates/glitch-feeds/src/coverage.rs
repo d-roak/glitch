@@ -198,6 +198,7 @@ pub(crate) enum FetcherName {
     Noop,
     CoinbaseCandles,
     BinanceKlines,
+    BinanceUsdMKlines,
     MockHyperliquid,
     UniswapV3,
     RestCandles,
@@ -249,6 +250,7 @@ impl Feed {
     ) -> Self {
         let (source, venue) = match fetcher {
             FetcherName::BinanceKlines => ("binance-spot", "binance"),
+            FetcherName::BinanceUsdMKlines => ("binance-usd-m", "binance"),
             FetcherName::CoinbaseCandles => ("coinbase-exchange", "coinbase"),
             FetcherName::UniswapV3 => ("uniswap-v3", "uniswap"),
             FetcherName::RestCandles => ("rest-candles", "rest"),
@@ -313,6 +315,7 @@ impl Feed {
             Some(
                 FetcherName::CoinbaseCandles
                     | FetcherName::BinanceKlines
+                    | FetcherName::BinanceUsdMKlines
                     | FetcherName::UniswapV3
                     | FetcherName::RestCandles
             )
@@ -545,6 +548,7 @@ impl Registry {
                     feed.fetcher,
                     Some(
                         FetcherName::BinanceKlines
+                            | FetcherName::BinanceUsdMKlines
                             | FetcherName::UniswapV3
                             | FetcherName::RestCandles
                     )

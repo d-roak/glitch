@@ -32,7 +32,7 @@ pub fn valid_spot_symbol(symbol: &str) -> bool {
             .bytes()
             .all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit())
 }
-const USD_M_SYMBOLS: &[&str] = &["BTCUSDT", "ETHUSDT", "SOLUSDT"];
+pub const USD_M_SYMBOLS: &[&str] = &["BTCUSDT", "ETHUSDT", "SOLUSDT"];
 const INTERVALS: &[(&str, u64)] = &[
     ("1m", 60_000),
     ("5m", 300_000),
