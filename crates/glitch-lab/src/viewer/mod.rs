@@ -19,7 +19,7 @@ use self::api::{LedgerEntry, RunSummary};
 
 use crate::{
     compare::{Comparison, ComparisonError},
-    evidence::{Badge, badge},
+    evidence::unverified,
     runner::{Outcome, read_declaration, read_outcomes, validate_evaluator_digest},
     series_quality::Report,
 };
@@ -190,10 +190,11 @@ impl Viewer {
                     && let Some(study) = payload.get("study_id").and_then(serde_json::Value::as_str)
                 {
                     let id = row.id;
+                    let evidence = unverified(true, false);
                     let summary = RunSummary {
                         id: id.to_string(),
                         study: Some(study.to_owned()),
-                        evidence: "STALE",
+                        evidence: evidence.label(),
                         recorded_trials: None,
                         declared_cells: None,
                         inherited_trials: "unknown",
@@ -202,6 +203,7 @@ impl Viewer {
                         format!("runs/{id}"),
                         serde_json::to_string(&json!({
                             "kind": "imported",
+                            "evidence": evidence,
                             "summary": summary,
                             "live_eligible": false,
                             "archive_json": serde_json::to_string_pretty(&payload)?,
@@ -213,24 +215,15 @@ impl Viewer {
                 continue;
             };
             let outcomes = read_outcomes(&row, &declaration, &events)?;
-            let (badge, reason) = badge(
-                &declaration.evaluator_sha256,
-                current_code_hash.unwrap_or_default(),
+            let evidence = unverified(
+                current_code_hash != Some(declaration.evaluator_sha256.as_str()),
                 mock,
-                None,
-                0,
             );
-            let badge = match badge {
-                Badge::Stale => "STALE",
-                Badge::Exploratory => "EXPLORATORY",
-                Badge::Prospective => "PROSPECTIVE",
-                Badge::Synthetic => "SYNTHETIC",
-            };
             let id = row.id;
             let summary = RunSummary {
                 id: id.to_string(),
                 study: None,
-                evidence: badge,
+                evidence: evidence.label(),
                 recorded_trials: Some(outcomes.len()),
                 declared_cells: Some(declaration.cells.len()),
                 inherited_trials: "unknown",
@@ -261,7 +254,8 @@ impl Viewer {
                     "kind": "native",
                     "summary": summary,
                     "live_eligible": false,
-                    "evidence_reason": reason,
+                    "evidence_reason": evidence.reason(),
+                    "evidence": evidence,
                     "created_at_ms": row.created_at_ms.to_string(),
                     "declaration_sha256": row.payload_sha256,
                     "evaluator_sha256": declaration.evaluator_sha256,

@@ -1,7 +1,8 @@
 #![allow(clippy::expect_used)]
 
 use glitch_lab::evidence::{
-    Access, Badge, EvidenceError, InspectionLedger, TrialLedger, TrialOutcome, Window, badge,
+    Access, Badge, DatasetEvidence, EvidenceError, InspectionLedger, RunEvidence, TrialLedger,
+    TrialOutcome, Window, classify,
 };
 use glitch_lab::study::{StudyDeclaration, StudyError};
 
@@ -90,11 +91,124 @@ fn one_read_survives_reopen_and_all_denials_are_retained() {
 }
 
 #[test]
-fn prospectivity_requires_future_holdout_and_matching_code() {
-    assert_eq!(badge("v1", "v2", false, Some(11), 10).0, Badge::Stale);
-    assert_eq!(badge("v1", "v1", true, Some(11), 10).0, Badge::Synthetic);
-    assert_eq!(badge("v1", "v1", false, Some(10), 10).0, Badge::Exploratory);
-    assert_eq!(badge("v1", "v1", false, Some(11), 10).0, Badge::Prospective);
+fn classification_checks_receipts_and_preserves_class_when_source_changes() {
+    use glitch_canon::manifest::CodeManifest;
+
+    let frozen = CodeManifest {
+        schema_version: 1,
+        dirty: false,
+        toolchain: "test".into(),
+        files: [("closure.rs".into(), "original".into())].into(),
+    };
+    let mut current = frozen.clone();
+    current.files.insert("closure.rs".into(), "changed".into());
+    let source = |earliest_received_ms| DatasetEvidence::Collected {
+        collection_started_ms: 11,
+        earliest_received_ms,
+    };
+    let datasets = [source(Some(11))];
+    let mut run = RunEvidence {
+        declared_at_ms: 10,
+        declared_classification: None,
+        declaration_code: &frozen,
+        run_code: &frozen,
+        datasets: &datasets,
+        observation_days: 89,
+        fully_accounted_closed: 29,
+    };
+    let fresh = classify(&run, &frozen);
+    assert_eq!(fresh.badge(), Badge::Prospective);
+    assert_eq!(
+        fresh.label(),
+        "PROSPECTIVE (insufficient: 89/90 days, 29/30 closed)"
+    );
+    let stale = classify(&run, &current);
+    assert_eq!(stale.badge(), fresh.badge());
+    assert_eq!(stale.changed_paths(), &["closure.rs"]);
+    assert!(stale.label().starts_with("STALE + PROSPECTIVE"));
+    let wire = serde_json::to_value(stale).expect("evidence");
+    assert_eq!(
+        wire.get("live_eligible")
+            .and_then(serde_json::Value::as_bool),
+        Some(false)
+    );
+    assert_eq!(
+        wire.get("consistent_return_demonstrated")
+            .and_then(serde_json::Value::as_bool),
+        Some(false)
+    );
+
+    for receipt in [None, Some(9)] {
+        let inputs = [source(receipt)];
+        assert_eq!(
+            classify(
+                &RunEvidence {
+                    datasets: &inputs,
+                    ..run
+                },
+                &frozen
+            )
+            .badge(),
+            Badge::Exploratory
+        );
+    }
+    for datasets in [
+        vec![],
+        vec![source(Some(11)), DatasetEvidence::Synthetic],
+        vec![source(Some(11)), DatasetEvidence::Unverified],
+        vec![DatasetEvidence::Collected {
+            collection_started_ms: 10,
+            earliest_received_ms: Some(11),
+        }],
+    ] {
+        assert_eq!(
+            classify(
+                &RunEvidence {
+                    datasets: &datasets,
+                    ..run
+                },
+                &frozen
+            )
+            .badge(),
+            Badge::Exploratory
+        );
+    }
+    assert_eq!(
+        classify(
+            &RunEvidence {
+                run_code: &current,
+                ..run
+            },
+            &current
+        )
+        .badge(),
+        Badge::Exploratory
+    );
+    assert_eq!(
+        classify(
+            &RunEvidence {
+                datasets: &[DatasetEvidence::Synthetic],
+                ..run
+            },
+            &current
+        )
+        .label(),
+        "STALE + SYNTHETIC"
+    );
+    assert_eq!(
+        classify(
+            &RunEvidence {
+                observation_days: 90,
+                fully_accounted_closed: 30,
+                ..run
+            },
+            &frozen
+        )
+        .label(),
+        "PROSPECTIVE"
+    );
+    run.declared_classification = Some("exploratory_reused_history");
+    assert_eq!(classify(&run, &frozen).badge(), Badge::Exploratory);
 }
 
 #[test]
