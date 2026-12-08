@@ -324,7 +324,7 @@ fn series_quality_view_shows_quarantine_without_mutating_the_archive() {
     let bytes = b"invalid archive";
     fs::write(&archive, bytes).unwrap();
 
-    let viewer = Viewer::open_with_archive(&db, None, None, Some(&archive)).unwrap();
+    let viewer = Viewer::open_with_archive(&db, None, None, Some(&archive), None).unwrap();
     assert!(response(&viewer, "GET", "/", HOST).contains("Series quality"));
     let report = response(&viewer, "GET", "/series-quality", HOST);
     assert!(report.starts_with("HTTP/1.1 200"));
@@ -332,4 +332,29 @@ fn series_quality_view_shows_quarantine_without_mutating_the_archive() {
     assert!(report.contains("quarantined"));
     assert!(report.contains(&glitch_canon::sha256_hex(bytes)));
     assert_eq!(fs::read(archive).unwrap(), bytes);
+}
+
+#[test]
+fn maker_competition_route_renders_the_same_sensitivity_as_static_export() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("registry.db");
+    drop(Registry::open_rw(&db).unwrap());
+    let path = dir.path().join("competition.json");
+    let fixture = include_str!("../../../glitch-engine/tests/fixtures/maker-competition-v1.json");
+    fs::write(&path, fixture.replace("thin-queue", "<script>")).unwrap();
+    let viewer = Viewer::open_with_archive(&db, None, None, None, Some(&path)).unwrap();
+    assert!(response(&viewer, "GET", "/", HOST).contains("href=\"/maker-competition\""));
+    let html = response(&viewer, "GET", "/maker-competition", HOST);
+    assert!(html.ends_with(&maker_competition_html(&path).unwrap()));
+    for marker in [
+        "&lt;script&gt;",
+        "0.5x",
+        "-2.50",
+        "Live eligible: false",
+        "Fail",
+        "Pass",
+    ] {
+        assert!(html.contains(marker), "missing {marker}");
+    }
+    assert!(!html.contains("<script>"));
 }

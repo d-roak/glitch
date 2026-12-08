@@ -11,6 +11,7 @@ pub mod compare;
 pub mod evidence;
 pub mod gate;
 pub mod legacy;
+pub mod maker_report;
 mod runner;
 pub mod series_quality;
 pub mod study;

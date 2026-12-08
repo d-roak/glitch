@@ -1,0 +1,27 @@
+{
+  "model": {
+    "seed": 437,
+    "intensity_bps": 10000,
+    "arrival_rate_ppm_per_second": 1000000,
+    "competitor_lots": 3,
+    "require_positive_at_full_stress": true
+  },
+  "strategies": [
+    {
+      "id": "thin-queue",
+      "quote_unit": "USDC",
+      "opportunities": [
+        {"id":"winning-episode","rested_ms":1000,"queue_ahead_lots":2,"aggressor_lots":4,"order_lots":2,"filled_episode_fills":2,"net_if_filled":"10.25"},
+        {"id":"loser","rested_ms":1000,"queue_ahead_lots":2,"aggressor_lots":4,"order_lots":2,"filled_episode_fills":2,"net_if_filled":"-2.50"},
+        {"id":"touch-only","rested_ms":1000,"queue_ahead_lots":0,"aggressor_lots":0,"order_lots":2,"filled_episode_fills":2,"net_if_filled":"100.00"}
+      ]
+    },
+    {
+      "id": "deep-flow",
+      "quote_unit": "USDC",
+      "opportunities": [
+        {"id":"winner","rested_ms":1000,"queue_ahead_lots":2,"aggressor_lots":7,"order_lots":2,"filled_episode_fills":1,"net_if_filled":"3.25"}
+      ]
+    }
+  ]
+}

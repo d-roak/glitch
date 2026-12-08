@@ -3,6 +3,7 @@
 mod archive;
 mod funnel;
 mod http;
+mod maker;
 mod paper;
 #[cfg(test)]
 mod tests;
@@ -20,8 +21,9 @@ use crate::{
 };
 
 pub use http::parse_bind;
+pub use maker::maker_competition_html;
 
-pub const SERVE_USAGE: &str = "glitch-lab serve REGISTRY [--bind IP:PORT] [--code-sha256 HASH] [--comparison INPUT] [--series-archive INPUT]";
+pub const SERVE_USAGE: &str = "glitch-lab serve REGISTRY [--bind IP:PORT] [--code-sha256 HASH] [--comparison INPUT] [--series-archive INPUT] [--maker-competition INPUT]";
 
 pub fn serve_command(
     args: &[String],
@@ -37,6 +39,7 @@ pub fn serve_command(
     let mut code = None;
     let mut comparison = None;
     let mut archive = None;
+    let mut competition = None;
     for option in options.chunks(2) {
         let [key, value] = option else {
             return Err(ViewerError::Usage);
@@ -49,6 +52,7 @@ pub fn serve_command(
             "--code-sha256" => &mut code,
             "--comparison" => &mut comparison,
             "--series-archive" => &mut archive,
+            "--maker-competition" => &mut competition,
             _ => return Err(ViewerError::Usage),
         };
         if slot.replace(value.as_str()).is_some() {
@@ -61,6 +65,7 @@ pub fn serve_command(
         code,
         comparison.map(Path::new),
         archive.map(Path::new),
+        competition.map(Path::new),
     )?;
     Ok(viewer.serve(bind, keep_running)?)
 }
@@ -81,6 +86,8 @@ pub enum ViewerError {
     Json(#[from] serde_json::Error),
     #[error(transparent)]
     Format(#[from] std::fmt::Error),
+    #[error(transparent)]
+    Maker(#[from] crate::maker_report::Error),
 }
 
 pub struct Viewer {
@@ -89,6 +96,7 @@ pub struct Viewer {
     ledger: String,
     comparison: Option<String>,
     series_quality: Option<String>,
+    maker_competition: Option<String>,
     funnel: String,
 }
 
@@ -100,7 +108,7 @@ impl Viewer {
         current_code_hash: Option<&str>,
         comparison_path: Option<&Path>,
     ) -> Result<Self, ViewerError> {
-        Self::open_with_archive(path, current_code_hash, comparison_path, None)
+        Self::open_with_archive(path, current_code_hash, comparison_path, None, None)
     }
 
     fn open_with_archive(
@@ -108,6 +116,7 @@ impl Viewer {
         current_code_hash: Option<&str>,
         comparison_path: Option<&Path>,
         archive_path: Option<&Path>,
+        competition_path: Option<&Path>,
     ) -> Result<Self, ViewerError> {
         if let Some(hash) = current_code_hash {
             validate_evaluator_digest(hash)?;
@@ -264,12 +273,17 @@ impl Viewer {
         if series_quality.is_some() {
             index.push_str(r#"<p><a href="/series-quality">Series quality</a></p>"#);
         }
+        let maker_competition = competition_path.map(maker_competition_html).transpose()?;
+        if maker_competition.is_some() {
+            index.push_str(r#"<p><a href="/maker-competition">Maker competition</a></p>"#);
+        }
         Ok(Self {
             index: page("Studies", &index),
             runs,
             ledger: page("Ledger", &ledger),
             comparison,
             series_quality,
+            maker_competition,
             funnel,
         })
     }
@@ -291,6 +305,7 @@ impl Viewer {
             "/ledger" => Some(&self.ledger),
             "/compare" => self.comparison.as_deref(),
             "/series-quality" => self.series_quality.as_deref(),
+            "/maker-competition" => self.maker_competition.as_deref(),
             _ => self
                 .runs
                 .get(&path.strip_prefix("/run/")?.parse().ok()?)
