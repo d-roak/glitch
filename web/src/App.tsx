@@ -1,12 +1,12 @@
 import { lazy, Suspense, useEffect, useState, type CSSProperties } from "react"
-import { Activity, Archive, CircleAlert, Database, FileCode, FlaskConical, ListChecks, ScrollText, Terminal, Container } from "lucide-react"
+import { Activity, CircleAlert, Database, FileCode, Container } from "lucide-react"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Breadcrumb, BreadcrumbItem, BreadcrumbList, BreadcrumbPage } from "@/components/ui/breadcrumb"
 import { Button } from "@/components/ui/button"
 import { Separator } from "@/components/ui/separator"
 import {
-  Sidebar, SidebarContent, SidebarGroup, SidebarGroupContent, SidebarGroupLabel, SidebarHeader, SidebarInset,
+  Sidebar, SidebarContent, SidebarGroup, SidebarGroupContent, SidebarHeader, SidebarInset,
   SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarProvider, SidebarTrigger,
 } from "@/components/ui/sidebar"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -16,45 +16,38 @@ import { formatAge, isActiveJob } from "@/lib/feed-format"
 import { AddFeed } from "./add-feed"
 import { ArchivePage } from "./archive-page"
 import { FeedsPage } from "./feeds-page"
-import { labPath, labTitle } from "@/lib/lab-api"
+import { canonicalDashboardLocation, containerRoute, dataTabs } from "@/lib/dashboard-routes"
 import { strategyPath } from "@/lib/strategies-api"
 import { JobsPage } from "./jobs-page"
 
-import { systemPath, systemRoutes } from "@/lib/system-api"
+import { RouteTabs } from "./route-tabs"
 
 const SystemPage = lazy(() => import("./system-page").then(module => ({ default: module.SystemPage })))
-const systemNav = ([
-  { href: "/system/containers", icon: Container },
-  { href: "/system/logs", icon: ScrollText },
-  { href: "/system/terminal", icon: Terminal },
-] as const).map(({ href, icon }) => ({ href, icon, title: systemRoutes[href], spa: false }))
-
 const StrategiesPage = lazy(() => import("./strategies-page").then(module => ({ default: module.StrategiesPage })))
 const LabPage = lazy(() => import("./lab-page").then(module => ({ default: module.LabPage })))
 const FeedDetail = lazy(() => import("./feed-detail").then(module => ({ default: module.FeedDetail })))
 const api = createFeedsClient()
-const dataNav = [
-  { title: "Feeds", icon: Database, href: "/feeds", spa: true },
-  { title: "Archive", icon: Archive, href: "/archive", spa: true },
-]
+const StudyPage = lazy(() => import("./study-page").then(module => ({ default: module.StudyPage })))
 const nav = [
-  { title: "Strategies", icon: FileCode, href: "/strategies", spa: true },
-  { title: "Studies", icon: FlaskConical, href: "/studies", spa: true },
-  { title: "Runs", icon: Terminal, href: "/runs", spa: true },
-  { title: "Ledger", icon: ScrollText, href: "/ledger", spa: true },
-  { title: "Hypothesis funnel", icon: FlaskConical, href: "/funnel", spa: true },
-  { title: "Compare", icon: ListChecks, href: "/compare", spa: true },
-  { title: "Series quality", icon: Activity, href: "/series-quality", spa: true },
-  { title: "Maker competition", icon: Activity, href: "/maker-competition", spa: true },
-  { title: "Jobs", icon: ListChecks, href: "/jobs", spa: true },
+  { title: "Strategies", icon: FileCode, href: "/strategies" },
+  { title: "Data", icon: Database, href: "/data/feeds" },
+  { title: "Containers", icon: Container, href: "/containers" },
 ]
+
+function readLocation() {
+  const href = canonicalDashboardLocation(window.location.pathname, window.location.search)
+  if (href !== window.location.pathname + window.location.search) {
+    window.history.replaceState(null, "", href + window.location.hash)
+  }
+  return href
+}
 
 function message(error: unknown) {
   return error instanceof Error ? error.message : String(error)
 }
 
 function feedId(path: string) {
-  const match = /^\/(?:feeds|archive)\/([^/]+)\/?$/.exec(path)
+  const match = /^\/data\/(?:feeds|archive)\/([^/]+)\/?$/.exec(path)
   if (!match) return null
   try { return decodeURIComponent(match[1]) } catch { return match[1] }
 }
@@ -70,7 +63,9 @@ interface Snapshot extends FeedList {
 }
 
 export default function App() {
-  const [path, setPath] = useState(window.location.pathname)
+  const [location, setLocation] = useState(readLocation)
+  const [path, search] = location.split("?")
+  const params = new URLSearchParams(search)
   const [period, setPeriod] = useState(() => new Date().toISOString().slice(0, 7))
   const [loaded, setSnapshot] = useState<Snapshot | null>(null)
   const [detailResult, setDetail] = useState<{ path: string; period: string; data: Detail | DatasetDetail | null; error: string | null } | null>(null)
@@ -81,23 +76,25 @@ export default function App() {
   const [revision, refresh] = useState(0)
   const id = feedId(path)
   const currentDetail = detailResult?.path === path && detailResult.period === period ? detailResult : null
-  const jobsPage = path === "/jobs" || path === "/jobs/"
-  const system = systemPath(path)
-  const research = labPath(path)
+  const dataTab = path.split("/")[2] ?? "feeds"
+  const jobsPage = dataTab === "jobs"
+  const quality = dataTab === "quality" && path === "/data/quality"
+  const system = containerRoute(path)
+  const study = /^\/strategies\/lab\/([1-9]\d{0,18}|ledger|maker-competition)$/.exec(path)?.[1]
   const strategy = strategyPath(path)
-  const archive = path === "/archive" || path.startsWith("/archive/")
+  const archive = dataTab === "archive"
   const mode = jobsPage ? "Jobs" : archive ? "Archive" : "Feeds"
-  const title = system ? systemRoutes[system] : strategy !== undefined ? "Strategies" : research ? labTitle(research) : mode
+  const title = system ? "Containers" : strategy !== undefined || study ? "Strategies" : "Data"
   const snapshot = loaded?.mode === mode ? loaded : null
 
   useEffect(() => {
-    const onPop = () => setPath(window.location.pathname)
+    const onPop = () => setLocation(readLocation())
     window.addEventListener("popstate", onPop)
     return () => window.removeEventListener("popstate", onPop)
   }, [])
 
   useEffect(() => {
-    if (system || research || strategy !== undefined) return
+    if (title !== "Data" || quality) return
     let closed = false
     let timer: ReturnType<typeof setTimeout> | undefined
     let shouldPoll = false
@@ -145,11 +142,11 @@ export default function App() {
     }
     void load()
     return () => { closed = true; clearTimeout(timer) }
-  }, [period, id, path, archive, mode, revision, research, strategy, system])
+  }, [period, id, path, archive, mode, revision, study, strategy, quality, title])
 
   function navigate(href: string) {
     window.history.pushState(null, "", href)
-    setPath(href)
+    setLocation(readLocation())
   }
 
   async function mutate(key: string, operation: () => Promise<string>) {
@@ -176,17 +173,14 @@ export default function App() {
             <Activity className="size-4" aria-hidden="true" /> Glitch
           </SidebarHeader>
           <SidebarContent>
-            {[dataNav, nav, systemNav].map((items, index) => (
-              <SidebarGroup key={index}>
-                {index === 0 && <SidebarGroupLabel>Data</SidebarGroupLabel>}
-                {index === 2 && <SidebarGroupLabel>Containers</SidebarGroupLabel>}
+              <SidebarGroup>
                 <SidebarGroupContent>
                   <SidebarMenu>
-                    {items.map(item => (
+                    {nav.map(item => (
                       <SidebarMenuItem key={item.title}>
-                        <SidebarMenuButton asChild isActive={title === item.title || (research?.startsWith("/run/") && item.href === "/runs")}>
+                        <SidebarMenuButton asChild isActive={title === item.title}>
                           <a href={item.href} aria-current={title === item.title ? "page" : undefined} onClick={event => {
-                            if (item.spa && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey && event.button === 0) {
+                            if (!event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey && event.button === 0) {
                               event.preventDefault()
                               navigate(item.href)
                             }
@@ -199,7 +193,6 @@ export default function App() {
                 </SidebarMenu>
               </SidebarGroupContent>
             </SidebarGroup>
-            ))}
           </SidebarContent>
         </Sidebar>
         <SidebarInset className="min-w-0">
@@ -209,13 +202,18 @@ export default function App() {
             <Breadcrumb><BreadcrumbList><BreadcrumbItem><BreadcrumbPage>{title}</BreadcrumbPage></BreadcrumbItem></BreadcrumbList></Breadcrumb>
             <div className="ml-auto flex flex-wrap items-center gap-2">
               <span data-dashboard-host className="hidden text-xs text-muted-foreground sm:inline">{window.location.host}</span>
-              {!system && <><Badge variant="outline">{research || strategy !== undefined ? "Research only" : loadError || snapshot?.errors.length ? "API error" : stalled.length ? "Stalled feeds" : snapshot ? "Research only" : "Loading"}</Badge>
+              {!system && <><Badge variant="outline">{study || quality || strategy !== undefined ? "Research only" : loadError || snapshot?.errors.length ? "API error" : stalled.length ? "Stalled feeds" : snapshot ? "Research only" : "Loading"}</Badge>
               <Badge variant="outline">Live eligibility: false</Badge></>}
             </div>
           </header>
           <section className="grid min-w-0 gap-4 p-3 sm:p-5" aria-labelledby="page-title">
             <h1 id="page-title" className="text-2xl font-semibold tracking-tight">{title}</h1>
-            {system ? <Suspense fallback={<Skeleton className="h-64 w-full" />}><SystemPage key={system} route={system} /></Suspense> : strategy !== undefined ? <Suspense fallback={<Skeleton className="h-64 w-full" />}><StrategiesPage id={strategy} navigate={navigate} /></Suspense> : research ? <Suspense fallback={<Skeleton className="h-64 w-full" />}><LabPage key={research} path={research} /></Suspense> : <>
+            {title === "Data" && <RouteTabs label="Data" active={dataTab} navigate={navigate}
+              tabs={dataTabs.map(([key, label]) => ({ key, label, href: `/data/${key}` }))} />}
+            {system ? <Suspense fallback={<Skeleton className="h-64 w-full" />}><SystemPage key={path} route={system} navigate={navigate} /></Suspense>
+              : study ? <Suspense fallback={<Skeleton className="h-64 w-full" />}><StudyPage key={study} id={study} params={params} navigate={navigate} /></Suspense>
+              : strategy !== undefined ? <Suspense fallback={<Skeleton className="h-64 w-full" />}><StrategiesPage id={strategy} params={params} navigate={navigate} /></Suspense>
+              : quality ? <Suspense fallback={<Skeleton className="h-64 w-full" />}><LabPage path="/series-quality" /></Suspense> : <>
             {snapshot?.mock && <Alert><AlertTitle>MOCK DATA</AlertTitle><AlertDescription>Provider responses are generated offline.</AlertDescription></Alert>}
             {stalled.length > 0 && <Alert variant="destructive">
               <CircleAlert aria-hidden="true" /><AlertTitle>Stalled feeds</AlertTitle>
@@ -228,7 +226,7 @@ export default function App() {
                 <Button className="mt-2" size="sm" variant="outline" onClick={() => { setActionError(null); refresh(value => value + 1) }}>Refresh data</Button>
               </AlertDescription>
             </Alert>}
-            {receipt && <p role="status" className="text-sm">{receipt} <Button variant="link" onClick={() => navigate("/jobs")}>View jobs</Button></p>}
+            {receipt && <p role="status" className="text-sm">{receipt} <Button variant="link" onClick={() => navigate("/data/jobs")}>View jobs</Button></p>}
             {!snapshot && !loadError && <Skeleton className="h-64 w-full" />}
             {snapshot && !loadError && (jobsPage ? (
               <JobsPage retry={job => void mutate(String(job.id), async () => {
@@ -238,10 +236,10 @@ export default function App() {
                 cancel={jobId => void mutate(String(jobId), async () => { const result = await api.cancel(jobId); return result === "requested" ? `Cancellation requested for job #${jobId}.` : `Cancelled job #${jobId}.` })} />
             ) : archive ? (
               <ArchivePage period={period} rangeStart={snapshot.rangeStart} rangeEnd={snapshot.rangeEnd} presets={snapshot.presets} setPeriod={value => { if (value !== period) { setPeriod(value); setSnapshot(null) } }} feeds={snapshot.datasets} jobs={snapshot.jobs} pending={pending}
-                open={id => navigate(`/archive/${encodeURIComponent(id)}`)}
+                open={id => navigate(`/data/archive/${encodeURIComponent(id)}`)}
                 sync={id => void mutate(id, async () => { const result = await api.sync(id, period); return `Backfill accepted as job #${result.job_id}.` })} />
             ) : (
-              <FeedsPage feeds={snapshot.feeds} open={id => navigate(`/feeds/${encodeURIComponent(id)}`)}
+              <FeedsPage feeds={snapshot.feeds} open={id => navigate(`/data/feeds/${encodeURIComponent(id)}`)}
                 addFeed={<AddFeed connectors={api.connectors} testEndpoint={snapshot.mock ? api.testEndpoint : undefined} create={async feeds => {
                   const [first, ...rest] = feeds
                   if (first && !rest.length) await api.create(first)
@@ -252,7 +250,7 @@ export default function App() {
             </>}
           </section>
           {id && <Suspense fallback={<p role="status" className="p-4 text-sm">Opening feed detail…</p>}><FeedDetail key={path} id={id} detail={currentDetail?.data ?? null} loading={!currentDetail && !loadError}
-            error={currentDetail?.error ?? loadError} close={() => navigate(archive ? "/archive" : "/feeds")}
+            error={currentDetail?.error ?? loadError} close={() => navigate(archive ? "/data/archive" : "/data/feeds")}
             setFollowing={async following => {
               await api.setFollowing(id, following)
               refresh(value => value + 1)
@@ -264,7 +262,7 @@ export default function App() {
               refresh(value => value + 1)
             }} remove={async () => {
               await api.remove(id)
-              navigate("/feeds")
+              navigate("/data/feeds")
               refresh(value => value + 1)
             }} /></Suspense>}
         </SidebarInset>

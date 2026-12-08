@@ -1175,6 +1175,12 @@ mod serving_tests {
             "/strategies/",
             "/strategies/1",
             "/strategies/abc-123/",
+            "/strategies?view=backtests",
+            "/studies/",
+            "/run/1",
+            "/data/quality",
+            "/containers/glitch-feeds/logs",
+            "/containers/glitch-feeds/terminal",
         ] {
             let strategy = request(target, "glitch.droak.sh")?;
             assert!(strategy.starts_with("HTTP/1.1 200"), "{target}");
@@ -1188,7 +1194,7 @@ mod serving_tests {
             "/api/unknown",
             "/strategies/1/edit",
             "/strategies/%2e%2e",
-            "/studies/",
+            "/studies/unknown",
             "/assets/../index.html",
             "/feeds/%2e%2e",
             "/archive/%2e%2e",
