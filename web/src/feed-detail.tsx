@@ -84,9 +84,8 @@ function FeedControls({ enabled, endpoint, canEditEndpoint, setEndpoint, setEnab
   </div>
 }
 
-export function FeedDetail({ id, demo, detail, loading, error, close, setFollowing, setEndpoint, setEnabled, remove }: {
+export function FeedDetail({ id, detail, loading, error, close, setFollowing, setEndpoint, setEnabled, remove }: {
   id: string | null
-  demo: boolean
   detail: Detail | DatasetDetail | null
   loading: boolean
   error: string | null
@@ -114,7 +113,6 @@ export function FeedDetail({ id, demo, detail, loading, error, close, setFollowi
     <Sheet open={id !== null} onOpenChange={open => { if (!open) close() }}>
       <SheetContent className="w-full overflow-y-auto sm:max-w-2xl">
         <SheetHeader>
-          {demo && <p className="text-sm font-semibold">DEMO DATA · Synthetic feed evidence</p>}
           <SheetTitle>{detail ? `${detail.feed.instrument} · ${detail.feed.source}` : id}</SheetTitle>
           <SheetDescription>{detail ? `${detail.feed.dataset.replaceAll("_", " ")} · ${detail.feed.interval_minutes}m${archive ? ` · ${formatPeriod(archive.period)} UTC` : ""}` : "Feed detail"}</SheetDescription>
         </SheetHeader>
@@ -148,7 +146,7 @@ export function FeedDetail({ id, demo, detail, loading, error, close, setFollowi
                   <CardContent>
                     {detail.history?.length ? (
                       <>
-                        <p className="mb-2 text-xs text-muted-foreground">Dots mark ingest latency (ms) for newer buckets. The dashed line shows data age in seconds at each sample. Times are UTC.</p>
+                        <p className="mb-2 text-xs text-muted-foreground">Dots mark ingest latency (ms) when the fetch ledger first records a newer bucket. The dashed line shows its age in seconds at each sample. Times are UTC.</p>
                         <ChartContainer config={chart} className="h-48 w-full">
                           <LineChart accessibilityLayer data={detail.history}>
                             <CartesianGrid vertical={false} />

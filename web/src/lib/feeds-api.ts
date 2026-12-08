@@ -1,5 +1,3 @@
-import { createDemoFeeds } from "./feeds-demo.ts"
-
 export type FeedStatus = "complete" | "partial" | "syncing" | "empty" | "failed" | "no-fetcher" | "retention-limited" | "stale"
 export type FollowState = "live" | "lagging" | "stalled" | "not following" | "n/a"
 
@@ -238,7 +236,7 @@ function feedPath(id: string) {
   return `/api/feeds/${id}`
 }
 
-export function createFeedsClient(fetcher: typeof fetch = (...args) => fetch(...args), now = Date.now) {
+export function createFeedsClient(fetcher: typeof fetch = (...args) => fetch(...args)) {
   const request = (path: string, init?: RequestInit) =>
     fetcher(path, { redirect: "error", cache: "no-store", ...init })
 
@@ -248,12 +246,7 @@ export function createFeedsClient(fetcher: typeof fetch = (...args) => fetch(...
     }))
   }
 
-  async function liveResponse(response: Response) {
-    const value = await body(response)
-    return { feeds: listOf(value, "feeds", isFeed), mock: record(value) && value.mock === true }
-  }
-
-  const api = {
+  return {
     async connectors() {
       return listOf(await body(await request("/api/connectors")), "connectors", isConnector)
     },
@@ -272,7 +265,8 @@ export function createFeedsClient(fetcher: typeof fetch = (...args) => fetch(...
     setEnabled: (id: string, enabled: boolean) => write(feedPath(id), "PATCH", { enabled }),
     remove: (id: string) => write(feedPath(id), "DELETE"),
     async live() {
-      return liveResponse(await request("/api/feeds"))
+      const value = await body(await request("/api/feeds"))
+      return { feeds: listOf(value, "feeds", isFeed), mock: record(value) && value.mock === true }
     },
     async liveDetail(id: string): Promise<FeedDetail> {
       const result = await body(await request(feedPath(id)))
@@ -340,37 +334,6 @@ export function createFeedsClient(fetcher: typeof fetch = (...args) => fetch(...
       if (record(result) && result.cancelled === true) return "cancelled"
       if (record(result) && result.cancel_requested === true) return "requested"
       throw new Error("Feed API returned an invalid cancellation receipt")
-    },
-  }
-
-  async function discover() {
-    const response = await request("/api/feeds")
-    if (response.status === 404) {
-      return { ...createDemoFeeds(now), demo: true as const, canCreateFeed: false }
-    }
-
-    const discoveredAt = now()
-    let initial: Awaited<ReturnType<typeof liveResponse>> | undefined = await liveResponse(response)
-    return {
-      ...api, demo: false as const, canCreateFeed: true,
-      async live() {
-        const first = now() - discoveredAt < 1000 ? initial : undefined
-        initial = undefined
-        return first ?? api.live()
-      },
-    }
-  }
-
-  // Keep the source stable for this page session so demo job IDs can never
-  // become real write targets. Failed discovery can be retried.
-  let connection: ReturnType<typeof discover> | undefined
-  return {
-    ...api,
-    connect() {
-      return connection ??= discover().catch(error => {
-        connection = undefined
-        throw error
-      })
     },
   }
 }
