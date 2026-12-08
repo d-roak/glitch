@@ -119,3 +119,116 @@ fn rejects_bad_grid_and_unknown_fields() {
         .insert("extra".into(), json!(true));
     assert!(serde_json::from_value::<glitch_data::lead_lag::PairReplay>(invalid).is_err());
 }
+
+fn chronological_declaration() -> glitch_lab::lead_lag::ChronologicalDeclaration {
+    serde_json::from_value(json!({
+        "estimator": declaration(),
+        "early": replay(Value::Null)["request"],
+        "later_start_ms": 451,
+    }))
+    .unwrap()
+}
+
+fn later_replay(mut quotes: Value) -> Value {
+    for market in ["btc", "follower"] {
+        if let Some(rows) = quotes.get_mut(market).and_then(Value::as_array_mut) {
+            for quote in rows {
+                for key in ["receipt_ms", "source_ms"] {
+                    quote[key] = json!(quote[key].as_u64().unwrap() + 451);
+                }
+            }
+        }
+    }
+    let mut input = replay(quotes);
+    input["request"]["start_ms"] = json!(451);
+    input["request"]["end_ms"] = json!(801);
+    input
+}
+
+#[test]
+fn chronological_comparison_retains_all_lags_and_distinguishes_changed_peaks() {
+    use glitch_lab::lead_lag::{Stability, evaluate_chronological};
+
+    let early = serde_json::from_value(replay(quotes())).unwrap();
+    let mut later = later_replay(quotes());
+    for quote in later["quotes"]["follower"].as_array_mut().unwrap() {
+        // Keep the source lag but shorten the receipt lag in the second block.
+        quote["receipt_ms"] = json!(quote["receipt_ms"].as_u64().unwrap() - 10);
+    }
+    let later = serde_json::from_value(later).unwrap();
+    let report = evaluate_chronological(&chronological_declaration(), &early, &later).unwrap();
+
+    assert_eq!(
+        report.stability,
+        [Stability::SamePeaks, Stability::ChangedPeaks]
+    );
+    assert_eq!(report.early.clocks[0].best_lags_ms, [10]);
+    assert_eq!(report.later.clocks[1].best_lags_ms, [20]);
+    for block in [&report.early, &report.later] {
+        for clock in &block.clocks {
+            assert_eq!(
+                clock
+                    .trials
+                    .iter()
+                    .map(|trial| trial.lag_ms)
+                    .collect::<Vec<_>>(),
+                [0, 10, 20, 30]
+            );
+        }
+    }
+
+    let mut serialized = serde_json::to_value(report).unwrap();
+    assert_eq!(serialized["evidence_class"], "exploratory");
+    serialized["extra"] = json!(true);
+    assert!(
+        serde_json::from_value::<glitch_lab::lead_lag::ChronologicalReport>(serialized).is_err()
+    );
+}
+
+#[test]
+fn chronological_comparison_rejects_overlap_mismatched_inputs_and_retains_unavailable_rows() {
+    use glitch_lab::lead_lag::{Stability, evaluate_chronological};
+
+    let mut declaration = chronological_declaration();
+    let early = serde_json::from_value(replay(quotes())).unwrap();
+    let later = serde_json::from_value(later_replay(Value::Null)).unwrap();
+    let report = evaluate_chronological(&declaration, &early, &later).unwrap();
+    assert_eq!(report.stability, [Stability::Unavailable; 2]);
+    for clock in report.later.clocks {
+        assert_eq!(clock.trials.len(), 4);
+        assert!(
+            clock
+                .trials
+                .iter()
+                .all(|trial| trial.outcome == Outcome::Unavailable {})
+        );
+    }
+
+    declaration.later_start_ms = 450;
+    assert!(declaration.requests().is_err());
+    declaration.later_start_ms = u64::MAX;
+    assert!(declaration.requests().is_err());
+    let declaration = chronological_declaration();
+    assert!(evaluate_chronological(&declaration, &later, &early).is_err());
+
+    let mut drifted = later_replay(Value::Null);
+    drifted["request"]["max_quote_gap_ms"] = json!(111);
+    assert!(
+        evaluate_chronological(
+            &declaration,
+            &early,
+            &serde_json::from_value(drifted).unwrap()
+        )
+        .is_err()
+    );
+    let mut different_archive = later_replay(Value::Null);
+    different_archive["archive"]["summary_sha256"] = json!("c".repeat(64));
+    assert!(
+        evaluate_chronological(
+            &declaration,
+            &early,
+            &serde_json::from_value(different_archive).unwrap()
+        )
+        .is_err()
+    );
+}

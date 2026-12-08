@@ -68,10 +68,23 @@ pub enum Outcome {
 
 #[derive(Debug, thiserror::Error)]
 pub enum StudyError {
+    #[error(
+        "chronological windows need positive duration and coverage limits and a gap greater than the source-age limit"
+    )]
+    Chronology,
+    #[error("replays must match the declared windows and originate from the same verified archive")]
+    MismatchedReplay,
     #[error(transparent)]
     Grid(#[from] EstimateError),
     #[error("declared quantum is outside the decimal arithmetic range")]
     Quantum(#[source] glitch_num::NumError),
+}
+
+impl Declaration {
+    fn quantum(&self) -> Result<Dec, StudyError> {
+        self.grid.validate()?;
+        Dec::parse(&format!("1e{}", self.quantum_exponent)).map_err(StudyError::Quantum)
+    }
 }
 
 // The first retained midpoint is the exact decimal origin. Keep centered
@@ -154,9 +167,7 @@ fn failed_clock(grid: &LagGrid, clock: Clock, outcome: Outcome) -> ClockReport {
 /// # Errors
 /// Returns an error if the declaration's lag grid or quantum is invalid.
 pub fn evaluate(declaration: &Declaration, replay: &PairReplay) -> Result<Report, StudyError> {
-    declaration.grid.validate()?;
-    let quantum =
-        Dec::parse(&format!("1e{}", declaration.quantum_exponent)).map_err(StudyError::Quantum)?;
+    let quantum = declaration.quantum()?;
     let zero = Dec::parse("0").map_err(StudyError::Quantum)?;
     let quotes = replay.quotes.as_ref();
     let clocks = [Clock::Source, Clock::Receipt].map(|clock| {
@@ -188,5 +199,111 @@ pub fn evaluate(declaration: &Declaration, replay: &PairReplay) -> Result<Report
         max_receipt_age_ms: quotes.map(|value| value.max_receipt_age_ms),
         max_clock_divergence_ms: quotes.map(|value| value.max_clock_divergence_ms),
         clocks,
+    })
+}
+
+/// Freeze equal-duration receipt windows and a common estimator before reading
+/// either block. The archive replay independently checks each window.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChronologicalDeclaration {
+    pub estimator: Declaration,
+    pub early: PairRequest,
+    pub later_start_ms: u64,
+}
+
+impl ChronologicalDeclaration {
+    /// Build the two inclusive requests for `read_pair`.
+    /// # Errors
+    /// Rejects invalid estimator parameters, windows, and insufficient separation.
+    pub fn requests(&self) -> Result<[PairRequest; 2], StudyError> {
+        self.estimator.quantum()?;
+        let early = self.early;
+        let duration = early
+            .end_ms
+            .checked_sub(early.start_ms)
+            .filter(|&value| value > 0)
+            .ok_or(StudyError::Chronology)?;
+        // A later quote can be timestamped up to max_source_age_ms before
+        // receipt. Strict separation keeps even the source-clock endpoints disjoint.
+        let separated = self
+            .later_start_ms
+            .checked_sub(early.end_ms)
+            .is_some_and(|gap| gap > early.max_source_age_ms);
+        if !separated || early.max_source_age_ms == 0 || early.max_quote_gap_ms == 0 {
+            return Err(StudyError::Chronology);
+        }
+        let end_ms = self
+            .later_start_ms
+            .checked_add(duration)
+            .ok_or(StudyError::Chronology)?;
+        Ok([
+            early,
+            PairRequest {
+                start_ms: self.later_start_ms,
+                end_ms,
+                ..early
+            },
+        ])
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Stability {
+    SamePeaks,
+    ChangedPeaks,
+    Unavailable,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EvidenceClass {
+    Exploratory,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChronologicalReport {
+    pub declaration: ChronologicalDeclaration,
+    pub evidence_class: EvidenceClass,
+    pub early: Report,
+    pub later: Report,
+    /// Same order as the clock reports in both blocks (source, receipt).
+    pub stability: [Stability; 2],
+}
+
+/// Compare two replays produced by `read_pair` from the same verified capture.
+/// Each block uses its own increments and keeps every declared lag.
+/// # Errors
+/// Returns an error for an invalid declaration or mismatched replay provenance
+/// or requests.
+pub fn evaluate_chronological(
+    declaration: &ChronologicalDeclaration,
+    early: &PairReplay,
+    later: &PairReplay,
+) -> Result<ChronologicalReport, StudyError> {
+    if declaration.requests()? != [early.request, later.request] || early.archive != later.archive {
+        return Err(StudyError::MismatchedReplay);
+    }
+    let early = evaluate(&declaration.estimator, early)?;
+    let later = evaluate(&declaration.estimator, later)?;
+    let stability = std::array::from_fn(|index| {
+        let first = &early.clocks[index].best_lags_ms;
+        let second = &later.clocks[index].best_lags_ms;
+        if first.is_empty() || second.is_empty() {
+            Stability::Unavailable
+        } else if first == second {
+            Stability::SamePeaks
+        } else {
+            Stability::ChangedPeaks
+        }
+    });
+    Ok(ChronologicalReport {
+        declaration: declaration.clone(),
+        evidence_class: EvidenceClass::Exploratory,
+        early,
+        later,
+        stability,
     })
 }
