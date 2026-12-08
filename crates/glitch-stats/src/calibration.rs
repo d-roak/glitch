@@ -1,12 +1,13 @@
-//! Offline pooled binary temperature scaling on a frozen chronological split.
+//! Offline pooled binary calibration on a frozen chronological split.
 #![allow(clippy::disallowed_types, clippy::float_arithmetic)]
 
 use serde::{Deserialize, Serialize};
 
-use crate::scoring::{self, Dataset, ScoreError};
+use crate::scoring::{self, Dataset, IsotonicBlock, ScoreError};
 
 const MIN_SLOPE: f64 = 1.0 / 64.0;
 const MAX_SLOPE: f64 = 64.0;
+const MIN_ISOTONIC_STEP_ROWS: usize = 200;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -31,14 +32,38 @@ pub struct Report {
     pub after: scoring::Report,
 }
 
+/// A single, predeclared isotonic trial.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct IsotonicConfig {
+    pub split: Config,
+    pub min_rows_per_step: usize,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct IsotonicReport {
+    pub cutoff_ms: i64,
+    pub fit_rows: usize,
+    pub min_rows_per_step: usize,
+    /// Fitted support and empirical rates before clipping to open probabilities.
+    pub steps: Vec<IsotonicBlock>,
+    pub before: scoring::Report,
+    pub after: scoring::Report,
+}
+
 #[derive(Debug, Eq, PartialEq, thiserror::Error)]
 pub enum Error {
     #[error("fit rows must be chronological and settle before the declared evaluation cutoff")]
     Chronology,
-    #[error("temperature scaling requires a finite forecast strictly between zero and one")]
+    #[error("calibration requires a finite forecast strictly between zero and one")]
     Probability,
     #[error("fit block requires both label classes and at least one forecast other than 0.5")]
     Unidentified,
+    #[error("isotonic minimum must be at least {MIN_ISOTONIC_STEP_ROWS} rows per step")]
+    IsotonicMinimum,
+    #[error("isotonic step has {rows} rows, below the declared minimum of {minimum}")]
+    IsotonicStepTooSmall { rows: usize, minimum: usize },
     #[error(transparent)]
     Scoring(#[from] ScoreError),
 }
@@ -47,21 +72,15 @@ pub enum Error {
 /// The caller supplies verified point-in-time forecasts and settled outcomes.
 pub fn evaluate(config: &Config, fit: &Dataset, test: &Dataset) -> Result<Report, Error> {
     let slope = fit_slope(config, fit)?;
-    if test
-        .rows
-        .iter()
-        .any(|row| row.forecast_at_ms < config.cutoff_ms)
-    {
-        return Err(Error::Chronology);
-    }
-
-    let mut calibrated = test.clone();
-    for row in &mut calibrated.rows {
-        let logit = log_odds(row.model)?;
-        if slope != 1.0 {
-            row.model = sigmoid(slope * logit).clamp(f64::from_bits(1), 1.0 - f64::EPSILON / 2.0);
-        }
-    }
+    let (before, after) = score_pair(config, test, |p| {
+        validate_probability(p)?;
+        let logit = log_odds(p);
+        Ok(if slope == 1.0 {
+            p
+        } else {
+            open_probability(sigmoid(slope * logit))
+        })
+    })?;
 
     Ok(Report {
         cutoff_ms: config.cutoff_ms,
@@ -69,17 +88,85 @@ pub fn evaluate(config: &Config, fit: &Dataset, test: &Dataset) -> Result<Report
         slope,
         intercept: 0.0,
         slope_at_bound: slope == MIN_SLOPE || slope == MAX_SLOPE,
-        before: scoring::evaluate(&config.scoring, test)?,
-        after: scoring::evaluate(&config.scoring, &calibrated)?,
+        before,
+        after,
     })
 }
 
-fn fit_slope(config: &Config, fit: &Dataset) -> Result<f64, Error> {
+/// Fit PAV on the earlier rows and reject the entire trial if any step
+/// lacks the declared support. Apply the fixed map to the later block.
+pub fn evaluate_isotonic(
+    config: &IsotonicConfig,
+    fit: &Dataset,
+    test: &Dataset,
+) -> Result<IsotonicReport, Error> {
+    let minimum = config.min_rows_per_step;
+    if minimum < MIN_ISOTONIC_STEP_ROWS {
+        return Err(Error::IsotonicMinimum);
+    }
+    validate_fit(&config.split, fit)?;
+    if fit.rows.len() < minimum {
+        return Err(Error::IsotonicStepTooSmall {
+            rows: fit.rows.len(),
+            minimum,
+        });
+    }
+
+    let steps = scoring::isotonic(&fit.rows);
+    if let Some(step) = steps.iter().find(|step| step.count < minimum) {
+        return Err(Error::IsotonicStepTooSmall {
+            rows: step.count,
+            minimum,
+        });
+    }
+    let (before, after) = score_pair(&config.split, test, |p| {
+        validate_probability(p)?;
+        // Change steps at the next observed lower bound and extend the outer
+        // steps beyond the observed support.
+        let index = steps.partition_point(|step| step.low_probability <= p);
+        let step = steps
+            .get(index.saturating_sub(1))
+            .ok_or(Error::Unidentified)?;
+        Ok(open_probability(step.observed_rate))
+    })?;
+
+    Ok(IsotonicReport {
+        cutoff_ms: config.split.cutoff_ms,
+        fit_rows: fit.rows.len(),
+        min_rows_per_step: minimum,
+        steps,
+        before,
+        after,
+    })
+}
+
+fn score_pair(
+    config: &Config,
+    test: &Dataset,
+    predict: impl Fn(f64) -> Result<f64, Error>,
+) -> Result<(scoring::Report, scoring::Report), Error> {
+    if test
+        .rows
+        .iter()
+        .any(|row| row.forecast_at_ms < config.cutoff_ms)
+    {
+        return Err(Error::Chronology);
+    }
+    let mut calibrated = test.clone();
+    for row in &mut calibrated.rows {
+        row.model = predict(row.model)?;
+    }
+    Ok((
+        scoring::evaluate(&config.scoring, test)?,
+        scoring::evaluate(&config.scoring, &calibrated)?,
+    ))
+}
+
+fn validate_fit(config: &Config, fit: &Dataset) -> Result<(), Error> {
     if fit.label_source != config.scoring.label_source {
         return Err(ScoreError::LabelSource.into());
     }
     let mut previous = i64::MIN;
-    let mut points = Vec::with_capacity(fit.rows.len());
     for row in &fit.rows {
         if row.label_source != fit.label_source {
             return Err(ScoreError::LabelSource.into());
@@ -91,8 +178,18 @@ fn fit_slope(config: &Config, fit: &Dataset) -> Result<f64, Error> {
             return Err(Error::Chronology);
         }
         previous = row.forecast_at_ms;
-        points.push((log_odds(row.model)?, row.outcome));
+        validate_probability(row.model)?;
     }
+    Ok(())
+}
+
+fn fit_slope(config: &Config, fit: &Dataset) -> Result<f64, Error> {
+    validate_fit(config, fit)?;
+    let points: Vec<_> = fit
+        .rows
+        .iter()
+        .map(|row| (log_odds(row.model), row.outcome))
+        .collect();
     if !points.iter().any(|&(_, y)| y)
         || !points.iter().any(|&(_, y)| !y)
         || !points.iter().any(|&(x, _)| x != 0.0)
@@ -136,12 +233,20 @@ fn fit_slope(config: &Config, fit: &Dataset) -> Result<f64, Error> {
     })
 }
 
-fn log_odds(p: f64) -> Result<f64, Error> {
+fn validate_probability(p: f64) -> Result<(), Error> {
     if 0.0 < p && p < 1.0 {
-        Ok(p.ln() - (-p).ln_1p())
+        Ok(())
     } else {
         Err(Error::Probability)
     }
+}
+
+fn log_odds(p: f64) -> f64 {
+    p.ln() - (-p).ln_1p()
+}
+
+fn open_probability(p: f64) -> f64 {
+    p.clamp(f64::from_bits(1), 1.0 - f64::EPSILON / 2.0)
 }
 
 fn sigmoid(z: f64) -> f64 {

@@ -129,3 +129,121 @@ fn schemas_reject_unknown_fields() {
         .insert("live".into(), true.into());
     assert!(serde_json::from_value::<calibration::Report>(report).is_err());
 }
+
+fn isotonic_config() -> calibration::IsotonicConfig {
+    calibration::IsotonicConfig {
+        split: config(),
+        min_rows_per_step: 200,
+    }
+}
+
+fn replicated(mut data: Dataset) -> Dataset {
+    data.rows = data
+        .rows
+        .into_iter()
+        .flat_map(|row| std::iter::repeat_n(row, 4))
+        .collect();
+    data
+}
+
+#[test]
+fn isotonic_rejects_small_steps_even_when_the_fit_block_is_large() {
+    let fit = replicated(block(0, 0.05, 0.95));
+    let test = block(200, 0.05, 0.95);
+    let mut declaration = isotonic_config();
+    declaration.min_rows_per_step = 201;
+    assert!(matches!(
+        calibration::evaluate_isotonic(&declaration, &fit, &test),
+        Err(Error::IsotonicStepTooSmall {
+            rows: 200,
+            minimum: 201
+        })
+    ));
+    declaration.min_rows_per_step = 199;
+    assert!(matches!(
+        calibration::evaluate_isotonic(&declaration, &fit, &test),
+        Err(Error::IsotonicMinimum)
+    ));
+}
+
+#[test]
+fn isotonic_scores_later_rows_and_freezes_the_fit() {
+    let fit = replicated(block(0, 0.05, 0.95));
+    let test = block(200, 0.05, 0.95);
+    let report = calibration::evaluate_isotonic(&isotonic_config(), &fit, &test).unwrap();
+    assert!((report.before.model.brier - 0.1825).abs() < 1e-12);
+    assert!((report.after.model.brier - 0.16).abs() < 1e-12);
+    assert!(report.after.model.log_loss < report.before.model.log_loss);
+    assert_eq!(report.steps.len(), 2);
+
+    let mut adversarial = test;
+    for row in &mut adversarial.rows {
+        row.outcome = !row.outcome;
+        row.model = 0.99;
+    }
+    let changed = calibration::evaluate_isotonic(&isotonic_config(), &fit, &adversarial).unwrap();
+    assert_eq!(
+        serde_json::to_value(report.steps).unwrap(),
+        serde_json::to_value(changed.steps).unwrap()
+    );
+    assert!(changed.after.model.brier > report.after.model.brier);
+    assert!(matches!(
+        calibration::evaluate_isotonic(
+            &isotonic_config(),
+            &replicated(block(91, 0.05, 0.95)),
+            &adversarial,
+        ),
+        Err(Error::Chronology)
+    ));
+}
+
+#[test]
+fn isotonic_preserves_calibrated_support_and_bounds_pure_steps() {
+    let test = block(200, 0.2, 0.8);
+    let fit = replicated(block(0, 0.2, 0.8));
+    let report = calibration::evaluate_isotonic(&isotonic_config(), &fit, &test).unwrap();
+    assert_eq!(
+        report.before.model.brier.to_bits(),
+        report.after.model.brier.to_bits()
+    );
+
+    let mut pure = fit;
+    for row in &mut pure.rows {
+        row.outcome = row.model > 0.5;
+    }
+    let report = calibration::evaluate_isotonic(&isotonic_config(), &pure, &test).unwrap();
+    let predictions: Vec<_> = report
+        .after
+        .isotonic
+        .iter()
+        .map(|step| step.low_probability)
+        .collect();
+    assert!(
+        matches!(predictions.as_slice(), [low, high] if 0.0 < *low && low < high && *high < 1.0)
+    );
+}
+
+#[test]
+fn isotonic_schemas_reject_unknown_fields() {
+    let mut config = serde_json::to_value(isotonic_config()).unwrap();
+    config
+        .as_object_mut()
+        .unwrap()
+        .insert("refit".into(), true.into());
+    assert!(serde_json::from_value::<calibration::IsotonicConfig>(config).is_err());
+    let report = calibration::evaluate_isotonic(
+        &isotonic_config(),
+        &replicated(block(0, 0.05, 0.95)),
+        &block(200, 0.05, 0.95),
+    )
+    .unwrap();
+    let mut report = serde_json::to_value(report).unwrap();
+    report
+        .get_mut("steps")
+        .and_then(serde_json::Value::as_array_mut)
+        .and_then(|steps| steps.first_mut())
+        .and_then(serde_json::Value::as_object_mut)
+        .unwrap()
+        .insert("extra".into(), true.into());
+    assert!(serde_json::from_value::<calibration::IsotonicReport>(report).is_err());
+}
