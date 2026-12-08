@@ -40,6 +40,7 @@ impl Schedule {
 pub(crate) struct Period {
     year: i64,
     month: u8,
+    range: Option<(i64, i64)>,
 }
 
 impl Period {
@@ -55,7 +56,35 @@ impl Period {
         if !(1970..=9999).contains(&year) || !(1..=12).contains(&month) {
             return Err("period out of range".into());
         }
-        Ok(Self { year, month })
+        Ok(Self {
+            year,
+            month,
+            range: None,
+        })
+    }
+
+    pub fn selection(input: &str) -> Result<Self> {
+        let Some((from, to)) = input.split_once("..") else {
+            return Self::parse(input);
+        };
+        let (start, last) = (date(from)?, date(to)?);
+        if start > last {
+            return Err("date range is reversed".into());
+        }
+        let mut period = Self::containing(start)?;
+        period.range = Some((start, last + DAY));
+        Ok(period)
+    }
+
+    pub fn available_at(self, now_ms: i64) -> bool {
+        let today = now_ms / MINUTE_MS / DAY * DAY;
+        self.range
+            .map_or_else(|| self.bounds().0 <= today, |(_, end)| end <= today + DAY)
+    }
+
+    pub fn sync_allowed(self) -> bool {
+        let (start, end) = self.bounds();
+        end - start <= 31 * DAY
     }
 
     pub fn containing(minute: i64) -> Result<Self> {
@@ -76,10 +105,17 @@ impl Period {
         while month_start(low, month) > minute {
             month -= 1;
         }
-        Ok(Self { year: low, month })
+        Ok(Self {
+            year: low,
+            month,
+            range: None,
+        })
     }
 
     pub fn bounds(self) -> (i64, i64) {
+        if let Some(bounds) = self.range {
+            return bounds;
+        }
         let start = month_start(self.year, self.month);
         (start, start + DAY * days(self.year, self.month))
     }
@@ -87,8 +123,22 @@ impl Period {
 
 impl std::fmt::Display for Period {
     fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if let Some((start, end)) = self.range {
+            return write!(
+                out,
+                "{}..{}",
+                date_label(start).map_err(|_| std::fmt::Error)?,
+                date_label(end - DAY).map_err(|_| std::fmt::Error)?
+            );
+        }
         write!(out, "{:04}-{:02}", self.year, self.month)
     }
+}
+
+pub(crate) fn date_label(minute: i64) -> Result<String> {
+    let month = Period::containing(minute)?;
+    let day = (minute - month.bounds().0) / DAY + 1;
+    Ok(format!("{month}-{day:02}"))
 }
 
 fn days(year: i64, month: u8) -> i64 {
@@ -233,15 +283,14 @@ impl Feed {
     }
 
     pub fn expected_at(&self, period: Period, now_ms: i64) -> Result<Vec<i64>> {
-        let mut buckets = self.expected(period)?;
-        if matches!(self.fetcher, Some(FetcherName::MockHyperliquid)) {
-            let complete = now_ms / MINUTE_MS / self.interval_minutes * self.interval_minutes;
-            buckets.truncate(buckets.partition_point(|minute| *minute < complete));
+        let limit = if matches!(self.fetcher, Some(FetcherName::MockHyperliquid)) {
+            now_ms / MINUTE_MS / self.interval_minutes * self.interval_minutes
         } else if self.uses_daily_sync() {
-            let today = now_ms / MINUTE_MS / DAY * DAY;
-            buckets.truncate(buckets.partition_point(|minute| *minute < today));
-        }
-        Ok(buckets)
+            now_ms / MINUTE_MS / DAY * DAY
+        } else {
+            i64::MAX
+        };
+        self.expected_until(period, limit)
     }
 
     pub fn uses_daily_sync(&self) -> bool {
@@ -284,7 +333,12 @@ impl Feed {
     }
 
     pub fn expected(&self, period: Period) -> Result<Vec<i64>> {
+        self.expected_until(period, i64::MAX)
+    }
+
+    fn expected_until(&self, period: Period, limit: i64) -> Result<Vec<i64>> {
         let (start, end) = period.bounds();
+        let end = end.min(limit);
         let lower = start.max(date(&self.start)?);
         Ok((lower..end)
             .step_by(usize::try_from(self.interval_minutes)?)

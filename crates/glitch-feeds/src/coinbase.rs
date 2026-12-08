@@ -62,6 +62,7 @@ where
         let end = start + work.job.buckets_total * interval;
         let mut cursor = start;
         while cursor < end {
+            (work.check_cancel)()?;
             let day_end = (cursor / DAY + 1) * DAY;
             let page_end = end
                 .min(day_end)

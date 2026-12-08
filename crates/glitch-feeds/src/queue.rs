@@ -18,6 +18,7 @@ pub(crate) struct Job {
     pub error: Option<String>,
     #[serde(skip)]
     pub quarantined: bool,
+    pub cancel_requested: bool,
     created_at: i64,
     started_at: Option<i64>,
     finished_at: Option<i64>,
@@ -40,12 +41,14 @@ fn job(row: &rusqlite::Row<'_>) -> rusqlite::Result<Job> {
         quarantined: row.get(10)?,
         scheduled_bucket_end_ms: row.get(11)?,
         scheduled_due_ms: row.get(12)?,
+        cancel_requested: row.get(13)?,
     })
 }
 
 pub(crate) enum Cancel {
     Cancelled,
-    NotQueued,
+    Requested,
+    Terminal,
     Missing,
 }
 
@@ -93,6 +96,11 @@ impl Queue {
                 source_rtt_ms INTEGER NOT NULL CHECK(source_rtt_ms >= 0)
             ) STRICT;
             CREATE INDEX IF NOT EXISTS fetched_windows_job ON fetched_windows(job_id);
+            CREATE TABLE IF NOT EXISTS feed_job_cancellations (
+                job_id INTEGER PRIMARY KEY REFERENCES feed_jobs(id)
+            ) STRICT;
+            UPDATE feed_jobs SET state='cancelled', finished_at=unixepoch()
+                WHERE state='running' AND id IN (SELECT job_id FROM feed_job_cancellations);
             UPDATE feed_jobs SET state='failed', error='worker interrupted', finished_at=unixepoch()
                 WHERE state='running';
         ")?;
@@ -170,7 +178,7 @@ impl Queue {
              WHERE id=(SELECT q.id FROM feed_jobs q WHERE q.state='queued'
                 AND NOT EXISTS (SELECT 1 FROM feed_jobs r WHERE r.feed=q.feed AND r.state='running')
                 ORDER BY q.id LIMIT 1)
-             RETURNING {JOB_FIELDS}, NULL, NULL"
+             RETURNING {JOB_FIELDS}, NULL, NULL, 0"
                 ),
                 [],
                 job,
@@ -207,7 +215,7 @@ impl Queue {
                                  WHERE feed=?1 AND bucket_end_ms>=?3)
                   AND NOT EXISTS(SELECT 1 FROM feed_jobs
                                  WHERE feed=?1 AND state IN ('queued','running'))
-                RETURNING {JOB_FIELDS}, ?3, ?4"
+                RETURNING {JOB_FIELDS}, ?3, ?4, 0"
                 ),
                 params![feed, period.to_string(), close, due],
                 job,
@@ -247,9 +255,15 @@ impl Queue {
 
     pub fn finish(&self, id: i64, error: Option<&str>, quarantined: bool) -> Result<()> {
         transition(self.db()?.execute(
-            "UPDATE feed_jobs SET state=CASE WHEN ?2 IS NULL THEN 'done' ELSE 'failed' END,
-             error=?2, quarantined=?3, finished_at=unixepoch() WHERE id=?1 AND state='running'
-             AND (?2 IS NOT NULL OR buckets_done=buckets_total)",
+            "UPDATE feed_jobs SET state=CASE
+                 WHEN id IN (SELECT job_id FROM feed_job_cancellations) THEN 'cancelled'
+                 WHEN ?2 IS NULL THEN 'done' ELSE 'failed' END,
+             error=CASE WHEN NOT ?3 AND id IN (SELECT job_id FROM feed_job_cancellations)
+                 THEN NULL ELSE ?2 END,
+             quarantined=?3,
+             finished_at=unixepoch() WHERE id=?1 AND state='running'
+             AND (?2 IS NOT NULL OR buckets_done=buckets_total
+                  OR id IN (SELECT job_id FROM feed_job_cancellations))",
             params![id, error, quarantined],
         )?)
     }
@@ -258,8 +272,10 @@ impl Queue {
         let mut db = self.db()?;
         let tx = db.transaction()?;
         transition(tx.execute(
-            "UPDATE feed_jobs SET state='failed', error=?2, finished_at=unixepoch()
-             WHERE id=?1 AND state='running'",
+            "UPDATE feed_jobs SET
+             state=CASE WHEN id IN (SELECT job_id FROM feed_job_cancellations) THEN 'cancelled' ELSE 'failed' END,
+             error=CASE WHEN id IN (SELECT job_id FROM feed_job_cancellations) THEN NULL ELSE ?2 END,
+             finished_at=unixepoch() WHERE id=?1 AND state='running'",
             params![job.id, glitch_collect::Error::RateLimited.to_string()],
         )?)?;
         tx.execute(
@@ -271,7 +287,18 @@ impl Queue {
         Ok(())
     }
 
-    pub fn cancel_queued(&self, id: i64) -> Result<Cancel> {
+    pub fn check_cancel(&self, id: i64) -> Result<()> {
+        if self.db()?.query_row(
+            "SELECT EXISTS(SELECT 1 FROM feed_job_cancellations WHERE job_id=?1)",
+            [id],
+            |row| row.get::<_, bool>(0),
+        )? {
+            return Err("job cancellation requested".into());
+        }
+        Ok(())
+    }
+
+    pub fn cancel(&self, id: i64) -> Result<Cancel> {
         let db = self.db()?;
         let changed = db.execute(
             "UPDATE feed_jobs SET state='cancelled', finished_at=unixepoch()
@@ -288,7 +315,14 @@ impl Queue {
             .optional()?;
         Ok(match state.as_deref() {
             Some("cancelled") => Cancel::Cancelled,
-            Some(_) => Cancel::NotQueued,
+            Some("running") => {
+                db.execute(
+                    "INSERT OR IGNORE INTO feed_job_cancellations VALUES (?1)",
+                    [id],
+                )?;
+                Cancel::Requested
+            }
+            Some(_) => Cancel::Terminal,
             None => Cancel::Missing,
         })
     }
@@ -302,7 +336,7 @@ impl Queue {
     }
 
     pub fn record_window(&self, job: &Job, interval: i64, window: FetchedWindow) -> Result<()> {
-        let (start, end) = Period::parse(&job.period)?.bounds();
+        let (start, end) = Period::selection(&job.period)?.bounds();
         if interval <= 0
             || job.scheduled_bucket_end_ms.is_some_and(|close| {
                 window.end.checked_mul(crate::freshness::MINUTE_MS) != Some(close)
@@ -385,7 +419,8 @@ impl Queue {
     pub fn list(&self) -> Result<Vec<Job>> {
         let db = self.db()?;
         let mut query = db.prepare(&format!(
-            "SELECT {JOB_FIELDS}, s.bucket_end_ms, s.due_ms FROM feed_jobs
+            "SELECT {JOB_FIELDS}, s.bucket_end_ms, s.due_ms,
+                    (state='running' AND id IN (SELECT job_id FROM feed_job_cancellations)) FROM feed_jobs
              LEFT JOIN (SELECT job_id, bucket_end_ms, due_ms FROM scheduled_feed_jobs) s ON s.job_id=feed_jobs.id ORDER BY id DESC"
         ))?;
         Ok(query.query_map([], job)?.collect::<rusqlite::Result<_>>()?)
@@ -420,6 +455,7 @@ pub(crate) struct Capabilities {
 
 pub(crate) struct Work<'a> {
     pub job: &'a Job,
+    pub check_cancel: &'a dyn Fn() -> Result<()>,
     pub progress: &'a dyn Fn(i64) -> Result<()>,
     pub record_window: &'a dyn Fn(FetchedWindow) -> Result<()>,
 }
@@ -448,9 +484,11 @@ impl Fetcher for Noop {
         // A no-op cannot truthfully supply any successful fetch observations.
         let Work {
             job,
+            check_cancel,
             progress,
             record_window: _record_window,
         } = work;
+        check_cancel()?;
         progress(job.buckets_total)
     }
 }

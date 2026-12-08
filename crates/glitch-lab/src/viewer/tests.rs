@@ -412,7 +412,7 @@ fn series_quality_view_shows_quarantine_without_mutating_the_archive() {
     let bytes = b"invalid archive";
     fs::write(&archive, bytes).unwrap();
 
-    let viewer = Viewer::open_with_archive(&db, None, None, Some(&archive), None).unwrap();
+    let viewer = Viewer::open_with_archive(&db, None, None, Some(&archive), None, false).unwrap();
     let data = api_json(&viewer, "series-quality");
     assert_eq!(data.pointer("/status").unwrap(), "quarantined");
     assert_eq!(
@@ -439,7 +439,7 @@ fn maker_competition_route_renders_the_same_sensitivity_as_static_export() {
     let path = dir.path().join("competition.json");
     let fixture = include_str!("../../../glitch-engine/tests/fixtures/maker-competition-v1.json");
     fs::write(&path, fixture.replace("thin-queue", "<script>")).unwrap();
-    let viewer = Viewer::open_with_archive(&db, None, None, None, Some(&path)).unwrap();
+    let viewer = Viewer::open_with_archive(&db, None, None, None, Some(&path), false).unwrap();
     let data = api_json(&viewer, "maker-competition");
     assert_eq!(
         data.pointer("/live_eligible").unwrap().as_bool(),
@@ -682,4 +682,58 @@ fn mock_seed_refuses_existing_evidence_and_reseeding() {
     let root = dir.path().join("mock");
     crate::seed_mock::seed(&root).unwrap();
     assert!(crate::seed_mock::seed(&root).is_err());
+}
+
+#[test]
+fn mock_seed_populates_every_lab_evidence_view() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("mock");
+    crate::seed_mock::seed(&root).unwrap();
+    let db = root.join("registry.sqlite3");
+    let viewer = Viewer::open_mock(&root, None).unwrap();
+
+    for endpoint in ["studies", "runs", "runs/1", "funnel", "ledger"] {
+        assert_eq!(api_json(&viewer, endpoint).get("mock"), Some(&json!(true)));
+    }
+    let runs = api_json(&viewer, "runs");
+    assert_eq!(runs.pointer("/runs/0/evidence"), Some(&json!("SYNTHETIC")));
+    assert_eq!(runs.pointer("/runs/0/recorded_trials"), Some(&json!(2)));
+    let detail = api_json(&viewer, "runs/1");
+    assert_eq!(detail.get("live_eligible"), Some(&json!(false)));
+    assert_eq!(
+        detail.pointer("/cells/0/diagnostics/charts/1/title"),
+        Some(&json!("Drawdown (%)"))
+    );
+    assert_eq!(
+        detail.pointer("/cells/0/diagnostics/decisions/3/stage"),
+        Some(&json!("filtered"))
+    );
+    let outcome = detail
+        .pointer("/cells/1/outcome_json")
+        .unwrap()
+        .as_str()
+        .unwrap();
+    let outcome: serde_json::Value = serde_json::from_str(outcome).unwrap();
+    assert_eq!(outcome.get("status"), Some(&json!("unavailable")));
+    let funnel = api_json(&viewer, "funnel");
+    assert_eq!(
+        funnel.pointer("/runs/0/ideas/0/status"),
+        Some(&json!("Rejected"))
+    );
+    let ledger = api_json(&viewer, "ledger");
+    assert_eq!(
+        ledger.get("inspections").unwrap().as_array().unwrap().len(),
+        3
+    );
+    assert_eq!(ledger.get("trials").unwrap().as_array().unwrap().len(), 6);
+
+    let missing = response(&viewer, "GET", "/api/lab/runs/999", HOST);
+    assert!(missing.starts_with("HTTP/1.1 404"));
+    assert!(missing.contains(r#""mock":true"#));
+    assert!(Viewer::open(&db, None, None).is_err());
+
+    let other = dir.path().join("another-mock");
+    crate::seed_mock::seed(&other).unwrap();
+    let second = Viewer::open_mock(&other, None).unwrap();
+    assert_eq!(viewer.api, second.api);
 }

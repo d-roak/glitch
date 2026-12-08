@@ -118,6 +118,12 @@ impl Viewer {
         if let Some(endpoint) = route.strip_prefix("/api/lab/") {
             return match self.api.get(endpoint) {
                 Some(body) => json_reply(output, "200 OK", "", body),
+                None if self.mock => json_reply(
+                    output,
+                    "404 Not Found",
+                    "",
+                    r#"{"error":"Lab report unavailable","mock":true}"#,
+                ),
                 None => reply(output, "404 Not Found", "", "Lab report unavailable"),
             };
         }

@@ -15,19 +15,6 @@ export function dateRange(from: string, to: string, earliest: string, today: str
   return { start, end: end + dayMs }
 }
 
-export function archivePresets(now: number, earliest: string) {
-  const today = new Date(now).toISOString().slice(0, 10)
-  const thirtyDays = new Date(now - 29 * dayMs).toISOString().slice(0, 10)
-  return {
-    today,
-    presets: [
-      { label: "Last 30 days", from: thirtyDays < earliest ? earliest : thirtyDays },
-      { label: "Year to date", from: today.slice(0, 4) + "-01-01" },
-      { label: "Since inception", from: earliest },
-    ],
-  }
-}
-
 export function formatPeriod(period: string) {
   return period.replace("..", " – ")
 }

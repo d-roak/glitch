@@ -221,7 +221,8 @@ metrics.
 
 Feed detail reports `quarantine_reasons` for the selected period. The service
 records typed collector quarantine failures when finishing a job and returns
-distinct reasons for that period, including after a retry. Other failures
+distinct reasons from jobs with those same UTC boundaries, including after a
+retry. Other failures
 appear in job history. Existing jobs retain their recorded errors without
 inferring quarantine from historical error text.
 

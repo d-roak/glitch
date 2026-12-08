@@ -1,19 +1,19 @@
 import { useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { archivePresets, dateRange } from "@/lib/feed-period"
+import type { FeedList } from "@/lib/feeds-api"
+import { dateRange } from "@/lib/feed-period"
 
-export function FeedPeriodPicker({ period, rangeStart, setPeriod }: {
+export function FeedPeriodPicker({ period, rangeStart, rangeEnd, presets, setPeriod }: Pick<FeedList, "rangeStart" | "rangeEnd" | "presets"> & {
   period: string
-  rangeStart: string | null
   setPeriod: (period: string) => void
 }) {
-  const [now] = useState(Date.now)
   const [initialFrom, initialTo] = period.split("..")
   const [from, setFrom] = useState(initialTo ? initialFrom : "")
   const [to, setTo] = useState(initialTo ?? "")
   const [error, setError] = useState("")
-  const { today, presets } = archivePresets(now, rangeStart ?? "")
+  const [browserToday] = useState(() => new Date().toISOString().slice(0, 10))
+  const today = rangeEnd ?? browserToday
   const month = today.slice(0, 7)
   return (
     <div className="grid gap-3">
@@ -24,7 +24,7 @@ export function FeedPeriodPicker({ period, rangeStart, setPeriod }: {
             if (event.target.validity.valid && /^\d{4}-\d{2}$/.test(event.target.value)) setPeriod(event.target.value)
           }} />
       </label>
-      {rangeStart && (
+      {rangeStart && rangeEnd && rangeStart <= rangeEnd && (
         <form className="grid gap-2" onSubmit={event => {
           event.preventDefault()
           try {
@@ -35,11 +35,11 @@ export function FeedPeriodPicker({ period, rangeStart, setPeriod }: {
             setError(error instanceof Error ? error.message : String(error))
           }
         }}>
-          <div className="flex flex-wrap gap-2" aria-label="Demo date presets">
+          <div className="flex flex-wrap gap-2" aria-label="Archive date presets">
             {presets.map(preset => (
               <Button key={preset.label} size="sm" type="button" variant="outline"
                 aria-pressed={period === `${preset.from}..${today}`}
-                onClick={() => setPeriod(`${preset.from}..${today}`)}>{preset.label}</Button>
+                onClick={() => { setFrom(preset.from); setTo(today); setError(""); setPeriod(`${preset.from}..${today}`) }}>{preset.label}</Button>
             ))}
           </div>
           <div className="flex flex-wrap items-end gap-2">

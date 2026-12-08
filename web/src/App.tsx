@@ -11,7 +11,7 @@ import {
 } from "@/components/ui/sidebar"
 import { Skeleton } from "@/components/ui/skeleton"
 import { TooltipProvider } from "@/components/ui/tooltip"
-import { createFeedsClient, type FeedDetail as Detail, type FeedSummary, type HealthEntry, type Job } from "@/lib/feeds-api"
+import { createFeedsClient, type FeedDetail as Detail, type FeedList, type HealthEntry, type Job } from "@/lib/feeds-api"
 import { formatAge, isActiveJob } from "@/lib/feed-format"
 import { AddFeed } from "./add-feed"
 import { FeedsPage } from "./feeds-page"
@@ -43,13 +43,10 @@ function feedId(path: string) {
   try { return decodeURIComponent(match[1]) } catch { return match[1] }
 }
 
-interface Snapshot {
-  mock?: boolean
-  feeds: FeedSummary[]
-  banner: string | null
-  rangeStart: string | null
+interface Snapshot extends FeedList {
   jobs: Job[]
   cancelDisabledReason: string | null
+  cancelRunning: boolean
   health: HealthEntry[]
   errors: string[]
 }
@@ -94,9 +91,10 @@ export default function App() {
         if (health.status === "rejected") errors.push(`Health: ${message(health.reason)}`)
         setSnapshot({
           ...list, errors,
-          mock: list.mock || (jobs.status === "fulfilled" && jobs.value.mock),
+          mock: list.mock || (jobs.status === "fulfilled" && jobs.value.mock === true),
           jobs: jobs.status === "fulfilled" ? jobs.value.jobs : [],
           cancelDisabledReason: jobs.status === "fulfilled" ? jobs.value.cancelDisabledReason : "Jobs API unavailable.",
+          cancelRunning: jobs.status === "fulfilled" && jobs.value.cancelRunning,
           health: health.status === "fulfilled" ? health.value.feeds : [],
         })
         if (id) setDetail({ id, period, data: detail.status === "fulfilled" ? detail.value : null,
@@ -183,7 +181,6 @@ export default function App() {
             <h1 id="page-title" className="text-2xl font-semibold tracking-tight">{research ? title : jobsPage ? "Jobs" : "Data feeds"}</h1>
             {research ? <Suspense fallback={<Skeleton className="h-64 w-full" />}><LabPage key={research} path={research} /></Suspense> : <>
             {snapshot?.mock && <Alert><AlertTitle>MOCK DATA</AlertTitle><AlertDescription>Provider responses are generated offline.</AlertDescription></Alert>}
-            {snapshot?.banner && <Alert><AlertTitle>DEMO DATA</AlertTitle><AlertDescription>{snapshot.banner}</AlertDescription></Alert>}
             {stalled.length > 0 && <Alert variant="destructive">
               <CircleAlert aria-hidden="true" /><AlertTitle>Stalled feeds</AlertTitle>
               <AlertDescription>{stalled.map(feed => `${feed.id} (${formatAge(feed.data_age_seconds)})`).join(", ")}</AlertDescription>
@@ -197,12 +194,12 @@ export default function App() {
             </Alert>}
             {receipt && <p role="status" className="text-sm">{receipt} <Button variant="link" onClick={() => navigate("/jobs")}>View jobs</Button></p>}
             {!snapshot && !loadError && <Skeleton className="h-64 w-full" />}
-            {snapshot && (jobsPage ? (
-              <JobsPage jobs={snapshot.jobs} cancelDisabledReason={snapshot.cancelDisabledReason} pending={pending !== null}
-                cancel={jobId => void mutate(String(jobId), async () => { await api.cancel(jobId); return `Cancelled job #${jobId}.` })} />
+            {snapshot && !loadError && (jobsPage ? (
+              <JobsPage jobs={snapshot.jobs} cancelRunning={snapshot.cancelRunning} cancelDisabledReason={snapshot.cancelDisabledReason} pending={pending !== null}
+                cancel={jobId => void mutate(String(jobId), async () => { const result = await api.cancel(jobId); return result === "requested" ? `Cancellation requested for job #${jobId}.` : `Cancelled job #${jobId}.` })} />
             ) : (
-              <FeedsPage period={period} rangeStart={snapshot.rangeStart} setPeriod={value => { if (value !== period) { setPeriod(value); setSnapshot(null) } }} feeds={snapshot.feeds} jobs={snapshot.jobs} pending={pending}
-                addFeed={!snapshot.banner && <AddFeed connectors={api.connectors} create={async input => {
+              <FeedsPage period={period} rangeStart={snapshot.rangeStart} rangeEnd={snapshot.rangeEnd} presets={snapshot.presets} setPeriod={value => { if (value !== period) { setPeriod(value); setSnapshot(null) } }} feeds={snapshot.feeds} jobs={snapshot.jobs} pending={pending}
+                addFeed={<AddFeed connectors={api.connectors} create={async input => {
                   await api.create(input)
                   refresh(value => value + 1)
                 }} />}

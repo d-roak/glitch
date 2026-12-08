@@ -232,9 +232,10 @@ impl Api {
                 if !body.is_empty() {
                     return error(400, "unexpected body");
                 }
-                self.queue.cancel_queued(id).map(|result| match result {
+                self.queue.cancel(id).map(|result| match result {
                     Cancel::Cancelled => (200, json!({"cancelled": true})),
-                    Cancel::NotQueued => error(409, "only queued jobs can be cancelled"),
+                    Cancel::Requested => (202, json!({"cancel_requested": true})),
+                    Cancel::Terminal => error(409, "job has already finished"),
                     Cancel::Missing => error(404, "unknown job"),
                 })
             }
@@ -247,10 +248,13 @@ impl Api {
                 }
                 let Ok(period) = serde_json::from_slice::<SyncRequest>(body)
                     .map_err(|_| ())
-                    .and_then(|request| Period::parse(&request.period).map_err(|_| ()))
+                    .and_then(|request| Period::selection(&request.period).map_err(|_| ()))
                 else {
-                    return error(400, "expected a period in YYYY-MM");
+                    return error(400, "expected YYYY-MM or YYYY-MM-DD..YYYY-MM-DD");
                 };
+                if !period.sync_allowed() {
+                    return error(400, "sync ranges are limited to 31 UTC days");
+                }
                 let user = if id.starts_with(user_feeds::PREFIX) {
                     match self.queue.user_feeds() {
                         Ok(feeds) => feeds.into_iter().find(|user| user.feed.id == id),
@@ -271,6 +275,9 @@ impl Api {
                     return error(409, "feed has no fetcher");
                 }
                 now_ms().and_then(|now| {
+                    if !period.available_at(now) {
+                        return Ok(error(400, "sync period extends beyond today (UTC)"));
+                    }
                     let buckets = feed.expected_at(period, now)?;
                     if feed.uses_daily_sync() && buckets.is_empty() {
                         return Ok(error(
@@ -311,7 +318,7 @@ impl Api {
                     return internal(self.queue.list().map(|jobs| {
                         (
                             200,
-                            json!({"jobs": jobs, "schedules": schedules, "cancel_queued": true}),
+                            json!({"jobs": jobs, "schedules": schedules, "cancel_queued": true, "cancel_running": true}),
                         )
                     }));
                 }
@@ -321,7 +328,7 @@ impl Api {
                 let Some((period, venue)) = query_parameters(query, feed_path.is_none()) else {
                     return error(
                         400,
-                        "expected period=YYYY-MM and optional venue on the feeds list",
+                        "expected period=YYYY-MM or YYYY-MM-DD..YYYY-MM-DD and optional venue on the feeds list",
                     );
                 };
                 self.feeds(feed_path, period, venue)
@@ -340,8 +347,12 @@ impl Api {
             .values()
             .map(|feed| (feed, None))
             .chain(users.iter().map(|user| (&user.feed, Some(user.enabled))));
+        let range_start = entries.clone().map(|(feed, _)| feed.start.as_str()).min();
         let jobs = self.queue.list()?;
         let now = now_ms()?;
+        if !period.available_at(now) {
+            return Ok(error(400, "coverage period extends beyond today (UTC)"));
+        }
         if let Some(id) = id {
             let Some((feed, enabled)) = entries.into_iter().find(|(feed, _)| feed.id == id) else {
                 return Ok(error(404, "unknown feed"));
@@ -354,7 +365,24 @@ impl Api {
             .filter(|(feed, _)| venue.is_none_or(|venue| feed.venue == venue))
             .map(|(feed, enabled)| self.feed(feed, enabled, period, &jobs, false, now))
             .collect::<Result<Vec<_>>>()?;
-        Ok((200, json!({"feeds": feeds})))
+        let today = now / crate::freshness::MINUTE_MS;
+        let range_end = crate::coverage::date_label(today)?;
+        let presets = if let Some(from) = range_start.filter(|from| *from <= range_end.as_str()) {
+            let thirty_days =
+                crate::coverage::date_label((today - 29 * crate::coverage::DAY).max(0))?;
+            let year = format!("{}-01-01", &range_end[..4]);
+            vec![
+                json!({"label": "Last 30 days", "from": from.max(thirty_days.as_str())}),
+                json!({"label": "Year to date", "from": from.max(year.as_str())}),
+                json!({"label": "Since inception", "from": from}),
+            ]
+        } else {
+            Vec::new()
+        };
+        Ok((
+            200,
+            json!({"feeds": feeds, "range_start": range_start, "range_end": range_end, "presets": presets}),
+        ))
     }
 
     fn health(&self) -> Result<Value> {
@@ -448,6 +476,7 @@ impl Api {
             ("period".into(), json!(period_label)),
             ("status".into(), json!(state)),
             ("live_eligible".into(), json!(false)),
+            ("sync_period_allowed".into(), json!(period.sync_allowed())),
         ]);
         if let Value::Object(metrics) = serde_json::to_value(freshness)? {
             value.extend(metrics);
@@ -483,7 +512,28 @@ impl Api {
                     ("covered_fraction".into(), fraction),
                 ]);
                 if detail {
-                    drop(value.insert("buckets".into(), json!(buckets)));
+                    let mut ranges: Vec<(i64, i64)> = Vec::new();
+                    for gap in &buckets.gaps {
+                        if let Some((_, end)) = ranges.last_mut()
+                            && end == gap
+                        {
+                            *end += feed.interval_minutes;
+                        } else {
+                            ranges.push((*gap, gap + feed.interval_minutes));
+                        }
+                    }
+                    value.insert(
+                        "gapRanges".into(),
+                        json!(
+                            ranges
+                                .into_iter()
+                                .map(|(start, end)| json!({"start": start, "end": end}))
+                                .collect::<Vec<_>>()
+                        ),
+                    );
+                    if period.sync_allowed() {
+                        value.insert("buckets".into(), json!(buckets));
+                    }
                 }
             }
             Err(error) => {
@@ -494,7 +544,11 @@ impl Api {
         if detail {
             let quarantine_reasons: std::collections::BTreeSet<_> = jobs
                 .iter()
-                .filter(|job| job.period == period_label && job.quarantined)
+                .filter(|job| {
+                    job.quarantined
+                        && Period::selection(&job.period)
+                            .is_ok_and(|period| period.bounds() == (start, end))
+                })
                 .filter_map(|job| job.error.as_deref())
                 .collect();
             drop(value.insert("quarantine_reasons".into(), json!(quarantine_reasons)));
@@ -512,21 +566,33 @@ fn ledger_coverage(
     windows: &[FetchedWindow],
 ) -> Result<ArchiveCoverage> {
     let expected = feed.expected_at(period, now)?;
-    let (start, end) = period.bounds();
-    let step = usize::try_from(feed.interval_minutes)?;
-    let evidence: std::collections::BTreeSet<_> = windows
+    let mut spans: Vec<_> = windows
         .iter()
         .filter(|window| {
             window.last_candle_end_ms.is_some_and(|end| {
                 end > 0 || !matches!(feed.fetcher, Some(FetcherName::MockHyperliquid))
             })
         })
-        .flat_map(|window| (window.start.max(start)..window.end.min(end)).step_by(step))
+        .map(|window| (window.start, window.end))
         .collect();
-    let (covered, gaps) = expected
-        .iter()
-        .copied()
-        .partition(|minute| evidence.contains(minute));
+    spans.sort_unstable();
+    let mut merged: Vec<(i64, i64)> = Vec::new();
+    for (start, end) in spans {
+        if let Some((_, previous_end)) = merged.last_mut()
+            && start <= *previous_end
+        {
+            *previous_end = (*previous_end).max(end);
+        } else {
+            merged.push((start, end));
+        }
+    }
+    let mut spans = merged.into_iter().peekable();
+    let (covered, gaps) = expected.iter().copied().partition(|minute| {
+        while spans.peek().is_some_and(|(_, end)| end <= minute) {
+            spans.next();
+        }
+        spans.peek().is_some_and(|(start, _)| start <= minute)
+    });
     Ok(ArchiveCoverage {
         buckets: Buckets {
             expected,
@@ -554,7 +620,7 @@ fn query_parameters(query: &str, allow_venue: bool) -> Option<(Period, Option<&s
     let (mut period, mut venue) = (None, None);
     for pair in query.split('&') {
         match pair.split_once('=')? {
-            ("period", value) if period.is_none() => period = Some(Period::parse(value).ok()?),
+            ("period", value) if period.is_none() => period = Some(Period::selection(value).ok()?),
             ("venue", value) if allow_venue && venue.is_none() && valid_id(value) => {
                 venue = Some(value)
             }

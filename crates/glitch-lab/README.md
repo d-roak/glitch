@@ -308,3 +308,21 @@ stage and cleared the named gate. The final bar also requires the sample-size
 and one-bar-delay checks, so it matches the full validator verdict. Pending or
 interrupted ideas remain visible, and every rejected idea lists its failed
 checks. Review survivors manually. Live eligibility remains false.
+
+### Offline Lab mock snapshot
+
+Build the dashboard bundle, then seed a new directory and serve its registry.
+
+```sh
+pnpm --dir web install --frozen-lockfile --ignore-scripts
+pnpm --dir web build
+cargo run --locked --offline -p glitch-lab -- seed-mock /tmp/glitch-lab-mock
+cargo run --locked --offline -p glitch-lab -- serve /tmp/glitch-lab-mock --web-dir web/dist
+```
+
+Open `/studies`, `/runs`, `/run/1`, `/funnel`, or `/ledger` on the Lab
+listener. Seeding writes a marked SQLite registry, paper diagnostic inputs
+and a study declaration. It requires a new or empty directory and uses no network.
+The API advertises mock mode and the dashboard labels all mock Lab reports.
+This snapshot contains synthetic evidence with live eligibility set to false.
+The same root includes the bundled comparison, series quality and maker reports.
