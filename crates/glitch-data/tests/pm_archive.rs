@@ -186,3 +186,120 @@ fn rejects_uncovered_timing_and_inconsistent_regime_evidence() {
     manifest["regimes"][1]["twap"] = json!("unavailable");
     assert!(files(&payload, manifest, false).is_err());
 }
+
+fn cost_declaration(archive: &Archive) -> Value {
+    json!({
+        "schema_version": 1,
+        "archive_manifest_sha256": archive.manifest_sha256(),
+        "condition_id": archive.records().contracts[0].condition_id,
+        "regime": "current",
+        "expiries_ms": [1000, 300000],
+        "half_spread": "0.01",
+        "buffer": "0",
+        "role": {"kind": "taker"}
+    })
+}
+
+fn encode(value: &Value) -> Vec<u8> {
+    serde_json::to_vec(value).expect("fixture JSON")
+}
+
+#[test]
+fn cost_ledger_keeps_every_cell_and_replays_against_pinned_inputs() {
+    use glitch_data::pm_archive::cost_ledger::CostStudy;
+
+    let (payload, manifest) = fixture();
+    let archive = files(&payload, manifest, false).expect("archive");
+    let bytes = encode(&cost_declaration(&archive));
+    let digest = glitch_canon::sha256_hex(&bytes);
+    let study = CostStudy::from_json(&archive, &bytes, &digest).expect("study");
+    let report = serde_json::to_value(study.evaluate().expect("evaluate")).expect("report");
+    assert_eq!(report["declaration_sha256"], digest);
+    assert_eq!(report["regime"], "current");
+    assert_eq!(report["live_eligible"], false);
+    assert_eq!(report["rows"].as_array().expect("rows").len(), 198);
+    let row = &report["rows"][94];
+    assert_eq!(row["price"], "0.95");
+    assert_eq!(row["expiry_ms"], 1000);
+    assert_eq!(row["outcome"]["break_even"], "0.95238");
+    assert_eq!(row["outcome"]["minimum_calibration_edge"], "0.01238");
+    assert_eq!(report["rows"][197]["expiry_ms"], 300000);
+    study.verify_report(&encode(&report)).expect("replay");
+    let duplicate = format!(
+        r#"{{"role":"taker",{}"#,
+        String::from_utf8_lossy(&encode(&report)).trim_start_matches('{')
+    );
+    assert!(study.verify_report(duplicate.as_bytes()).is_err());
+
+    for (field, value) in [
+        ("extra", json!(false)),
+        ("break_even", json!("0.95")),
+        ("fee_per_share", json!(0.00238)),
+    ] {
+        let mut tampered = report.clone();
+        tampered["rows"][94]["outcome"][field] = value;
+        assert!(study.verify_report(&encode(&tampered)).is_err(), "{field}");
+    }
+    let mut missing = report;
+    missing["rows"].as_array_mut().expect("rows").pop();
+    assert!(study.verify_report(&encode(&missing)).is_err());
+}
+
+#[test]
+fn cost_study_rejects_unpinned_or_incompatible_declarations() {
+    use glitch_data::pm_archive::cost_ledger::CostStudy;
+
+    let (payload, manifest) = fixture();
+    let archive = files(&payload, manifest.clone(), false).expect("archive");
+    let declaration = cost_declaration(&archive);
+    assert!(CostStudy::from_json(&archive, &encode(&declaration), &"0".repeat(64)).is_err());
+
+    for (field, value) in [
+        ("archive_manifest_sha256", json!("0".repeat(64))),
+        ("condition_id", json!(format!("0x{}", "f".repeat(64)))),
+        ("regime", json!("previous")),
+        ("regime", json!("")),
+        ("buffer", json!(0.01)),
+        ("expiries_ms", json!([300001])),
+        ("extra", json!(false)),
+        (
+            "role",
+            json!({"kind":"maker_assumption","fee_per_share":"0"}),
+        ),
+        (
+            "role",
+            json!({"kind":"maker_assumption","fee_per_share":"0.01","adverse_selection":"0.02"}),
+        ),
+        ("role", json!({"kind":"taker","adverse_selection":"0.02"})),
+    ] {
+        let mut invalid = declaration.clone();
+        invalid[field] = value;
+        let bytes = encode(&invalid);
+        assert!(
+            CostStudy::from_json(&archive, &bytes, &glitch_canon::sha256_hex(&bytes)).is_err(),
+            "{field}"
+        );
+    }
+    let mut maker = declaration;
+    maker["role"] =
+        json!({"kind":"maker_assumption","fee_per_share":"0","adverse_selection":"0.02"});
+    let bytes = encode(&maker);
+    let study = CostStudy::from_json(&archive, &bytes, &glitch_canon::sha256_hex(&bytes))
+        .expect("maker assumption");
+    let report = serde_json::to_value(study.evaluate().expect("evaluate")).expect("report");
+    assert_eq!(report["role"], "assumption");
+    assert_eq!(report["rows"][98]["outcome"]["break_even"], "1.01");
+    assert_eq!(
+        report["rows"][98]["outcome"]["positive_edge_possible"],
+        false
+    );
+
+    let mut charged_manifest = manifest;
+    charged_manifest["regimes"][1]["tag"]["maker_fee_rate"] = json!("0.01");
+    let charged_archive = files(&payload, charged_manifest, false).expect("archive with maker fee");
+    maker["archive_manifest_sha256"] = json!(charged_archive.manifest_sha256());
+    let bytes = encode(&maker);
+    assert!(
+        CostStudy::from_json(&charged_archive, &bytes, &glitch_canon::sha256_hex(&bytes)).is_err()
+    );
+}

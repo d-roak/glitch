@@ -76,3 +76,40 @@ side and subtracts the depth-weighted, fee-inclusive cost from `estimate_buy` pe
 share, plus the explicit buffer. The five-share paper entry uses the same edge
 calculation with zero buffer and retains its separate tranche policy. All financial
 values are decimal. The grid and fixtures are offline accounting evidence only.
+
+### Archive-backed cost ledgers
+
+Use `glitch_data::pm_archive::cost_ledger::CostStudy` for serialized research
+evidence. Load the local archive with the study's pinned manifest SHA-256,
+then call `CostStudy::from_json` with the exact declaration bytes and their
+independently recorded SHA-256. A version 1 declaration has this shape
+(the hash, condition ID, and regime below are placeholders):
+
+```json
+{
+  "schema_version": 1,
+  "archive_manifest_sha256": "<pinned archive manifest SHA-256>",
+  "condition_id": "<archived condition ID>",
+  "regime": "<documented regime ID for that condition>",
+  "expiries_ms": [1000, 300000],
+  "half_spread": "0.01",
+  "buffer": "0",
+  "role": {"kind": "taker"}
+}
+```
+
+The archive validator checks the regime's dates and its fee, oracle and tie
+rules against the condition. Each ledger selects exactly one condition and
+its matching regime, including when the archive covers multiple regimes.
+For a maker scenario, specify
+`{"kind":"maker_assumption","fee_per_share":"0","adverse_selection":"0.02"}`.
+This archive-backed format supports documented zero maker fees. The markout
+charge remains a declared assumption, and the ledger uses no rebate.
+
+Serialize the result of `evaluate()` with Serde and retain it alongside the
+pinned declaration and archive manifest. Each row gives the expiry, tick,
+and either calculated metrics or a failure reason. `verify_report()`
+checks the strict report schema and replays every row against the pinned
+inputs, rejecting missing, extra, reordered, or altered rows. Financial
+values are decimal strings throughout the wire format. The ledger records
+deterministic accounting and always has `live_eligible: false`.
