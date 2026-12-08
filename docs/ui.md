@@ -2,7 +2,7 @@
 
 The dashboard is a single-page app in `web/`: Vite, React, TypeScript, Tailwind CSS v4 and
 [shadcn/ui](https://ui.shadcn.com) (MIT) with the `radix-nova` style and the `neutral` base colour.
-Owner decisions (2026-12-08): real shadcn/ui, dark theme only, black and white with colour only in
+The project is GPL-3.0-only; every dependency below is GPLv3-compatible. Owner decisions (2026-12-08): real shadcn/ui, dark theme only, black and white with colour only in
 graphs and status accents. The `dark` class is set on `<html>`; there is no light theme and no toggle.
 The sidebar's primary colour is white, not shadcn's default blue.
 
