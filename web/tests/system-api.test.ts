@@ -42,6 +42,24 @@ test("failed authentication and non-API responses never produce data", async () 
   await assert.rejects(client.json("terminal", signal), /unexpected response/)
 })
 
+test("oversized log snapshots are cancelled before parsing", async () => {
+  let cancelled = false
+  const body = new ReadableStream({
+    start(controller) {
+      controller.enqueue(new Uint8Array(1_500_000))
+      controller.enqueue(new Uint8Array(500_001))
+    },
+    cancel() {
+      cancelled = true
+    },
+  })
+  const client = createSystemClient(async () => new Response(body, {
+    headers: { "content-type": "application/json" },
+  }))
+  await assert.rejects(client.logs(query, null, signal), /snapshot exceeded the download limit/)
+  assert.equal(cancelled, true)
+})
+
 test("follow reads SSE across chunk boundaries and resumes after the snapshot", async () => {
   const client = createSystemClient(async (path, init) => {
     const { searchParams } = new URL(String(path), "https://dashboard.example")

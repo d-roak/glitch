@@ -61,7 +61,7 @@ function TerminalLink({ url }: { url: string | null }) {
     <CardHeader>
       <CardTitle>{url ? "Web terminal" : "Terminal unavailable"}</CardTitle>
       <CardDescription>{url
-        ? "The configured terminal opens in a new tab on its own origin."
+        ? "Open a new tab to connect to a shell inside this container."
         : "An administrator must configure a separate terminal URL to enable this link."}</CardDescription>
     </CardHeader>
     {url && <CardContent><Button asChild><a href={url} target="_blank" rel="noopener noreferrer">

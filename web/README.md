@@ -75,6 +75,7 @@ The UI expects the following wire shapes pending #520 integration:
   `limit=500`. It returns `{"lines":["..."],"cursor":"..."}` in chronological
   order. The cursor identifies the point after the snapshot, including when a
   successful search returns zero lines. A null cursor leaves follow unavailable.
+  The dashboard cancels snapshot bodies that exceed 2,000,000 bytes.
 - Follow uses the same filters, `follow=1`, and the last cursor. Return UTF-8
   `text/event-stream` with JSON `{lines,cursor}` in each SSE data event and
   terminate each event with a blank line. Cursor replay is exclusive. A cursor
@@ -86,7 +87,8 @@ The UI expects the following wire shapes pending #520 integration:
   must enforce its own access policy. The dashboard links to an operator-provided
   HTTP(S) URL on another origin with the selected name in the `container` query
   parameter. The terminal checks the name against its allowed running inventory
-  and still requires an explicit Connect action.
+  and still requires an explicit Connect action to open a shell inside that
+  container.
 
 There is no container demo response. The development server can render the page
 shell, but inventories, logs, and the terminal link require the admin API.
