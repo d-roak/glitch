@@ -172,7 +172,7 @@ pub struct Records {
     pub twap: Vec<TwapRecord>,
 }
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Window {
     pub start_ms: u64,
@@ -191,7 +191,7 @@ impl Window {
     }
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, Clone, Eq, PartialEq)]
 #[serde(rename_all = "snake_case")]
 pub enum TwapCoverage {
     PreTwap,
@@ -199,14 +199,14 @@ pub enum TwapCoverage {
     Prospective,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, Clone, Eq, PartialEq)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum RegimeTag {
     Unavailable,
     Documented(Box<DocumentedRegime>),
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, Clone, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct DocumentedRegime {
     pub maker_fee_rate: DecimalString,
@@ -223,7 +223,7 @@ pub struct DocumentedRegime {
     pub evidence: String,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, Clone, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct RegimeCoverage {
     pub id: String,
@@ -232,7 +232,7 @@ pub struct RegimeCoverage {
     pub tag: RegimeTag,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, Clone, Eq, PartialEq)]
 #[serde(rename_all = "snake_case")]
 pub enum BookResolution {
     Event,
@@ -240,14 +240,14 @@ pub enum BookResolution {
     Unavailable,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, Clone, Eq, PartialEq)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum KnownGaps {
     Documented { windows: Vec<Window> },
     Unavailable,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, Clone, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Provenance {
     pub schema_version: u32,

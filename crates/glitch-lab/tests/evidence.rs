@@ -207,6 +207,20 @@ fn classification_checks_receipts_and_preserves_class_when_source_changes() {
         .label(),
         "PROSPECTIVE"
     );
+    let archived = classify(
+        &RunEvidence {
+            datasets: &[source(Some(11)), DatasetEvidence::PreTwapArchive],
+            observation_days: 90,
+            fully_accounted_closed: 30,
+            ..run
+        },
+        &frozen,
+    );
+    assert_eq!(archived.badge(), Badge::Exploratory);
+    assert_eq!(
+        archived.reason(),
+        "archive predates the current settlement/delay regime"
+    );
     run.declared_classification = Some("exploratory_reused_history");
     assert_eq!(classify(&run, &frozen).badge(), Badge::Exploratory);
 }

@@ -3,6 +3,8 @@ use serde::Serialize;
 
 use crate::code_manifest::{Staleness, staleness};
 
+const PRE_TWAP_REASON: &str = "archive predates the current settlement/delay regime";
+
 const MIN_DAYS: u64 = 90;
 const MIN_CLOSED: u64 = 30;
 
@@ -30,6 +32,7 @@ impl Badge {
 pub enum DatasetEvidence {
     Synthetic,
     Unverified,
+    PreTwapArchive,
     Collected {
         collection_started_ms: u64,
         earliest_received_ms: Option<u64>,
@@ -106,7 +109,13 @@ impl Evidence {
 /// current checkout. The caller supplies verified dataset provenance.
 pub fn classify(run: &RunEvidence<'_>, current_code: &CodeManifest) -> Evidence {
     let exploratory = |reason| Evidence::new(Badge::Exploratory, reason);
-    let mut evidence = if run.datasets.is_empty() {
+    let mut evidence = if run
+        .datasets
+        .iter()
+        .any(|source| matches!(source, DatasetEvidence::PreTwapArchive))
+    {
+        exploratory(PRE_TWAP_REASON)
+    } else if run.datasets.is_empty() {
         exploratory("no evaluated datasets")
     } else if run
         .datasets
@@ -168,6 +177,16 @@ pub(crate) fn unverified(stale: bool, synthetic: bool) -> Evidence {
             Badge::Exploratory,
             "verified collection and receipt times are unavailable",
         )
+    };
+    result.stale = stale;
+    result
+}
+
+pub(crate) fn archive_unverified(stale: bool, pre_twap: bool) -> Evidence {
+    let mut result = if pre_twap {
+        Evidence::new(Badge::Exploratory, PRE_TWAP_REASON)
+    } else {
+        unverified(stale, false)
     };
     result.stale = stale;
     result

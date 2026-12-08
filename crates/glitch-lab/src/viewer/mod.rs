@@ -18,8 +18,9 @@ use serde_json::json;
 use self::api::{LedgerEntry, RunSummary};
 
 use crate::{
+    catalog::{ArchiveMetadata, Catalog},
     compare::{Comparison, ComparisonError},
-    evidence::unverified,
+    evidence::{archive_unverified, unverified},
     runner::{Outcome, read_declaration, read_outcomes, validate_evaluator_digest},
     series_quality::Report,
 };
@@ -111,6 +112,8 @@ pub enum ViewerError {
     Evidence(#[from] crate::evidence::EvidenceError),
     #[error(transparent)]
     Catalog(#[from] crate::CatalogError),
+    #[error(transparent)]
+    DatasetRegistry(#[from] crate::catalog::Error),
 }
 
 pub struct Viewer {
@@ -169,6 +172,7 @@ impl Viewer {
         }
         let registry = Registry::open_ro(path)?;
         let events = registry.records(Table::RunEvents)?;
+        let datasets = Catalog::new(&registry).entries()?;
         let mut api = BTreeMap::new();
         let artifacts = ArtifactStore::new(path.with_file_name("artifacts"));
         let mut summaries = Vec::new();
@@ -215,10 +219,22 @@ impl Viewer {
                 continue;
             };
             let outcomes = read_outcomes(&row, &declaration, &events)?;
-            let evidence = unverified(
-                current_code_hash != Some(declaration.evaluator_sha256.as_str()),
-                mock,
-            );
+            let stale = current_code_hash != Some(declaration.evaluator_sha256.as_str());
+            let mut archives = declaration
+                .cells
+                .iter()
+                .filter_map(|cell| {
+                    datasets
+                        .get(cell.dataset.id())
+                        .filter(|entry| entry.record() == &cell.dataset)
+                        .and_then(crate::catalog::Entry::archive)
+                })
+                .peekable();
+            let evidence = if archives.peek().is_some() {
+                archive_unverified(stale, archives.any(ArchiveMetadata::pre_twap))
+            } else {
+                unverified(stale, mock)
+            };
             let id = row.id;
             let summary = RunSummary {
                 id: id.to_string(),
