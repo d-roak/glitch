@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
+import { connect } from 'node:net'
 import { PassThrough } from 'node:stream'
 import { test } from 'node:test'
 import WebSocket from 'ws'
@@ -11,8 +12,14 @@ const secret = 'a'.repeat(64)
 const headers = { 'x-terminal-key': secret, 'x-terminal-user': 'test-operator' }
 const id = '1'.repeat(64)
 const info = {
-  Id: id, Name: '/sandbox', State: { Running: true }, Mounts: [],
-  HostConfig: { Privileged: false },
+  Id: id, Name: '/sandbox', State: { Running: true, Paused: false, Restarting: false }, Mounts: [],
+  HostConfig: {
+    Privileged: false, NetworkMode: 'none', PidMode: '', IpcMode: 'private',
+    UsernsMode: '', UTSMode: '', CgroupnsMode: 'private', CapAdd: null, Devices: [],
+    DeviceRequests: null, DeviceCgroupRules: null, SecurityOpt: null,
+    MaskedPaths: ['/proc/kcore', '/sys/firmware'],
+    ReadonlyPaths: ['/proc/sys', '/proc/sysrq-trigger'],
+  },
   Config: { Labels: { 'io.glitch.terminal': 'allow' } },
 }
 
@@ -26,7 +33,19 @@ test('configuration requires authentication and defaults to an empty allowlist',
 test('infrastructure, mounts, and host namespaces are ineligible even with the opt-in label', () => {
   assert(eligible(info, 'sandbox'))
   assert(!eligible({ ...info, Mounts: [{ Type: 'bind' }] }, 'sandbox'))
-  assert(!eligible({ ...info, HostConfig: { ...info.HostConfig, PidMode: 'host' } }, 'sandbox'))
+  for (const [field, value] of [
+    ['PidMode', 'host'], ['UTSMode', 'host'], ['UsernsMode', 'host'], ['CgroupnsMode', 'host'],
+    ['DeviceCgroupRules', ['a *:* rwm']], ['MaskedPaths', []], ['ReadonlyPaths', []],
+    ['SecurityOpt', ['seccomp=unconfined']], ['SecurityOpt', ['apparmor=unconfined']],
+    ['SecurityOpt', ['systempaths=unconfined']],
+  ]) {
+    assert(!eligible({ ...info, HostConfig: { ...info.HostConfig, [field]: value } }, 'sandbox'), field)
+  }
+  for (const field of Object.keys(info.HostConfig)) {
+    const host = { ...info.HostConfig }
+    delete host[field]
+    assert(!eligible({ ...info, HostConfig: host }, 'sandbox'), 'missing ' + field)
+  }
   assert(!eligible({
     ...info,
     Config: { Labels: { ...info.Config.Labels, 'com.docker.compose.service': 'socket-proxy' } },
@@ -42,14 +61,16 @@ test('broker gates upgrades, binds sessions to inspected IDs and validates resiz
       calls.push(target)
       return {
         stream: new PassThrough(),
+        input: async () => {},
+        stop: async () => calls.push('stop'),
         resize: async (cols, rows) => calls.push([cols, rows]),
       }
     },
   }
-  const server = broker({ origin, secret, names: new Set(['sandbox']) }, engine, line => audit.push(JSON.parse(line)))
+  const { server, shutdown } = broker({ origin, secret, names: new Set(['sandbox']) }, engine, line => audit.push(JSON.parse(line)))
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
-  t.after(() => server.close())
+  t.after(shutdown)
   const address = '127.0.0.1:' + server.address().port
   const http = 'http://' + address + '/api/containers'
   assert.equal((await fetch(http)).status, 401)
@@ -67,15 +88,65 @@ test('broker gates upgrades, binds sessions to inspected IDs and validates resiz
   await denied('container=sandbox&privileged=true', { origin, headers }, 400)
   await denied('container=sandbox&user=root&cmd=sh', { origin, headers }, 400)
   assert.deepEqual(calls, [])
+  // The TCP peer can reset immediately after sending an unauthorized upgrade.
+  const rejected = connect(server.address().port, '127.0.0.1')
+  rejected.on('error', () => rejected.destroy())
+  await once(rejected, 'connect')
+  rejected.write('GET /api/exec?container=sandbox HTTP/1.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n',
+    () => rejected.resetAndDestroy())
+  await once(rejected, 'close')
+  assert.equal((await fetch(http)).status, 401)
   const ws = new WebSocket('ws://' + address + '/api/exec?container=sandbox', { headers, origin })
   const [ready] = await once(ws, 'message')
   assert.equal(ready.toString(), 'ready')
   ws.send(JSON.stringify({ cols: 80, rows: 24 }))
   ws.send(JSON.stringify({ cols: 80, rows: 24, privileged: true }))
   await once(ws, 'close')
-  assert.deepEqual(calls, ['sandbox', id, [80, 24]])
-  assert.equal(audit.length, 1)
+  assert.deepEqual(calls, ['sandbox', id, [80, 24], 'stop'])
+  assert.deepEqual(audit.map(record => record.event), ['terminal_session_start', 'terminal_session_end'])
   assert.equal(audit[0].user, 'test-operator')
   assert.equal(audit[0].container, 'sandbox')
-  assert.equal(audit[0].reason, 'invalid terminal message')
+  assert.equal(audit[0].session, audit[1].session)
+  assert.equal(audit[1].reason, 'invalid terminal message')
+  assert.equal(audit[1].cleanup, 'confirmed')
+})
+
+test('a cleaning session still occupies a slot until exit is confirmed', async t => {
+  const finishes = []
+  const audit = []
+  const engine = {
+    inspect: async () => info,
+    open: async () => ({
+      stream: new PassThrough(),
+      input: async () => {},
+      resize: async () => {},
+      stop: () => new Promise(resolve => finishes.push(resolve)),
+    }),
+  }
+  const { server, shutdown } = broker({ origin, secret, names: new Set(['sandbox']) }, engine, line => {
+    audit.push(JSON.parse(line))
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  const url = 'ws://127.0.0.1:' + server.address().port + '/api/exec?container=sandbox'
+  const sessions = []
+  t.after(() => {
+    shutdown()
+    for (const resolve of finishes) resolve()
+  })
+  for (let i = 0; i < 4; i++) {
+    const ws = new WebSocket(url, { headers, origin })
+    sessions.push(ws)
+    await once(ws, 'message')
+  }
+  sessions[0].terminate()
+  await once(sessions[0], 'close')
+  const refused = new WebSocket(url, { headers, origin })
+  const [error] = await once(refused, 'error')
+  assert.match(error.message, /503/)
+  assert.equal(finishes.length, 1)
+  finishes[0]()
+  const replacement = new WebSocket(url, { headers, origin })
+  await once(replacement, 'message')
+  assert.equal(audit.filter(record => record.event === 'terminal_session_end').length, 1)
 })

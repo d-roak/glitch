@@ -1,13 +1,18 @@
-import { timingSafeEqual } from 'node:crypto'
+import { randomUUID, timingSafeEqual } from 'node:crypto'
 import { createServer } from 'node:http'
 import { pathToFileURL } from 'node:url'
 import { WebSocketServer } from 'ws'
-import { docker, eligible } from './docker.mjs'
+import { docker, eligible, UnconfirmedExit } from './docker.mjs'
 
 const namePattern = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/
 const userPattern = /^[a-zA-Z0-9_.@-]{1,128}$/
-const idleMs = 5 * 60_000
-const maxMs = 30 * 60_000
+function seconds(value, fallback) {
+  if (value === undefined) return fallback * 1000
+  if (!/^[1-9][0-9]{0,3}$/.test(value) || Number(value) > fallback) {
+    throw new Error('Invalid terminal timeout')
+  }
+  return Number(value) * 1000
+}
 
 export function configuration(env) {
   const origin = new URL(env.TERMINAL_ORIGIN)
@@ -21,7 +26,11 @@ export function configuration(env) {
       || /(?:^|[-_.])socket[-_.]?proxy(?:$|[-_.])/i.test(name))) {
     throw new Error('Invalid terminal allowlist')
   }
-  return { origin: origin.origin, secret: env.TERMINAL_SHARED_KEY, names: new Set(names) }
+  return {
+    origin: origin.origin, secret: env.TERMINAL_SHARED_KEY, names: new Set(names),
+    idleMs: seconds(env.TERMINAL_IDLE_SECONDS, 300),
+    maxMs: seconds(env.TERMINAL_MAX_SECONDS, 1800),
+  }
 }
 
 function resizeMessage(bytes) {
@@ -37,65 +46,68 @@ function resizeMessage(bytes) {
   return null
 }
 
-function relay(ws, { stream, resize }, end) {
-  function done(reason) {
-    stream.destroy()
-    end(reason)
-  }
+function relay(ws, { stream, input: sendInput, resize }, end, idleMs) {
   let idle
   function inputActivity() {
     clearTimeout(idle)
-    idle = setTimeout(() => done('idle timeout'), idleMs)
+    idle = setTimeout(() => end('idle timeout'), idleMs)
   }
-  const absolute = setTimeout(() => done('session timeout'), maxMs)
-  ws.once('close', () => {
-    clearTimeout(idle)
-    clearTimeout(absolute)
-    stream.destroy()
-  })
-  stream.once('error', () => done('stream error'))
-  stream.once('close', () => done('stream closed'))
-  stream.on('data', chunk => {
+  const streamError = () => end('stream error')
+  const streamClose = () => end('stream closed')
+  function output(chunk) {
     stream.pause()
     ws.send(chunk, { binary: true }, error => {
-      if (error) done('browser write failed')
+      if (error) end('browser write failed')
       else stream.resume()
     })
-  })
+  }
+  stream.once('error', streamError)
+  stream.once('close', streamClose)
+  stream.on('data', output)
   let pending = 0
   let input = Promise.resolve()
-  ws.on('message', (bytes, binary) => {
+  function message(bytes, binary) {
     if (pending >= 16) {
-      done('terminal input queue full')
+      end('terminal input queue full')
       return
     }
     pending++
     input = input.then(async () => {
       pending--
-      if (stream.destroyed) return
+      if (ws.readyState !== ws.OPEN || stream.destroyed) return
       try {
         if (binary) {
           inputActivity()
-          await new Promise((resolve, reject) => stream.write(bytes, error => error ? reject(error) : resolve()))
+          await sendInput(bytes)
         } else {
           const size = resizeMessage(bytes)
           if (!size) {
-            done('invalid terminal message')
+            end('invalid terminal message')
             return
           }
           await resize(size.cols, size.rows)
         }
       } catch {
-        done('terminal input failed')
+        end('terminal input failed')
       }
     })
-  })
+  }
+  ws.on('message', message)
   inputActivity()
   stream.resume()
+  return () => {
+    clearTimeout(idle)
+    ws.off('message', message)
+    stream.off('data', output)
+    stream.off('error', streamError)
+    stream.off('close', streamClose)
+  }
 }
 
 export function broker(config, engine = docker, audit = line => console.log(line)) {
-  const active = new Set()
+  const active = new Map()
+  let uncertain = false
+  let closing = false
   const wss = new WebSocketServer({ noServer: true, maxPayload: 16_384, perMessageDeflate: false })
   function identity(req) {
     const key = Buffer.from(req.headers['x-terminal-key'] ?? '')
@@ -119,7 +131,13 @@ export function broker(config, engine = docker, audit = line => console.log(line
     }
   })
   server.on('upgrade', (req, socket, head) => {
-    const reject = status => socket.end(`HTTP/1.1 ${status}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`)
+    const guard = () => socket.destroy()
+    socket.on('error', guard)
+    function reject(status) {
+      socket.setTimeout(1000, guard)
+      socket.end(`HTTP/1.1 ${status}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`)
+      socket.destroySoon()
+    }
     const user = identity(req)
     if (!user) return reject('401 Unauthorized')
     if (req.headers.origin !== config.origin) return reject('403 Forbidden')
@@ -127,59 +145,74 @@ export function broker(config, engine = docker, audit = line => console.log(line
     if (!match) return reject('400 Bad Request')
     const name = match[1]
     if (!config.names.has(name)) return reject('403 Forbidden')
-    if (active.size >= 4) return reject('503 Service Unavailable')
+    if (closing || uncertain || active.size >= 4) return reject('503 Service Unavailable')
     wss.handleUpgrade(req, socket, head, async ws => {
-      active.add(ws)
-      const start = new Date().toISOString()
-      let reason = 'browser disconnected'
-      let closed = false
-      let opening = true
+      socket.off('error', guard)
+      const context = { session: randomUUID(), user, container: name, start: new Date().toISOString() }
+      let reason
+      let notifyEnd
+      const ended = new Promise(resolve => { notifyEnd = resolve })
       function end(why) {
-        if (ws.readyState === ws.OPEN) {
-          reason = why
-          ws.terminate()
-        }
+        if (reason) return
+        reason = why
+        ws.terminate()
+        notifyEnd()
       }
-      function finish() {
-        if (opening || !closed || !active.delete(ws)) return
-        audit(JSON.stringify({ event: 'terminal_session', user, container: name, start,
-          end: new Date().toISOString(), reason }))
-      }
-      ws.once('close', () => {
-        closed = true
-        finish()
-      })
+      active.set(ws, end)
+      audit(JSON.stringify({ event: 'terminal_session_start', ...context }))
+      const absolute = setTimeout(() => end('session timeout'), config.maxMs ?? 1_800_000)
+      ws.once('close', () => end('browser disconnected'))
       ws.on('error', () => end('browser error'))
       const earlyInput = () => end('input before session ready')
       ws.on('message', earlyInput)
+      let session
+      let stopRelay
+      let cleanup = 'confirmed'
       try {
         const info = await engine.inspect(name)
         if (!eligible(info, name)) return end('container unavailable')
-        if (ws.readyState !== ws.OPEN) return
-        const session = await engine.open(info.Id)
-        if (ws.readyState !== ws.OPEN) {
-          session.stream.destroy()
-          return
-        }
+        if (reason) return
+        session = await engine.open(info.Id)
+        if (reason) return
         ws.off('message', earlyInput)
+        if (session.stream.destroyed) return end('stream closed')
         ws.send('ready')
-        relay(ws, session, end)
-      } catch {
+        stopRelay = relay(ws, session, end, config.idleMs ?? 300_000)
+        await ended
+      } catch (error) {
+        if (error instanceof UnconfirmedExit) cleanup = 'unconfirmed'
         end('container session failed')
       } finally {
-        opening = false
-        finish()
+        clearTimeout(absolute)
+        stopRelay?.()
+        try {
+          await session?.stop()
+        } catch {
+          cleanup = 'unconfirmed'
+        }
+        // Never admit a replacement when the daemon could not confirm exit.
+        if (cleanup === 'unconfirmed') uncertain = true
+        active.delete(ws)
+        audit(JSON.stringify({ event: 'terminal_session_end', ...context,
+          end: new Date().toISOString(), reason, cleanup }))
       }
     })
   })
-  server.on('close', () => {
-    for (const ws of active) ws.terminate()
-  })
-  return server
+  function shutdown() {
+    closing = true
+    for (const end of active.values()) end('broker shutdown')
+    server.close()
+    server.closeAllConnections()
+  }
+  return { server, shutdown }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const server = broker(configuration(process.env))
-  server.listen(8080, '0.0.0.0')
-  process.once('SIGTERM', () => server.close())
+  const { server, shutdown } = broker(configuration(process.env))
+  // A replaced broker waits out the target's independent heartbeat lease.
+  const listen = setTimeout(() => server.listen(8080, '0.0.0.0'), 12_000)
+  process.once('SIGTERM', () => {
+    clearTimeout(listen)
+    shutdown()
+  })
 }

@@ -26,9 +26,14 @@ No dashboard code needs to change. Point the admin gateway's existing
 - Set `TERMINAL_ALLOWLIST` to exact Docker names separated by commas and label
   each approved target `io.glitch.terminal=allow`. With either authorization
   missing, a target is unavailable. Use isolated, disposable, credential-free
-  targets with `/bin/sh`. Keep the terminal, broker, and any Docker proxy
-  unlabeled. A stopped, renamed, replaced without opt-in, or unsafe container
-  is excluded on the next request.
+  Linux targets with `/bin/sh` and the supervisor installed at
+  `/usr/local/bin/glitch-terminal-session`. The reference
+  `target.Dockerfile` builds a static supervisor. Copy that build stage into
+  other trusted target images at build time. Keep the executable root-owned
+  and run the target as an unprivileged user without writable access to it.
+  Use private PID, IPC, cgroup and UTS namespaces. Set `cgroup: private` in
+  Compose or `--cgroupns private` with Docker. Keep the terminal, broker and
+  Docker proxies unlabeled.
 - To disable access, take down the terminal and broker services. Keep the
   terminal TLS volume if reusing the CA later. Removing a target from the
   allowlist requires restarting the broker and closes sessions at the gateway.
@@ -38,7 +43,8 @@ No dashboard code needs to change. Point the admin gateway's existing
 The browser reaches Caddy over TLS on a separate origin. Caddy authenticates
 the operator before serving either the UI or the broker routes, replaces the
 internal auth and identity headers, and removes Basic Auth credentials before
-proxying. Only the broker sees the Docker socket. Its private HTTP listener
+proxying. Its runtime log filter removes the shared-key header.
+Only the broker sees the Docker socket. Its private HTTP listener
 also requires the shared key and its WebSocket upgrade requires the exact
 configured Origin. A non-browser client with both credentials can set Origin,
 so Origin is a browser isolation check. The terminal and broker are part of
@@ -46,29 +52,44 @@ the trusted computing base. A compromise of the terminal can impersonate the
 operator at the broker and compromise of the broker can control the daemon.
 A read-only bind of the Unix socket does not make the Docker API read-only.
 
-The broker builds a fixed, non-privileged interactive shell request against
-the inspected container ID. The shell uses the target image's default user,
+The broker starts a fixed supervisor against the inspected container ID.
+The supervisor runs a fixed interactive shell as the target image's default user
+with Linux's no-new-privileges bit set.
+The shell inherits the target's
 environment, working directory, filesystem, and network. An operator can
 read anything that user can access and write or connect wherever that user
 has permission. Even an unprivileged research shell could alter datasets or
 send data over its network. A shell in a signer, admin gateway, proxy, or
 execution container could reveal credentials or change runtime state. Such
-containers must never be enabled. Broker checks exclude mounted, privileged,
-device-enabled and host/shared namespace targets, but do not validate network
-reachability, image provenance, secrets baked into an image, or application
-permissions. A dedicated disposable target with no network offers the
+containers must never be enabled. The broker requires Docker's isolation
+fields and rejects mounts, privilege, added capabilities, device grants and
+cgroup rules, missing path protections, security profile overrides, and
+host or shared namespaces. Operators still assess network reachability,
+image contents, and application permissions. A disposable networkless target offers the
 smallest reach. Shell users are trusted operators and can affect workloads
 inside the target boundary, including disrupting its processes.
 
-Four broker sessions can be open at once. User input resets the five-minute
-idle timer and the browser channel closes after thirty minutes regardless of
-input. These limits close the attach stream. Programs that deliberately
-detach from the PTY may outlive it. Audit records include operator name,
-container, session start and end, and termination reason. The broker does not
-log terminal input or output. A hard broker or host crash can lose the final
-audit record. Route Docker service logs to the operator's audit sink.
+Four broker sessions can be open at once, including sessions in cleanup.
+User input resets the five-minute idle timer. The maximum session length is
+thirty minutes. Operators can shorten those limits with
+`TERMINAL_IDLE_SECONDS` and `TERMINAL_MAX_SECONDS`. Disconnect, timeout and
+broker shutdown tell the in-container supervisor to kill and reap the shell
+tree. The supervisor adopts orphaned descendants, including commands that
+leave the PTY or start a new process group. An independent heartbeat lease
+also triggers cleanup when the broker disappears. If Docker cannot confirm
+exit, the broker refuses new sessions until restarted. Before restarting
+after an unconfirmed cleanup, inspect the target and stop it if needed.
+The supervisor enforces process lifetime for trusted operators. A shell with
+permission to kill or suspend the supervisor or to start work via an existing
+service can defeat that lifetime boundary.
+
+Audit records pair a start event with an end event by session ID. They
+include operator, container, timestamps, termination reason and cleanup
+status. Keystrokes and output are excluded. Graceful shutdown drains active
+sessions. A hard crash can leave a start without an end. Route service logs
+to the operator's audit sink.
 
 The access boundary is covered by the broker rejection tests and a Compose smoke
 test using a disposable networkless Alpine target. The latter verifies
-authentication, cross-origin rejection, opening a real PTY, a resize, and
-the audit identity.
+authentication, WebSocket upgrade rejection, PTY resize, and descendant
+cleanup on disconnect, idle timeout, maximum duration and broker SIGTERM.

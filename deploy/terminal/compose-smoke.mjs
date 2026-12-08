@@ -1,13 +1,16 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { once } from 'node:events'
 import { readFileSync } from 'node:fs'
 import https from 'node:https'
+import { setTimeout as delay } from 'node:timers/promises'
 import WebSocket from 'ws'
 
 const origin = process.env.TERMINAL_ORIGIN
 const target = process.env.TERMINAL_ALLOWLIST
 const ca = readFileSync(process.env.TERMINAL_TEST_CA)
 const authorization = 'Basic ' + Buffer.from('operator:terminal-smoke-test').toString('base64')
+const endpoint = origin.replace(/^https:/, 'wss:') + '/api/exec?container=' + target
 
 function request(path, headers = {}) {
   return new Promise((resolve, reject) => {
@@ -20,40 +23,103 @@ function request(path, headers = {}) {
   })
 }
 
+async function until(check, description, ms = 5000) {
+  const end = performance.now() + ms
+  do {
+    if (await check()) return
+    await delay(100)
+  } while (performance.now() < end)
+  assert.fail(description)
+}
+
+async function denied(options, status) {
+  const ws = new WebSocket(endpoint, { ca, origin, ...options })
+  const [error] = await once(ws, 'error')
+  assert.match(error.message, new RegExp(String(status)))
+}
+
+async function session() {
+  const ws = new WebSocket(endpoint, {
+    ca, origin, headers: { authorization, 'x-terminal-key': 'forged', 'x-terminal-user': 'forged' },
+  })
+  let output = ''
+  const closed = once(ws, 'close')
+  ws.on('message', (message, binary) => {
+    if (binary) output += message.toString()
+  })
+  const [ready] = await once(ws, 'message')
+  assert.equal(ready.toString(), 'ready')
+  return {
+    ws,
+    closed,
+    async expect(pattern) {
+      await until(() => pattern.test(output), 'PTY did not produce ' + pattern)
+      return output.match(pattern)
+    },
+  }
+}
+
+function alive(pid) {
+  try {
+    execFileSync('docker', ['exec', target, 'test', '-d', '/proc/' + pid], { stdio: 'ignore' })
+    return true
+  } catch (error) {
+    // Exit 1 from this test is expected only if the disposable target still exists.
+    if (error.status !== 1) throw error
+    execFileSync('docker', ['exec', target, 'true'], { stdio: 'ignore' })
+    return false
+  }
+}
+
+async function teardown(mode) {
+  const { ws, closed, expect } = await session()
+  // Start a command in a separate session that ignores PTY hangup and TERM.
+  ws.send(Buffer.from("setsid sh -c 'trap \"\" HUP TERM; echo $$; exec sleep 100' </dev/null >/tmp/terminal-child &\n"
+    + "while ! test -s /tmp/terminal-child; do sleep .05; done; printf 'pids %s %s\\n' $$ \"$(cat /tmp/terminal-child)\"; rm /tmp/terminal-child\n"))
+  const [, shell, detached] = await expect(/\r?\npids ([0-9]+) ([0-9]+)\r?\n/)
+  assert(alive(shell) && alive(detached), mode + ' must begin with live descendant processes')
+  let keepTyping
+  if (mode === 'disconnect') ws.terminate()
+  if (mode === 'max') keepTyping = setInterval(() => ws.send(Buffer.from(':\n')), 350)
+  if (mode === 'shutdown') {
+    execFileSync('docker', ['stop', process.env.TERMINAL_TEST_BROKER], { stdio: 'ignore' })
+  }
+  try {
+    await closed
+    await until(() => !alive(shell) && !alive(detached), mode + ' must reap the shell and detached child')
+  } finally {
+    clearInterval(keepTyping)
+    ws.terminate()
+  }
+}
+
 assert.equal((await request('/'))[0], 401)
 assert.equal((await request('/api/containers', {
   'x-terminal-key': process.env.TERMINAL_SHARED_KEY, 'x-terminal-user': 'forged',
 }))[0], 401)
+await denied({ headers: { 'x-terminal-key': process.env.TERMINAL_SHARED_KEY, 'x-terminal-user': 'forged' } }, 401)
 const [status, page] = await request('/', { authorization })
 assert.equal(status, 200)
 assert.match(page, /Container terminal/)
 assert.equal((await request('/vendor/xterm.js', { authorization }))[0], 200)
 
-const [, inventory] = await request('/api/containers', { authorization })
-assert.deepEqual(JSON.parse(inventory), [target])
-const endpoint = origin.replace(/^https:/, 'wss:') + '/api/exec?container=' + target
-const crossOrigin = new WebSocket(endpoint, { ca, origin: 'https://dashboard.example', headers: { authorization } })
-const [denied] = await once(crossOrigin, 'error')
-assert.match(denied.message, /403/)
+await until(async () => {
+  const [code, body] = await request('/api/containers', { authorization })
+  if (code !== 200) return false
+  assert.deepEqual(JSON.parse(body), [target])
+  return true
+}, 'broker did not become ready', 20_000)
+await denied({ headers: { authorization }, origin: 'https://dashboard.example' }, 403)
 
-const ws = new WebSocket(endpoint, {
-  ca, origin, headers: { authorization, 'x-terminal-key': 'forged', 'x-terminal-user': 'forged' },
-})
-try {
-  const [ready] = await once(ws, 'message')
-  assert.equal(ready.toString(), 'ready')
-  ws.send(JSON.stringify({ cols: 81, rows: 27 }))
-  const output = new Promise((resolve, reject) => {
-    let seen = ''
-    ws.on('error', reject)
-    ws.on('message', data => {
-      seen += data.toString()
-      if (seen.includes('\r\n27 81\r\n')) resolve(seen)
-    })
-    ws.on('close', () => reject(new Error('PTY closed before resize was confirmed')))
-  })
-  ws.send(Buffer.from('stty size; exit\n'))
-  await output
-} finally {
-  ws.terminate()
-}
+const { ws, closed, expect } = await session()
+ws.send(JSON.stringify({ cols: 81, rows: 27 }))
+ws.send(Buffer.from('stty size\n'))
+await expect(/\r?\n27 81\r?\n/)
+ws.send(Buffer.from('exit\n'))
+await closed
+for (const mode of ['disconnect', 'idle', 'max', 'shutdown']) await teardown(mode)
+
+// Force an upstream failure and verify the sensitive request field is redacted in logs.
+assert.equal((await request('/api/containers', {
+  authorization, 'x-terminal-key': 'smoke-redaction-canary',
+}))[0], 502)

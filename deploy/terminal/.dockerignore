@@ -8,3 +8,5 @@
 !index.html
 !terminal.js
 !terminal.css
+!target.Dockerfile
+!terminal-session.c
