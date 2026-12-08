@@ -20,6 +20,19 @@ pub(crate) struct RawResponse {
     pub(crate) round_trip_ms: u64,
 }
 
+impl RawResponse {
+    fn timed(status: u16, bytes: Vec<u8>, started: Instant) -> Result<Self, Error> {
+        let round_trip_ms =
+            u64::try_from(started.elapsed().as_millis()).map_err(|_| Error::InvalidPacing)?;
+        Ok(Self {
+            status,
+            bytes,
+            received_ms: epoch_ms()?,
+            round_trip_ms,
+        })
+    }
+}
+
 pub(crate) fn epoch_ms() -> Result<u64, Error> {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -88,6 +101,27 @@ impl PublicClient {
         self.send(builder, request.weight(), scope)
     }
 
+    pub(crate) fn post_history(
+        &mut self,
+        request: &InfoRequest<'_>,
+        scope: &mut BudgetScope<'_>,
+    ) -> Result<RawResponse, Error> {
+        let builder = self.http.post(&self.endpoint).body(request.body()?);
+        let (response, started) = match self.successful_response(builder, request.weight(), scope) {
+            Err(Error::HttpStatus(403)) => {
+                self.halt_geographic();
+                return Err(Error::GeoBlocked);
+            }
+            result => result?,
+        };
+        let status = response.status().as_u16();
+        RawResponse::timed(status, read_body(response, MAX_BYTES)?, started)
+    }
+
+    pub(crate) fn endpoint(&self) -> &str {
+        &self.endpoint
+    }
+
     /// Fetch the public mainnet leaderboard with the same shared allowance.
     pub fn leaderboard(&mut self, scope: &mut BudgetScope<'_>) -> Result<Value, Error> {
         self.send(self.http.get(LEADERBOARD), 20, scope)
@@ -153,13 +187,7 @@ impl PublicClient {
             (Err(_), 451) => return Err(Error::GeoBlocked),
             (result, _) => result?,
         };
-        Ok(RawResponse {
-            status,
-            bytes,
-            received_ms: epoch_ms()?,
-            round_trip_ms: u64::try_from(started.elapsed().as_millis())
-                .map_err(|_| Error::InvalidPacing)?,
-        })
+        RawResponse::timed(status, bytes, started)
     }
 
     fn send(
@@ -177,9 +205,19 @@ impl PublicClient {
         weight: u64,
         scope: &mut BudgetScope<'_>,
     ) -> Result<Vec<u8>, Error> {
-        let (response, _) = self.request(builder, weight, scope, None)?;
+        let (response, _) = self.successful_response(builder, weight, scope)?;
+        read_body(response, MAX_BYTES)
+    }
+
+    fn successful_response(
+        &mut self,
+        builder: RequestBuilder,
+        weight: u64,
+        scope: &mut BudgetScope<'_>,
+    ) -> Result<(Response, Instant), Error> {
+        let (response, started) = self.request(builder, weight, scope, None)?;
         match response.status().as_u16() {
-            200..=299 => read_body(response, MAX_BYTES),
+            200..=299 => Ok((response, started)),
             429 => Err(Error::RateLimited),
             451 => Err(Error::GeoBlocked),
             status => Err(Error::HttpStatus(status)),
