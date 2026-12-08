@@ -3,6 +3,7 @@ mod coinbase;
 mod coverage;
 mod freshness;
 mod http;
+mod mock;
 mod queue;
 mod user_feeds;
 
@@ -29,7 +30,7 @@ use rusqlite::Connection;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
-const USAGE: &str = "usage: glitch-feeds serve REGISTRY ARCHIVE_ROOT JOBS.sqlite3 [BIND] [WORKERS] [MIN_FREE_BYTES] [--allowed-host HOST]... [--web-dir DIR] [--allow-wildcard]";
+const USAGE: &str = "usage: glitch-feeds serve REGISTRY ARCHIVE_ROOT JOBS.sqlite3 [BIND] [WORKERS] [MIN_FREE_BYTES] [--allowed-host HOST]... [--web-dir DIR] [--allow-wildcard] [--mock]";
 
 struct ServeOptions {
     bind: SocketAddr,
@@ -37,6 +38,7 @@ struct ServeOptions {
     min_free_bytes: u64,
     allowed_hosts: Vec<String>,
     web_dir: Option<PathBuf>,
+    mock: bool,
 }
 
 impl ServeOptions {
@@ -46,6 +48,7 @@ impl ServeOptions {
         let mut allowed_hosts = Vec::new();
         let mut web_dir = None;
         let mut wildcard = false;
+        let mut mock = false;
         while let Some(arg) = args.next() {
             match arg.as_str() {
                 "--allowed-host" => {
@@ -63,6 +66,7 @@ impl ServeOptions {
                         .filter(|dir| !dir.is_empty() && !dir.starts_with("--"));
                     web_dir = Some(PathBuf::from(dir.ok_or("missing --web-dir value")?));
                 }
+                "--mock" if !mock => mock = true,
                 "--allow-wildcard" if !wildcard => wildcard = true,
                 _ if arg.starts_with('-') => return Err(USAGE.into()),
                 _ => positional.push(arg),
@@ -89,6 +93,7 @@ impl ServeOptions {
             min_free_bytes,
             allowed_hosts,
             web_dir,
+            mock,
         })
     }
 }
@@ -111,7 +116,8 @@ fn main() -> Result<()> {
     if args.next().as_deref() != Some("serve") {
         return Err(USAGE.into());
     }
-    let registry = Registry::parse(&fs::read_to_string(args.next().ok_or("missing registry")?)?)?;
+    let mut registry =
+        Registry::parse(&fs::read_to_string(args.next().ok_or("missing registry")?)?)?;
     let root = PathBuf::from(args.next().ok_or("missing archive root")?);
     let database = args.next().ok_or("missing jobs database")?;
     let options = ServeOptions::parse(args)?;
@@ -120,10 +126,16 @@ fn main() -> Result<()> {
         .as_deref()
         .map(glitch_web::WebBundle::load)
         .transpose()?;
-    if registry.0.values().any(coverage::Feed::is_coinbase) {
+    if options.mock {
+        registry
+            .0
+            .values_mut()
+            .for_each(coverage::Feed::enable_mock);
+    } else if registry.0.values().any(coverage::Feed::is_coinbase) {
         require_worker_priority()?;
     }
     fs::create_dir_all(&root)?;
+    let _archive_guard = mock::prepare(&root, Path::new(&database), options.mock)?;
     let listener = TcpListener::bind(options.bind)?;
     let guard = fs::OpenOptions::new()
         .read(true)
@@ -133,11 +145,22 @@ fn main() -> Result<()> {
         .open(&database)?;
     guard.try_lock()?;
     let queue = Queue::new(Connection::open(&database)?)?;
+    if options.mock && queue.list()?.is_empty() {
+        let now = now_ms()?;
+        let period = Period::containing(now / freshness::MINUTE_MS)?;
+        for feed in registry.0.values().filter(|feed| feed.fetcher.is_some()) {
+            let count = feed.expected_at(period, now)?.len();
+            if count > 0 {
+                let _job = queue.enqueue_enabled(&feed.id, period, count)?;
+            }
+        }
+    }
     let api = Arc::new(Api {
         registry,
         root,
         queue,
         min_free_bytes: options.min_free_bytes,
+        mock: options.mock,
     });
     for index in 0..options.workers {
         let api = Arc::clone(&api);
@@ -220,7 +243,7 @@ impl Api {
                 break;
             }
             if let Some(job) = self.queue.claim_scheduled(&feed.id, period, close, due)? {
-                // The registry accepts schedules on `noop` feeds only, so no venue request exists.
+                // Scheduled workers use noop or the explicit offline transport.
                 self.run_job(
                     &job,
                     |_| Err(CollectError::InvalidCoinbaseRequest),
@@ -232,6 +255,21 @@ impl Api {
     }
 
     fn run_next(&self) -> Result<bool> {
+        if self.mock {
+            return self.run_next_checked(
+                |request| {
+                    request.mock_response(
+                        u64::try_from(now_ms().map_err(std::io::Error::other)?)
+                            .map_err(std::io::Error::other)?,
+                    )
+                },
+                |unit, directory, allow_rest| {
+                    unit.collect_mock(directory, allow_rest, u64::try_from(now_ms()?)?)?;
+                    Ok(unit.candle_windows(directory)?)
+                },
+                || Ok(()),
+            );
+        }
         let mut client = None;
         let mut budget = RequestBudget::new(coinbase::REQUEST_BUDGET)?;
         let mut scope = budget.scope();
@@ -301,6 +339,9 @@ impl Api {
                     || feed.expected_at(period, now).is_ok_and(|buckets| {
                         i64::try_from(buckets.len()).is_ok_and(|total| {
                             job.buckets_total == total
+                                || (self.mock
+                                    && matches!(feed.fetcher, Some(FetcherName::MockHyperliquid))
+                                    && job.buckets_total < total)
                                 || (feed.uses_daily_sync()
                                     && job.buckets_total < total
                                     && job.buckets_total % (coverage::DAY / feed.interval_minutes)
@@ -317,6 +358,10 @@ impl Api {
                 },
             };
             let result = match fetcher {
+                FetcherName::MockHyperliquid => {
+                    coinbase::disk_guard(&self.root, self.min_free_bytes)
+                        .and_then(|()| mock::hyperliquid(feed, &self.root, period, now, work))
+                }
                 FetcherName::Noop => Noop.run(work),
                 FetcherName::CoinbaseCandles => Coinbase {
                     feed,

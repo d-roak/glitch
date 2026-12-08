@@ -252,3 +252,23 @@ fn iso8601(seconds: u64) -> String {
 
 #[cfg(test)]
 mod tests;
+
+impl Backfill {
+    /// Offline Coinbase Exchange response using the same numeric tuple protocol.
+    pub fn mock_response(self, now_ms: u64) -> Result<PageResponse, Error> {
+        self.check_page()?;
+        let count = (self.window.end - self.window.start) / self.granularity;
+        let rows: Vec<_> = (0..count)
+            .rev()
+            .map(|slot| {
+                let start = self.window.start + slot * self.granularity;
+                [start, 99, 103, 100, 102, 12]
+            })
+            .collect();
+        Ok(PageResponse {
+            received_ms: now_ms,
+            round_trip_ms: 21 + self.window.start % 13,
+            bytes: serde_json::to_vec(&rows)?,
+        })
+    }
+}

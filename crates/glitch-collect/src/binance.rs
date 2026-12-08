@@ -746,8 +746,17 @@ fn rest(
     let mut cursor = unit.start_ms;
     while cursor < unit.end_ms {
         let end = (cursor + 1000 * unit.feed.step_ms).min(unit.end_ms);
+        let (endpoint, extra) = match unit.feed.usd_m {
+            Some(UsdM::Klines) => ("https://fapi.binance.com/fapi/v1/klines", ""),
+            Some(UsdM::MarkPriceKlines) => ("https://fapi.binance.com/fapi/v1/markPriceKlines", ""),
+            Some(UsdM::FundingRate) => return Err(Failure::Declaration),
+            None => (
+                "https://data-api.binance.vision/api/v3/klines",
+                "&timeZone=0",
+            ),
+        };
         let url = format!(
-            "https://data-api.binance.vision/api/v3/klines?symbol={}&interval={}&startTime={cursor}&endTime={}&limit=1000&timeZone=0",
+            "{endpoint}?symbol={}&interval={}&startTime={cursor}&endTime={}&limit=1000{extra}",
             unit.feed.symbol,
             unit.feed.interval,
             end - 1
@@ -779,8 +788,13 @@ fn rest(
             let fields = fields.ok_or_else(|| failure(Reason::MalformedArchive, at))?;
             let fields: Vec<_> = fields.iter().map(String::as_str).collect();
             candles.push(
-                candle(&fields, 1, unit.feed.step_ms, false)
-                    .map_err(|reason| failure(reason, at))?,
+                candle(
+                    &fields,
+                    1,
+                    unit.feed.step_ms,
+                    unit.feed.usd_m == Some(UsdM::MarkPriceKlines),
+                )
+                .map_err(|reason| failure(reason, at))?,
             );
         }
         cursor = end;
@@ -833,6 +847,16 @@ fn collect(
     allow_rest_tail: bool,
     fetch: &mut Fetch<'_>,
 ) -> Result<Outcome, Failure> {
+    collect_with(unit, directory, allow_rest_tail, false, fetch)
+}
+
+fn collect_with(
+    unit: &Unit,
+    directory: &Path,
+    allow_rest_tail: bool,
+    mock_futures_tail: bool,
+    fetch: &mut Fetch<'_>,
+) -> Result<Outcome, Failure> {
     fs::create_dir_all(directory)?;
     let stem = unit.stem();
     let lock = OpenOptions::new()
@@ -871,7 +895,11 @@ fn collect(
         let (zip, zip_source) =
             fetch_window(&mut ledger, fetch, url, 1, unit.start_ms, unit.end_ms)?;
         if zip_source.status == 404 {
-            if unit.feed.usd_m.is_some() || unit.kind != UnitKind::Day || !allow_rest_tail {
+            if unit.kind != UnitKind::Day
+                || !allow_rest_tail
+                || unit.feed.usd_m == Some(UsdM::FundingRate)
+                || (unit.feed.usd_m.is_some() && !mock_futures_tail)
+            {
                 return Err(Failure::MissingArchive);
             }
             let (candles, sources) = rest(unit, &mut ledger, fetch)?;
@@ -998,3 +1026,6 @@ fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), Failure> {
 #[cfg(test)]
 #[path = "binance_test.rs"]
 mod tests;
+
+#[path = "binance/mock.rs"]
+mod mock;

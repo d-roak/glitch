@@ -117,7 +117,7 @@ impl Capture<'_, '_> {
     }
 }
 
-fn record(
+pub(super) fn record(
     feed: Feed<'_>,
     window: Window,
     path: &Path,
@@ -166,7 +166,7 @@ fn record(
     Ok(())
 }
 
-fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
+pub(super) fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let mut file = File::create_new(path)?;
     file.write_all(bytes)?;
     file.sync_all()
