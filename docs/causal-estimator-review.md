@@ -104,3 +104,11 @@ boundaries. Document any round-trip checks and which dimensionless
 features, weights, residuals, state covariances, and probabilities are
 floats. Label Hyperliquid inputs as settlement proxies if used in a
 Polymarket study. The fixtures establish arithmetic and timing only.
+
+The test-only prefix checker in
+[`crates/glitch-stats/tests/support/mod.rs`](../crates/glitch-stats/tests/support/mod.rs)
+compares each decision prefix after both changing and removing its suffix.
+Supply a fresh replay for each run and keep an explicit output slot for
+every event, including warm-up and label releases. The fixtures exercise
+the checker with a trailing sum, a centered quadratic filter and delayed
+label release. Estimator-specific fixtures are pending formula review.
