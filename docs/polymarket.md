@@ -224,6 +224,41 @@ dated depth and fee allowances, and a declared chronological trial ledger
 remain outside this benchmark. Any future Hyperliquid inputs must be
 explicitly identified as proxies.
 
+#### Synthetic conditioning on completed 5m signs
+
+`glitch.models.twap_segment_signs.segment_sign_diagnostic` takes a synthetic
+opening point, shared opening strike, and fixed price-unit volatility. It
+estimates the 15m Up probability after zero, one or two consecutive 5m signs.
+The first 5m segment shares the 15m strike. The second segment compares its
+closing average to the first closing average. The 15m outcome compares the
+third closing average to the original strike. Each synthetic close uses the
+last 60 seconds of its segment, with Up on equality. This fixed payoff
+definition accepts no venue contract metadata or market data.
+
+Under the #71 arithmetic Brownian model, start each 60-second window after a
+240-second independent increment. For unit volatility and window width
+`w = 60`, write `E = B(w)` and `A = ∫ B(t) dt / w`. Integrating the
+[Brownian covariance identity](https://ocw.mit.edu/courses/15-070j-advanced-stochastic-processes-fall-2013/6774cb366bae388320c0c8a251ee8daf_MIT15_070JF13_Lec6.pdf)
+gives `Var(E) = w`, `Var(A) = w/3`, and `Cov(A,E) = w/2`. Thus
+`A = E/2 + R`, with independent Gaussian residual `R` of variance `w/12`.
+The shared increment preserves dependence between the average and the point
+that carries over to the next segment. This is a model adaptation to ordered
+price changes. The cited deadline ladder study orders occurrence events by
+deadline.
+
+The fixed recipe declares seed 101, 32,768 paths and all seven sign histories
+before simulation. Each row gives the number of matching paths and 15m Ups.
+A row without matching paths has no estimate. Opening displacement and
+volatility round-trip at the float boundary. Gaussian sampling and price
+offsets use float, and probabilities are Decimal ratios of integer counts
+at 28-digit precision. Tests reconcile the counts and compare every row
+against an independent seeded five-second path simulation.
+
+The result is labelled `synthetic_segment_sign_diagnostic`. Real segment
+events still require independent verification of strikes, windows, receipt
+times and settlement rules. The historical walk-forward, append-only trial
+ledger, labelled Hyperliquid proxy and synchronized archive study remain open.
+
 #### Conditional forecast versus archived books
 
 The Rust `horizon_model_book_gap` diagnostic compares a supplied
