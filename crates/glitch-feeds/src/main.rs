@@ -1,3 +1,4 @@
+mod binance;
 mod coinbase;
 mod coverage;
 mod freshness;
@@ -19,6 +20,7 @@ use coinbase::Coinbase;
 use coverage::{FetcherName, Period, Registry};
 use glitch_collect::{
     Error as CollectError, RequestBudget,
+    binance::{CandleWindow, Unit},
     coinbase::{Backfill, CoinbaseClient, PageResponse},
 };
 use http::{Api, now_ms};
@@ -219,7 +221,11 @@ impl Api {
             }
             if let Some(job) = self.queue.claim_scheduled(&feed.id, period, close, due)? {
                 // The registry accepts schedules on `noop` feeds only, so no venue request exists.
-                self.run_job(&job, |_| Err(CollectError::InvalidCoinbaseRequest))?;
+                self.run_job(
+                    &job,
+                    |_| Err(CollectError::InvalidCoinbaseRequest),
+                    |_, _, _| Err("scheduled Binance sync is unavailable".into()),
+                )?;
             }
         }
         Ok(())
@@ -237,6 +243,7 @@ impl Api {
                 };
                 client.fetch_page(request, &mut scope)
             },
+            binance::collector()?,
             require_worker_priority,
         )
     }
@@ -246,12 +253,13 @@ impl Api {
         &self,
         fetch: impl FnMut(Backfill) -> std::result::Result<PageResponse, CollectError>,
     ) -> Result<bool> {
-        self.run_next_checked(fetch, || Ok(()))
+        self.run_next_checked(fetch, binance::collector()?, || Ok(()))
     }
 
     fn run_next_checked(
         &self,
         fetch: impl FnMut(Backfill) -> std::result::Result<PageResponse, CollectError>,
+        collect: impl FnMut(&Unit, &Path, bool) -> Result<Vec<CandleWindow>>,
         priority: impl FnOnce() -> Result<()>,
     ) -> Result<bool> {
         let Some(job) = self.queue.claim()? else {
@@ -262,7 +270,7 @@ impl Api {
         {
             self.queue.finish(job.id, Some(&error.to_string()))?;
         } else {
-            self.run_job(&job, fetch)?;
+            self.run_job(&job, fetch, collect)?;
         }
         Ok(true)
     }
@@ -271,6 +279,7 @@ impl Api {
         &self,
         job: &Job,
         fetch: impl FnMut(Backfill) -> std::result::Result<PageResponse, CollectError>,
+        collect: impl FnMut(&Unit, &Path, bool) -> Result<Vec<CandleWindow>>,
     ) -> Result<()> {
         let period = Period::parse(&job.period)?;
         let now = now_ms()?;
@@ -292,7 +301,7 @@ impl Api {
                     || feed.expected_at(period, now).is_ok_and(|buckets| {
                         i64::try_from(buckets.len()).is_ok_and(|total| {
                             job.buckets_total == total
-                                || (feed.is_coinbase()
+                                || (feed.uses_daily_sync()
                                     && job.buckets_total < total
                                     && job.buckets_total % (coverage::DAY / feed.interval_minutes)
                                         == 0)
@@ -315,6 +324,14 @@ impl Api {
                     period,
                     min_free_bytes: self.min_free_bytes,
                     fetch,
+                }
+                .run(work),
+                FetcherName::BinanceKlines => binance::Binance {
+                    feed,
+                    root: &self.root,
+                    period,
+                    min_free_bytes: self.min_free_bytes,
+                    collect,
                 }
                 .run(work),
             };

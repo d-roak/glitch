@@ -91,11 +91,11 @@ where
     }
 }
 
-fn archive_bytes(directory: &Path) -> Result<u64> {
+pub(crate) fn archive_bytes(directory: &Path) -> Result<u64> {
     fs::read_dir(directory)?.try_fold(0_u64, |total, entry| {
         let metadata = entry?.path().symlink_metadata()?;
         if !metadata.is_file() {
-            return Err("unexpected entry in Coinbase feed directory".into());
+            return Err("unexpected entry in feed archive directory".into());
         }
         total
             .checked_add(metadata.len())

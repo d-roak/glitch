@@ -100,6 +100,14 @@ fn archive_output_uses_existing_schema_and_skips_download_on_resume() {
     })
     .unwrap();
     assert!(matches!(cached, Outcome::CachedArchive));
+    let windows = unit.candle_windows(dir.path()).unwrap();
+    assert_eq!(windows.len(), 1);
+    let window = &windows[0];
+    assert!(!window.from_rest);
+    assert_eq!(window.start_ms, START);
+    assert_eq!(window.end_ms, START + DAY_MS);
+    assert_eq!(window.retrieved_at_ms, START + DAY_MS);
+    assert_eq!(window.source_rtt_ms, 37);
 }
 
 #[test]
@@ -148,6 +156,11 @@ fn missing_daily_archive_uses_bounded_rest_only_when_allowed() {
         Ok(Outcome::Rest(1440))
     ));
     assert_eq!(attempts, 3);
+    let windows = unit.candle_windows(dir.path()).unwrap();
+    assert_eq!(windows.len(), 2);
+    assert!(windows.iter().all(|window| window.from_rest));
+    assert_eq!(windows[0].end_ms, windows[1].start_ms);
+    assert_eq!(windows[1].end_ms, START + DAY_MS);
 
     let unit = Unit::new(unit.feed, "2025-01-02").unwrap();
     assert!(matches!(

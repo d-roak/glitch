@@ -1,4 +1,3 @@
-use glitch_collect::coinbase::Product;
 use rusqlite::{OptionalExtension, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -9,32 +8,66 @@ use crate::{
 };
 
 pub(crate) const PREFIX: &str = "user-";
-const KIND: &str = "coinbase_candles";
-const PRODUCTS: [Product; 2] = [Product::Btc, Product::Eth];
-const INTERVALS: [i64; 2] = [1, 60];
-const EARLIEST: &str = "2020-01-01";
+pub(crate) const COINBASE: &str = "coinbase_candles";
+pub(crate) const BINANCE: &str = "binance_klines";
+const BINANCE_TERMS: &str = "binance-vision-v1";
 const CAPACITY: i64 = 16;
+
+struct Connector {
+    kind: &'static str,
+    label: &'static str,
+    endpoint: &'static str,
+    instruments: &'static [&'static str],
+    intervals: &'static [i64],
+    earliest: &'static str,
+    terms: Option<&'static str>,
+}
+
+const CONNECTORS: &[Connector] = &[
+    Connector {
+        kind: COINBASE,
+        label: "Coinbase Exchange",
+        endpoint: "https://api.exchange.coinbase.com",
+        instruments: &["BTC-USD", "ETH-USD"],
+        intervals: &[1, 60],
+        earliest: "2020-01-01",
+        terms: None,
+    },
+    Connector {
+        kind: BINANCE,
+        label: "Binance Spot",
+        endpoint: "https://data.binance.vision",
+        instruments: &["BTCUSDT"],
+        intervals: &[1, 5, 15, 60, 240, 1440],
+        earliest: "2017-08-18",
+        terms: Some(BINANCE_TERMS),
+    },
+];
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Create {
     id: String,
     connector: String,
-    instrument: Product,
+    instrument: String,
     interval_minutes: i64,
     start: String,
+    terms_acceptance: Option<String>,
 }
 
 impl Create {
     pub fn valid(&self) -> bool {
-        self.connector == KIND
-            && self.id.starts_with(PREFIX)
-            && self.id.len() > PREFIX.len()
-            && valid_id(&self.id)
-            && PRODUCTS.contains(&self.instrument)
-            && INTERVALS.contains(&self.interval_minutes)
-            && self.start.as_str() >= EARLIEST
-            && date(&self.start).is_ok()
+        CONNECTORS.iter().any(|connector| {
+            self.connector == connector.kind
+                && self.id.starts_with(PREFIX)
+                && self.id.len() > PREFIX.len()
+                && valid_id(&self.id)
+                && connector.instruments.contains(&self.instrument.as_str())
+                && connector.intervals.contains(&self.interval_minutes)
+                && self.start.as_str() >= connector.earliest
+                && date(&self.start).is_ok()
+                && self.terms_acceptance.as_deref() == connector.terms
+        })
     }
 }
 
@@ -45,25 +78,75 @@ pub(crate) struct Edit {
 }
 
 pub(crate) fn connectors() -> Value {
-    json!({"connectors": [{
-        "kind": KIND,
-        "label": "Coinbase Exchange",
-        "endpoint": "https://api.exchange.coinbase.com",
-        "dataset": "candles",
-        "terms_notice": null,
-        "params_schema": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": ["id", "connector", "instrument", "interval_minutes", "start"],
-            "properties": {
-                "id": {"type": "string", "pattern": r"^user-[a-z0-9\-]{1,75}$"},
-                "connector": {"const": KIND},
-                "instrument": {"type": "string", "enum": PRODUCTS},
-                "interval_minutes": {"type": "integer", "enum": INTERVALS},
-                "start": {"type": "string", "format": "date", "minimum_date": EARLIEST}
-            }
+    let connectors: Vec<_> = CONNECTORS.iter().map(|connector| {
+        let terms_notice = connector.terms.map(|version| json!({
+            "version": version,
+            "text": "Binance Vision data is for specified noncommercial uses. Review the dataset license and Binance Terms of Use before collecting data.",
+            "url": "https://github.com/binance/binance-public-data/blob/master/TERMS_AND_CONDITIONS.md"
+        }));
+        let mut required = vec!["id", "connector", "instrument", "interval_minutes", "start"];
+        let mut properties = serde_json::Map::from_iter([
+            ("id".into(), json!({"type": "string", "pattern": r"^user-[a-z0-9\-]{1,75}$"})),
+            ("connector".into(), json!({"const": connector.kind})),
+            ("instrument".into(), json!({"type": "string", "enum": connector.instruments})),
+            ("interval_minutes".into(), json!({"type": "integer", "enum": connector.intervals})),
+            ("start".into(), json!({"type": "string", "format": "date", "minimum_date": connector.earliest})),
+        ]);
+        if let Some(version) = connector.terms {
+            required.push("terms_acceptance");
+            drop(properties.insert("terms_acceptance".into(), json!({"const": version})));
         }
-    }]})
+        json!({
+            "kind": connector.kind,
+            "label": connector.label,
+            "endpoint": connector.endpoint,
+            "dataset": "candles",
+            "terms_notice": terms_notice,
+            "params_schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": required,
+                "properties": properties
+            }
+        })
+    }).collect();
+    json!({"connectors": connectors})
+}
+
+pub(crate) fn migrate(db: &mut rusqlite::Connection) -> Result<()> {
+    let tx = db.transaction()?;
+    let migrated: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('user_feeds') WHERE name='terms_acceptance')",
+        [], |row| row.get(0),
+    )?;
+    if !migrated {
+        tx.execute_batch("
+            CREATE TABLE user_feeds_next (
+                id TEXT PRIMARY KEY NOT NULL,
+                connector TEXT NOT NULL,
+                instrument TEXT NOT NULL,
+                interval_minutes INTEGER NOT NULL,
+                start TEXT NOT NULL,
+                enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0, 1)),
+                deleted INTEGER NOT NULL DEFAULT 0 CHECK(deleted IN (0, 1)),
+                terms_acceptance TEXT,
+                CHECK(
+                    (connector='coinbase_candles' AND instrument IN ('BTC-USD','ETH-USD')
+                       AND interval_minutes IN (1,60) AND terms_acceptance IS NULL)
+                    OR
+                    (connector='binance_klines' AND instrument='BTCUSDT'
+                       AND interval_minutes IN (1,5,15,60,240,1440)
+                       AND terms_acceptance IS 'binance-vision-v1')
+                )
+            ) STRICT;
+            INSERT INTO user_feeds_next (id, connector, instrument, interval_minutes, start, enabled, deleted)
+                SELECT id, connector, instrument, interval_minutes, start, enabled, deleted FROM user_feeds;
+            DROP TABLE user_feeds;
+            ALTER TABLE user_feeds_next RENAME TO user_feeds;
+        ")?;
+    }
+    tx.commit()?;
+    Ok(())
 }
 
 pub(crate) enum Mutation {
@@ -81,12 +164,18 @@ impl Queue {
     pub fn user_feeds(&self) -> Result<Vec<UserFeed>> {
         let db = self.db()?;
         let mut query = db.prepare(
-            "SELECT id, instrument, interval_minutes, start, enabled
+            "SELECT id, instrument, interval_minutes, start, enabled, connector
              FROM user_feeds WHERE deleted=0 ORDER BY id",
         )?;
         let rows = query.query_map([], |row| {
             Ok(UserFeed {
-                feed: Feed::user_coinbase(row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?),
+                feed: Feed::managed_candles(
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get::<_, String>(5)? == BINANCE,
+                ),
                 enabled: row.get(4)?,
             })
         })?;
@@ -95,16 +184,17 @@ impl Queue {
 
     pub fn create_user_feed(&self, input: &Create) -> Result<Mutation> {
         let inserted = self.db()?.execute(
-            "INSERT INTO user_feeds (id, connector, instrument, interval_minutes, start)
-             SELECT ?1, ?2, ?3, ?4, ?5 WHERE
-                 (SELECT count(*) FROM user_feeds WHERE deleted=0) < ?6
+            "INSERT INTO user_feeds (id, connector, instrument, interval_minutes, start, terms_acceptance)
+             SELECT ?1, ?2, ?3, ?4, ?5, ?6 WHERE
+                 (SELECT count(*) FROM user_feeds WHERE deleted=0) < ?7
              ON CONFLICT(id) DO NOTHING",
             params![
                 input.id,
                 input.connector,
-                input.instrument.id(),
+                input.instrument,
                 input.interval_minutes,
                 input.start,
+                input.terms_acceptance,
                 CAPACITY
             ],
         )?;

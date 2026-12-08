@@ -91,6 +91,7 @@ export interface Connector {
   kind: string
   label: string
   endpoint: string
+  terms_notice: { version: string; text: string; url: string } | null
   params_schema: {
     properties: {
       id: { pattern: string }
@@ -107,6 +108,7 @@ export interface CreateFeed {
   instrument: string
   interval_minutes: number
   start: string
+  terms_acceptance?: string
 }
 
 interface SyncResult {
@@ -133,8 +135,12 @@ function isFeed(value: unknown): value is FeedSummary {
 
 function isConnector(value: unknown): value is Connector {
   if (!record(value) || typeof value.kind !== "string" || typeof value.label !== "string"
-    || typeof value.endpoint !== "string" || value.terms_notice !== null
+    || typeof value.endpoint !== "string"
     || !record(value.params_schema) || !record(value.params_schema.properties)) return false
+  const terms = value.terms_notice
+  if (terms !== null && (!record(terms)
+    || typeof terms.version !== "string" || typeof terms.text !== "string"
+    || typeof terms.url !== "string" || !terms.url.startsWith("https://"))) return false
   const { id, instrument, interval_minutes, start } = value.params_schema.properties
   return record(id) && typeof id.pattern === "string"
     && record(instrument) && Array.isArray(instrument.enum) && instrument.enum.every(item => typeof item === "string")

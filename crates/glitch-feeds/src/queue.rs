@@ -43,7 +43,7 @@ fn job(row: &rusqlite::Row<'_>) -> rusqlite::Result<Job> {
 pub(crate) struct Queue(Mutex<Connection>);
 
 impl Queue {
-    pub fn new(db: Connection) -> Result<Self> {
+    pub fn new(mut db: Connection) -> Result<Self> {
         db.execute_batch("
             CREATE TABLE IF NOT EXISTS user_feeds (
                 id TEXT PRIMARY KEY NOT NULL,
@@ -87,6 +87,7 @@ impl Queue {
             UPDATE feed_jobs SET state='failed', error='worker interrupted', finished_at=unixepoch()
                 WHERE state='running';
         ")?;
+        crate::user_feeds::migrate(&mut db)?;
         // A NULL close preserves the original dense-window semantics.
         let has_close: bool = db.query_row(
             "SELECT EXISTS(SELECT 1 FROM pragma_table_info('fetched_windows')

@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react"
 import { Button } from "@/components/ui/button"
+import { Checkbox } from "@/components/ui/checkbox"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
@@ -14,9 +15,12 @@ export function AddFeed({ connectors, create }: {
   const [kind, setKind] = useState("")
   const [instrument, setInstrument] = useState("")
   const [interval, setInterval] = useState("")
+  const [acceptedTerms, setAcceptedTerms] = useState(false)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState("")
   const connector = choices.find(choice => choice.kind === kind)
+  const terms = connector?.terms_notice
+  const canCreate = connector && instrument && interval && (!terms || acceptedTerms) && !pending
 
   useEffect(() => {
     if (!open) return
@@ -34,7 +38,7 @@ export function AddFeed({ connectors, create }: {
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!connector || !instrument || !interval || pending) return
+    if (!canCreate) return
     const fields = new FormData(event.currentTarget)
     setPending(true)
     setError("")
@@ -42,6 +46,7 @@ export function AddFeed({ connectors, create }: {
       await create({
         id: String(fields.get("id")), connector: connector.kind, instrument,
         interval_minutes: Number(interval), start: String(fields.get("start")),
+        ...(terms && { terms_acceptance: terms.version }),
       })
       setOpen(false)
     } catch (failure) {
@@ -55,6 +60,7 @@ export function AddFeed({ connectors, create }: {
     <Dialog open={open} onOpenChange={next => {
       if (pending) return
       if (next) {
+        setAcceptedTerms(false)
         setChoices([])
         setKind("")
         setInstrument("")
@@ -73,6 +79,7 @@ export function AddFeed({ connectors, create }: {
           <div className="grid gap-1.5">
             <label htmlFor="feed-connector">Connector</label>
             <Select value={kind} disabled={pending || choices.length === 0} onValueChange={value => {
+              setAcceptedTerms(false)
               setKind(value)
               setInstrument("")
               setInterval("")
@@ -107,10 +114,22 @@ export function AddFeed({ connectors, create }: {
               <label className="grid gap-1.5">Start date (UTC)
                 <Input type="date" name="start" min={connector.params_schema.properties.start.minimum_date} required disabled={pending} />
               </label>
+              {terms && (
+                <div className="grid gap-2 rounded-md border border-border p-3 text-sm">
+                  <p>{terms.text}</p>
+                  <div className="flex flex-wrap gap-x-3">
+                    <a className="underline underline-offset-4" href={terms.url} target="_blank" rel="noreferrer">Dataset terms</a>
+                  </div>
+                  <label className="flex items-center gap-2">
+                    <Checkbox checked={acceptedTerms} onCheckedChange={checked => setAcceptedTerms(checked === true)} disabled={pending} />
+                    I accept the terms for this feed.
+                  </label>
+                </div>
+              )}
             </>
           )}
           {error && <p role="alert" className="text-sm text-red-300">{error}</p>}
-          <DialogFooter><Button type="submit" disabled={!connector || !instrument || !interval || pending}>{pending ? "Creating…" : "Create feed"}</Button></DialogFooter>
+          <DialogFooter><Button type="submit" disabled={!canCreate}>{pending ? "Creating…" : "Create feed"}</Button></DialogFooter>
         </form>
       </DialogContent>
     </Dialog>

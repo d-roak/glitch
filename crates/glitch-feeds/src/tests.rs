@@ -895,3 +895,111 @@ fn user_feed_lifecycle_preserves_sync_evidence() -> Result<()> {
     assert_eq!(reopened.windows("user-fixture")?.len(), 1);
     Ok(())
 }
+
+#[test]
+fn binance_registry_migrates_and_preserves_sync_evidence() -> Result<()> {
+    use serde_json::json;
+    let temp = tempfile::tempdir()?;
+    let db = Connection::open_in_memory()?;
+    db.execute_batch("
+        CREATE TABLE user_feeds (
+            id TEXT PRIMARY KEY NOT NULL, connector TEXT NOT NULL CHECK(connector='coinbase_candles'),
+            instrument TEXT NOT NULL, interval_minutes INTEGER NOT NULL, start TEXT NOT NULL,
+            enabled INTEGER NOT NULL, deleted INTEGER NOT NULL
+        ) STRICT;
+        INSERT INTO user_feeds VALUES ('user-legacy','coinbase_candles','ETH-USD',60,'2024-01-01',0,0);
+        INSERT INTO user_feeds VALUES ('user-deleted','coinbase_candles','BTC-USD',1,'2024-01-01',0,1);
+    ")?;
+    let api = Api {
+        registry: Registry::parse("feeds = []")?,
+        root: temp.path().to_path_buf(),
+        queue: Queue::new(db)?,
+        min_free_bytes: 0,
+    };
+    let legacy = api.queue.user_feeds()?;
+    assert_eq!(legacy.len(), 1);
+    let legacy = legacy.first().ok_or("missing legacy feed")?;
+    assert!(!legacy.enabled);
+    assert_eq!(legacy.feed.instrument, "ETH-USD");
+
+    let request = |method: &str, path: &str, body: &[u8]| {
+        api.respond(
+            &format!("{method} {path} HTTP/1.1\r\nHost: localhost\r\nOrigin: http://localhost\r\nContent-Type: application/json\r\nContent-Length: {}", body.len()),
+            body,
+            "localhost",
+        )
+    };
+    let descriptor = request("GET", "/api/connectors", b"").1;
+    let version = descriptor
+        .pointer("/connectors/1/terms_notice/version")
+        .ok_or("missing terms")?;
+    let create = |id, instrument, terms: Option<&serde_json::Value>| -> Result<u16> {
+        let mut definition = serde_json::Map::from_iter([
+            ("id".into(), json!(id)),
+            ("connector".into(), json!("binance_klines")),
+            ("instrument".into(), json!(instrument)),
+            ("interval_minutes".into(), json!(60)),
+            ("start".into(), json!("2025-01-31")),
+        ]);
+        if let Some(terms) = terms {
+            drop(definition.insert("terms_acceptance".into(), terms.clone()));
+        }
+        Ok(request("POST", "/api/feeds", &serde_json::to_vec(&definition)?).0)
+    };
+    assert_eq!(create("user-spot", "BTCUSDT", None)?, 400);
+    assert_eq!(create("user-spot", "BTCUSDT", Some(&json!("stale")))?, 400);
+    assert_eq!(create("user-spot", "BTC-USD", Some(version))?, 400);
+    assert_eq!(create("user-spot", "BTCUSDT", Some(version))?, 201);
+    assert_eq!(create("user-deleted", "BTCUSDT", Some(version))?, 409);
+
+    let item = "/api/feeds/user-spot";
+    let sync = "/api/feeds/user-spot/sync";
+    let period = br#"{"period":"2025-01"}"#;
+    assert_eq!(request("POST", sync, period).0, 202);
+    let start_ms = u64::try_from(date("2025-01-31")? * 60_000)?;
+    let end_ms = start_ms + 86_400_000;
+    assert!(api.run_next_checked(
+        |_| Err(CollectError::InvalidCoinbaseRequest),
+        |unit, _, allow_rest| {
+            assert_eq!(unit.period(), "2025-01-31");
+            assert!(allow_rest);
+            Ok(vec![CandleWindow {
+                from_rest: false,
+                start_ms,
+                end_ms,
+                retrieved_at_ms: end_ms + 5_000,
+                source_rtt_ms: 37,
+            }])
+        },
+        || Ok(()),
+    )?);
+    let detail = "/api/feeds/user-spot?period=2025-01";
+    let summary = request("GET", detail, b"").1;
+    assert_eq!(summary.get("covered_count"), Some(&json!(24)));
+    assert_eq!(summary.get("source_rtt_ms"), Some(&json!(37)));
+
+    assert_eq!(request("POST", sync, period).0, 202);
+    assert_eq!(request("POST", sync, br#"{"period":"2025-02"}"#).0, 202);
+    let mut requests = 0;
+    assert!(api.run_next_checked(
+        |_| Err(CollectError::InvalidCoinbaseRequest),
+        |_, _, _| {
+            requests += 1;
+            Err(CollectError::RateLimited.into())
+        },
+        || Ok(()),
+    )?);
+    assert_eq!(requests, 1);
+    assert_eq!(
+        api.queue.list()?.first().map(|job| job.state.as_str()),
+        Some("cancelled")
+    );
+    assert_eq!(
+        request("GET", detail, b"").1.get("follow_state"),
+        Some(&json!("stalled"))
+    );
+    assert_eq!(request("DELETE", item, b"").0, 200);
+    assert_eq!(request("GET", detail, b"").0, 404);
+    assert_eq!(api.queue.windows("user-spot")?.len(), 1);
+    Ok(())
+}
