@@ -66,3 +66,24 @@ The index plan supplies no scores. An evaluator still needs to record every
 predeclared grid cell and failed trial in the ledger, report outcomes by block
 and path, and measure path dependence before drawing statistical conclusions.
 Previously inspected history remains exploratory.
+
+## Named Rust splitters
+
+Offline evaluators can use `StudyDeclaration::split_plan` to resolve these
+names from the frozen declaration. A fold describes half-open row ranges
+relative to the evaluator's input window.
+
+| Splitter | Fold layout |
+| --- | --- |
+| `chronological_3_1_1_v1` | One fold with the legacy 60% and 80% index boundaries. |
+| `blocks_index_v1` | Five independently evaluated blocks partitioned by row count. |
+| `blocks_hour_aligned_v1` | Five independently evaluated blocks partitioned by complete UTC hours. The evaluator supplies the cadence of a verified, UTC-hour-aligned grid. |
+| `purged_walk_forward` | Expanding training sets with purged rows and the next group as test. Requires the frozen `[validation]` configuration. |
+| `cpcv` | Purged training ranges and one or more test groups per fold. Requires the frozen `[validation]` configuration and reports the path count with a dependence warning. |
+
+The legacy layouts preserve even empty ranges at short lengths. Evaluators
+must check that each fold can support the technique before scoring it and
+reset capital between independent test blocks. Range planning grants no
+permission to read a sealed window. Every fold belongs to the same declared
+trial. An evaluator can convert a `SplitError` into `Outcome::Untestable`
+for the existing trial ledger.
