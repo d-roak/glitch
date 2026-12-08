@@ -155,10 +155,16 @@ fn routes_use_archive_and_never_mutate_registry() {
         Some(&json!("STALE + EXPLORATORY"))
     );
     let stale = api_json(&unknown_code, &format!("runs/{id}"));
-    assert_eq!(stale["evidence"]["badge"], "EXPLORATORY");
-    assert_eq!(stale["evidence"]["stale"], true);
-    assert_eq!(stale["evidence"]["consistent_return_demonstrated"], false);
-    assert_eq!(stale["evidence"]["changed_paths"], json!([]));
+    assert_eq!(
+        stale.pointer("/evidence/badge"),
+        Some(&json!("EXPLORATORY"))
+    );
+    assert_eq!(stale.pointer("/evidence/stale"), Some(&json!(true)));
+    assert_eq!(
+        stale.pointer("/evidence/consistent_return_demonstrated"),
+        Some(&json!(false))
+    );
+    assert_eq!(stale.pointer("/evidence/changed_paths"), Some(&json!([])));
     assert_eq!(std::fs::read(&path).unwrap(), before);
     assert!(Viewer::open(&dir.path().join("missing.db"), None, None).is_err());
     std::fs::write(dir.path().join("registry.db-wal"), b"unsettled").unwrap();

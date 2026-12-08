@@ -127,8 +127,16 @@ fn classification_checks_receipts_and_preserves_class_when_source_changes() {
     assert_eq!(stale.changed_paths(), &["closure.rs"]);
     assert!(stale.label().starts_with("STALE + PROSPECTIVE"));
     let wire = serde_json::to_value(stale).expect("evidence");
-    assert_eq!(wire["live_eligible"], false);
-    assert_eq!(wire["consistent_return_demonstrated"], false);
+    assert_eq!(
+        wire.get("live_eligible")
+            .and_then(serde_json::Value::as_bool),
+        Some(false)
+    );
+    assert_eq!(
+        wire.get("consistent_return_demonstrated")
+            .and_then(serde_json::Value::as_bool),
+        Some(false)
+    );
 
     for receipt in [None, Some(9)] {
         let inputs = [source(receipt)];
