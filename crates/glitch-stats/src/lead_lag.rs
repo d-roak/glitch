@@ -47,9 +47,9 @@ pub enum TrialOutcome {
         normalized_score: f64,
         overlap_pairs: usize,
     },
-    NoOverlap,
-    ZeroVariation,
-    UnrepresentableStatistic,
+    NoOverlap {},
+    ZeroVariation {},
+    UnrepresentableStatistic {},
 }
 
 #[derive(Debug, thiserror::Error, Eq, PartialEq)]
@@ -110,10 +110,10 @@ fn scan(x: &[Increment], y: &[Increment], lag: i64, norms: (f64, f64)) -> TrialO
         }
     }
     if overlap_pairs == 0 {
-        return TrialOutcome::NoOverlap;
+        return TrialOutcome::NoOverlap {};
     }
     if norms.0 == 0.0 || norms.1 == 0.0 {
-        return TrialOutcome::ZeroVariation;
+        return TrialOutcome::ZeroVariation {};
     }
     let scale = norms.0 * norms.1;
     let normalized_score = covariance / scale;
@@ -122,7 +122,7 @@ fn scan(x: &[Increment], y: &[Increment], lag: i64, norms: (f64, f64)) -> TrialO
         || !covariance.is_finite()
         || !normalized_score.is_finite()
     {
-        return TrialOutcome::UnrepresentableStatistic;
+        return TrialOutcome::UnrepresentableStatistic {};
     }
     TrialOutcome::Measured {
         covariance,

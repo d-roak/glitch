@@ -31,7 +31,7 @@ fn asynchronous_pair_recovers_known_positive_and_negative_lags() {
     let report = estimate(&grid, &x, &y).unwrap();
     assert_eq!(report.best_lags_ms, [20]);
     assert_eq!(report.trials.len(), 4);
-    assert_eq!(report.trials[3].outcome, TrialOutcome::NoOverlap);
+    assert_eq!(report.trials[3].outcome, TrialOutcome::NoOverlap {});
     assert_eq!(estimate(&grid, &y, &x).unwrap().best_lags_ms, [-20]);
 }
 
@@ -86,8 +86,8 @@ fn flat_series_retains_all_trials_without_selecting_a_peak() {
     };
     let report = estimate(&grid, &flat, &moving).unwrap();
     assert!(report.best_lags_ms.is_empty());
-    assert_eq!(report.trials[0].outcome, TrialOutcome::ZeroVariation);
-    assert_eq!(report.trials[1].outcome, TrialOutcome::NoOverlap);
+    assert_eq!(report.trials[0].outcome, TrialOutcome::ZeroVariation {});
+    assert_eq!(report.trials[1].outcome, TrialOutcome::NoOverlap {});
 }
 
 #[test]
@@ -105,7 +105,7 @@ fn tied_peaks_and_unrepresentable_statistics_are_visible() {
         report
             .trials
             .iter()
-            .all(|trial| trial.outcome == TrialOutcome::UnrepresentableStatistic)
+            .all(|trial| trial.outcome == TrialOutcome::UnrepresentableStatistic {})
     );
 }
 
