@@ -571,6 +571,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "glitch-feeds"
+version = "0.1.0"
+dependencies = [
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "toml",
+]
+
+[[package]]
 name = "glitch-journal"
 version = "0.1.0"
 dependencies = [

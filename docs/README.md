@@ -4,6 +4,7 @@
 
 - [Architecture](architecture.md) covers the Rust core, Python research layer, and venue boundaries.
 - [Rust development](rust.md) covers the toolchain, dependency allowlist, and checks.
+- [Data feeds backend](data-feeds.md) covers archive coverage, the job queue, and the local JSON API.
 - [Lab worked example](lab/worked-example.md) shows the offline study workflow.
 - [Golden fixtures](golden-fixtures.md) documents the committed verification inputs.
 - [Legacy source snapshot](python-archive.md) records the Python freeze and archive status.

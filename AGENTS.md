@@ -10,6 +10,7 @@ Research Hyperliquid crypto/RWA perpetual algorithms and Polymarket BTC/ETH/SOL 
 - `crates/glitch-canon/`: strict canonical JSON, SHA-256, and provenance manifests.
 - `crates/glitch-risk/`: account and order validation, exposure, and binary risk limits.
 - `crates/glitch-data/`: market data types and validation, including public tick archives.
+- `crates/glitch-feeds/`: local archive coverage and paper-research sync jobs.
 - `crates/glitch-polymarket/`: binary contracts, depth, fees, and paper accounting.
 - `crates/glitch-engine/`: deterministic carry, daily reversal, forward replay, and inventory accounting.
 - `crates/glitch-stats/`: trade statistics and research diagnostics.
