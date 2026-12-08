@@ -58,7 +58,7 @@ fn crosses_liquidity_and_stops_at_the_window_in_both_directions() -> RpcResult<(
             ],
         };
         let depth = path.walk(None)?;
-        let boundary = &depth.get(1).ok_or(Failure::InvalidResponse)?;
+        let boundary = depth.get(1).ok_or(Failure::InvalidResponse)?;
         assert_eq!(boundary["amount_in_atomic"], expected_input);
         assert_eq!(boundary["amount_out_atomic"], expected_output);
         assert_eq!(
@@ -68,10 +68,12 @@ fn crosses_liquidity_and_stops_at_the_window_in_both_directions() -> RpcResult<(
         let size = expected_input
             .parse::<u128>()
             .map_err(|_| Failure::InvalidResponse)?;
-        assert_eq!(&path.walk(Some(size))?["quote"], *boundary);
+        assert_eq!(path.walk(Some(size))?.get("quote"), Some(boundary));
         assert_eq!(
-            path.walk(Some(size + 1))?["reason"],
-            "tick_window_exhausted"
+            path.walk(Some(size + 1))?
+                .get("reason")
+                .and_then(Value::as_str),
+            Some("tick_window_exhausted")
         );
     }
     Ok(())
@@ -112,9 +114,19 @@ fn empty_range_can_lead_to_liquidity_without_charging_input() -> RpcResult<()> {
             },
         ],
     };
-    let quote = path.walk(Some(120))?;
-    assert_eq!(quote["quote"]["amount_in_atomic"], "120");
-    assert_eq!(quote["quote"]["amount_out_atomic"], "10");
-    assert_eq!(quote["quote"]["pool_fee_atomic"], "0");
+    let response = path.walk(Some(120))?;
+    let quote = response.get("quote").ok_or(Failure::InvalidResponse)?;
+    assert_eq!(
+        quote.get("amount_in_atomic").and_then(Value::as_str),
+        Some("120")
+    );
+    assert_eq!(
+        quote.get("amount_out_atomic").and_then(Value::as_str),
+        Some("10")
+    );
+    assert_eq!(
+        quote.get("pool_fee_atomic").and_then(Value::as_str),
+        Some("0")
+    );
     Ok(())
 }
