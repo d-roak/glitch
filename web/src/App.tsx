@@ -239,7 +239,7 @@ export default function App() {
             ))}
             </>}
           </section>
-          {id && <Suspense fallback={<p role="status" className="p-4 text-sm">Opening feed detail…</p>}><FeedDetail key={path} id={id} detail={currentDetail?.data ?? null} loading={!currentDetail && !loadError}
+          {id && <Suspense fallback={<p role="status" className="p-4 text-sm">Opening feed detail…</p>}><FeedDetail key={path} id={id} demo={snapshot?.demo === true} detail={currentDetail?.data ?? null} loading={!currentDetail && !loadError}
             error={currentDetail?.error ?? loadError} close={() => navigate(archive ? "/archive" : "/feeds")}
             setFollowing={async following => {
               await api.setFollowing(id, following)
