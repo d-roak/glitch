@@ -5,6 +5,7 @@ from decimal import Decimal
 
 import pytest
 from glitch.models.binary_fair_value import TECHNIQUE_ID, ProbabilityBounds, scenario_up
+from glitch.models.volatility import MinuteClose, forecasts
 
 D = Decimal
 VOLATILITY = D("0.03")
@@ -76,3 +77,11 @@ def test_estimator_refuses_precision_loss() -> None:
     market = Market()
     with pytest.raises(ValueError, match="round-trip through float"):
         bounds(market, volatility=D("0.0300000000000000000001"))
+
+
+def test_scenario_accepts_causal_volatility_in_price_units_per_sqrt_second() -> None:
+    observations = tuple(MinuteClose(index * 60_000, D(100 + index * 3)) for index in range(61))
+    for forecast in forecasts(observations)[0]:
+        sigma = forecast.sigma
+        assert sigma is not None
+        assert bounds(Market(), volatility=sigma).label == "uncalibrated_normal_scenario"
