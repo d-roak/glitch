@@ -1,7 +1,9 @@
 #![allow(
     clippy::disallowed_types,
     clippy::float_arithmetic,
-    clippy::indexing_slicing
+    clippy::indexing_slicing,
+    clippy::unwrap_used,
+    clippy::panic
 )]
 
 use glitch_stats::lead_lag::{EstimateError, LagGrid, Sample, TrialOutcome, estimate};
