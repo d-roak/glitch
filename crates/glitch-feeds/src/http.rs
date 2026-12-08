@@ -15,11 +15,12 @@ use crate::{
     coverage::{ArchiveCoverage, Buckets, Feed, FetcherName, valid_id},
     freshness::{FetchedWindow, Freshness, calculate, history},
     queue::{Cancel, Job, Noop},
-    user_feeds::{self, Create, Edit, Mutation},
+    user_feeds::{self, Create, CreateRequest, Edit, Mutation},
 };
 
 const HEADER_LIMIT: usize = 8192;
 const BODY_LIMIT: usize = 1024;
+const FEED_CREATE_BODY_LIMIT: usize = 16 * BODY_LIMIT;
 const RESEARCH_BODY_LIMIT: usize = 64 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(2);
 
@@ -101,7 +102,9 @@ impl<'a> Header<'a> {
             None => 0,
         };
         let path = target.split_once('?').map_or(target, |(path, _)| path);
-        let limit = if research_path(path) {
+        let limit = if method == "POST" && target == "/api/feeds" {
+            FEED_CREATE_BODY_LIMIT
+        } else if research_path(path) {
             RESEARCH_BODY_LIMIT
         } else {
             BODY_LIMIT
@@ -227,23 +230,28 @@ impl Api {
                 if header.header("content-type") != Some("application/json") {
                     return error(415, "expected application/json");
                 }
-                let Ok(input) = serde_json::from_slice::<Create>(body) else {
-                    return error(400, "invalid connector parameters");
-                };
-                if !input.valid(self.mock) {
-                    return error(400, "invalid connector parameters");
-                }
                 if header.target == "/api/connectors/test" {
+                    let Ok(input) = serde_json::from_slice::<Create>(body) else {
+                        return error(400, "invalid connector parameters");
+                    };
+                    if !input.valid(self.mock) {
+                        return error(400, "invalid connector parameters");
+                    }
                     if !self.mock {
                         return error(409, "Test endpoint is available in mock mode");
                     }
                     return internal(input.sample().map(|rows| (200, json!({"rows": rows}))));
                 }
+                let Ok(request) = serde_json::from_slice::<CreateRequest>(body) else {
+                    return error(400, "invalid connector parameters");
+                };
+                let feeds = request.into_feeds();
                 self.queue
-                    .create_user_feed(&input)
+                    .create_user_feeds(&feeds, self.mock)
                     .map(|result| match result {
-                        Mutation::Applied => (201, json!({"created": true})),
-                        _ => error(409, "feed ID already used or registry capacity reached"),
+                        Some(Mutation::Applied) => (201, json!({"created": true})),
+                        Some(_) => error(409, "feed ID already used or registry capacity reached"),
+                        None => error(400, "expected 1 to 16 valid feed definitions"),
                     })
             }
             "PATCH"

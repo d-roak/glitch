@@ -265,3 +265,20 @@ test("backtest picker takes only eligible hourly archives from /api/datasets", a
 
   assert.deepEqual(await loadBacktestArchives(client, period), [eligible, second])
 })
+
+test("submits a feed batch in one request and surfaces registry conflicts", async () => {
+  const feeds = [
+    { id: "user-coinbase-1", connector: "coinbase_candles", instrument: "BTC-USD", interval_minutes: 1, start: "2024-01-01" },
+    { id: "user-coinbase-2", connector: "coinbase_candles", instrument: "ETH-USD", interval_minutes: 60, start: "2024-01-01" },
+  ]
+  let requests = 0
+  const client = createFeedsClient(async (input, init) => {
+    requests += 1
+    assert.equal(String(input), "/api/feeds")
+    assert.equal(init?.method, "POST")
+    assert.deepEqual(JSON.parse(String(init?.body)), { feeds })
+    return json({ error: "feed ID already used" }, 409)
+  })
+  await assert.rejects(client.createBatch(feeds), /feed ID already used/)
+  assert.equal(requests, 1)
+})
