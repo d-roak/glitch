@@ -342,6 +342,117 @@ fn samples_delayed_as_of_quotes_and_retains_unavailable_decisions() {
     );
 }
 
+fn queue_permutation_plan(first_bar_ms: u64) -> glitch_stats::permutation::PermutationPlan {
+    use glitch_stats::permutation::{BlockMode, Matching, PermutationPlan};
+    PermutationPlan {
+        trial_id: "fixture".into(),
+        score_unit: "brier_gain_ppb".into(),
+        seed: 42,
+        draws: 1000,
+        alpha_ppm: 50_000,
+        first_bar_ms,
+        bar_ms: 150_000,
+        rows_per_block: 2,
+        label_horizon_ms: 30_000,
+        mode: BlockMode::Continuous,
+        matching: Matching::Unrestricted {},
+    }
+}
+
+#[test]
+#[allow(clippy::float_arithmetic)]
+fn guarded_archive_scores_one_frozen_fold_on_the_declared_cadence() {
+    use glitch_collect::ticks::imbalance::{
+        LogisticPlan, PermutationOutcome, evaluate_archive_with_permutation,
+    };
+    use glitch_collect::ticks::sampling::SamplingPlan;
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut records = String::new();
+    let mut trigger_ms = Vec::new();
+    for index in 0..12 {
+        let start = 150_000 * index + if index == 0 { 2_000 } else { 0 };
+        let end = start + 30_000;
+        let end_bid = if index % 4 < 2 { 102 } else { 98 };
+        records.push_str(&format!(
+            "{}\n{}\n",
+            quote(start, start, 100, 102),
+            quote(end, end, end_bid, end_bid + 2)
+        ));
+        trigger_ms.push(start - 1000);
+    }
+    write_archive_spanning(dir.path(), &records, 24, 1800, 1_800_000);
+    let report = evaluate_archive_with_permutation(
+        dir.path(),
+        &SamplingPlan {
+            coin: "BTC".into(),
+            channel: "bbo".into(),
+            trigger_ms,
+            delay_ms: 1000,
+            horizon_ms: 30_000,
+            max_age_ms: 1000,
+            max_gap_ms: 150_000,
+            max_clock_skew_ms: 0,
+        },
+        &LogisticPlan {
+            imbalance_edges: vec![],
+            spread_edges: vec![],
+        },
+        &queue_permutation_plan(1_200_000),
+    )
+    .unwrap();
+    let scores = report.evaluation.folds[2].scores.as_ref().unwrap();
+    assert_eq!(scores.rows, 4);
+    let PermutationOutcome::Scored { report } = report.permutation else {
+        unreachable!("complete fold should have scored");
+    };
+    assert_eq!(report.rows, scores.rows);
+    assert_eq!(
+        report.observed_gain,
+        ((scores.no_signal_brier - scores.logistic_brier) * 1_000_000_000.0).round_ties_even()
+            as i64
+    );
+    assert_eq!(report.p_denominator, 1001);
+}
+
+#[test]
+fn guarded_archive_retains_an_unavailable_permutation_and_rejects_unknown_fields() {
+    use glitch_collect::ticks::imbalance::{
+        GuardedArchiveReport, LogisticPlan, PermutationOutcome, evaluate_archive_with_permutation,
+    };
+    let dir = sampling(&[
+        quote(1000, 1000, 90, 92),
+        quote(2000, 2000, 100, 102),
+        quote(12_000, 12_000, 104, 106),
+        quote(22_000, 22_000, 105, 107),
+        quote(32_000, 32_000, 109, 111),
+    ]);
+    let plan = queue_permutation_plan(0);
+    let report = evaluate_archive_with_permutation(
+        dir.path(),
+        &serde_json::from_value(sampling_plan()).unwrap(),
+        &LogisticPlan {
+            imbalance_edges: vec![],
+            spread_edges: vec![],
+        },
+        &plan,
+    )
+    .unwrap();
+    assert_eq!(report.evaluation.folds[0].pairs, 1);
+    assert!(matches!(
+        &report.permutation,
+        PermutationOutcome::Unavailable {
+            expected_rows: 4,
+            matched_rows: 0,
+            plan: actual,
+        } if actual == &plan
+    ));
+    let mut encoded = serde_json::to_value(report).unwrap();
+    assert!(serde_json::from_value::<GuardedArchiveReport>(encoded.clone()).is_ok());
+    encoded["permutation"]["unknown"] = json!(true);
+    assert!(serde_json::from_value::<GuardedArchiveReport>(encoded).is_err());
+}
+
 #[test]
 fn rejects_labels_across_disconnect_or_invalid_book_or_clock_gap() {
     use glitch_collect::ticks::sampling::sample_archive;
