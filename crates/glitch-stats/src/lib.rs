@@ -2,6 +2,7 @@
 
 pub mod adaptive_replay;
 pub mod calibration;
+pub mod funding_clock;
 pub mod hour_drift;
 pub mod integrated_ofi;
 pub mod lead_lag;
