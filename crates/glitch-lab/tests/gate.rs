@@ -17,6 +17,7 @@ enum Strategy {
     Null,
     PersistentEdge,
     TimingEdge,
+    PersistentTimingEdge,
 }
 
 fn archive(n: usize, mut seed: u32, strategy: Strategy) -> Vec<u8> {
@@ -26,10 +27,17 @@ fn archive(n: usize, mut seed: u32, strategy: Strategy) -> Vec<u8> {
     };
     let mut open = 10_000_i32;
     let mut previous = None;
+    let mut block_signal = 1;
     let mut rows = Vec::new();
     for index in 0..n {
         let signal = match strategy {
             Strategy::PersistentEdge => 1,
+            Strategy::PersistentTimingEdge => {
+                if index % 4 == 0 {
+                    block_signal = if random() % 2 == 0 { 1 } else { -1 };
+                }
+                block_signal
+            }
             Strategy::TimingEdge => {
                 if index % 2 == 0 {
                     1
@@ -46,7 +54,7 @@ fn archive(n: usize, mut seed: u32, strategy: Strategy) -> Vec<u8> {
             }
         };
         let change = match strategy {
-            Strategy::PersistentEdge | Strategy::TimingEdge => {
+            Strategy::PersistentEdge | Strategy::TimingEdge | Strategy::PersistentTimingEdge => {
                 let edge = 10 + (random() % 20) as i32;
                 previous.unwrap_or(1) * edge
             }
@@ -63,13 +71,8 @@ fn archive(n: usize, mut seed: u32, strategy: Strategy) -> Vec<u8> {
     serde_json::to_vec(&rows).unwrap()
 }
 
-fn run(root: &Path, seed: u32, strategy: Strategy, repeat: bool, corrupt: bool) -> Value {
-    let development = archive(280, seed, strategy);
-    let holdout = archive(120, seed + 1, strategy);
-    let registry = root.join("registry.sqlite3");
-    let artifacts = ArtifactStore::new(root);
-    let id = if repeat { "repeat" } else { "first" };
-    let study = StudyDeclaration::from_toml(&format!(
+fn study(id: &str, development: &[u8], holdout: &[u8], margin: &str) -> StudyDeclaration {
+    StudyDeclaration::from_toml(&format!(
         r#"
 id = "{id}"
 declared_trials = 1
@@ -97,6 +100,8 @@ profitable_windows = "5"
 t_statistic = "3.0"
 deflated_sharpe = "0.95"
 [gate]
+baseline_ladder = ["always_long", "sma_2_8", "sma_4_16", "momentum_4", "mean_reversion_8", "breakout_8", "random_direction"]
+ladder_margin = "{margin}"
 author = "test"
 source = "synthetic"
 first_open_ms = 1000
@@ -105,10 +110,30 @@ bars = 400
 development_sha256 = "{}"
 holdout_sha256 = "{}"
 "#,
-        sha256_hex(&development),
-        sha256_hex(&holdout)
+        sha256_hex(development),
+        sha256_hex(holdout)
     ))
-    .unwrap();
+    .unwrap()
+}
+
+fn run(root: &Path, seed: u32, strategy: Strategy, repeat: bool, corrupt: bool) -> Value {
+    run_with_margin(root, seed, strategy, repeat, corrupt, "0")
+}
+
+fn run_with_margin(
+    root: &Path,
+    seed: u32,
+    strategy: Strategy,
+    repeat: bool,
+    corrupt: bool,
+    margin: &str,
+) -> Value {
+    let development = archive(280, seed, strategy);
+    let holdout = archive(120, seed + 1, strategy);
+    let registry = root.join("registry.sqlite3");
+    let artifacts = ArtifactStore::new(root);
+    let id = if repeat { "repeat" } else { "first" };
+    let study = study(id, &development, &holdout, margin);
     let mut registry_writer = Registry::open_rw(&registry).unwrap();
     let idea = Idea {
         id: id.into(),
@@ -172,17 +197,45 @@ holdout_sha256 = "{}"
 fn planted_edge_passes_deterministically_and_holdout_is_single_use() {
     let first = tempfile::tempdir().unwrap();
     let second = tempfile::tempdir().unwrap();
-    let verdict = run(first.path(), 42, Strategy::PersistentEdge, false, false);
+    let verdict = run(
+        first.path(),
+        42,
+        Strategy::PersistentTimingEdge,
+        false,
+        false,
+    );
     assert_eq!(verdict["status"], "PASS", "{verdict}");
     assert_eq!(verdict["live_eligible"], false);
-    assert_eq!(verdict["n_trials_to_date"], 1);
+    assert_eq!(verdict["n_trials_to_date"], 8);
+    let ladder = &verdict["gates"]["beats-ladder"];
+    assert_eq!(ladder["status"], "PASS");
+    assert_eq!(ladder["value"]["rules"].as_array().unwrap().len(), 7);
+    assert_eq!(
+        ladder["value"]["rules"][0]["net_by_window"]
+            .as_array()
+            .unwrap()
+            .len(),
+        6
+    );
     assert_eq!(
         verdict,
-        run(second.path(), 42, Strategy::PersistentEdge, false, false)
+        run(
+            second.path(),
+            42,
+            Strategy::PersistentTimingEdge,
+            false,
+            false
+        )
     );
-    let reused = run(first.path(), 42, Strategy::PersistentEdge, true, false);
+    let reused = run(
+        first.path(),
+        42,
+        Strategy::PersistentTimingEdge,
+        true,
+        false,
+    );
     assert_eq!(reused["status"], "FAIL");
-    assert_eq!(reused["n_trials_to_date"], 2);
+    assert_eq!(reused["n_trials_to_date"], 16);
     assert_eq!(reused["gates"]["unseen_data"]["value"], Value::Null);
 }
 
@@ -224,10 +277,51 @@ fn profitable_next_open_replay_can_fail_the_one_bar_delay() {
 #[test]
 fn hypothesis_funnel_golden() {
     let root = tempfile::tempdir().unwrap();
-    run(root.path(), 42, Strategy::PersistentEdge, false, false);
+    run(
+        root.path(),
+        42,
+        Strategy::PersistentTimingEdge,
+        false,
+        false,
+    );
     run(root.path(), 42, Strategy::PersistentEdge, true, false);
     let path = root.path().join("registry.sqlite3");
     let viewer = Viewer::open(&path, None, None).unwrap();
     let html = viewer.funnel_html();
     assert_eq!(html, include_str!("fixtures/hypothesis-funnel.html"));
+}
+
+#[test]
+fn tying_the_best_baseline_is_rejected() {
+    let root = tempfile::tempdir().unwrap();
+    let result = run(root.path(), 42, Strategy::PersistentEdge, false, false);
+    let ladder = &result["gates"]["beats-ladder"];
+    assert_eq!(ladder["status"], "FAIL");
+    assert_eq!(ladder["value"]["excess_net"], "0.00000");
+    assert_eq!(result["status"], "FAIL");
+}
+
+#[test]
+fn margin_is_strict_and_ladder_cannot_be_cherry_picked() {
+    let root = tempfile::tempdir().unwrap();
+    let result = run_with_margin(
+        root.path(),
+        42,
+        Strategy::PersistentTimingEdge,
+        false,
+        false,
+        "0.03261",
+    );
+    let ladder = &result["gates"]["beats-ladder"];
+    assert_eq!(ladder["value"]["excess_net"], "0.03261");
+    assert_eq!(ladder["status"], "FAIL");
+
+    let study = study("invalid", b"[]", b"[]", "0");
+    let json = study.canonical_json().replace(",\"random_direction\"", "");
+    let truncated = StudyDeclaration::from_json(json.as_bytes()).unwrap();
+    assert_ne!(truncated.sha256(), study.sha256());
+    assert!(matches!(
+        gate::freeze(&truncated, &ArtifactStore::new(root.path())),
+        Err(gate::Error::Declaration)
+    ));
 }

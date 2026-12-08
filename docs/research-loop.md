@@ -10,7 +10,7 @@ schedules runs after real data is available. Live eligibility stays `false`.
 | --- | --- |
 | [Alpha Researcher](../agents/alpha-researcher.md) | Journaled hypotheses with rationale, evidence and falsifier. |
 | [Quant Developer](../agents/quant-developer.md) | Frozen declaration, technique, tests and reproducibility manifest. |
-| [Validator](../agents/validator.md) | Independent paper verdict with seven gate results and evidence. |
+| [Validator](../agents/validator.md) | Independent paper verdict with eight gate results and evidence. |
 | [Operator](../agents/operator.md) | Owner-signed paper promotion, halt, demotion or resumption record. |
 
 Apply the [agent constitution](../agents/constitution.md) at every handoff.
@@ -39,7 +39,7 @@ adds to the trial count. The declared search space may include:
 | Carry | Known funding or yield net of modeled costs. See the [carry study](experiments/carry-001.md). |
 | Event/text | An archived listing, announcement or text signal with point-in-time availability. See the [new-pair study](experiments/solana-new-pair-001-trial-plan.toml) for an event-based example. |
 
-Use the [gate's supported accounting](../crates/glitch-lab/README.md#seven-gate-paper-validation).
+Use the [gate's supported accounting](../crates/glitch-lab/README.md#paper-validation-gates).
 When a candidate needs funding, variable sizing or other unsupported
 mechanics, keep the attempt and its limitation in the journal and block
 approval. Dropping required costs invalidates its evidence.
@@ -49,7 +49,7 @@ approval. Dropping required costs invalidates its evidence.
 Check the license before reading source. Record the project, revision, URL,
 license and the idea or failure mode learned. Read source for ideas only.
 Never run, install, copy or depend on an external project. Treat a performance
-claim as a fresh Glitch hypothesis, rerun it through all seven gates and count
+claim as a fresh Glitch hypothesis, rerun it through all eight gates and count
 the attempt in N, even if the required inputs turn out to be unavailable.
 
 - Backtesting.py, [AGPL license](https://github.com/kernc/backtesting.py/blob/master/LICENSE.md).
@@ -85,10 +85,11 @@ the attempt in N, even if the required inputs turn out to be unavailable.
    artifacts and gate output. Rejections never become tuning feedback on the
    same holdout. A read consumes the window even if evaluation fails.
 5. The validator runs `glitch-lab gate` and writes only the verdict. Require
-   all seven checks: one-bar delay, at least 100 round trips, positive returns
+   all eight checks: one-bar delay, at least 100 round trips, positive returns
    at doubled costs, unseen final 30% with Sharpe ≥ 0.5, positive returns in
-   at least five of six walk-forward windows, t-statistic > 3, and deflated
-   Sharpe ≥ 0.95. See the [lab contract](../crates/glitch-lab/README.md#seven-gate-paper-validation)
+   at least five of six walk-forward windows, t-statistic > 3, deflated
+   Sharpe ≥ 0.95, and net profit above the best frozen baseline by more than
+   the declared margin. See the [lab contract](../crates/glitch-lab/README.md#paper-validation-gates)
    for units and split details. The validator may request a separately frozen
    confirmation at doubled costs, on fresh post-cutoff data, or across the
    walk-forward windows. Count each additional attempt and use the owner
@@ -103,7 +104,7 @@ journal.
 
 | Stage | Entry and exit |
 | --- | --- |
-| Backtest | No capital. Exit with all seven gates passed and N reconciled, or record rejection/incompletion and stop. |
+| Backtest | No capital. Exit with all eight gates passed and N reconciled, or record rejection/incompletion and stop. |
 | Paper-forward | Owner signs a dated plan with minimum duration, modeled costs, and comparable Sharpe and drawdown measurements. Record the tested Sharpe, expected drawdown magnitude, return frequency, evaluation window and breach limits before starting. On a completed forward measurement below half the tested Sharpe or at drawdown ≥ twice the expected magnitude, halt and demote immediately. Halt on other material deviations or limit breaches before investigating. |
 | Any live stage | Outside this loop. A separate explicit owner decision and audit would be required before defining or entering a live stage. |
 

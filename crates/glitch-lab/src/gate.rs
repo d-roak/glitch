@@ -1,7 +1,9 @@
 //! Offline validation of a frozen, fixed-size, one-bar strategy archive.
 #![allow(clippy::disallowed_types, clippy::float_arithmetic)] // Statistics only.
 
-use std::{fs, path::Path};
+mod ladder;
+
+use std::{fs, ops::Range, path::Path};
 
 use glitch_canon::{Strict, sha256_hex};
 use glitch_num::Dec;
@@ -18,6 +20,10 @@ use crate::{
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Declaration {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    baseline_ladder: Option<Vec<ladder::Rule>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ladder_margin: Option<String>,
     author: String,
     source: String,
     first_open_ms: u64,
@@ -30,7 +36,7 @@ pub(crate) struct Declaration {
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error(
-        "expected a single-cell gate declaration with the seven fixed gate thresholds, valid coverage and archive hashes"
+        "expected a single-cell gate declaration with the fixed thresholds and baseline ladder, nonnegative ladder margin, valid coverage and archive hashes"
     )]
     Declaration,
     #[error(transparent)]
@@ -85,6 +91,19 @@ fn declaration(study: &StudyDeclaration) -> Result<&Declaration, Error> {
 }
 
 impl Declaration {
+    fn margin(&self) -> Result<Dec, Error> {
+        let text = self.ladder_margin.as_deref().ok_or(Error::Declaration)?;
+        let value = Dec::parse(text).map_err(|_| Error::Declaration)?;
+        if self.baseline_ladder.as_deref() != Some(&ladder::RULES)
+            || value
+                .compare(&Dec::parse("0").map_err(|_| Error::Declaration)?)
+                .is_lt()
+        {
+            return Err(Error::Declaration);
+        }
+        Ok(value)
+    }
+
     fn development_bars(&self) -> u64 {
         let bars = u64::from(self.bars);
         bars - (bars * 30).div_ceil(100)
@@ -113,7 +132,9 @@ pub fn holdout_window(study: &StudyDeclaration) -> Result<Window, Error> {
 /// Persist the declaration before evaluation. The evaluation loads only
 /// archives whose exact byte identities are committed in this declaration.
 pub fn freeze(study: &StudyDeclaration, artifacts: &ArtifactStore) -> Result<String, Error> {
-    holdout_window(study)?;
+    let gate = declaration(study)?;
+    gate.margin()?;
+    gate.windows()?;
     Ok(artifacts.put(study.canonical_json().as_bytes())?)
 }
 
@@ -126,11 +147,12 @@ pub fn run(
     at_ms: i64,
 ) -> Result<Value, Error> {
     let declaration = declaration(study)?;
+    let margin = declaration.margin()?;
     let (development_window, holdout_window) = declaration.windows()?;
     artifacts.get(study.sha256())?;
     let mut inspection = InspectionLedger::open(registry_path, "")?;
     let mut registry = Registry::open_rw(registry_path)?;
-    let n = reserve_gate(&mut registry, study.sha256(), at_ms)?;
+    let n = reserve_gate(&mut registry, study.sha256(), at_ms, ladder::TRIALS)?;
     let development = inspection
         .read_development(&development_window, at_ms)
         .map_err(|_| "development_access_denied")
@@ -155,7 +177,11 @@ pub fn run(
     } else {
         Err("development_unavailable")
     };
-    let baseline = gates(study, declaration, &development, &holdout, n, false);
+    let mut baseline = gates(study, declaration, &development, &holdout, n, false);
+    baseline.insert(
+        "beats-ladder".into(),
+        ladder_gate(study, declaration, &development, margin),
+    );
     let shifted = gates(study, declaration, &development, &holdout, n, true);
     let passed = |gates: &Map<String, Value>| {
         !gates.is_empty()
@@ -181,7 +207,7 @@ pub fn run(
         "holdout_sha256": declaration.holdout_sha256
     });
     let verdict = json!({
-        "version": 1,
+        "version": 2,
         "status": if passes { "PASS" } else { "FAIL" },
         "author": declaration.author,
         "inputs_sha256": sha256_hex(inputs.to_string().as_bytes()),
@@ -218,9 +244,34 @@ struct Period {
     stressed: Dec,
 }
 
+impl Period {
+    fn fill(side: i8, open: Dec, close: Dec, cost: Dec, zero: Dec) -> Option<Self> {
+        if side == 0 {
+            return Some(Self {
+                traded: false,
+                net: zero,
+                stressed: zero,
+            });
+        }
+        let gross = if side == 1 {
+            close.checked_sub(&open)
+        } else {
+            open.checked_sub(&close)
+        }
+        .ok()?;
+        let net = gross.checked_sub(&cost).ok()?;
+        Some(Self {
+            traded: true,
+            net,
+            stressed: net.checked_sub(&cost).ok()?,
+        })
+    }
+}
+
 struct Replay {
     baseline: Vec<Period>,
     shifted: Vec<Period>,
+    prices: Vec<(Dec, Dec)>,
 }
 
 fn load(path: &Path, digest: &str, bars: u64) -> Result<Replay, &'static str> {
@@ -263,27 +314,7 @@ fn replay(rows: &[Bar]) -> Option<Replay> {
         .array_windows::<3>()
         .zip(parsed.get(1..)?.array_windows::<2>())
     {
-        let price_change = close.checked_sub(open).ok()?;
-        let period = |side| {
-            if side == 0 {
-                return Some(Period {
-                    traded: false,
-                    net: zero,
-                    stressed: zero,
-                });
-            }
-            let gross = if side == 1 {
-                price_change
-            } else {
-                zero.checked_sub(&price_change).ok()?
-            };
-            let net = gross.checked_sub(cost).ok()?;
-            Some(Period {
-                traded: true,
-                net,
-                stressed: net.checked_sub(cost).ok()?,
-            })
-        };
+        let period = |side| Period::fill(side, *open, *close, *cost, zero);
         let observed = period(signal.signal)?;
         match (&entry.trade, observed.traded) {
             (Some(trade), true)
@@ -299,7 +330,11 @@ fn replay(rows: &[Bar]) -> Option<Replay> {
         shifted.push(period(delayed_signal)?);
         delayed_signal = signal.signal;
     }
-    Some(Replay { baseline, shifted })
+    Some(Replay {
+        baseline,
+        shifted,
+        prices: parsed,
+    })
 }
 
 fn number(value: Dec) -> Option<f64> {
@@ -325,9 +360,9 @@ fn total(mut values: impl Iterator<Item = Dec>) -> Option<Dec> {
 fn windows(
     study: &StudyDeclaration,
     declaration: &Declaration,
-    periods: &[Period],
-) -> Option<[bool; 6]> {
-    let labels = (1..=u64::try_from(periods.len()).ok()?)
+    len: usize,
+) -> Option<[Range<usize>; 6]> {
+    let labels = (1..=u64::try_from(len).ok()?)
         .map(|bar| {
             Some(Interval {
                 start_ms: declaration.time(bar.saturating_sub(2)).ok()?,
@@ -336,7 +371,6 @@ fn windows(
         })
         .collect::<Option<Vec<_>>>()?;
     let plan = study.validation_plan(&labels).ok()?;
-    let zero = Dec::parse("0").ok()?;
     plan.walk_forward
         .iter()
         .map(|split| {
@@ -346,15 +380,44 @@ fn windows(
             if split.train.is_empty() {
                 return None;
             }
-            Some(
-                total(periods.get(block.rows.clone())?.iter().map(|p| p.net))?
-                    .compare(&zero)
-                    .is_gt(),
-            )
+            Some(block.rows.clone())
         })
         .collect::<Option<Vec<_>>>()?
         .try_into()
         .ok()
+}
+
+fn window_returns(periods: &[Period], windows: &[Range<usize>]) -> Option<Vec<Dec>> {
+    windows
+        .iter()
+        .map(|block| total(periods.get(block.clone())?.iter().map(|p| p.net)))
+        .collect()
+}
+
+fn ladder_gate(
+    study: &StudyDeclaration,
+    declaration: &Declaration,
+    development: &Result<Replay, &'static str>,
+    margin: Dec,
+) -> Value {
+    let comparison = development.as_ref().ok().and_then(|replay| {
+        let blocks = windows(study, declaration, replay.baseline.len())?;
+        ladder::compare(
+            &window_returns(&replay.baseline, &blocks)?,
+            &ladder::replay(&replay.prices)?,
+            &blocks,
+        )
+    });
+    gate_value(
+        comparison,
+        json!({"excess_net_gt": margin.to_canonical_string(), "declared_rules": ladder::RULES}),
+        |score| Dec::parse(&score.excess_net).is_ok_and(|excess| excess.compare(&margin).is_gt()),
+        development
+            .as_ref()
+            .err()
+            .copied()
+            .unwrap_or("ladder_unavailable"),
+    )
 }
 
 fn gate_value<T: Serialize>(
@@ -397,7 +460,16 @@ fn gates(
     let held = periods(holdout, shifted);
     let full_sample = dev.and_then(sample);
     let doubled = dev.and_then(|rows| total(rows.iter().map(|row| row.stressed)));
-    let splits = dev.and_then(|rows| windows(study, declaration, rows));
+    let splits = dev.and_then(|rows| {
+        let zero = Dec::parse("0").ok()?;
+        let totals = window_returns(rows, &windows(study, declaration, rows.len())?)?;
+        Some(
+            totals
+                .into_iter()
+                .map(|net| net.compare(&zero).is_gt())
+                .collect::<Vec<_>>(),
+        )
+    });
     let t = full_sample
         .as_ref()
         .map(SharpeSample::t_statistic)
@@ -415,7 +487,9 @@ fn gates(
         .filter(|dsr| dsr.is_finite());
     let dev_reason = development.as_ref().err().copied();
     let walk_forward = gate_value(
-        splits.map(|values| values.into_iter().filter(|pass| *pass).count()),
+        splits
+            .as_ref()
+            .map(|values| values.iter().filter(|pass| **pass).count()),
         json!({"windows": 6, "profitable_gte": 5}),
         |count| *count >= 5,
         dev_reason.unwrap_or("invalid_splits"),

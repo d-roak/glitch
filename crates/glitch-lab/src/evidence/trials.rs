@@ -32,6 +32,7 @@ pub(crate) enum Event {
     },
     GateStarted {
         n_trials_to_date: u32,
+        ladder_trials: Option<u32>,
     },
     Recorded {
         cell: Cell,
@@ -293,17 +294,22 @@ pub(super) fn trial_count(entries: &[Entry]) -> Result<u32, glitch_store::Error>
     let mut started = BTreeSet::new();
     let mut count = 0_u32;
     for entry in entries {
-        let trial = match entry.event {
-            Event::GateStarted { .. } => started.insert(&entry.declaration_sha256),
-            Event::Gated { .. } => !started.contains(&entry.declaration_sha256),
-            Event::Recorded { .. } => true,
-            _ => false,
+        let trials = match entry.event {
+            Event::GateStarted { ladder_trials, .. }
+                if started.insert(&entry.declaration_sha256) =>
+            {
+                ladder_trials
+                    .unwrap_or_default()
+                    .checked_add(1)
+                    .ok_or(glitch_store::Error::InvalidIdentity)?
+            }
+            Event::Gated { .. } if !started.contains(&entry.declaration_sha256) => 1,
+            Event::Recorded { .. } => 1,
+            _ => 0,
         };
-        if trial {
-            count = count
-                .checked_add(1)
-                .ok_or(glitch_store::Error::InvalidIdentity)?;
-        }
+        count = count
+            .checked_add(trials)
+            .ok_or(glitch_store::Error::InvalidIdentity)?;
     }
     Ok(count)
 }
@@ -320,6 +326,7 @@ pub(crate) fn reserve_gate(
     registry: &mut Registry,
     declaration_sha256: &str,
     at_ms: i64,
+    ladder_trials: u32,
 ) -> Result<u32, EvidenceError> {
     let payload = registry
         .append_checked(Table::LedgerEntries, at_ms, |records| {
@@ -332,11 +339,13 @@ pub(crate) fn reserve_gate(
             }
             let count = trial_count(&entries)?
                 .checked_add(1)
+                .and_then(|count| count.checked_add(ladder_trials))
                 .ok_or(glitch_store::Error::InvalidIdentity)?;
             Ok(serde_json::to_value(Entry {
                 declaration_sha256: declaration_sha256.to_owned(),
                 event: Event::GateStarted {
                     n_trials_to_date: count,
+                    ladder_trials: Some(ladder_trials),
                 },
             })?)
         })
@@ -348,7 +357,9 @@ pub(crate) fn reserve_gate(
         .map_err(glitch_store::Error::from)?
         .event
     {
-        Event::GateStarted { n_trials_to_date } => Ok(n_trials_to_date),
+        Event::GateStarted {
+            n_trials_to_date, ..
+        } => Ok(n_trials_to_date),
         _ => Err(glitch_store::Error::InvalidIdentity.into()),
     }
 }
@@ -391,7 +402,7 @@ mod tests {
             let reserve = || {
                 let mut writer = Registry::open_rw(&path).unwrap();
                 ready.wait();
-                reserve_gate(&mut writer, "interrupted", 1)
+                reserve_gate(&mut writer, "interrupted", 1, 7)
             };
             let first = scope.spawn(reserve);
             let second = scope.spawn(reserve);
@@ -400,7 +411,7 @@ mod tests {
         assert_eq!(
             results
                 .iter()
-                .filter(|result| matches!(result, Ok(2)))
+                .filter(|result| matches!(result, Ok(9)))
                 .count(),
             1
         );
@@ -412,9 +423,9 @@ mod tests {
             1
         );
         assert!(matches!(
-            reserve_gate(&mut registry, "legacy", 2),
+            reserve_gate(&mut registry, "legacy", 2, 0),
             Err(EvidenceError::AlreadyTested)
         ));
-        assert_eq!(reserve_gate(&mut registry, "next", 2).unwrap(), 3);
+        assert_eq!(reserve_gate(&mut registry, "next", 2, 7).unwrap(), 17);
     }
 }
