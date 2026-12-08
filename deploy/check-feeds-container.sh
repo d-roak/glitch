@@ -165,7 +165,11 @@ assert pamm_book["time_basis"] == "block"
 amm_book = json.loads(request(f"{markets_path}/ETH-USDC/venues/mock-amm/book", 200, **proxy))
 assert amm_book["curve"] == "constant_product" and len(amm_book["quotes"]) == 5
 eth_quotes = json.loads(request(f"{markets_path}/ETH-USDC/quotes?size=0.1&window=5m", 200, **proxy))
-assert [row["venue"] for row in eth_quotes["ranking"]] == ["mock-amm"]
+assert {row["venue"] for row in eth_quotes["ranking"]} == {"mock-amm", "mock-pamm-a", "mock-pamm-b"}
+assert eth_quotes["reference_mid"]["venue"] == "mock-amm"
+for venue in eth_quotes["venues"]:
+    assert len(venue["points"]) == 5
+    assert all(point["bid"]["status"] == point["ask"]["status"] == "ok" for point in venue["points"])
 eth_depth = json.loads(request(f"{markets_path}/ETH-USDC/depth", 200, **proxy))
 assert eth_depth["reference_mid"]["venue"] == "mock-amm"
 assert {row["venue"]: row["status"] for row in eth_depth["venues"]} == {
