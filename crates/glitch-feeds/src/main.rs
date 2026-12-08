@@ -306,7 +306,7 @@ impl Api {
         if job.feed.starts_with(user_feeds::PREFIX)
             && let Err(error) = priority()
         {
-            self.queue.finish(job.id, Some(&error.to_string()))?;
+            self.queue.finish(job.id, Some(&error.to_string()), false)?;
         } else {
             self.run_job(&job, fetch, collect)?;
         }
@@ -389,8 +389,21 @@ impl Api {
             {
                 self.queue.stop_rate_limited(job)?;
             } else {
+                let quarantined = error.as_deref().is_some_and(|error| {
+                    use glitch_collect::hyperliquid_history::{CaptureError, HistoryError};
+                    matches!(
+                        error.downcast_ref(),
+                        Some(CollectError::CoinbaseQuarantine(_))
+                    ) || matches!(
+                        error.downcast_ref(),
+                        Some(glitch_collect::binance::Failure::Quarantine(_))
+                    ) || matches!(
+                        error.downcast_ref(),
+                        Some(CaptureError::History(HistoryError::Quarantine(_)))
+                    )
+                });
                 let message = error.map(|error| error.to_string());
-                self.queue.finish(job.id, message.as_deref())?;
+                self.queue.finish(job.id, message.as_deref(), quarantined)?;
             }
         } else {
             self.queue.cancel_unavailable(job.id)?;

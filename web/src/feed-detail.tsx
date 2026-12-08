@@ -128,7 +128,7 @@ export function FeedDetail({ id, detail, loading, error, close, setEnabled, remo
                 </TabsContent>
                 <TabsContent value="jobs" className="mt-2"><JobTable jobs={detail.jobs} /></TabsContent>
                 <TabsContent value="quarantine" className="mt-2">
-                  {detail.quarantine_reasons?.length ? <ul className="list-disc space-y-2 pl-5 text-sm">{detail.quarantine_reasons.map(reason => <li key={reason}>{reason}</li>)}</ul> : <p className="text-sm text-muted-foreground">No quarantine reasons reported.</p>}
+                  {detail.quarantine_reasons?.length ? <ul className="list-disc space-y-2 pl-5 text-sm">{detail.quarantine_reasons.map(reason => <li key={reason}>{reason}</li>)}</ul> : <p className="text-sm text-muted-foreground">No quarantine reasons recorded for this period.</p>}
                 </TabsContent>
               </Tabs>
             </>
