@@ -519,8 +519,9 @@ fn coinbase_runner_rejects_bad_rows_and_enforces_storage_limits() -> Result<()> 
             .1
         };
         let matching = detail("2024-02");
-        let reasons = matching["quarantine_reasons"]
-            .as_array()
+        let reasons = matching
+            .get("quarantine_reasons")
+            .and_then(serde_json::Value::as_array)
             .ok_or("missing quarantine reasons")?;
         if expected_error == "was quarantined" {
             assert_eq!(reasons, &[serde_json::json!(job.error)]);
@@ -528,8 +529,8 @@ fn coinbase_runner_rejects_bad_rows_and_enforces_storage_limits() -> Result<()> 
             assert!(reasons.is_empty());
         }
         assert_eq!(
-            detail("2024-03")["quarantine_reasons"],
-            serde_json::json!([])
+            detail("2024-03").get("quarantine_reasons"),
+            Some(&serde_json::json!([]))
         );
         assert!(api.queue.windows("cb-test")?.is_empty());
         assert_eq!(requests, usize::from(floor == 0));
