@@ -97,11 +97,12 @@ impl MarketData {
             if !query.is_empty() {
                 return Ok(error(400, "markets does not accept query parameters"));
             }
+            let eth_venues = [evm_quotes::market_venues().as_slice(), &[amm::metadata()]].concat();
             return Ok(mock_response(json!({
                 "markets": [{"pair": "BTC-USD", "base": "BTC", "quote": "USD",
                     "venues": VENUES.map(Venue::metadata)},
                     {"pair": evm_quotes::MOCK_PAIR, "base": "ETH", "quote": "USDC",
-                    "venues": [evm_quotes::market_venues().as_slice(), &[amm::metadata()]].concat()}],
+                    "venues": eth_venues}],
                 "retention_ms": RETENTION, "quote_sample_ms": MINUTE,
                 "comparison": "BTC-USD uses synthetic USD; mock Binance USDC valued at 1 USD; spot and perpetual are distinct instruments",
             })));
