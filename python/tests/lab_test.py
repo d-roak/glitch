@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -61,7 +62,7 @@ def test_leaderboard_rejects_missing_n(tmp_path: Path) -> None:
         _native.lab_main(["compare", str(path)])
 
 
-def test_python_entry_point_is_offline(tmp_path: Path) -> None:
+def test_lab_invariants_python_entry_point_is_offline(tmp_path: Path) -> None:
     path = comparison_input(tmp_path)
     check = """
 import sys
@@ -71,7 +72,7 @@ assert not any(name == 'quant' or name.startswith('quant.') for name in sys.modu
 raise SystemExit(status)
 """
     result = subprocess.run(
-        [sys.executable, "-c", check, "compare", str(path), "--json"],
+        [sys.executable, "-I", "-c", check, "compare", str(path), "--json"],
         capture_output=True,
         check=True,
         text=True,
@@ -123,3 +124,45 @@ def test_serve_rejects_bad_options_without_opening_a_listener(tmp_path: Path) ->
     with pytest.raises(ValueError, match="No such file"):
         _native.lab_main(["serve", registry])
     assert not Path(registry).exists()
+
+
+def test_lab_invariants_report_bytes_across_process_environments(tmp_path: Path) -> None:
+    path = comparison_input(tmp_path)
+    entry = "from glitch.lab.cli import main; raise SystemExit(main())"
+
+    def render(flags: list[str], seed: str, tz: str, locale: str) -> bytes:
+        environment = dict(os.environ, PYTHONHASHSEED=seed, TZ=tz, LC_ALL=locale)
+        return subprocess.run(
+            [sys.executable, *flags, "-c", entry, "report", str(path), "--json"],
+            cwd=tmp_path,
+            env=environment,
+            capture_output=True,
+            check=True,
+            timeout=30,
+        ).stdout
+
+    # -I ignores PYTHONHASHSEED. Exercise isolation separately so seeded subprocesses honor it.
+    expected = render(["-I"], "random", "UTC", "C")
+    assert json.loads(expected)["content"]
+    for seed, tz, locale in [
+        ("0", "UTC", "C"),
+        ("0", "UTC", "C"),
+        ("1", "UTC", "C"),
+        ("random", "UTC", "C"),
+        ("0", "Asia/Tokyo", "C"),
+        ("0", "UTC", "C.UTF-8"),
+    ]:
+        assert render(["-P", "-s"], seed, tz, locale) == expected, (seed, tz, locale)
+
+
+def test_lab_invariants_fixed_report_html_budget(tmp_path: Path) -> None:
+    path = tmp_path / "comparison.json"
+    ids = [f"case-{index:03}" for index in range(100)]
+    rows = [{"id": case_id, "n": 10, "score": "0.25"} for case_id in ids]
+    path.write_text(
+        json.dumps({"study": "Size budget", "metric": "Net return (%)", "sample_unit": "trades", "rows": rows}),
+        encoding="utf-8",
+    )
+    html = _native.lab_main(["report", str(path), "--format", "html"])
+    assert all(case_id in html for case_id in ids)
+    assert len(html.encode("utf-8")) <= 64 * 1024

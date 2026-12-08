@@ -2,6 +2,7 @@
 
 import json
 import subprocess
+import tomllib
 from collections import deque
 from pathlib import Path
 from typing import TypedDict
@@ -115,3 +116,13 @@ def test_dependency_checker(
         },
     }
     assert violations(metadata) == expected
+
+
+def test_lab_invariants_approved_python_runtime_dependencies() -> None:
+    with (ROOT / "python" / "pyproject.toml").open("rb") as manifest:
+        project = tomllib.load(manifest)["project"]
+    # Review changes to this list alongside the dependency decision.
+    assert sorted(project.get("dependencies", [])) == []
+    assert {name: sorted(requirements) for name, requirements in project["optional-dependencies"].items()} == {
+        "research": ["pyarrow==24.0.0"],
+    }

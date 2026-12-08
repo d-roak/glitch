@@ -397,3 +397,32 @@ fn resumes_legacy_checkpoints_and_rejects_malformed_attempt_history() {
     ));
     assert_eq!(payloads(&invalid), vec![event]);
 }
+
+#[test]
+fn lab_invariants_fresh_studies_have_identical_canonical_rows() {
+    let dir = tempfile::tempdir().unwrap();
+    let (catalog, paths, cells) = fixture(dir.path());
+    let bindings = [("btc".into(), paths)].into();
+    let run = |name| {
+        let registry = Registry::open_rw(&dir.path().join(name)).unwrap();
+        let study = declare_study(&registry, 30, HASH, &cells).unwrap();
+        let mut steps = 0;
+        run_study(&registry, study, HASH, &catalog, &bindings, |input| {
+            assert_eq!(input.data, b"abc");
+            steps += 1;
+            Outcome::Completed {
+                metrics: [
+                    ("seed".into(), json!(input.seed)),
+                    ("result".into(), json!("0")),
+                ]
+                .into(),
+            }
+        })
+        .unwrap();
+        assert_eq!(steps, cells.len());
+        assert_eq!(export(&registry).len(), cells.len());
+        registry.verify().unwrap();
+        [Table::Runs, Table::RunEvents].map(|table| registry.records(table).unwrap())
+    };
+    assert_eq!(run("first.sqlite3"), run("second.sqlite3"));
+}
