@@ -6,6 +6,7 @@ pub mod integrated_ofi;
 pub mod lead_lag;
 pub mod metrics;
 pub mod multitest;
+pub mod order_flow_challenger;
 pub mod permutation;
 pub mod predictive_gate;
 pub mod relative_drift;
