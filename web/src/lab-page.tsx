@@ -30,7 +30,7 @@ function RunsTable({ runs, studyIndex }: { runs: RunSummary[]; studyIndex: boole
   return <DashboardTable data={runs} columns={columns} empty="No supported runs in this snapshot." />
 }
 
-function Studies({ runs, maker }: { runs: RunSummary[]; maker: boolean }) {
+export function Studies({ runs, maker }: { runs: RunSummary[]; maker: boolean }) {
   const native = runs.filter(run => run.study === null)
   const imported = new Map<string, RunSummary[]>()
   for (const run of runs) {
@@ -52,6 +52,7 @@ function Studies({ runs, maker }: { runs: RunSummary[]; maker: boolean }) {
       </Card>
     ))}
     <div className="flex flex-wrap gap-4 text-sm">
+      <a className="underline underline-offset-4" href="/api/lab/coverage">Dataset coverage</a>
       <a className="underline underline-offset-4" href="/strategies/lab/ledger">Lab trial and inspection ledger</a>
       {maker && <a className="underline underline-offset-4" href="/strategies/lab/maker-competition">Maker competition study · Read-only</a>}
     </div>

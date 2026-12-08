@@ -128,10 +128,12 @@ function Archive({ report }: { report: ArchiveReport }) {
 
 export function RunPage({ run }: { run: RunDetail }) {
   const summary = run.summary
+  const calibration = <a className="underline underline-offset-4" href={`/api/lab/calibration/${encodeURIComponent(summary.id)}`}>Calibration</a>
   if (run.kind === "dashboard") return <Card>
     <CardHeader><CardTitle>Dashboard backtest</CardTitle></CardHeader>
     <CardContent className="grid gap-3 text-sm">
       <p><Evidence value={summary.evidence} /> Trial {run.trial_number} · Strategy {run.strategy_id}</p>
+      <p>{calibration}</p>
       <RawDetails title="Recorded inputs" text={run.inputs_json} />
       {run.outcome_json === null ? <p>Awaiting a terminal result</p> : <JsonBlock text={run.outcome_json} />}
     </CardContent>
@@ -142,6 +144,7 @@ export function RunPage({ run }: { run: RunDetail }) {
       <CardContent className="grid gap-2 text-sm">
         <p><Evidence value={summary.evidence} /> {run.kind === "native" ? run.evidence_reason : "Imported legacy study"}</p>
         <p>Trials: {summary.recorded_trials === null ? "see archived ledger index" : `${summary.recorded_trials} recorded / ${summary.declared_cells} declared cells`}. Inherited trials: {summary.inherited_trials}.</p>
+        <p>{calibration}</p>
         {run.kind === "native" && <>
           <p>Frozen at {run.created_at_ms} Unix ms</p>
           <p>Declaration SHA-256 <code className="break-all">{run.declaration_sha256}</code></p>
@@ -152,6 +155,7 @@ export function RunPage({ run }: { run: RunDetail }) {
     {run.kind === "native" ? run.cells.map(cell => (
       <section key={cell.id} className="grid min-w-0 gap-3">
         <h2 className="text-lg font-semibold">{cell.id}</h2>
+        {cell.coverage_href && <p><a className="underline underline-offset-4" href={cell.coverage_href}>Dataset coverage</a></p>}
         <RawDetails title="Frozen inputs" text={cell.inputs_json} />
         {cell.diagnostics && <DiagnosticsView data={cell.diagnostics} />}
         {cell.outcome_json === null ? <p>Pending</p> : cell.diagnostics

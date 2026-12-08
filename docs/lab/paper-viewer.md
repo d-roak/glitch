@@ -14,11 +14,30 @@ from `/api/lab/runs/:id` and the hypothesis journal from `/api/lab/funnel`.
 Open a run at `/run/:id` or the hypothesis funnel at `/funnel`. Those paths
 work with the deployed router. Older `/studies/run/:id` and `/studies/funnel`
 links redirect to them. Without `--web-dir`, the server serves the JSON API
-and redirects, plus the plain-text liveness endpoint at `/healthz`.
+and redirects, the two standalone pages below, and the plain-text liveness
+endpoint at `/healthz`.
 The health endpoint returns `ok` after the snapshot has loaded and follows
 the same access checks as viewer pages. Use HEAD to check response headers
 without downloading the body. The offline `ideas funnel` and maker competition HTML
 exports remain available.
+
+## Coverage and calibration availability
+
+The dashboard uses same-origin HTML links under `/api/lab/*`. Forward those
+URLs to Lab with the prefix intact. The pages use the same authentication and
+read-only request handling as the JSON endpoints.
+
+Open `/api/lab/coverage` for the dataset catalog's registered time windows,
+documented gaps, and archive regime boundaries. Dataset IDs are link targets
+from native run cells with a matching registration. The SVG shows the
+registered window and the recorded overlays, and the text lists exact gap
+durations. Where a registration lacks gap or regime metadata the page
+reports it as unavailable. The viewer reads the settled registry metadata
+without reopening source recordings.
+
+Open `/api/lab/calibration/<run_id>` from a run to see its score availability. The
+current viewer has no registered score report reader and displays
+`not computed` for supported runs, with no chart or numeric placeholders.
 
 ## Optional completed-outcome metrics
 

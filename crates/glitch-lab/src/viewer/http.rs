@@ -148,6 +148,26 @@ impl Viewer {
         if route == "/healthz" {
             return response.send("200 OK", "", "text/plain; charset=utf-8", "ok\n");
         }
+        let report = route.strip_prefix("/api/lab").unwrap_or(route);
+        if report == "/coverage" {
+            return response.html(&self.coverage_html);
+        }
+        if let Some(id) = report.strip_prefix("/calibration/") {
+            if run_id(id) && self.api.contains_key(&format!("runs/{id}")) {
+                let badge = if self.mock {
+                    "<p><strong>Mock snapshot · synthetic fixtures</strong></p>"
+                } else {
+                    ""
+                };
+                return response.html(&super::standalone_report(
+                    "Calibration",
+                    &format!(
+                        r#"<p><a href="/strategies/lab/{id}">Run {id}</a></p>{badge}<p>Calibration report: not computed.</p>"#
+                    ),
+                ));
+            }
+            return response.error("404 Not Found", "", "Run not found");
+        }
         if let Some(endpoint) = route.strip_prefix("/api/lab/") {
             return match self.api.get(endpoint) {
                 Some(body) => response.json("200 OK", "", body),
@@ -236,6 +256,10 @@ impl<W: Write> Response<W> {
             serde_json::json!({"error": message}).to_string()
         };
         self.json(status, headers, &body)
+    }
+
+    fn html(self, body: &str) -> io::Result<()> {
+        self.send("200 OK", "", "text/html; charset=utf-8", body)
     }
 
     fn json(self, status: &str, headers: &str, body: &str) -> io::Result<()> {
