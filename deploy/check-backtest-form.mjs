@@ -104,12 +104,15 @@ try {
   const enter = "\uE007"
   const escape = "\uE00C"
 
-  await json(`${session}/window/rect`, "POST", { width: 390, height: 830 })
+  await json(`${session}/goog/cdp/execute`, "POST", {
+    cmd: "Emulation.setDeviceMetricsOverride",
+    params: { width: 390, height: 830, deviceScaleFactor: 1, mobile: false },
+  })
   await json(`${session}/url`, "POST", { url: strategyUrl })
   const editorElement = await until(editor, 30_000, "The strategy editor did not load")
   assert.equal(await execute(`
     const bounds = document.querySelector(".cm-editor").getBoundingClientRect();
-    return bounds.left >= 0 && bounds.right <= innerWidth;
+    return innerWidth === 390 && bounds.left >= 0 && bounds.right <= innerWidth;
   `), true, "The editor extends beyond the phone-width viewport")
   await json(`${session}/element/${editorElement[elementId]}/click`, "POST", {})
   await keys(down(control), down(shift), down("P"), up("P"), up(shift), up(control))
@@ -118,15 +121,18 @@ try {
   await keys(down(escape), up(escape))
   await until(() => execute('return document.activeElement?.classList.contains("cm-content")'),
     5000, "Closing the palette did not return focus to the editor")
-  await keys(down("x"), up("x"))
+  const home = "\uE011"
+  await keys(down(control), down(home), up(home), up(control), down("x"), up("x"))
   await until(() => execute('return document.body.innerText.includes("Unsaved ·")'),
     5000, "The editor did not mark the draft as unsaved")
-  const draft = await execute('return document.querySelector(".cm-content").innerText')
+  const firstLine = () => execute('return document.querySelector(".cm-line")?.textContent')
+  const draftLine = await firstLine()
+  assert.ok(draftLine.startsWith("x"))
   await json(`${session}/refresh`, "POST", {})
   await until(() => execute('return document.body.innerText.includes("Local draft recovered")'),
     30_000, "The draft was not recovered after refresh")
   const recoveredEditor = await until(editor, 30_000, "The recovered editor did not load")
-  assert.equal(await execute('return document.querySelector(".cm-content").innerText'), draft)
+  assert.equal(await firstLine(), draftLine)
   await json(`${session}/element/${recoveredEditor[elementId]}/click`, "POST", {})
   await keys(down(control), down(enter), up(enter), up(control))
   await until(() => execute('return new URLSearchParams(location.search).get("tab") === "backtests"'),
