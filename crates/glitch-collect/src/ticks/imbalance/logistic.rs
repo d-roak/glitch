@@ -1,6 +1,6 @@
 //! Causal finite-horizon direction diagnostics on quality-qualified pairs.
 
-#![allow(clippy::float_arithmetic)] // Statistical estimator only, after the checked boundary.
+#![allow(clippy::disallowed_types, clippy::float_arithmetic)] // Statistical estimator only, after the checked boundary.
 
 use std::{cmp::Ordering, path::Path};
 
