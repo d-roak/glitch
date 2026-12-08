@@ -5,13 +5,17 @@ export GLITCH_FEEDS_MODE=mock GLITCH_FEEDS_HOST=glitch.test
 export GLITCH_LAB_MODE=mock GLITCH_LAB_HOST=lab.test
 export COMPOSE_PROFILES=lab
 export COMPOSE_PROJECT_NAME=glitch-feeds-smoke-$$
+export GLITCH_PROXY_NETWORK="$COMPOSE_PROJECT_NAME-proxy"
+export COMPOSE_FILE=compose.yaml:deploy/proxy.compose.yaml:deploy/smoke-proxy.compose.yaml
 token_directory=$(mktemp -d)
+proxy_network_created=false
 export GLITCH_FEEDS_PROXY_TOKEN_FILE="$token_directory/token"
 export GLITCH_LAB_PROXY_TOKEN_FILE="$token_directory/lab-token"
 cleanup() {
     local status=$?
-    if (( status != 0 )); then docker compose logs --tail 100 feeds lab || true; fi
+    if (( status != 0 )); then docker compose logs --tail 100 feeds lab smoke-proxy || true; fi
     docker compose down --volumes || status=$?
+    if "$proxy_network_created"; then docker network rm "$GLITCH_PROXY_NETWORK" || status=$?; fi
     rm -rf -- "$token_directory"
     exit "$status"
 }
@@ -22,6 +26,8 @@ chmod 0444 "$GLITCH_FEEDS_PROXY_TOKEN_FILE" "$GLITCH_LAB_PROXY_TOKEN_FILE"
 export GLITCH_SMOKE_HOST_PATH="$token_directory/host-only"
 touch "$GLITCH_SMOKE_HOST_PATH"
 
+docker network create "$GLITCH_PROXY_NETWORK"
+proxy_network_created=true
 docker compose up --build --wait --wait-timeout 180
 docker compose exec -T feeds sh -eu -c '
     test "$(id -u)" = 10001
@@ -88,7 +94,7 @@ docker compose exec -T feeds python3 -I -B - < deploy/check-runner-accounting.py
 
 if [[ ${GLITCH_DASHBOARD_BROWSER_SMOKE:-0} == 1 ]]; then
     GLITCH_FEEDS_TEST_IP=$(docker inspect "$(docker compose ps -q feeds)" \
-        --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}') \
+        --format "{{(index .NetworkSettings.Networks \"${COMPOSE_PROJECT_NAME}_default\").IPAddress}}") \
         node deploy/check-backtest-form.mjs
 fi
 
@@ -102,7 +108,7 @@ import time
 token = Path(os.environ["GLITCH_FEEDS_PROXY_TOKEN_FILE"]).read_text().strip()
 
 def request(path, status, payload=None, *, host="glitch.test", origin="https://glitch.test",
-            credential=token, service="feeds", method="GET", extra_header=""):
+            credential=token, service="feeds", method="GET", extra_header="", through_proxy=False):
     command = [
         "docker", "compose", "exec", "-T", service, "curl",
         "--silent", "--show-error", "--noproxy", "*", "--max-time", "5",
@@ -119,8 +125,9 @@ def request(path, status, payload=None, *, host="glitch.test", origin="https://g
         command += ["-H", "@-"]
         header = f"X-Glitch-Proxy-Token: {credential}\n"
     header += extra_header
+    server = "smoke-proxy" if through_proxy else "127.0.0.1"
     response = subprocess.run(
-        command + [f"http://127.0.0.1:8080{path}"],
+        command + [f"http://{server}:8080{path}"],
         input=header, capture_output=True, check=True, text=True,
     ).stdout
     body, code = response.rsplit("\n", 1)
@@ -129,6 +136,9 @@ def request(path, status, payload=None, *, host="glitch.test", origin="https://g
 
 assert 'id="root"' in request("/", 200)
 assert json.loads(request("/api/health", 200))["mock"] is True
+proxy = {"through_proxy": True, "credential": "untrusted-client-value"}
+assert json.loads(request("/api/health", 200, **proxy))["mock"] is True
+assert json.loads(request("/api/lab/studies", 200, host="lab.test", **proxy))["mock"] is True
 request("/api/health", 403, host="unexpected.test")
 request("/", 403, credential=None)
 template = json.loads(request("/api/strategies/breakout", 200))
@@ -136,7 +146,8 @@ draft = {"name": "Container smoke test", "source": template["source"]}
 request("/api/strategies", 403, draft, credential=None)
 request("/api/strategies", 403, draft, credential="0" * 64)
 request("/api/strategies", 403, draft, origin="https://unexpected.test")
-draft = json.loads(request("/api/strategies", 201, draft))
+request("/api/strategies", 403, draft, origin="https://unexpected.test", **proxy)
+draft = json.loads(request("/api/strategies", 201, draft, **proxy))
 def archive_default(feed_id):
     deadline = time.monotonic() + 120
     while time.monotonic() < deadline:
@@ -156,14 +167,14 @@ def enqueue(draft, params=None):
     trial = json.loads(request(f"/api/strategies/{draft['id']}/backtests", 202, {
         "version": draft["version"], "feed_id": default["id"], "start": default["start"],
         "end": default["end"], "fee_bps": 4.5, "params": params,
-    }))
+    }, **proxy))
     return f"/api/backtests/{trial['backtest_id']}"
 
 
 def await_trial(path):
     deadline = time.monotonic() + 140
     while time.monotonic() < deadline:
-        result = json.loads(request(path, 200))
+        result = json.loads(request(path, 200, **proxy))
         if result["state"] not in {"queued", "running"}:
             return result
         time.sleep(0.25)
@@ -206,6 +217,7 @@ def wait_for_restart(previous, count=1):
 before = restart_count()
 result = run_trial(draft)
 assert result["state"] == "done", result
+initial_data_hash = result["data_sha256"]
 assert result["summary"]["trades"] >= 1, result
 assert result["mock"] is True and result["live_eligible"] is False, result
 assert len(result["data_sha256"]) == 64 and len(result["equity"]) == 49, result
@@ -402,6 +414,10 @@ subprocess.run(["docker", "compose", "stop", "strategy-runner"], check=True)
 result = run_trial(draft)
 assert result["state"] == "failed" and "no container connected" in result["error"], result
 assert result["summary"] is None, result
+subprocess.run(["docker", "compose", "start", "strategy-runner"], check=True)
+recovered = run_trial(draft)
+assert recovered["state"] == "done", recovered
+assert recovered["data_sha256"] == initial_data_hash, recovered
 
 lab_token = Path(os.environ["GLITCH_LAB_PROXY_TOKEN_FILE"]).read_text().strip()
 lab = {"service": "lab", "host": "lab.test", "credential": lab_token}
