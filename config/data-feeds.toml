@@ -1,0 +1,205 @@
+# Historical Hyperliquid candle archives documented in strategy-batch-001 and pairs-001.
+
+[[feeds]]
+id = "hl-btc-1h"
+venue = "hyperliquid"
+source = "hyperliquid-mainnet"
+instrument = "BTC"
+dataset = "candles"
+interval_minutes = 60
+timezone = "UTC"
+start = "2026-02-27"
+archive = "datasets/btc-initial-4800h.json"
+format = "hyperliquid_candles"
+
+[[feeds]]
+id = "hl-eth-1h"
+venue = "hyperliquid"
+source = "hyperliquid-mainnet"
+instrument = "ETH"
+dataset = "candles"
+interval_minutes = 60
+timezone = "UTC"
+start = "2026-02-27"
+archive = "datasets/eth-initial-4800h.json"
+format = "hyperliquid_candles"
+
+[[feeds]]
+id = "hl-sol-1h"
+venue = "hyperliquid"
+source = "hyperliquid-mainnet"
+instrument = "SOL"
+dataset = "candles"
+interval_minutes = 60
+timezone = "UTC"
+start = "2026-02-27"
+archive = "datasets/sol-initial-4800h.json"
+format = "hyperliquid_candles"
+
+[[feeds]]
+id = "hl-xyz-gold-1h"
+venue = "hyperliquid"
+source = "hyperliquid-mainnet"
+instrument = "xyz:GOLD"
+dataset = "candles"
+interval_minutes = 60
+timezone = "UTC"
+start = "2026-02-27"
+archive = "reports/rwa-initial/xyz-GOLD-dataset.json"
+format = "hyperliquid_candles"
+
+[[feeds]]
+id = "hl-xyz-silver-1h"
+venue = "hyperliquid"
+source = "hyperliquid-mainnet"
+instrument = "xyz:SILVER"
+dataset = "candles"
+interval_minutes = 60
+timezone = "UTC"
+start = "2026-02-27"
+archive = "reports/rwa-initial/xyz-SILVER-dataset.json"
+format = "hyperliquid_candles"
+
+[[feeds]]
+id = "hl-xyz-cl-1h"
+venue = "hyperliquid"
+source = "hyperliquid-mainnet"
+instrument = "xyz:CL"
+dataset = "candles"
+interval_minutes = 60
+timezone = "UTC"
+start = "2026-02-27"
+archive = "reports/rwa-initial/xyz-CL-dataset.json"
+format = "hyperliquid_candles"
+
+[[feeds]]
+id = "hl-xyz-copper-1h"
+venue = "hyperliquid"
+source = "hyperliquid-mainnet"
+instrument = "xyz:COPPER"
+dataset = "candles"
+interval_minutes = 60
+timezone = "UTC"
+start = "2026-02-27"
+archive = "reports/rwa-initial/xyz-COPPER-dataset.json"
+format = "hyperliquid_candles"
+
+[[feeds]]
+id = "hl-xyz-xyz100-1h"
+venue = "hyperliquid"
+source = "hyperliquid-mainnet"
+instrument = "xyz:XYZ100"
+dataset = "candles"
+interval_minutes = 60
+timezone = "UTC"
+start = "2026-02-27"
+archive = "reports/rwa-initial/xyz-XYZ100-dataset.json"
+format = "hyperliquid_candles"
+
+[[feeds]]
+id = "hl-xyz-nvda-1h"
+venue = "hyperliquid"
+source = "hyperliquid-mainnet"
+instrument = "xyz:NVDA"
+dataset = "candles"
+interval_minutes = 60
+timezone = "UTC"
+start = "2026-02-27"
+archive = "reports/rwa-initial/xyz-NVDA-dataset.json"
+format = "hyperliquid_candles"
+
+[[feeds]]
+id = "hl-xyz-tsla-1h"
+venue = "hyperliquid"
+source = "hyperliquid-mainnet"
+instrument = "xyz:TSLA"
+dataset = "candles"
+interval_minutes = 60
+timezone = "UTC"
+start = "2026-02-27"
+archive = "reports/rwa-initial/xyz-TSLA-dataset.json"
+format = "hyperliquid_candles"
+
+[[feeds]]
+id = "hl-btc-5m"
+venue = "hyperliquid"
+source = "hyperliquid-mainnet"
+instrument = "BTC"
+dataset = "candles"
+interval_minutes = 5
+timezone = "UTC"
+start = "2026-09-02"
+archive = "reports/pairs-001/BTC-dataset.json"
+format = "hyperliquid_candles"
+
+[[feeds]]
+id = "hl-eth-5m"
+venue = "hyperliquid"
+source = "hyperliquid-mainnet"
+instrument = "ETH"
+dataset = "candles"
+interval_minutes = 5
+timezone = "UTC"
+start = "2026-09-02"
+archive = "reports/pairs-001/ETH-dataset.json"
+format = "hyperliquid_candles"
+
+[[feeds]]
+id = "hl-sol-5m"
+venue = "hyperliquid"
+source = "hyperliquid-mainnet"
+instrument = "SOL"
+dataset = "candles"
+interval_minutes = 5
+timezone = "UTC"
+start = "2026-09-02"
+archive = "reports/pairs-001/SOL-dataset.json"
+format = "hyperliquid_candles"
+
+[[feeds]]
+id = "hl-xyz-sp500-5m"
+venue = "hyperliquid"
+source = "hyperliquid-mainnet"
+instrument = "xyz:SP500"
+dataset = "candles"
+interval_minutes = 5
+timezone = "UTC"
+start = "2026-09-02"
+archive = "reports/pairs-001/xyz-SP500-dataset.json"
+format = "hyperliquid_candles"
+
+[[feeds]]
+id = "hl-xyz-xyz100-5m"
+venue = "hyperliquid"
+source = "hyperliquid-mainnet"
+instrument = "xyz:XYZ100"
+dataset = "candles"
+interval_minutes = 5
+timezone = "UTC"
+start = "2026-09-02"
+archive = "reports/pairs-001/xyz-XYZ100-dataset.json"
+format = "hyperliquid_candles"
+
+[[feeds]]
+id = "hl-xyz-gold-5m"
+venue = "hyperliquid"
+source = "hyperliquid-mainnet"
+instrument = "xyz:GOLD"
+dataset = "candles"
+interval_minutes = 5
+timezone = "UTC"
+start = "2026-09-02"
+archive = "reports/pairs-001/xyz-GOLD-dataset.json"
+format = "hyperliquid_candles"
+
+[[feeds]]
+id = "hl-xyz-silver-5m"
+venue = "hyperliquid"
+source = "hyperliquid-mainnet"
+instrument = "xyz:SILVER"
+dataset = "candles"
+interval_minutes = 5
+timezone = "UTC"
+start = "2026-09-02"
+archive = "reports/pairs-001/xyz-SILVER-dataset.json"
+format = "hyperliquid_candles"
