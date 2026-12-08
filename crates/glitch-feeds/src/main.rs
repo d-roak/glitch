@@ -3,6 +3,7 @@ mod binance;
 mod coinbase;
 mod coverage;
 mod custom_candles;
+mod evm_quotes;
 mod freshness;
 mod http;
 mod markets;
