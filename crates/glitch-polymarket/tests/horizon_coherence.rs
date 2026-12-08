@@ -104,3 +104,133 @@ fn rejects_incompatible_payoffs_and_unbound_or_asynchronous_bounds() {
     let b = (&medium, &bounds(&medium, NOW, "0.4", "0.5"));
     assert_eq!(horizon_coherence(a, b, d("1.01")), Err(Error::Buffer));
 }
+
+mod archived_books {
+    use super::*;
+    use glitch_polymarket::{Book, DatedHorizonBooks, Level, QuoteTime, horizon_book_coherence};
+
+    fn ask(market: &Market, up: bool, time: u64, price: &str, size: &str) -> Book {
+        let spec = market.spec();
+        Book::new(
+            spec.condition_id.clone(),
+            if up {
+                spec.up_token.clone()
+            } else {
+                spec.down_token.clone()
+            },
+            time,
+            time + 1,
+            vec![],
+            vec![Level::new(d(price), d(size)).unwrap()],
+        )
+        .unwrap()
+    }
+
+    fn dated<'a>(market: &'a Market, up: &'a Book, down: &'a Book) -> DatedHorizonBooks<'a> {
+        DatedHorizonBooks {
+            market,
+            up,
+            down,
+            fee_evidence_id: "fixture:dated-fees",
+            fee_from_ms: NOW - 10,
+            fee_until_ms: NOW + 10,
+        }
+    }
+
+    #[test]
+    fn uses_depth_fees_and_exact_cost_threshold() {
+        let short = Market::new(spec(300_000, 1, "100")).unwrap();
+        let medium = Market::new(spec(900_000, 2, "101")).unwrap();
+        let a_up = Book::new(
+            short.spec().condition_id.clone(),
+            short.spec().up_token.clone(),
+            NOW,
+            NOW + 1,
+            vec![],
+            vec![
+                Level::new(d("0.3"), d("2")).unwrap(),
+                Level::new(d("0.4"), d("3")).unwrap(),
+            ],
+        )
+        .unwrap();
+        let a_down = ask(&short, false, NOW, "0.65", "5");
+        let b_up = ask(&medium, true, NOW, "0.65", "5");
+        let b_down = ask(&medium, false, NOW, "0.4", "5");
+        let a = dated(&short, &a_up, &a_down);
+        let b = dated(&medium, &b_up, &b_down);
+        let time = QuoteTime {
+            now_ms: NOW + 1,
+            max_age_ms: 1,
+        };
+
+        let result = horizon_book_coherence(a, b, d("5"), time, d("0.20724")).unwrap();
+        assert_eq!(result.left_up.fee, d("0.0798"));
+        assert_eq!(result.left_up.notional, d("1.8"));
+        assert_eq!(result.right_down.fee, d("0.084"));
+        assert_eq!(result.diagnostic.gap, d("0.20724"));
+        assert!(!result.diagnostic.exceeds_cost);
+        assert!(
+            horizon_book_coherence(b, a, d("5"), time, d("0.207239"))
+                .unwrap()
+                .diagnostic
+                .exceeds_cost
+        );
+        assert_eq!(result.label, "same_close_book_diagnostic");
+        assert_eq!(result.source_ms, NOW);
+        assert_eq!(result.decision_ms, NOW + 1);
+        assert_eq!(result.fee_evidence_ids, ["fixture:dated-fees"; 2]);
+    }
+
+    #[test]
+    fn rejects_thin_future_misbound_and_out_of_regime_books() {
+        let short = Market::new(spec(300_000, 1, "100")).unwrap();
+        let medium = Market::new(spec(900_000, 2, "101")).unwrap();
+        let a_up = ask(&short, true, NOW, "0.4", "5");
+        let a_down = ask(&short, false, NOW, "0.65", "5");
+        let b_up = ask(&medium, true, NOW, "0.65", "5");
+        let thin = ask(&medium, false, NOW, "0.4", "4");
+        let future = ask(&medium, false, NOW + 1, "0.4", "5");
+        let stale = ask(&medium, false, NOW - 1, "0.4", "5");
+        let b_down = ask(&medium, false, NOW, "0.4", "5");
+        let crossed = ask(&medium, true, NOW, "0.4", "5");
+        let a = dated(&short, &a_up, &a_down);
+        let b = dated(&medium, &b_up, &b_down);
+        let time = QuoteTime {
+            now_ms: NOW + 1,
+            max_age_ms: 2,
+        };
+        for (invalid, error) in [
+            (dated(&medium, &b_up, &thin), Error::Depth),
+            (dated(&medium, &b_up, &future), Error::Timing),
+            (dated(&medium, &b_up, &stale), Error::Timing),
+            (dated(&medium, &b_down, &b_up), Error::Identity),
+            (dated(&medium, &crossed, &b_down), Error::Probability),
+            (
+                DatedHorizonBooks {
+                    fee_until_ms: NOW + 1,
+                    ..b
+                },
+                Error::Timing,
+            ),
+            (
+                DatedHorizonBooks {
+                    fee_from_ms: NOW + 1,
+                    ..b
+                },
+                Error::Timing,
+            ),
+            (
+                DatedHorizonBooks {
+                    fee_evidence_id: "",
+                    ..b
+                },
+                Error::Rules,
+            ),
+        ] {
+            assert_eq!(
+                horizon_book_coherence(a, invalid, d("5"), time, d("0")).unwrap_err(),
+                error
+            );
+        }
+    }
+}

@@ -5,11 +5,13 @@ use dec::{Context, Rounding};
 pub mod binary_book;
 mod costs;
 mod execution_risk;
+mod horizon_books;
 pub mod shared_binary;
 pub use execution_risk::{
     EXECUTION_RISK_ENGINE_ID, ExecutionRiskGrid, ExecutionRiskPricing, ExecutionRiskReport,
     ExecutionRiskRow, PairedBooks, RiskPoint,
 };
+pub use horizon_books::{DatedHorizonBooks, HorizonBookDiagnostic, horizon_book_coherence};
 mod paper;
 pub use costs::{COST_GRID_ENGINE_ID, CostGrid, CostMetrics, CostReport, CostRole, CostRow};
 mod settlement;
