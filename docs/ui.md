@@ -71,9 +71,9 @@ chart labels the API's reference mid and uses a logarithmic base-size axis.
 Unavailable quote sides break their own chart lines, and the stats panel shows
 the units reported by each venue.
 
-The #607 pool adapters still need integration with the shared market API.
-The pool UI expects venue `/book` to return a `quotes` list with base size,
-source time, and bid/ask objects using the same side statuses as pair quotes.
-It uses pair `/depth` for cumulative liquidity. The browser test exercises
-that proposed pool shape through a test-only API; the dashboard has no
-fixture fallback.
+Compose mock mode exposes ETH/USDC pAMM ladders from the block-pinned
+EVM sampler. The ladder retains the block, source time, fee assumption,
+quoter gas units, missing sides, and failed exact-input samples. The browser
+smoke visits both pAMM venues through the authenticated feeds API. Pool depth,
+time-series quotes, candles, trades, and stats are unavailable from this
+sampler. AMM adapters and real market discovery remain outside this slice.

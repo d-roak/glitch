@@ -4,17 +4,11 @@ import { once } from "node:events"
 import { readFile } from "node:fs/promises"
 import { createServer, request } from "node:http"
 import { setTimeout as delay } from "node:timers/promises"
-import { checkMarketBrowser, marketBrowserFixture } from "./market-browser-fixture.mjs"
+import { checkMarketBrowser } from "./check-markets-browser.mjs"
 
 const token = (await readFile(process.env.GLITCH_FEEDS_PROXY_TOKEN_FILE, "utf8")).trim()
 const host = "glitch.test"
 const proxy = createServer((incoming, outgoing) => {
-  const market = incoming.method === "GET" && marketBrowserFixture(incoming.url)
-  if (market) {
-    outgoing.writeHead(200, { "content-type": "application/json" })
-    outgoing.end(JSON.stringify(market))
-    return
-  }
   // Emulate the authenticated TLS proxy using the CI container's private IP.
   const upstream = request({
     host: process.env.GLITCH_FEEDS_TEST_IP, port: 8080,

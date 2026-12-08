@@ -1,0 +1,38 @@
+export async function checkMarketBrowser({ base, execute, visit, until, assert }) {
+  await visit(`${base}/data/markets`)
+  await until(() => execute('return document.body.innerText.includes("MOCK DATA") && document.body.innerText.includes("mock-pamm-a")'),
+    10000, "Market catalog did not render the mock feeds API")
+  await visit(`${base}/data/markets/ETH-USDC`)
+  await until(() => execute('return [...document.querySelectorAll("main *")].filter(node => node.childElementCount === 0 && node.textContent === "Not supported").length >= 2'),
+    10000, "ETH/USDC quote history and depth did not report unsupported")
+  await visit(`${base}/data/markets/BTC-USD`)
+  await until(() => execute('return document.body.innerText.includes("Tightest") && Boolean(document.querySelector(\'[aria-label="Ranked venue quotes"]\'))'),
+    10000, "Cross-venue rankings did not load")
+  assert.equal(await execute('return document.documentElement.scrollWidth <= innerWidth'), true, "Market comparison overflows on a phone")
+  await execute(`[...document.querySelectorAll("button")].find(button => button.textContent.trim() === "Hyperliquid").click()`)
+  await until(() => execute('return !document.querySelector(\'[aria-label="Ranked venue quotes"]\').textContent.includes("Hyperliquid")'),
+    5000, "Venue toggle did not update rankings")
+  await visit(`${base}/data/markets/BTC-USD/hyperliquid`)
+  await until(() => execute('return Boolean(document.querySelector("canvas")) && document.body.innerText.includes("Mid ")'),
+    10000, "Candles and book did not load under the feeds CSP")
+  await execute(`[...document.querySelectorAll("button")].find(button => button.textContent.trim() === "15m").click()`)
+  await until(() => execute('return Boolean(document.querySelector("canvas")) && document.querySelector(\'button[aria-pressed="true"]\').textContent.trim() === "15m"'),
+    10000, "The interval switch did not reload the candle chart")
+  assert.equal(await execute('return document.documentElement.scrollWidth <= innerWidth'), true, "Venue chart overflows on a phone")
+  await execute(`[...document.querySelectorAll("button")].find(button => button.textContent.trim() === "Trades").click()`)
+  await until(() => execute('return Boolean(document.querySelector(\'[aria-label="Recent trades"]\'))'), 5000, "Trade tab did not load")
+  for (const venue of ["mock-pamm-a", "mock-pamm-b"]) {
+    await visit(`${base}/data/markets/ETH-USDC/${venue}`)
+    await until(() => execute(`const ladder = document.querySelector('[aria-label="Pool quote ladder"]');
+      return Boolean(ladder?.textContent.includes("Missing")) && document.body.innerText.includes("Block 0x1500000")
+        && document.body.innerText.includes("Stale") && document.body.innerText.includes("Pool depth")
+        && document.body.innerText.includes("Not supported")`),
+      10000, "Block-pinned ladder, missing side or unavailable depth did not render")
+    assert.equal(await execute(`return Boolean(document.querySelector('[aria-label="Order book levels"]'))`), false)
+    assert.equal(await execute('return document.documentElement.scrollWidth <= innerWidth'), true, "Pool ladder overflows on a phone")
+    if (venue === "mock-pamm-b") {
+      await execute(`[...document.querySelectorAll('summary')].find(node => node.textContent.includes("Failed quote requests (2)")).click()`)
+      assert.equal(await execute(`return document.querySelector('[aria-label="Failed pool quotes"]').innerText.includes("reverted")`), true)
+    }
+  }
+}

@@ -4,7 +4,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import {
   marketEndpoint, readBook, readCandles, readDepth, readLadder, readStats, readTrades,
-  type Book, type Interval, type Pair, type Stats, type Venue,
+  type Book, type Interval, type Ladder, type Pair, type Stats, type Venue,
 } from "./api"
 import { groupBook, number, statusLabel, time } from "./model"
 import { controlStyle, MarketPanel, MarketResult } from "./shared"
@@ -92,17 +92,40 @@ function VenueLiquidity({ pair, venue, endpoint }: { pair: Pair; venue: Venue; e
       </Table> : <p className="text-sm text-muted-foreground">No recent trades.</p>}</MarketResult>
       : venue.kind === "clob" ? <MarketResult result={book}>{data => <OrderBook book={data} base={pair.base} />}</MarketResult>
       : <>
-        <MarketResult result={ladder}>{data => data.length ? <Table aria-label="Pool quote ladder">
-          <TableHeader><TableRow><TableHead>Size ({pair.base})</TableHead><TableHead>Bid</TableHead><TableHead>Ask</TableHead><TableHead>Source (UTC)</TableHead></TableRow></TableHeader>
-          <TableBody>{[...data].sort((a, b) => a.size - b.size).map((level, i) =>
-            <TableRow key={i} className="font-mono text-xs">
-              <TableCell>{number(level.size)}</TableCell><TableCell>{level.bid.price === null ? statusLabel[level.bid.status] : number(level.bid.price)}</TableCell><TableCell>{level.ask.price === null ? statusLabel[level.ask.status] : number(level.ask.price)}</TableCell>
-              <TableCell>{time(level.source_time_ms).slice(0, 19)}</TableCell>
-            </TableRow>)}</TableBody>
-        </Table> : <p className="text-sm text-muted-foreground">No pool quotes.</p>}</MarketResult>
+        <MarketResult result={ladder}>{data => <PoolLadder data={data} base={pair.base} />}</MarketResult>
         <PoolDepth pair={pair} venue={venue} />
       </>}
   </MarketPanel>
+}
+
+function PoolLadder({ data, base }: { data: Ladder; base: string }) {
+  const showGas = data.quotes.some(level => level.gasUnits !== null)
+  return <>
+    {data.block && <p className="text-xs text-muted-foreground">Block {data.block}</p>}
+    {data.feeLabel && <p className="text-xs text-muted-foreground">{data.feeLabel}</p>}
+    {data.quotes.length ? <Table aria-label="Pool quote ladder">
+      <TableHeader><TableRow><TableHead>Size ({base})</TableHead><TableHead>Bid</TableHead><TableHead>Ask</TableHead><TableHead>Source (UTC)</TableHead>
+        {showGas && <TableHead>Quoter gas units</TableHead>}
+      </TableRow></TableHeader>
+      <TableBody>{[...data.quotes].sort((a, b) => Number(a.size) - Number(b.size)).map((level, i) =>
+        <TableRow key={i} className="font-mono text-xs">
+          <TableCell>{level.size}</TableCell><TableCell>{level.bid.price === null ? statusLabel[level.bid.status] : number(level.bid.price)}</TableCell>
+          <TableCell>{level.ask.price === null ? statusLabel[level.ask.status] : number(level.ask.price)}</TableCell>
+          <TableCell>{time(level.source_time_ms).slice(0, 19)}</TableCell>
+          {showGas && <TableCell>{level.gasUnits ?? "Missing"}</TableCell>}
+        </TableRow>)}</TableBody>
+    </Table> : <p className="text-sm text-muted-foreground">No pool quotes.</p>}
+    {data.failures.length > 0 && <details>
+      <summary className="text-sm">Failed quote requests ({data.failures.length})</summary>
+      <Table aria-label="Failed pool quotes">
+        <TableHeader><TableRow><TableHead>Input token</TableHead><TableHead>Atomic input</TableHead><TableHead>Reason</TableHead><TableHead>Source (UTC)</TableHead></TableRow></TableHeader>
+        <TableBody>{data.failures.map((failure, i) => <TableRow key={i} className="font-mono text-xs">
+          <TableCell>{failure.tokenIn}</TableCell><TableCell>{failure.amountInAtomic}</TableCell>
+          <TableCell>{failure.reason.replaceAll("_", " ")}</TableCell><TableCell>{time(failure.source_time_ms).slice(0, 19)}</TableCell>
+        </TableRow>)}</TableBody>
+      </Table>
+    </details>}
+  </>
 }
 
 function PoolDepth({ pair, venue }: { pair: Pair; venue: Venue }) {

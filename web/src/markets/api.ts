@@ -52,7 +52,12 @@ export type Depth = {
     asks: DepthPoint[]
   }[]
 }
-export type Ladder = { size: number; bid: QuoteSide; ask: QuoteSide; source_time_ms: number }[]
+export type Ladder = {
+  block: string | null
+  feeLabel: string | null
+  quotes: { size: string; bid: QuoteSide; ask: QuoteSide; source_time_ms: number; gasUnits: string | null }[]
+  failures: { tokenIn: string; amountInAtomic: string; source_time_ms: number; reason: string }[]
+}
 
 export const marketSegment = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/
 
@@ -242,9 +247,25 @@ export const readDepth = reader<Depth>(value => ({
   })),
 }))
 
-// Shared-market integration of the pool connectors remains pending. /book for
-// these venues carries sampled quotes in base size, separate from pair depth.
-export const readLadder = reader<Ladder>(value => list(value.quotes, row => ({
-  size: positive(row.size), source_time_ms: timestamp(row.source_time_ms),
-  bid: quoteSide(row.bid), ask: quoteSide(row.ask),
-})))
+function hexQuantity(value: unknown): string {
+  const quantity = text(value)
+  if (!/^0x(?:0|[1-9a-f][0-9a-f]*)$/.test(quantity)) invalid()
+  return quantity
+}
+
+export const readLadder = reader<Ladder>(value => ({
+  block: value.block === undefined ? null : hexQuantity(value.block),
+  feeLabel: value.fee === undefined ? null : text(object(value.fee).label),
+  quotes: list(value.quotes, row => {
+    const size = text(row.size)
+    positive(size)
+    return {
+      size, source_time_ms: timestamp(row.source_time_ms), bid: quoteSide(row.bid), ask: quoteSide(row.ask),
+      gasUnits: row.quoter_gas_units === undefined ? null : BigInt(hexQuantity(row.quoter_gas_units)).toString(),
+    }
+  }),
+  failures: value.failures === undefined ? [] : list(value.failures, row => ({
+    tokenIn: text(row.token_in), amountInAtomic: text(row.amount_in_atomic),
+    source_time_ms: timestamp(row.source_time_ms), reason: text(row.reason),
+  })),
+}))
