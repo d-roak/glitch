@@ -6,6 +6,8 @@ Research Hyperliquid crypto/RWA perpetual algorithms and Polymarket BTC/ETH/SOL 
 
 ## Repository map
 
+- `crates/glitch-host/`: separate authenticated, read-only Docker inventory and redacted container logs API.
+
 - `crates/glitch-web`: shared local and tailnet bind policy and dashboard bundle serving.
 
 - `crates/glitch-num/`: exact decimals, explicit rounding, and integer ticks and lots.
