@@ -159,6 +159,11 @@ fn load_assets(
 
 impl File {
     pub fn write_response(&self, mut output: impl io::Write) -> io::Result<()> {
+        self.write_headers(&mut output)?;
+        output.write_all(&self.body)
+    }
+
+    pub fn write_headers(&self, mut output: impl io::Write) -> io::Result<()> {
         write!(
             output,
             "HTTP/1.1 200 OK\r\nContent-Type: {}\r\nContent-Length: {}\r\n\
@@ -168,8 +173,7 @@ impl File {
             self.content_type,
             self.body.len(),
             self.cache_control,
-        )?;
-        output.write_all(&self.body)
+        )
     }
 
     fn load(path: &Path, content_type: &'static str, immutable: bool) -> io::Result<Self> {
