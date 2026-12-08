@@ -179,6 +179,49 @@ try {
       element => element.textContent.trim());
     return labels.includes("done") && labels.includes("MOCK") && labels.includes("Equity");
   `), 20_000, "The dashboard did not render the completed mock result")
+  async function submitResearchForm(buttonLabel, values) {
+    return execute(`
+      const button = [...document.querySelectorAll("form button")].find(
+        item => item.textContent.trim() === ${JSON.stringify(buttonLabel)} && !item.disabled
+      );
+      if (!button) return false;
+      for (const [name, value] of Object.entries(${JSON.stringify(values)})) {
+        button.form.elements.namedItem(name).value = value;
+      }
+      button.click();
+      return true;
+    `)
+  }
+  await until(() => submitResearchForm("Add note", { body: "Inspect archive gaps" }),
+    5000, "The dashboard did not offer run notes")
+  await until(() => execute('return document.body.innerText.includes("Inspect archive gaps")'),
+    5000, "The saved note was not displayed")
+
+  await json(`${session}/url`, "POST", { url: `${base}/strategies?view=gates` })
+  const clickButton = label => execute(`
+    const button = [...document.querySelectorAll("button")].find(
+      item => item.textContent.trim() === ${JSON.stringify(label)} && !item.disabled
+    );
+    button?.click();
+    return Boolean(button);
+  `)
+  await until(() => clickButton("Add hypothesis"), 5000, "The funnel did not offer drafts")
+  assert.equal(await submitResearchForm("Save draft", {
+    hypothesis: "Breakout persistence", rationale: "Momentum", failure_mode: "Fees erase the edge",
+  }), true)
+  await until(() => execute(`
+    const draft = [...document.querySelectorAll("details")].find(
+      item => item.querySelector("summary")?.textContent === "Breakout persistence"
+    );
+    if (!draft) return false;
+    draft.open = true;
+    return true;
+  `), 5000, "The saved hypothesis was not displayed")
+  assert.equal(await clickButton("Edit hypothesis"), true)
+  assert.equal(await submitResearchForm("Save draft", { hypothesis: "Breakout persistence after fees" }), true)
+  await until(() => execute('return document.body.innerText.includes("Breakout persistence after fees")'),
+    5000, "The revised hypothesis was not displayed")
+
 } finally {
   try {
     if (session) await json(session, "DELETE")

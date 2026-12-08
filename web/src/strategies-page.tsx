@@ -1,3 +1,4 @@
+import { HypothesisDrafts, RunNotes } from "./research-notes"
 import { lazy, Suspense, useEffect, useState, type ComponentProps, type FormEvent } from "react"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { LabPage } from "./lab-page"
@@ -245,7 +246,7 @@ function useRunDetail(id: string, revision: number) {
   return { run, error, retry: () => setRetry(value => value + 1) }
 }
 
-function RunPanel({ result, cancel, busy }: { result: ReturnType<typeof useRunDetail>; cancel: () => void; busy: boolean }) {
+function RunPanel({ id, result, cancel, busy }: { id: string; result: ReturnType<typeof useRunDetail>; cancel: () => void; busy: boolean }) {
   const { run, error, retry } = result
   return <div className="grid min-w-0 content-start gap-2">
     <Failure error={error} />
@@ -254,6 +255,7 @@ function RunPanel({ result, cancel, busy }: { result: ReturnType<typeof useRunDe
     {run && <>
       {activeRun(run.state) && <Button type="button" variant="outline" disabled={busy || Boolean(error)} onClick={cancel} className="justify-self-start">Cancel trial #{run.trial_number}</Button>}
       <StrategyResult run={run} />
+      <RunNotes id={id} />
     </>}
   </div>
 }
@@ -267,8 +269,8 @@ function RunResults({ primary, comparison, revision, busy, cancel }: {
   return <>
     {runs.length > 0 && <PerformanceRadar runs={runs} />}
     <div className={comparison ? "grid min-w-0 gap-4 lg:grid-cols-2" : "grid min-w-0 gap-4"}>
-      <RunPanel result={first} busy={busy} cancel={() => cancel(primary)} />
-      {comparison && <RunPanel result={second} busy={busy} cancel={() => cancel(comparison)} />}
+      <RunPanel id={primary} result={first} busy={busy} cancel={() => cancel(primary)} />
+      {comparison && <RunPanel id={comparison} result={second} busy={busy} cancel={() => cancel(comparison)} />}
     </div>
   </>
 }
@@ -576,7 +578,7 @@ export function StrategiesPage({ id, params, navigate }: {
     {catalog === "all" ? <>
       <StrategyList navigate={navigate} />
       <LabPage key="studies" path="/studies" />
-    </> : catalog === "gates" ? <LabPage key="gates" path="/funnel" />
+    </> : catalog === "gates" ? <><HypothesisDrafts /><LabPage key="gates" path="/funnel" /></>
       : <><DashboardBacktests /><h2 className="text-lg font-semibold">Lab runs</h2>
         <LabPage key="runs" path="/runs" />
         {params.get("report") === "compare"

@@ -326,6 +326,14 @@ pub fn route(
             Ok(error(405, "method not allowed"))
         };
     }
+    if query.is_empty()
+        && let Some(id) = path
+            .strip_prefix("/api/backtests/")
+            .and_then(|tail| tail.strip_suffix("/notes"))
+            .and_then(positive_id)
+    {
+        return crate::research_notes::notes(queue, method, id, body);
+    }
     if !query.is_empty() || !body.is_empty() {
         return Ok(error(400, "unexpected query or body"));
     }
@@ -345,7 +353,7 @@ pub fn route(
     }
 }
 
-fn positive_id(token: &str) -> Option<i64> {
+pub(crate) fn positive_id(token: &str) -> Option<i64> {
     token
         .bytes()
         .all(|c| c.is_ascii_digit())
@@ -536,6 +544,87 @@ mod tests {
             body.len()
         );
         api.respond(&header, body.as_bytes(), "localhost:8080")
+    }
+
+    #[test]
+    fn research_drafts_and_notes_use_the_write_guard_and_preserve_runs() -> Result<()> {
+        let api = api(Queue::new(Connection::open_in_memory()?)?, true)?;
+        let ideas = "/api/strategies/ideas";
+        let draft = json!({
+            "hypothesis": "Breakouts persist",
+            "rationale": "Momentum",
+            "failure_mode": "Costs exceed the edge"
+        });
+        assert_eq!(send(&api, "POST", ideas, Some(draft.clone()), false).0, 403);
+        assert_eq!(send(&api, "GET", ideas, None, true).1["ideas"], json!([]));
+        let (status, created) = send(&api, "POST", ideas, Some(draft), true);
+        assert_eq!(status, 201);
+        let draft_id = created["id"].as_str().ok_or("missing draft ID")?;
+        let path = format!("{ideas}/{draft_id}");
+        let edit = json!({
+            "revision": 1,
+            "hypothesis": "Breakouts persist after fees",
+            "rationale": "Momentum",
+            "failure_mode": "Costs exceed the edge"
+        });
+        assert_eq!(send(&api, "PUT", &path, Some(edit.clone()), false).0, 403);
+        assert_eq!(send(&api, "PUT", &path, Some(edit.clone()), true).0, 200);
+        assert_eq!(send(&api, "PUT", &path, Some(edit), true).0, 409);
+        let (_, list) = send(&api, "GET", ideas, None, true);
+        assert_eq!(list["ideas"][0]["revision"], 2);
+        assert_eq!(
+            list["ideas"][0]["hypothesis"],
+            "Breakouts persist after fees"
+        );
+
+        let note = json!({"body": "Check outlier fills"});
+        assert_eq!(
+            send(
+                &api,
+                "POST",
+                "/api/backtests/999/notes",
+                Some(note.clone()),
+                true
+            )
+            .0,
+            404
+        );
+        let (_, template) = send(&api, "GET", "/api/strategies/breakout", None, true);
+        let id = queue_trial(&api, "breakout", &template["version"])?;
+        let run = format!("/api/backtests/{id}");
+        let notes = format!("{run}/notes");
+        let before = send(&api, "GET", &run, None, true);
+        assert_eq!(send(&api, "POST", &notes, Some(note.clone()), false).0, 403);
+        assert_eq!(
+            send(
+                &api,
+                "POST",
+                &notes,
+                Some(json!({"body": " ", "overwrite": true})),
+                true
+            )
+            .0,
+            400
+        );
+        assert_eq!(send(&api, "GET", &notes, None, true).1["notes"], json!([]));
+        assert_eq!(send(&api, "POST", &notes, Some(note), true).0, 201);
+        assert_eq!(
+            send(
+                &api,
+                "POST",
+                &notes,
+                Some(json!({"body": "Correction: check archive gaps"})),
+                true
+            )
+            .0,
+            201
+        );
+        assert_eq!(send(&api, "DELETE", &notes, None, true).0, 405);
+        let (_, result) = send(&api, "GET", &notes, None, true);
+        assert_eq!(result["notes"][0]["body"], "Correction: check archive gaps");
+        assert_eq!(result["notes"][1]["body"], "Check outlier fills");
+        assert_eq!(send(&api, "GET", &run, None, true), before);
+        Ok(())
     }
 
     fn request(version: &Value, id: &str) -> Value {

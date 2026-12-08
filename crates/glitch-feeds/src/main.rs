@@ -8,6 +8,7 @@ mod http;
 mod markets;
 mod mock;
 mod queue;
+mod research_notes;
 mod sandbox_runner;
 mod strategies;
 mod user_feeds;
