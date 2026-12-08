@@ -128,6 +128,14 @@ function Archive({ report }: { report: ArchiveReport }) {
 
 export function RunPage({ run }: { run: RunDetail }) {
   const summary = run.summary
+  if (run.kind === "dashboard") return <Card>
+    <CardHeader><CardTitle>Dashboard backtest</CardTitle></CardHeader>
+    <CardContent className="grid gap-3 text-sm">
+      <p><Evidence value={summary.evidence} /> Trial {run.trial_number} · Strategy {run.strategy_id}</p>
+      <RawDetails title="Recorded inputs" text={run.inputs_json} />
+      {run.outcome_json === null ? <p>Awaiting a terminal result</p> : <JsonBlock text={run.outcome_json} />}
+    </CardContent>
+  </Card>
   return <>
     <Card>
       <CardHeader><CardTitle>{summary.study ?? "Registry study"}</CardTitle></CardHeader>

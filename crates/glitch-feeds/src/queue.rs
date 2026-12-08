@@ -52,10 +52,15 @@ pub(crate) enum Cancel {
     Missing,
 }
 
-pub(crate) struct Queue(Mutex<Connection>);
+pub(crate) struct Queue(Mutex<Connection>, Option<Mutex<glitch_store::Registry>>);
 
 impl Queue {
-    pub fn new(mut db: Connection) -> Result<Self> {
+    #[cfg(test)]
+    pub fn new(db: Connection) -> Result<Self> {
+        Self::open(db, None)
+    }
+
+    pub fn open(mut db: Connection, evidence: Option<glitch_store::Registry>) -> Result<Self> {
         db.execute_batch("
             CREATE TABLE IF NOT EXISTS user_feeds (
                 id TEXT PRIMARY KEY NOT NULL,
@@ -136,7 +141,27 @@ impl Queue {
         }
         crate::strategies::initialize(&mut db)?;
         crate::backtests::initialize(&db)?;
-        Ok(Self(Mutex::new(db)))
+        let queue = Self(Mutex::new(db), evidence.map(Mutex::new));
+        queue.sync_evidence(&*queue.db()?)?;
+        Ok(queue)
+    }
+
+    pub(crate) fn sync_evidence(&self, db: &Connection) -> Result<()> {
+        if let Some(evidence) = &self.1 {
+            let mut registry = evidence
+                .lock()
+                .map_err(|_| "evidence database lock poisoned")?;
+            crate::backtests::evidence::sync(db, &mut registry)?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn evidence(&self) -> Result<MutexGuard<'_, glitch_store::Registry>> {
+        self.1
+            .as_ref()
+            .ok_or("evidence database unavailable")?
+            .lock()
+            .map_err(|_| "evidence database lock poisoned".into())
     }
 
     pub(crate) fn db(&self) -> Result<MutexGuard<'_, Connection>> {

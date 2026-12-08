@@ -34,7 +34,7 @@ use rusqlite::Connection;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
-const USAGE: &str = "usage: glitch-feeds serve REGISTRY ARCHIVE_ROOT JOBS.sqlite3 [BIND] [WORKERS] [MIN_FREE_BYTES] [--allowed-host HOST]... [--web-dir DIR] [--allow-wildcard --proxy-token-file FILE] [--mock]";
+const USAGE: &str = "usage: glitch-feeds serve REGISTRY ARCHIVE_ROOT JOBS.sqlite3 [BIND] [WORKERS] [MIN_FREE_BYTES] [--allowed-host HOST]... [--web-dir DIR] [--allow-wildcard --proxy-token-file FILE] [--research-registry FILE | --mock]";
 
 struct ServeOptions {
     bind: SocketAddr,
@@ -44,6 +44,7 @@ struct ServeOptions {
     proxy_token: Option<String>,
     web_dir: Option<PathBuf>,
     mock: bool,
+    research_registry: Option<PathBuf>,
 }
 
 impl ServeOptions {
@@ -55,6 +56,7 @@ impl ServeOptions {
         let mut wildcard = false;
         let mut proxy_token_file = None;
         let mut mock = false;
+        let mut research_registry = None;
         while let Some(arg) = args.next() {
             match arg.as_str() {
                 "--allowed-host" => {
@@ -74,6 +76,14 @@ impl ServeOptions {
                 }
                 "--proxy-token-file" if proxy_token_file.is_none() => {
                     proxy_token_file = Some(args.next().ok_or("missing --proxy-token-file value")?);
+                }
+                "--research-registry" if research_registry.is_none() => {
+                    let path = args
+                        .next()
+                        .filter(|path| !path.is_empty() && !path.starts_with("--"));
+                    research_registry = Some(PathBuf::from(
+                        path.ok_or("missing --research-registry file")?,
+                    ));
                 }
                 "--mock" if !mock => mock = true,
                 "--allow-wildcard" if !wildcard => wildcard = true,
@@ -102,7 +112,10 @@ impl ServeOptions {
         };
         let workers = positional.next().unwrap_or("2").parse()?;
         let min_free_bytes = positional.next().unwrap_or("1073741824").parse()?;
-        if !(1..=16).contains(&workers) || positional.next().is_some() {
+        if !(1..=16).contains(&workers)
+            || positional.next().is_some()
+            || (mock && research_registry.is_some())
+        {
             return Err(USAGE.into());
         }
         Ok(Self {
@@ -113,6 +126,7 @@ impl ServeOptions {
             proxy_token,
             web_dir,
             mock,
+            research_registry,
         })
     }
 }
@@ -153,7 +167,20 @@ fn main() -> Result<()> {
         .truncate(false)
         .open(&database)?;
     guard.try_lock()?;
-    let queue = Queue::new(Connection::open(&database)?)?;
+    let evidence_path = options.research_registry.unwrap_or_else(|| {
+        Path::new(&database).with_file_name(if options.mock {
+            "mock-research.sqlite3"
+        } else {
+            "registry.sqlite3"
+        })
+    });
+    if !options.mock && mock::is_mock_path(&evidence_path) {
+        return Err("real feed workers cannot open mock research evidence".into());
+    }
+    let queue = Queue::open(
+        Connection::open(&database)?,
+        Some(glitch_store::Registry::open_rw(&evidence_path)?),
+    )?;
     if options.mock && queue.list()?.is_empty() {
         let now = now_ms()?;
         let period = Period::containing(now / freshness::MINUTE_MS)?;

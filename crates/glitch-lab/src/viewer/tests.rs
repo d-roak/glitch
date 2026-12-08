@@ -18,6 +18,46 @@ fn response(viewer: &Viewer, method: &str, path: &str, host: &str) -> String {
 }
 
 #[test]
+fn dashboard_trial_appears_in_runs_and_ledger() {
+    use crate::evidence::dashboard;
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("registry.sqlite3");
+    let mut registry = Registry::open_rw(&path).unwrap();
+    dashboard::reserve(&mut registry, HASH, "breakout", 1, &json!({"mock": false})).unwrap();
+    dashboard::finish(
+        &mut registry,
+        HASH,
+        "breakout",
+        2,
+        json!({"state": "cancelled"}),
+    )
+    .unwrap();
+    drop(registry);
+
+    let viewer = Viewer::open(&path, None, None).unwrap();
+    assert_eq!(
+        api_json(&viewer, "runs").pointer("/runs/0/study"),
+        Some(&json!("Dashboard backtest"))
+    );
+    let detail = api_json(&viewer, "runs/1");
+    assert_eq!(detail.get("strategy_id"), Some(&json!("breakout")));
+    assert_eq!(detail.get("trial_number"), Some(&json!(1)));
+    assert!(
+        detail
+            .get("outcome_json")
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|outcome| outcome.contains("cancelled"))
+    );
+    assert_eq!(
+        api_json(&viewer, "ledger")
+            .get("trials")
+            .and_then(serde_json::Value::as_array)
+            .map(Vec::len),
+        Some(2)
+    );
+}
+
+#[test]
 fn proxy_listener_requires_one_matching_host_and_token() {
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("registry.db");

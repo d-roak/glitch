@@ -38,14 +38,7 @@ pub(crate) fn prepare(root: &Path, database: &Path, enabled: bool) -> Result<Fil
         .filter(|path| !path.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
     if !enabled {
-        if marker.symlink_metadata().is_ok()
-            || database
-                .canonicalize()
-                .ok()
-                .iter()
-                .chain(parent.canonicalize().ok().iter())
-                .any(|path| path.ancestors().any(|parent| parent.join(MARKER).exists()))
-        {
+        if marker.symlink_metadata().is_ok() || is_mock_path(database) {
             return Err("real feed workers cannot open mock evidence".into());
         }
         return Ok(lock);
@@ -73,6 +66,18 @@ pub(crate) fn prepare(root: &Path, database: &Path, enabled: bool) -> Result<Fil
     Ok(lock)
 }
 
+pub(crate) fn is_mock_path(path: &Path) -> bool {
+    let parent = path
+        .parent()
+        .filter(|path| !path.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    path.canonicalize()
+        .ok()
+        .iter()
+        .chain(parent.canonicalize().ok().iter())
+        .any(|path| path.ancestors().any(|parent| parent.join(MARKER).exists()))
+}
+
 fn check_tree(path: &Path, root: bool) -> Result<()> {
     for entry in fs::read_dir(path)? {
         let entry = entry?;
@@ -86,6 +91,8 @@ fn check_tree(path: &Path, root: bool) -> Result<()> {
                         | "jobs.sqlite3-shm"
                         | "jobs.sqlite3-wal"
                         | "jobs.sqlite3-journal"
+                        | "mock-research.sqlite3"
+                        | "mock-research.sqlite3-journal"
                         | "feeds"
                 )
             )

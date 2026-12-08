@@ -49,6 +49,11 @@ pub struct Record {
     pub payload_sha256: String,
 }
 
+pub struct TrialAppend {
+    pub ledger: Value,
+    pub run: Option<Value>,
+}
+
 pub struct Registry {
     db: Connection,
     writable: bool,
@@ -210,6 +215,29 @@ impl Registry {
         append(&tx, table, created_at_ms, &payload)?;
         tx.commit()?;
         Ok(payload)
+    }
+
+    /// Append related evidence records atomically, or skip a previously imported trial.
+    pub fn append_trial_run<T>(
+        &mut self,
+        created_at_ms: i64,
+        prepare: impl FnOnce(Vec<Record>) -> Result<(T, Option<TrialAppend>), Error>,
+    ) -> Result<T, Error> {
+        if !self.writable {
+            return Err(Error::ReadOnly);
+        }
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let (result, records) = prepare(records(&tx, Table::LedgerEntries)?)?;
+        if let Some(TrialAppend { ledger, run }) = records {
+            append(&tx, Table::LedgerEntries, created_at_ms, &ledger)?;
+            if let Some(run) = run {
+                append(&tx, Table::Runs, created_at_ms, &run)?;
+            }
+        }
+        tx.commit()?;
+        Ok(result)
     }
 
     pub fn records(&self, table: Table) -> Result<Vec<Record>, Error> {

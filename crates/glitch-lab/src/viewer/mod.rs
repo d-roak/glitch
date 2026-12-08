@@ -191,10 +191,45 @@ impl Viewer {
         let datasets = Catalog::new(&registry).entries()?;
         let mut api = BTreeMap::new();
         let artifacts = ArtifactStore::new(path.with_file_name("artifacts"));
+        let trial_records = registry.records(Table::LedgerEntries)?;
+        let trial_entries = crate::evidence::trials::all_entries(&trial_records)?;
+        let dashboard_outcomes = crate::evidence::dashboard::terminal_outcomes(&trial_entries);
         let mut summaries = Vec::new();
         for row in registry.records(Table::Runs)? {
             let Some(declaration) = read_declaration(&row)? else {
                 let payload: serde_json::Value = serde_json::from_str(&row.payload_json)?;
+                if payload["kind"].as_str() == Some(crate::evidence::dashboard::KIND) {
+                    let id = row.id;
+                    let outcome = payload["identity"]
+                        .as_str()
+                        .and_then(|id| dashboard_outcomes.get(id));
+                    let evidence = unverified(
+                        false,
+                        payload["provenance"]["mock"].as_bool().unwrap_or(false),
+                    );
+                    let summary = RunSummary {
+                        id: id.to_string(),
+                        study: Some("Dashboard backtest".into()),
+                        evidence: evidence.label(),
+                        recorded_trials: Some(1),
+                        declared_cells: Some(1),
+                        inherited_trials: "unknown",
+                    };
+                    api.insert(
+                        format!("runs/{id}"),
+                        serde_json::to_string(&json!({
+                            "kind": "dashboard",
+                            "summary": summary,
+                            "live_eligible": false,
+                            "strategy_id": payload["strategy_id"],
+                            "trial_number": payload["trial_number"],
+                            "inputs_json": serde_json::to_string_pretty(&payload["provenance"])?,
+                            "outcome_json": outcome.map(serde_json::to_string_pretty).transpose()?,
+                        }))?,
+                    );
+                    summaries.push(summary);
+                    continue;
+                }
                 if payload
                     .get("provenance")
                     .and_then(serde_json::Value::as_str)
@@ -296,7 +331,6 @@ impl Viewer {
             );
             summaries.push(summary);
         }
-        let trial_records = registry.records(Table::LedgerEntries)?;
         let funnel = funnel::report(&trial_records)?;
         let inspections = registry.records(Table::Inspections)?;
         let comparison_data = comparison_path

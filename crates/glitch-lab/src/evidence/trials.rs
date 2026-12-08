@@ -52,6 +52,14 @@ pub(crate) enum Event {
     MissingCells {
         cells: Vec<Cell>,
     },
+    DashboardStarted {
+        strategy_id: String,
+        trial_number: u32,
+    },
+    DashboardFinished {
+        strategy_id: String,
+        outcome: serde_json::Value,
+    },
     Complete,
 }
 
@@ -316,7 +324,7 @@ pub(super) fn trial_count(entries: &[Entry]) -> Result<u32, glitch_store::Error>
                     .ok_or(glitch_store::Error::InvalidIdentity)?
             }
             Event::Gated { .. } if !started.contains(&entry.declaration_sha256) => 1,
-            Event::Recorded { .. } => 1,
+            Event::Recorded { .. } | Event::DashboardStarted { .. } => 1,
             _ => 0,
         };
         count = count
@@ -402,6 +410,27 @@ mod tests {
     use serde_json::json;
 
     use super::{EvidenceError, Registry, append_gate, reserve_gate};
+
+    #[test]
+    fn dashboard_attempt_advances_the_next_gate_even_before_completion() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut registry = Registry::open_rw(&directory.path().join("registry.sqlite3")).unwrap();
+        assert_eq!(reserve_gate(&mut registry, "first", 1, 2).unwrap(), 3);
+        for at_ms in [2, 3] {
+            assert_eq!(
+                super::super::dashboard::reserve(
+                    &mut registry,
+                    "dashboard",
+                    "strategy",
+                    at_ms,
+                    &json!({})
+                )
+                .unwrap(),
+                4,
+            );
+        }
+        assert_eq!(reserve_gate(&mut registry, "next", 4, 0).unwrap(), 5);
+    }
 
     #[test]
     fn concurrent_reservations_count_once_even_without_a_verdict() {

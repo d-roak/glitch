@@ -1,3 +1,4 @@
+pub(crate) mod evidence;
 mod performance;
 
 use std::path::{Path, PathBuf};
@@ -46,7 +47,7 @@ pub fn initialize(db: &Connection) -> Result<()> {
             error=CASE WHEN cancel_requested THEN NULL ELSE 'worker interrupted' END
             WHERE state='running';",
     )?;
-    Ok(())
+    evidence::initialize(db)
 }
 
 #[derive(Deserialize, Serialize)]
@@ -208,17 +209,23 @@ pub fn enqueue(
             serde_json::to_string(&archive)?, archive.mock],
         |row| row.get(0),
     )?;
+    if let Err(error) = queue.sync_evidence(&db) {
+        eprintln!("backtest evidence pending: {error}");
+    }
     Ok((202, json!({"backtest_id": id})))
 }
 
 pub fn work_one(queue: &Queue, root: &Path, runner: &impl Runner) -> Result<bool> {
-    let claimed = queue.db()?.query_row(
+    let db = queue.db()?;
+    queue.sync_evidence(&db)?;
+    let claimed = db.query_row(
         "UPDATE backtests SET state='running'
          WHERE id=(SELECT id FROM backtests WHERE state='queued' ORDER BY id LIMIT 1)
          RETURNING id, request, archive, (SELECT source FROM strategy_sources WHERE sha256=strategy_sha256)",
         [],
         |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?, row.get::<_, String>(3)?)),
     ).optional()?;
+    drop(db);
     let Some((id, request, archive, source)) = claimed else {
         return Ok(false);
     };
@@ -268,7 +275,8 @@ fn finish(queue: &Queue, id: i64, outcome: Outcome) -> Result<()> {
         Ok(result) => (Some(result), None),
         Err(failure) => (None, Some(bounded(failure))),
     };
-    queue.db()?.execute(
+    let db = queue.db()?;
+    db.execute(
         "UPDATE backtests SET
             state=CASE WHEN cancel_requested THEN 'cancelled' WHEN ?2 IS NULL THEN 'failed' ELSE 'done' END,
             error=CASE WHEN cancel_requested THEN NULL ELSE ?3 END,
@@ -276,7 +284,7 @@ fn finish(queue: &Queue, id: i64, outcome: Outcome) -> Result<()> {
          WHERE id=?1 AND state='running'",
         params![id, result, failure, log, data_sha256],
     )?;
-    Ok(())
+    queue.sync_evidence(&db)
 }
 
 fn bounded(mut text: String) -> String {
@@ -333,6 +341,7 @@ fn cancel_run(queue: &Queue, id: i64) -> Result<Response> {
             cancel_requested=1 WHERE id=?1 AND state IN ('queued','running','cancelled') RETURNING state",
         [id], |row| row.get(0),
     ).optional()?;
+    queue.sync_evidence(&db)?;
     Ok(match state.as_deref() {
         Some("cancelled") => (200, json!({"cancelled": true})),
         Some("running") => (202, json!({"cancel_requested": true})),
@@ -348,7 +357,8 @@ fn cancel_run(queue: &Queue, id: i64) -> Result<Response> {
     })
 }
 
-const METADATA: &str = "id, strategy_id, state, mock, strategy_sha256, data_sha256, id,
+const METADATA: &str = "id, strategy_id, state, mock, strategy_sha256, data_sha256,
+    coalesce((SELECT s.trial_number FROM backtest_evidence_sync s WHERE s.id=backtests.id), id),
     error, cancel_requested, json_extract(request, '$.feed_id')";
 
 fn metadata(row: &Row<'_>) -> rusqlite::Result<Value> {
@@ -879,6 +889,100 @@ mod tests {
             let trial = queue_trial(&api, id, &draft["version"])?;
             assert_eq!(detail(&api.queue, trial)?.1["trial_number"], number);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn legacy_backfill_and_new_replay_share_lab_trial_numbers() -> Result<()> {
+        use glitch_lab::evidence::dashboard;
+        use glitch_store::{Registry as EvidenceRegistry, Table};
+
+        let dir = tempfile::tempdir()?;
+        let jobs = dir.path().join("jobs.sqlite3");
+        let research = dir.path().join("registry.sqlite3");
+        let legacy = api(Queue::new(Connection::open(&jobs)?)?, true)?;
+        let (_, draft) = send(
+            &legacy,
+            "POST",
+            "/api/strategies",
+            Some(json!({"name": "Research trial", "source": "# original"})),
+            true,
+        );
+        let strategy = draft["id"].as_str().ok_or("missing strategy ID")?;
+        let cancelled = queue_trial(&legacy, strategy, &draft["version"])?;
+        assert_eq!(cancel_run(&legacy.queue, cancelled)?.0, 200);
+        let interrupted = queue_trial(&legacy, strategy, &draft["version"])?;
+        legacy.queue.db()?.execute(
+            "UPDATE backtests SET state='running' WHERE id=?1",
+            [interrupted],
+        )?;
+        // Simulate the schema before evidence synchronization was introduced.
+        legacy.queue.db()?.execute_batch(
+            "DROP TABLE backtest_evidence_sync; DROP TABLE backtest_evidence_source;",
+        )?;
+        drop(legacy);
+
+        let registry = EvidenceRegistry::open_rw(&research)?;
+        let existing = registry.append(
+            Table::LedgerEntries,
+            1,
+            &json!({
+                "declaration_sha256": "frozen",
+                "event": {"event": "gate_started", "n_trials_to_date": 4, "ladder_trials": 3},
+            }),
+        )?;
+        let frozen = registry.get(Table::LedgerEntries, existing)?;
+        let open = || {
+            Queue::open(
+                Connection::open(&jobs)?,
+                Some(EvidenceRegistry::open_rw(&research)?),
+            )
+        };
+        let current = api(open()?, true)?;
+        let id = queue_trial(&current, strategy, &draft["version"])?;
+        assert_eq!(detail(&current.queue, id)?.1["trial_number"], 7);
+        let fixture = FixtureRunner {
+            queue: &current.queue,
+            cancel: None,
+        };
+        assert!(work_one(&current.queue, &current.root, &fixture)?);
+        assert_eq!(
+            send(
+                &current,
+                "DELETE",
+                &format!("/api/strategies/{strategy}"),
+                None,
+                true
+            )
+            .0,
+            200
+        );
+        drop(current);
+
+        let restarted = api(open()?, true)?;
+        let (status, evidence) = send(
+            &restarted,
+            "GET",
+            &format!("/api/strategies/{strategy}/evidence"),
+            None,
+            true,
+        );
+        assert_eq!(status, 200);
+        assert_eq!(evidence["n_trials_to_date"], 7);
+        assert_eq!(evidence["ledger"].as_array().map(Vec::len), Some(6));
+        let runs = evidence["runs"].as_array().ok_or("missing runs")?;
+        assert_eq!(runs.len(), 3);
+        assert_eq!(runs[0]["outcome"]["state"], "cancelled");
+        assert_eq!(runs[1]["outcome"]["state"], "failed");
+        assert_eq!(runs[2]["outcome"]["state"], "done");
+        assert_eq!(runs[2]["outcome"]["data_sha256"], sha256(b"fixture data"));
+        assert_eq!(
+            runs[2]["run"]["provenance"]["strategy_sha256"],
+            draft["version"]
+        );
+        assert_eq!(dashboard::total_trials(&registry)?, 7);
+        assert_eq!(registry.get(Table::LedgerEntries, existing)?, frozen);
+        registry.verify()?;
         Ok(())
     }
 
