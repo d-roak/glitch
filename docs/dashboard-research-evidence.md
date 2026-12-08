@@ -30,8 +30,12 @@ New jobs receive a random attempt nonce so allocating the same job ID after
 a restore creates a new trial. Legacy rows keep their original identity.
 The supervisor checks the registered inputs before claiming replay, and a
 restored copy of an already claimed or completed job cannot rerun it.
-If the process stops after committing a claim but before marking the job
-running locally, replay remains blocked pending operator reconciliation. An HTTP 202 acknowledges the queued job. If the registry is
+Conflicts quarantine the affected job locally as failed with a refusal reason.
+Other jobs in the same import can still register and run. A job that was
+running at startup is marked interrupted locally. Its reservation still
+counts, but startup publishes no terminal event because the original
+worker may still own the claim. A crash between the registry claim and
+the local running state quarantines that job if it is picked up again. An HTTP 202 acknowledges the queued job. If the registry is
 temporarily unavailable, the supervisor logs the pending import and retries
 before handing any work to the sandbox.
 

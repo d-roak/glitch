@@ -42,12 +42,15 @@ pub fn initialize(db: &Connection) -> Result<()> {
                 REFERENCES strategy_versions(strategy_id, sha256)
          ) STRICT;
          CREATE INDEX IF NOT EXISTS backtests_state ON backtests(state, id);
-         CREATE INDEX IF NOT EXISTS backtests_strategy ON backtests(strategy_id, id DESC);
-         UPDATE backtests SET state=CASE WHEN cancel_requested THEN 'cancelled' ELSE 'failed' END,
+         CREATE INDEX IF NOT EXISTS backtests_strategy ON backtests(strategy_id, id DESC);",
+    )?;
+    evidence::initialize(db)?;
+    db.execute_batch(
+        "UPDATE backtests SET evidence_interrupted=1, state=CASE WHEN cancel_requested THEN 'cancelled' ELSE 'failed' END,
             error=CASE WHEN cancel_requested THEN NULL ELSE 'worker interrupted' END
             WHERE state='running';",
     )?;
-    evidence::initialize(db)
+    Ok(())
 }
 
 #[derive(Deserialize, Serialize)]
@@ -242,7 +245,7 @@ pub fn work_one(queue: &Queue, root: &Path, runner: &impl Runner) -> Result<bool
     ).optional()?;
     drop(db);
     let Some((id, request, archive, source)) = claimed else {
-        return Ok(false);
+        return Ok(true);
     };
     let check_cancel = || {
         Ok(queue.db()?.query_row(
@@ -351,23 +354,22 @@ fn positive_id(token: &str) -> Option<i64> {
 
 fn cancel_run(queue: &Queue, id: i64) -> Result<Response> {
     let db = queue.db()?;
-    let state: Option<String> = db.query_row(
+    db.execute(
         "UPDATE backtests SET state=CASE WHEN state='queued' THEN 'cancelled' ELSE state END,
-            cancel_requested=1 WHERE id=?1 AND state IN ('queued','running','cancelled') RETURNING state",
-        [id], |row| row.get(0),
-    ).optional()?;
+            claim_nonce=CASE WHEN state='queued' THEN NULL ELSE claim_nonce END,
+            cancel_requested=1 WHERE id=?1 AND state IN ('queued','running','cancelled')",
+        [id],
+    )?;
     queue.sync_evidence(&db)?;
+    let state: Option<String> = db
+        .query_row("SELECT state FROM backtests WHERE id=?1", [id], |row| {
+            row.get(0)
+        })
+        .optional()?;
     Ok(match state.as_deref() {
         Some("cancelled") => (200, json!({"cancelled": true})),
         Some("running") => (202, json!({"cancel_requested": true})),
-        _ if db.query_row(
-            "SELECT EXISTS(SELECT 1 FROM backtests WHERE id=?1)",
-            [id],
-            |row| row.get::<_, bool>(0),
-        )? =>
-        {
-            error(409, "backtest has already finished")
-        }
+        Some(_) => error(409, "backtest has already finished or was refused"),
         _ => error(404, "unknown backtest"),
     })
 }
@@ -985,11 +987,11 @@ mod tests {
         );
         assert_eq!(status, 200);
         assert_eq!(evidence["n_trials_to_date"], 7);
-        assert_eq!(evidence["ledger"].as_array().map(Vec::len), Some(7));
+        assert_eq!(evidence["ledger"].as_array().map(Vec::len), Some(6));
         let runs = evidence["runs"].as_array().ok_or("missing runs")?;
         assert_eq!(runs.len(), 3);
         assert_eq!(runs[0]["outcome"]["state"], "cancelled");
-        assert_eq!(runs[1]["outcome"]["state"], "failed");
+        assert!(runs[1]["outcome"].is_null());
         assert_eq!(runs[2]["outcome"]["state"], "done");
         assert_eq!(runs[2]["outcome"]["data_sha256"], sha256(b"fixture data"));
         assert_eq!(
@@ -1083,17 +1085,19 @@ mod tests {
         assert_eq!(cancel_run(&original.queue, prior)?.0, 200);
 
         let queued_clone = api(open(&queued_backup)?, true)?;
-        let failure = work_one(
+        let unavailable = crate::sandbox_runner::SandboxRunner(None);
+        assert!(work_one(
             &queued_clone.queue,
             &queued_clone.root,
-            &crate::sandbox_runner::SandboxRunner(None),
-        )
-        .err()
-        .ok_or("already completed trial was claimed again")?;
-        assert!(matches!(
-            failure.downcast_ref(),
-            Some(glitch_store::Error::ConflictingTrial)
-        ));
+            &unavailable
+        )?);
+        assert_eq!(detail(&queued_clone.queue, prior)?.1["state"], "failed");
+        assert_eq!(cancel_run(&queued_clone.queue, prior)?.0, 409);
+        assert!(!work_one(
+            &queued_clone.queue,
+            &queued_clone.root,
+            &unavailable
+        )?);
         assert_eq!(total_trials(&*queued_clone.queue.evidence()?)?, 1);
 
         let restored = api(open(&backup)?, true)?;
@@ -1106,19 +1110,132 @@ mod tests {
             "UPDATE backtests SET request=json_set(request, '$.fee_bps', 5) WHERE id=?1",
             [reused],
         )?;
-        let failure = work_one(
-            &restored.queue,
-            &restored.root,
-            &crate::sandbox_runner::SandboxRunner(None),
-        )
-        .err()
-        .ok_or("mismatched replay was not rejected")?;
-        assert!(matches!(
-            failure.downcast_ref(),
-            Some(glitch_store::Error::ConflictingTrial)
-        ));
-        assert_eq!(detail(&restored.queue, reused)?.1["state"], "queued");
-        assert_eq!(total_trials(&*restored.queue.evidence()?)?, 2);
+        assert!(work_one(&restored.queue, &restored.root, &unavailable)?);
+        assert_eq!(
+            detail(&restored.queue, reused)?.1["error"],
+            "replay refused: conflicting research trial"
+        );
+        assert_eq!(cancel_run(&restored.queue, reused)?.0, 409);
+        let next = queue_trial(&restored, "breakout", &template["version"])?;
+        assert!(work_one(&restored.queue, &restored.root, &unavailable)?);
+        assert_eq!(detail(&restored.queue, next)?.1["state"], "failed");
+        assert_eq!(total_trials(&*restored.queue.evidence()?)?, 3);
+        drop(restored);
+        let reopened = open(&backup)?;
+        assert!(!work_one(
+            &reopened,
+            Path::new("fixture-archive"),
+            &unavailable
+        )?);
+        Ok(())
+    }
+
+    #[test]
+    fn restored_running_rows_cannot_finish_the_original_claim() -> Result<()> {
+        use glitch_lab::evidence::dashboard;
+        use glitch_store::{Registry as EvidenceRegistry, Table};
+
+        let dir = tempfile::tempdir()?;
+        let jobs = dir.path().join("jobs.sqlite3");
+        let research = dir.path().join("registry.sqlite3");
+        let open = |path| {
+            Queue::open(
+                Connection::open(path)?,
+                Some(EvidenceRegistry::open_rw(&research)?),
+            )
+        };
+        let original = api(open(&jobs)?, true)?;
+        let (_, template) = send(&original, "GET", "/api/strategies/breakout", None, true);
+        let id = queue_trial(&original, "breakout", &template["version"])?;
+        let during_claim = dir.path().join("during-claim.sqlite3");
+        let during_run = dir.path().join("during-run.sqlite3");
+        let after_run = dir.path().join("restore-after-run.sqlite3");
+        {
+            let db = original.queue.db()?;
+            db.execute(
+                "UPDATE backtests SET claim_nonce='test-owner' WHERE id=?1",
+                [id],
+            )?;
+            original.queue.sync_backtest(&db, Some(id))?;
+            db.execute("VACUUM INTO ?1", [during_claim.to_string_lossy().as_ref()])?;
+            db.execute("UPDATE backtests SET state='running' WHERE id=?1", [id])?;
+            for backup in [&during_run, &after_run] {
+                db.execute("VACUUM INTO ?1", [backup.to_string_lossy().as_ref()])?;
+            }
+        }
+
+        let registry = EvidenceRegistry::open_rw(&research)?;
+        let frozen = registry.records(Table::LedgerEntries)?;
+        let clone = open(&during_run)?;
+        assert_eq!(detail(&clone, id)?.1["state"], "failed");
+        assert_eq!(registry.records(Table::LedgerEntries)?, frozen);
+        drop(clone);
+
+        finish(
+            &original.queue,
+            id,
+            Outcome {
+                data_sha256: Some(sha256(b"original data")),
+                log: String::new(),
+                result: Ok(Metrics {
+                    summary: Summary {
+                        net_return: Number::from(0),
+                        max_drawdown: Number::from(0),
+                        trades: 0,
+                        sharpe: None,
+                        metrics: Vec::new(),
+                    },
+                    equity: Vec::new(),
+                    drawdown: Vec::new(),
+                    fills: Vec::new(),
+                    closed_pnl: Vec::new(),
+                }),
+            },
+        )?;
+        drop(original);
+        let completed = registry.records(Table::LedgerEntries)?;
+        assert!(
+            completed
+                .iter()
+                .any(|row| row.payload_json.contains(&sha256(b"original data")))
+        );
+        let original = open(&jobs)?;
+        assert_eq!(detail(&original, id)?.1["state"], "done");
+        let restored = api(open(&after_run)?, true)?;
+        assert_eq!(detail(&restored.queue, id)?.1["state"], "failed");
+        assert_eq!(registry.records(Table::LedgerEntries)?, completed);
+        assert_eq!(cancel_run(&restored.queue, id)?.0, 409);
+
+        let cancel_restore = dir.path().join("cancel-restore.sqlite3");
+        std::fs::copy(&during_claim, &cancel_restore)?;
+        let cancel_clone = open(&cancel_restore)?;
+        assert_eq!(cancel_run(&cancel_clone, id)?.0, 409);
+        assert_eq!(
+            detail(&cancel_clone, id)?.1["error"],
+            "replay refused: conflicting research trial"
+        );
+        drop(cancel_clone);
+        assert_eq!(detail(&open(&cancel_restore)?, id)?.1["state"], "failed");
+
+        let claim_gap = api(open(&during_claim)?, true)?;
+        let next = queue_trial(&claim_gap, "breakout", &template["version"])?;
+        let unavailable = crate::sandbox_runner::SandboxRunner(None);
+        assert!(work_one(&claim_gap.queue, &claim_gap.root, &unavailable)?);
+        assert_eq!(
+            detail(&claim_gap.queue, id)?.1["error"],
+            "replay refused: conflicting research trial"
+        );
+        assert_eq!(cancel_run(&claim_gap.queue, id)?.0, 409);
+        assert!(work_one(&claim_gap.queue, &claim_gap.root, &unavailable)?);
+        assert_eq!(detail(&claim_gap.queue, next)?.1["state"], "failed");
+        assert_eq!(dashboard::total_trials(&registry)?, 2);
+        drop(claim_gap);
+        let restarted = open(&during_claim)?;
+        assert!(!work_one(
+            &restarted,
+            Path::new("fixture-archive"),
+            &unavailable
+        )?);
         Ok(())
     }
 

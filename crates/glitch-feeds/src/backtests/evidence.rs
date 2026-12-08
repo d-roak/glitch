@@ -6,20 +6,28 @@ use serde_json::json;
 use crate::{Result, http::now_ms};
 
 pub(super) fn initialize(db: &Connection) -> Result<()> {
-    for column in ["attempt_nonce", "claim_nonce"] {
-        let exists: bool = db.query_row(
+    let tx = db.unchecked_transaction()?;
+    let mut upgrading_interruption_tracking = false;
+    for (column, definition) in [
+        ("attempt_nonce", "TEXT"),
+        ("claim_nonce", "TEXT"),
+        ("evidence_refused", "INTEGER NOT NULL DEFAULT 0"),
+        ("evidence_interrupted", "INTEGER NOT NULL DEFAULT 0"),
+    ] {
+        let exists: bool = tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM pragma_table_info('backtests') WHERE name=?1)",
             [column],
             |row| row.get(0),
         )?;
         if !exists {
-            db.execute(
-                &format!("ALTER TABLE backtests ADD COLUMN {column} TEXT"),
+            upgrading_interruption_tracking |= column == "evidence_interrupted";
+            tx.execute(
+                &format!("ALTER TABLE backtests ADD COLUMN {column} {definition}"),
                 [],
             )?;
         }
     }
-    db.execute_batch(
+    tx.execute_batch(
         "CREATE TABLE IF NOT EXISTS backtest_evidence_source (
             singleton INTEGER PRIMARY KEY CHECK(singleton=1),
             namespace TEXT NOT NULL
@@ -37,6 +45,20 @@ pub(super) fn initialize(db: &Connection) -> Result<()> {
             ledger_sha256 TEXT NOT NULL
          ) STRICT;",
     )?;
+    if upgrading_interruption_tracking {
+        // Earlier supervisors converted running rows in place, before syncing.
+        // A claimed cancellation with no terminal acknowledgement is ambiguous.
+        tx.execute(
+            "UPDATE backtests SET evidence_interrupted=1
+             WHERE (state='failed' AND error='worker interrupted')
+                OR (state='cancelled' AND claim_nonce IS NOT NULL AND NOT EXISTS (
+                    SELECT 1 FROM backtest_evidence_sync
+                    WHERE id=backtests.id AND state='cancelled'
+                ))",
+            [],
+        )?;
+    }
+    tx.commit()?;
     Ok(())
 }
 
@@ -75,11 +97,11 @@ pub(crate) fn sync(
     let mut statement = db.prepare(
         "SELECT b.id, b.strategy_id, b.strategy_sha256, b.request, b.archive,
                 b.state, b.data_sha256, b.error, json_extract(b.result, '$.summary'),
-                b.attempt_nonce, n.namespace, b.claim_nonce
+                b.attempt_nonce, n.namespace, b.claim_nonce, b.evidence_interrupted
          FROM backtests b CROSS JOIN backtest_evidence_source n
          LEFT JOIN backtest_evidence_sync s ON b.id=s.id
-         WHERE b.id=?1 OR s.id IS NULL
-            OR (b.state IN ('done','failed','cancelled') AND b.state != s.state)
+         WHERE b.evidence_refused=0 AND (b.id=?1 OR s.id IS NULL
+            OR (b.state IN ('done','failed','cancelled') AND b.state != s.state))
          ORDER BY b.id",
     )?;
     let mut rows = statement.query([claim])?;
@@ -96,7 +118,8 @@ pub(crate) fn sync(
             |nonce| format!("dashboard:{namespace}:{id}:{nonce}"),
         );
         let terminal = matches!(state.as_str(), "done" | "failed" | "cancelled");
-        let outcome = if terminal {
+        let interrupted: bool = row.get(12)?;
+        let outcome = if terminal && !interrupted {
             Some(json!({
                 "state": state,
                 "data_sha256": row.get::<_, Option<String>>(6)?,
@@ -126,9 +149,17 @@ pub(crate) fn sync(
     if attempts.is_empty() {
         return Ok(());
     }
-    let (numbers, checkpoint) = dashboard::import(registry, now_ms()?, attempts)?;
+    let (results, checkpoint) = dashboard::import(registry, now_ms()?, attempts)?;
     let tx = db.unchecked_transaction()?;
-    for ((id, state), trial_number) in acknowledgements.into_iter().zip(numbers) {
+    for ((id, state), result) in acknowledgements.into_iter().zip(results) {
+        let dashboard::ImportResult::Recorded(trial_number) = result else {
+            tx.execute(
+                "UPDATE backtests SET evidence_refused=1, state='failed',
+                    error='replay refused: conflicting research trial' WHERE id=?1",
+                [id],
+            )?;
+            continue;
+        };
         tx.execute(
             "INSERT INTO backtest_evidence_sync VALUES (?1, ?2, ?3)
              ON CONFLICT(id) DO UPDATE SET state=excluded.state, trial_number=excluded.trial_number",

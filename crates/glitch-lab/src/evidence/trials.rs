@@ -435,7 +435,7 @@ mod tests {
                 )
                 .unwrap()
                 .0,
-                vec![4],
+                vec![super::super::dashboard::ImportResult::Recorded(4)],
             );
         }
         assert_eq!(reserve_gate(&mut registry, "next", 4, 0).unwrap(), 5);

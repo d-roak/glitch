@@ -16,11 +16,17 @@ pub struct Attempt {
     pub claim_owner: Option<String>,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub enum ImportResult {
+    Recorded(u32),
+    Refused,
+}
+
 pub fn import(
     registry: &mut Registry,
     at_ms: i64,
     attempts: Vec<Attempt>,
-) -> Result<(Vec<u32>, glitch_store::Record), Error> {
+) -> Result<(Vec<ImportResult>, glitch_store::Record), Error> {
     registry.append_trial_runs(at_ms, |ledger, runs| {
         let entries = all_entries(&ledger)?;
         let mut count = trial_count(&entries)?;
@@ -52,7 +58,7 @@ pub fn import(
             }
         }
         let mut additions = Vec::new();
-        let mut numbers = Vec::new();
+        let mut results = Vec::new();
         for Attempt {
             identity,
             strategy_id,
@@ -62,18 +68,33 @@ pub fn import(
             claim_owner,
         } in attempts
         {
-            if let Some(run) = existing.get(&identity) {
-                if run.get("strategy_id").and_then(Value::as_str) != Some(strategy_id.as_str())
+            let existing_run = existing.get(&identity);
+            let previous_outcome = outcomes.get(&identity);
+            let owner = claimed.get(&identity);
+            let mismatched_run = existing_run.is_some_and(|run| {
+                run.get("strategy_id").and_then(Value::as_str) != Some(strategy_id.as_str())
                     || run.get("provenance") != Some(&provenance)
-                {
-                    return Err(Error::ConflictingTrial);
+            });
+            let mismatched_outcome = outcome.as_ref().is_some_and(|outcome| {
+                if let Some(previous) = previous_outcome {
+                    previous != outcome
+                } else {
+                    owner.is_some() && owner != claim_owner.as_ref()
                 }
-                let number = run
-                    .get("trial_number")
+            });
+            if mismatched_run
+                || mismatched_outcome
+                || (start && (outcome.is_some() || previous_outcome.is_some() || owner.is_some()))
+            {
+                results.push(ImportResult::Refused);
+                continue;
+            }
+
+            let number = if let Some(run) = existing_run {
+                run.get("trial_number")
                     .and_then(Value::as_u64)
                     .and_then(|n| u32::try_from(n).ok())
-                    .ok_or(Error::InvalidIdentity)?;
-                numbers.push(number);
+                    .ok_or(Error::InvalidIdentity)?
             } else {
                 count = count.checked_add(1).ok_or(Error::InvalidIdentity)?;
                 let run = json!({
@@ -92,16 +113,11 @@ pub fn import(
                     ledger,
                     run: Some(run),
                 });
-                numbers.push(count);
-            }
+                count
+            };
+            results.push(ImportResult::Recorded(number));
             if start {
                 let owner = claim_owner.as_ref().ok_or(Error::InvalidIdentity)?;
-                if outcome.is_some()
-                    || outcomes.contains_key(&identity)
-                    || claimed.contains_key(&identity)
-                {
-                    return Err(Error::ConflictingTrial);
-                }
                 claimed.insert(identity.clone(), owner.clone());
                 additions.push(TrialAppend {
                     ledger: serde_json::to_value(Entry {
@@ -113,30 +129,21 @@ pub fn import(
                     run: None,
                 });
             }
-            if let Some(outcome) = outcome {
-                if let Some(owner) = claimed.get(&identity)
-                    && Some(owner) != claim_owner.as_ref()
-                {
-                    return Err(Error::ConflictingTrial);
-                }
-                if let Some(previous) = outcomes.get(identity.as_str()) {
-                    if previous != &outcome {
-                        return Err(Error::ConflictingTrial);
-                    }
-                } else {
-                    outcomes.insert(identity.clone(), outcome.clone());
-                    let ledger = serde_json::to_value(Entry {
-                        declaration_sha256: identity,
-                        event: Event::DashboardFinished {
-                            strategy_id,
-                            outcome,
-                        },
-                    })?;
-                    additions.push(TrialAppend { ledger, run: None });
-                }
+            if let Some(outcome) = outcome
+                && previous_outcome.is_none()
+            {
+                outcomes.insert(identity.clone(), outcome.clone());
+                let ledger = serde_json::to_value(Entry {
+                    declaration_sha256: identity,
+                    event: Event::DashboardFinished {
+                        strategy_id,
+                        outcome,
+                    },
+                })?;
+                additions.push(TrialAppend { ledger, run: None });
             }
         }
-        Ok((numbers, additions))
+        Ok((results, additions))
     })
 }
 
@@ -197,4 +204,45 @@ pub(crate) fn terminal_outcomes(entries: &[Entry]) -> std::collections::BTreeMap
             }
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use super::*;
+
+    #[test]
+    fn conflicting_attempt_does_not_skip_other_rows_in_the_batch() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut registry = Registry::open_rw(&directory.path().join("registry.sqlite3")).unwrap();
+        let attempt = |identity: &str, strategy: &str| Attempt {
+            identity: identity.into(),
+            strategy_id: strategy.into(),
+            provenance: json!({"request_json": "{}"}),
+            outcome: None,
+            start: false,
+            claim_owner: None,
+        };
+        import(&mut registry, 1, vec![attempt("first", "original")]).unwrap();
+        let (results, _) = import(
+            &mut registry,
+            2,
+            vec![
+                attempt("second", "original"),
+                attempt("first", "conflict"),
+                attempt("third", "original"),
+            ],
+        )
+        .unwrap();
+        assert_eq!(
+            results,
+            vec![
+                ImportResult::Recorded(2),
+                ImportResult::Refused,
+                ImportResult::Recorded(3)
+            ],
+        );
+        assert_eq!(total_trials(&registry).unwrap(), 3);
+    }
 }

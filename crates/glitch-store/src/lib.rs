@@ -41,8 +41,6 @@ pub enum Error {
     UnsafeInteger,
     #[error("identity already exists in the registry")]
     DuplicateIdentity,
-    #[error("dashboard trial identity already has different inputs or outcome")]
-    ConflictingTrial,
     #[error("registry identities require a JSON object")]
     InvalidIdentity,
 }
