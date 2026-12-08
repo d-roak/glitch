@@ -440,3 +440,48 @@ fn fill_ledger_nets_self_counterparty_direct_fill_and_rejects_wrong_route() {
     let archive = files(&payload, manifest, false).expect("valid archive schema");
     assert!(evaluate_fill_ledger(&archive, input).is_err());
 }
+
+#[test]
+fn cost_summary_groups_ticks_by_expiry_and_exact_decile() {
+    use glitch_data::pm_archive::cost_ledger::CostStudy;
+
+    let (payload, manifest) = fixture();
+    let archive = files(&payload, manifest, false).expect("archive");
+    let mut declaration = cost_declaration(&archive);
+    declaration["role"] =
+        json!({"kind":"maker_assumption","fee_per_share":"0","adverse_selection":"0.02"});
+    let bytes = encode(&declaration);
+    let study =
+        CostStudy::from_json(&archive, &bytes, &glitch_canon::sha256_hex(&bytes)).expect("study");
+    let report = serde_json::to_value(study.summarize().expect("summarize")).expect("report");
+    assert_eq!(report["regime"], "current");
+    assert_eq!(report["role"], "assumption");
+    assert_eq!(report["live_eligible"], false);
+    assert_eq!(report["bands"].as_array().expect("bands").len(), 20);
+    assert_eq!(report["bands"][0]["ticks"], 9);
+    assert_eq!(
+        report["bands"][9],
+        json!({
+            "expiry_ms": 1000,
+            "price_from": "0.9",
+            "price_to_exclusive": "1",
+            "ticks": 10,
+            "failed_ticks": 0,
+            "impossible_ticks": 2,
+            "break_even": {"min": "0.92", "max": "1.01"},
+            "minimum_calibration_edge": {"min": "0.01", "max": "0.01"}
+        })
+    );
+    assert_eq!(report["bands"][19]["expiry_ms"], 300000);
+    study.verify_summary(&encode(&report)).expect("replay");
+
+    for (field, value) in [
+        ("extra", json!(false)),
+        ("impossible_ticks", json!(0)),
+        ("price_from", json!(0.9)),
+    ] {
+        let mut tampered = report.clone();
+        tampered["bands"][9][field] = value;
+        assert!(study.verify_summary(&encode(&tampered)).is_err(), "{field}");
+    }
+}

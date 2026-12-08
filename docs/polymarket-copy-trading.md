@@ -113,3 +113,18 @@ checks the strict report schema and replays every row against the pinned
 inputs, rejecting missing, extra, reordered, or altered rows. Financial
 values are decimal strings throughout the wire format. The ledger records
 deterministic accounting and always has `live_eligible: false`.
+
+For a price-band view, run the offline Lab command with the same pinned inputs:
+
+```sh
+glitch-lab polymarket-costs payload.json manifest.json "$manifest_sha256" declaration.json "$declaration_sha256" > summary.json
+```
+
+The version 1 summary emits ten lower-inclusive, upper-exclusive price deciles
+per declared expiry, in ascending expiry and price order. Each band counts all
+grid ticks, failed calculations, and calculated ticks where a strictly positive
+edge is impossible even at probability one. Break-even and minimum calibration
+edge ranges use exact decimal extrema over calculated ticks. An empty band or
+one with only failed calculations has null ranges. Retain the full ledger for
+individual tick results and failure reasons. `CostStudy::verify_summary()`
+replays the summary against the pinned archive and declaration.
