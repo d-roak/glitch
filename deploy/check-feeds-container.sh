@@ -86,7 +86,7 @@ docker compose -f compose.yaml -f "$token_directory/test.compose.yaml" run --bui
 
 docker compose exec -T feeds python3 -I -B - < deploy/check-runner-accounting.py
 
-if [[ -n ${GLITCH_PLAYWRIGHT_MODULE:-} ]]; then
+if [[ ${GLITCH_DASHBOARD_BROWSER_SMOKE:-0} == 1 ]]; then
     GLITCH_FEEDS_TEST_IP=$(docker inspect "$(docker compose ps -q feeds)" \
         --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}') \
         node deploy/check-backtest-form.mjs
