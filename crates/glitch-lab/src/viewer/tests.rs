@@ -95,7 +95,7 @@ fn head_matches_get_headers_without_a_body() {
     assert_eq!(health.split_once("\r\n\r\n").unwrap().1, "ok\n");
 
     for (path, host, status) in [
-        ("/../state/wallet.json", HOST, "404"),
+        ("/../ledger", HOST, "404"),
         ("/healthz", "other.example", "400"),
     ] {
         let head = response(&viewer, "HEAD", path, host);
