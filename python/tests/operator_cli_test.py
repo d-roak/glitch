@@ -77,6 +77,7 @@ def test_lab_entrypoint_offline(tmp_path: Path) -> None:
         "init",
         "leaderboard",
         "ledger",
+        "link-strategy",
         "plan",
         "report",
         "research-polymarket",
