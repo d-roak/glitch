@@ -547,7 +547,7 @@ fn minimize_convex(mut low: f64, mut high: f64, derivative: impl Fn(f64) -> f64)
     f64::midpoint(low, high)
 }
 
-fn logistic_residual(logit: f64, outcome: bool) -> f64 {
+pub(crate) fn logistic_residual(logit: f64, outcome: bool) -> f64 {
     // Use the negative tail for positive labels to avoid subtracting from 1.
     if outcome {
         -sigmoid(-logit)

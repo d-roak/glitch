@@ -114,7 +114,44 @@ Hyperliquid returns used with these features must be labeled as proxies for
 Chainlink or Binance settlement. The fixture checks establish feature
 arithmetic and input rejection.
 
-Remaining work includes bar-return logistic features with a liquidity
-interaction, study declarations, integration with probability mapping,
-the purged evaluator and UTC-day permutation, and durable ledger entries
-including failed trials. Any run on previously inspected history is exploratory.
+## Bar returns and relative volume
+
+[Zaremba et al., Eq. (2) and Fig. 6](https://www.wir.ue.wroc.pl/docstore/download.seam?entityId=UEWR7ecdb098c7354a42be49464ed67786d4&entityType=article&fileId=UEWR135bdc5e34ad49868fe8a5e77fa021c7#page=1)
+fit a daily cross-sectional lagged-return slope and then estimate it separately
+by liquidity class. In Eq. (2), the prediction is an intercept plus a slope
+times the trailing return. Fig. 6 lets the slope vary across classes based on
+inverse Amihud illiquidity. This motivates testing a slope that varies with a
+market activity measure. Glitch uses a five-minute volume proxy and a binary
+target, with no coefficient or empirical result carried over from the paper.
+
+The fixed grid crosses 1, 3, 6 and 12 completed five-minute bars with both
+signs. For a trailing log return `r`, set `x = tanh(r / 0.01)` and
+`s = sign(r)`, with zero assigned at a flat return. Let `v` be the final
+bar's volume divided by the positive mean of the preceding 12 bars, excluding
+that final bar. The contrast `q = (v − 1)/(v + 1)` is zero at normal volume
+and bounded in magnitude by one. A trial uses `z = ±(x, s, x × q)`. At
+fixed weights the return coefficient varies linearly with `q`. This is a
+volume-activity interaction, with no spread or price-impact measurement.
+
+Fit one asset and source per purged training fold. Given baseline log odds
+`b`, the trial predicts log odds `b + w·z`. Minimize the mean Bernoulli
+negative log likelihood plus `||w||²/2` subject to nonnegative weights.
+Constraining the weights keeps opposite orientations distinct during fitting.
+Free slopes could absorb a sign flip and produce the same trial twice.
+The projected-gradient solver takes 64 steps of size 0.5 from zero. The
+logistic curvature is at most 1/4, each predictor is bounded by one, and
+the penalty adds unit curvature, giving a gradient Lipschitz bound of 1.75.
+
+The API checks current completed window alignment, input availability,
+chronological decisions, both label classes and that labels were available
+by the training cutoff. The caller supplies contiguous same-source bars,
+causal baseline logits, label definitions and the declared fold purge.
+Log returns, relative volume, predictors, weights, residuals and log odds
+are dimensionless `f64` statistics. No financial amounts cross this API.
+Hyperliquid candles must be identified as proxies for Chainlink or Binance
+settlement. Fixture tests cover arithmetic and rejection.
+
+Remaining work includes a concrete study declaration, baseline and label
+binding, a purged evaluator with UTC-day permutation, durable ledger entries
+including failed trials, and an eligible cached-data run. Any run on
+previously inspected history is exploratory.
