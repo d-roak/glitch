@@ -1505,7 +1505,12 @@ fn mock_connectors_parse_test_and_sync_through_the_dashboard_api() -> Result<()>
         ("endpoint", json!("https://example.com/info")),
     ] {
         let mut input = definitions[6].clone();
-        input[field] = invalid;
+        drop(
+            input
+                .as_object_mut()
+                .ok_or("invalid test definition")?
+                .insert(field.into(), invalid),
+        );
         let body = serde_json::to_vec(&input)?;
         assert_eq!(request("POST", "/api/connectors/test", &body).0, 400);
         assert_eq!(request("POST", "/api/feeds", &body).0, 400);
