@@ -93,6 +93,38 @@ impl PublicClient {
         self.send(self.http.get(LEADERBOARD), 20, scope)
     }
 
+    pub(crate) fn binance() -> Result<Self, Error> {
+        Self::with_endpoint(
+            String::new(),
+            Pacer::shared_file("binance-rate-limit.json")?,
+        )
+    }
+
+    pub(crate) fn binance_get(
+        &mut self,
+        url: &str,
+        weight: u64,
+        scope: &mut BudgetScope<'_>,
+    ) -> Result<RawResponse, Error> {
+        let (response, started) = self.request(self.http.get(url), weight, scope, None)?;
+        let status = response.status().as_u16();
+        if matches!(status, 401 | 403 | 418) {
+            self.halt = Some(Halt::GeoBlocked);
+        }
+        let bytes = if status == 200 {
+            read_body(response, MAX_BYTES)?
+        } else {
+            Vec::new()
+        };
+        Ok(RawResponse {
+            status,
+            bytes,
+            received_ms: epoch_ms()?,
+            round_trip_ms: u64::try_from(started.elapsed().as_millis())
+                .map_err(|_| Error::InvalidPacing)?,
+        })
+    }
+
     pub(crate) fn dex_screener() -> Result<Self, Error> {
         Self::with_endpoint(String::new(), Pacer::dex_screener()?)
     }

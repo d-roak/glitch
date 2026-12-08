@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 
 pub mod account;
+pub mod binance;
 mod client;
 pub mod coinbase;
 pub mod observe;
