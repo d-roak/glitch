@@ -136,3 +136,20 @@ test("accepts a stale feed from the runner without loading demo data", async () 
   const client = createFeedsClient(async () => json({ feeds: [feed] }))
   assert.deepEqual(await client.list("2026-12"), { feeds: [feed], banner: null, rangeStart: null })
 })
+
+test("uses measured history and rejects invalid chart samples", async () => {
+  const valid = [{ at_ms: 60_000, ingest_latency_ms: 2000, data_age_seconds: 2 },
+    { at_ms: 120_000, ingest_latency_ms: null, data_age_seconds: 62 }]
+  const detail = {
+    feed: { id: "base", venue: "spot", instrument: "BTC", source: "fixture",
+      dataset: "candles", start: "2024-02-01", interval_minutes: 1, fetcher: null },
+    period: "2024-02", status: "partial", follow_state: "n/a", live_eligible: false,
+    jobs: [],
+  }
+  const clientFor = (history: unknown) => createFeedsClient(async () => json({ ...detail, history }))
+  assert.deepEqual((await clientFor(valid).detail("base", "2024-02")).history, valid)
+  for (const invalid of [null, [...valid].reverse(), [{ ...valid[0], at_ms: 1e17 }],
+    [{ ...valid[0], ingest_latency_ms: -1 }], [{ ...valid[0], data_age_seconds: "2" }]]) {
+    await assert.rejects(clientFor(invalid).detail("base", "2024-02"), /invalid feed history/)
+  }
+})

@@ -42,3 +42,10 @@ The sidebar's primary colour is white, not shadcn's default blue.
 | shadcn | MIT | Tailwind layer (`shadcn/tailwind.css`) and the CLI |
 | @fontsource-variable/geist | OFL-1.1 | bundled font |
 | vite, @vitejs/plugin-react, typescript, oxlint, @types/* | MIT, Apache-2.0 | build, type check, lint |
+
+Feed detail plots up to 24 hours of fetch-ledger evidence, independently of the
+selected coverage period. An ingest dot uses the recorded retrieval time minus
+the close of the newest bucket in that window. Repeated and older windows do
+not add dots. With earlier ledger evidence, the chart can show age at the start
+of the range, and it shows age at response time without inventing latency
+samples. Archive-only feeds with no fetch ledger have no chart history.
