@@ -58,23 +58,27 @@ fn read(
 ) -> RpcResult<Value> {
     let reply =
         rpc(json!({"jsonrpc": "2.0", "id": 1, "method": method.method(), "params": params}))?;
-    if reply["jsonrpc"] != "2.0" || reply["id"] != 1 {
+    if reply.get("jsonrpc").and_then(Value::as_str) != Some("2.0")
+        || reply.get("id").and_then(Value::as_u64) != Some(1)
+    {
         return Err(Failure::InvalidResponse);
     }
     match (reply.get("result"), reply.get("error")) {
         (Some(result), None) => Ok(result.clone()),
-        (None, Some(error)) if error["message"].is_string() => match error["code"].as_i64() {
-            Some(3) if matches!(method, Read::Call) => Err(Failure::Reverted),
-            Some(_) => Err(Failure::RpcError),
-            None => Err(Failure::InvalidResponse),
-        },
+        (None, Some(error)) if error.get("message").and_then(Value::as_str).is_some() => {
+            match error.get("code").and_then(Value::as_i64) {
+                Some(3) if matches!(method, Read::Call) => Err(Failure::Reverted),
+                Some(_) => Err(Failure::RpcError),
+                None => Err(Failure::InvalidResponse),
+            }
+        }
         _ => Err(Failure::InvalidResponse),
     }
 }
 
-fn quantity(value: &Value) -> RpcResult<u64> {
+fn quantity(value: Option<&Value>) -> RpcResult<u64> {
     let digits = value
-        .as_str()
+        .and_then(Value::as_str)
         .and_then(|s| s.strip_prefix("0x"))
         .filter(|s| !s.is_empty() && s.bytes().all(|c| c.is_ascii_hexdigit()))
         .filter(|s| *s == "0" || !s.starts_with('0'))
@@ -172,16 +176,16 @@ fn sample(
             calldata(venue.abi, input, output, first)?;
         }
     }
-    if quantity(&read(rpc, Read::ChainId, json!([]))?)? != chain_id {
+    if quantity(Some(&read(rpc, Read::ChainId, json!([]))?))? != chain_id {
         return Err(Failure::InvalidConfiguration);
     }
     let block = read(rpc, Read::BlockNumber, json!([]))?;
-    let height = quantity(&block)?;
+    let height = quantity(Some(&block))?;
     let header = read(rpc, Read::Block, json!([block, false]))?;
-    if quantity(&header["number"])? != height {
+    if quantity(header.get("number"))? != height {
         return Err(Failure::InvalidResponse);
     }
-    let source_time_ms = quantity(&header["timestamp"])?
+    let source_time_ms = quantity(header.get("timestamp"))?
         .checked_mul(1000)
         .ok_or(Failure::InvalidResponse)?;
 
@@ -248,26 +252,33 @@ const MOCK_DIRECTIONS: [(&str, &str, &[u128]); 2] = [
 
 pub(crate) fn mock_quotes() -> crate::http::Response {
     match sample(&mut mock_rpc, 1, &MOCK_VENUES, MOCK_DIRECTIONS) {
-        Ok(mut body) => {
-            body["label"] = json!("MOCK DATA");
-            body["pair"] = json!("ETH/USDC");
-            body["token_decimals"] = json!({ (ETH): 18, (USDC): 6 });
-            (200, body)
+        Ok(Value::Object(mut body)) => {
+            body.extend([
+                ("label".into(), json!("MOCK DATA")),
+                ("pair".into(), json!("ETH/USDC")),
+                ("token_decimals".into(), json!({ (ETH): 18, (USDC): 6 })),
+            ]);
+            (200, Value::Object(body))
         }
-        Err(_) => crate::http::error(500, "invalid EVM mock quote fixture"),
+        Ok(_) | Err(_) => crate::http::error(500, "invalid EVM mock quote fixture"),
     }
 }
 
 fn mock_rpc(request: Value) -> RpcResult<Value> {
-    let result = match request["method"].as_str() {
-        Some("eth_chainId") => json!("0x1"),
-        Some("eth_blockNumber") => json!("0x1500000"),
-        Some("eth_getBlockByNumber") if request["params"] == json!(["0x1500000", false]) => {
+    let params = request
+        .get("params")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .ok_or(Failure::InvalidResponse)?;
+    let result = match (request.get("method").and_then(Value::as_str), params) {
+        (Some("eth_chainId"), []) => json!("0x1"),
+        (Some("eth_blockNumber"), []) => json!("0x1500000"),
+        (Some("eth_getBlockByNumber"), [block, transactions])
+            if block == "0x1500000" && transactions == false =>
+        {
             json!({"number": "0x1500000", "timestamp": "0x67748580"})
         }
-        Some("eth_call") if request["params"][1] == "0x1500000" => {
-            mock_call(&request["params"][0])?
-        }
+        (Some("eth_call"), [call, block]) if block == "0x1500000" => mock_call(call)?,
         _ => return Err(Failure::InvalidResponse),
     };
     if result.is_null() {
@@ -279,11 +290,14 @@ fn mock_rpc(request: Value) -> RpcResult<Value> {
 }
 
 fn mock_call(call: &Value) -> RpcResult<Value> {
-    let data = call["data"].as_str().ok_or(Failure::InvalidResponse)?;
+    let data = call
+        .get("data")
+        .and_then(Value::as_str)
+        .ok_or(Failure::InvalidResponse)?;
     let (venue_index, venue) = MOCK_VENUES
         .iter()
         .enumerate()
-        .find(|(_, venue)| call["to"] == venue.contract)
+        .find(|(_, venue)| call.get("to").and_then(Value::as_str) == Some(venue.contract))
         .ok_or(Failure::InvalidResponse)?;
     let (direction, rung) = MOCK_DIRECTIONS
         .iter()
