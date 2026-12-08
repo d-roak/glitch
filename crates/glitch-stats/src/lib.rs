@@ -2,6 +2,7 @@
 
 pub mod calibration;
 pub mod hour_drift;
+pub mod integrated_ofi;
 pub mod lead_lag;
 pub mod metrics;
 pub mod multitest;

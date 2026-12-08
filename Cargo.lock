@@ -655,6 +655,7 @@ dependencies = [
 name = "glitch-stats"
 version = "0.1.0"
 dependencies = [
+ "glitch-data",
  "glitch-engine",
  "glitch-num",
  "proptest",
