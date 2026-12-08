@@ -575,6 +575,7 @@ dependencies = [
 name = "glitch-feeds"
 version = "0.1.0"
 dependencies = [
+ "glitch-collect",
  "glitch-web",
  "rusqlite",
  "serde",

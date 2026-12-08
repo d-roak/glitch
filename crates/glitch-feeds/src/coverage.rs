@@ -11,7 +11,7 @@ use crate::{
     freshness::{MINUTE_MS, Policy},
 };
 
-const DAY: i64 = 1440;
+pub(crate) const DAY: i64 = 1440;
 
 #[derive(Clone, Copy)]
 pub(crate) struct Period {
@@ -102,6 +102,7 @@ enum Format {
 #[serde(rename_all = "snake_case")]
 pub(crate) enum FetcherName {
     Noop,
+    CoinbaseCandles,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -110,7 +111,7 @@ pub(crate) struct Feed {
     pub id: String,
     source: String,
     pub venue: String,
-    instrument: String,
+    pub instrument: String,
     dataset: Dataset,
     pub interval_minutes: i64,
     #[serde(default = "default_lag")]
@@ -118,12 +119,14 @@ pub(crate) struct Feed {
     #[serde(default = "default_stall")]
     stall_intervals: i64,
     timezone: String,
-    start: String,
+    pub start: String,
     #[serde(default)]
     session: Vec<Session>,
     archive: Option<PathBuf>,
     format: Option<Format>,
     pub fetcher: Option<FetcherName>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub byte_budget: Option<u64>,
     parent: Option<String>,
 }
 
@@ -143,6 +146,19 @@ impl Feed {
             max_lag_intervals: self.max_lag_intervals,
             stall_intervals: self.stall_intervals,
         }
+    }
+
+    pub fn expected_at(&self, period: Period, now_ms: i64) -> Result<Vec<i64>> {
+        let mut buckets = self.expected(period)?;
+        if self.is_coinbase() {
+            let today = now_ms / MINUTE_MS / DAY * DAY;
+            buckets.truncate(buckets.partition_point(|minute| *minute < today));
+        }
+        Ok(buckets)
+    }
+
+    pub fn is_coinbase(&self) -> bool {
+        matches!(self.fetcher, Some(FetcherName::CoinbaseCandles))
     }
 
     pub fn expected(&self, period: Period) -> Result<Vec<i64>> {
@@ -286,13 +302,33 @@ impl Registry {
             {
                 return Err(format!("invalid feed: {}", feed.id).into());
             }
+            if feed.is_coinbase() {
+                let product = feed
+                    .instrument
+                    .parse::<glitch_collect::coinbase::Product>()?;
+                if feed.venue != "coinbase"
+                    || feed.source != "coinbase-exchange"
+                    || feed.dataset != Dataset::Candles
+                    || !matches!(feed.interval_minutes, 1 | 60)
+                    || !feed.session.is_empty()
+                    || feed.byte_budget.is_none_or(|bytes| bytes == 0)
+                    || feed.start.as_str() < "2020-01-01"
+                    || product == glitch_collect::coinbase::Product::Sol
+                {
+                    return Err(format!("invalid Coinbase feed: {}", feed.id).into());
+                }
+            } else if feed.byte_budget.is_some() {
+                return Err("byte_budget requires a real fetcher".into());
+            }
             match (&feed.parent, &feed.archive, feed.format, feed.fetcher) {
-                (Some(_), None, None, None) => {}
+                (Some(_), None, None, None)
+                | (None, None, None, Some(FetcherName::CoinbaseCandles)) => {}
                 (None, Some(path), Some(format), _)
                     if !path.as_os_str().is_empty()
                         && path
                             .components()
                             .all(|part| matches!(part, std::path::Component::Normal(_)))
+                        && !feed.is_coinbase()
                         && (!matches!(format, Format::HyperliquidCandles)
                             || feed.dataset == Dataset::Candles) => {}
                 _ => return Err(format!("invalid archive or parent: {}", feed.id).into()),
@@ -305,6 +341,7 @@ impl Registry {
             if let Some(parent) = &feed.parent {
                 let parent = registry.get(parent).ok_or("unknown parent")?;
                 if feed.venue != parent.venue
+                    || parent.is_coinbase()
                     || feed.source != parent.source
                     || feed.instrument != parent.instrument
                     || feed.dataset != parent.dataset

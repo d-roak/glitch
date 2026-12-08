@@ -1,8 +1,8 @@
 # Data feeds backend
 
 `glitch-feeds` serves archive coverage and sync job history for local paper and
-offline research. The only built-in fetcher is `noop`, which exercises the job
-queue without changing any archive. Every feed response sets
+offline research. Coinbase Exchange candles can be synced through the queue.
+`noop` exercises the queue in test registries. Every feed response sets
 `live_eligible=false`.
 
 ```sh
@@ -13,13 +13,17 @@ nice -n 10 target/debug/glitch-feeds serve config/data-feeds.toml . state/feeds.
 
 The service defaults to `127.0.0.1:8080`. Use a numeric loopback or Tailscale
 socket address. Tailscale ranges are `100.64.0.0/10` and `fd7a:115c:a1e0::/48`.
-The optional positional worker count is 1–16 (default 2). The explicit
-`--allow-wildcard` switch permits `0.0.0.0` with at least one
+Optional positional arguments after the bind address set the worker count
+(1–16, default 2) and the minimum free archive bytes (default 1 GiB). The
+explicit `--allow-wildcard` switch permits `0.0.0.0` with at least one
 `--allowed-host`. Use it only with network isolation that limits ingress to
-the tailnet. Host and Origin checks do not authenticate clients. Workers inherit the service's niceness. Use a dedicated SQLite path for
-this service. One process owns the database at a time. On restart queued jobs
+the tailnet. Host and Origin checks do not authenticate clients. A registry
+with real fetchers requires the service to run at niceness 10 or higher.
+Workers inherit that priority. Use a dedicated SQLite path and archive root
+together. One process owns the database at a time. On restart queued jobs
 remain available and interrupted running jobs become failed. Job times are Unix
-seconds. Queued and running jobs share a unique feed/period key. A repeat sync
+seconds. Queued and running jobs share a unique feed/period key. Only one job
+per feed runs at a time. A repeat sync
 after termination can create a new job. If a queued declaration becomes
 unavailable, the worker cancels that job.
 
@@ -35,7 +39,7 @@ Both boundaries must align to the interval. Split an overnight session across
 the two UTC days. Omit sessions for 24-hour coverage. DST and holiday calendars
 require a future calendar adapter.
 
-A base feed needs `archive` (relative to the operator-supplied archive root)
+A static base feed needs `archive` (relative to the operator-supplied archive root)
 and `format`. Use `hyperliquid_candles` for Glitch's legacy v1 mainnet candle
 JSON or `timestamp_rows` for a JSON array with integer Unix millisecond
 `timestamp_ms` values. Tick and snapshot rows mark the interval containing
@@ -48,8 +52,11 @@ A derived feed declares `parent` in place of its archive and format. The
 instrument, dataset, venue, source, and session must match the parent. Its
 interval must be a larger exact multiple and its start cannot precede the
 parent. A derived bucket is covered when every constituent bucket is present.
-A base feed can set `fetcher = "noop"` in a test registry. The seed contains no
-fetchers.
+A base feed can set `fetcher = "noop"` in a test registry.
+The four Coinbase entries use `fetcher = "coinbase_candles"` and declare a
+per-feed archive `byte_budget`. Use a new feed ID when changing a product or
+interval. Keep the validated files and SQLite ledger together when moving or
+restoring an archive. See [Coinbase runner smoke](data-feeds/coinbase.md#runner-smoke).
 
 The [seed registry](../config/data-feeds.toml) lists the ten documented complete
 hourly candle archives and seven five-minute archives from the
@@ -63,14 +70,17 @@ need an operator census and format adapters.
 ## JSON API
 
 Periods are UTC calendar months in `YYYY-MM`. Buckets are starts in Unix
-minutes. Coverage reads the declared archive on each request. Responses include
+minutes. Static coverage reads the declared archive on each request. Coinbase
+coverage reads completed fetch windows from SQLite, including successful empty
+responses. It expects only completed UTC days. Responses include
 covered and expected counts and an exact fraction as
 `{ "numerator": 1, "denominator": 2 }` (null when no buckets are expected).
 Detail responses include the sorted `buckets.expected`, `buckets.covered`,
 and `buckets.gaps` lists and job history. Status precedence is active job
 (`syncing`), last job or archive error (`failed`), then coverage
 (`complete`, `partial`, `empty` or `no-fetcher` for an empty read-only
-feed).
+feed). A fully fetched current Coinbase month reports `stale` if no
+candle closed during the last completed UTC day.
 
 | Method and route | Behavior |
 | --- | --- |
@@ -169,12 +179,12 @@ the original wall-clock retrieval timestamp and measured monotonic source
 round-trip duration in milliseconds. Failed requests cannot create a
 successful-window record. These measurements are kept in SQLite, keyed to
 the job. `ingest_latency_p50_ms` and `ingest_latency_p95_ms` use the
-nearest-rank percentile across the 100 most recent distinct fetched bucket
-closes. For a repeatedly retrieved bucket, the first measured retrieval
+nearest-rank percentile across the 100 most recent distinct sampled bucket
+closes. Coinbase samples the last actual candle close per page when present. For a repeatedly retrieved bucket, the first measured retrieval
 determines ingest latency. `source_rtt_ms` reflects the most recent valid
 retrieval. Missing evidence yields null. Future closes and impossible
 retrieval timestamps set `clock_skew` and are excluded from the freshness
-metrics. Coverage still describes archive timestamp presence.
+metrics.
 
 ## Rules for future fetchers
 
@@ -189,9 +199,8 @@ outside this service.
 
 - Census and adapters for other operator archives, including native tick and
   snapshot formats, plus venue timezone, holiday and DST calendars.
-- History depth, page size and rate-budget declarations, and sparse coverage
-  from successfully fetched empty windows. Add retention-limited and stale
-  statuses. The ledger currently supports freshness metrics.
+- Add Binance and Hyperliquid queue adapters, with the Binance Vision operator
+  acceptance gate and Hyperliquid retention-limited coverage.
 - Capped recurring keep-fresh jobs and schedule metadata. The dashboard and
   public venue fetchers are tracked separately.
 

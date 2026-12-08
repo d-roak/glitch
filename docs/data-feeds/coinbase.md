@@ -50,3 +50,49 @@ venue's bucket start plus the declared interval. The shared runner can use
 bucket close and retrieval time to compute ingest latency and follow state.
 HTTP round-trip time measures transport separately. An empty successful
 window provides retrieval timing with no candle close to compare.
+
+## Runner smoke
+
+After reviewing the terms above, create a local registry with a single day
+of historical hourly data. The runner requests one page of 24 possible candles.
+Use a scratch archive and its own SQLite database.
+
+```sh
+smoke_dir="$(mktemp -d)"
+cat > "$smoke_dir/registry.toml" <<'TOML'
+[[feeds]]
+id = "cb-btc-1h"
+venue = "coinbase"
+source = "coinbase-exchange"
+instrument = "BTC-USD"
+dataset = "candles"
+interval_minutes = 60
+timezone = "UTC"
+start = "2026-01-31"
+fetcher = "coinbase_candles"
+byte_budget = 4194304
+TOML
+cargo build --locked -p glitch-feeds
+nice -n 10 "$(cargo metadata --locked --offline --no-deps --format-version 1 |
+    python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')/debug/glitch-feeds" \
+    serve "$smoke_dir/registry.toml" "$smoke_dir/archive" "$smoke_dir/jobs.sqlite3" \
+    127.0.0.1:8080 1 1073741824
+```
+
+From another terminal, queue the sync and inspect the resulting job and ledger
+coverage. Repeat the POST after the first job finishes to verify reuse.
+
+```sh
+curl --fail-with-body -sS http://127.0.0.1:8080/api/feeds/cb-btc-1h/sync \
+    -H 'Origin: http://127.0.0.1:8080' -H 'Content-Type: application/json' \
+    --data '{"period":"2026-01"}'
+curl --fail-with-body -sS 'http://127.0.0.1:8080/api/feeds/cb-btc-1h?period=2026-01'
+```
+
+The seeded BTC and ETH 1m and 1h feeds use a conservative 2020-01-01
+start. Monthly jobs snapshot completed UTC days at enqueue and split each
+day into windows of up to 300 buckets. A one-minute job can spend at most
+155 HTTP attempts. Each saved page is revalidated on resume. The runner
+records the successful window after its file is durable, then advances the
+progress counter. A failed or quarantined page leaves a gap. Empty responses
+add coverage and timing evidence without creating candle observations.

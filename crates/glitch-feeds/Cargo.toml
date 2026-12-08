@@ -10,6 +10,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+glitch-collect = { version = "0.1.0", path = "../glitch-collect" }
 glitch-web = { version = "0.1.0", path = "../glitch-web" }
 rusqlite = { version = "0.43.0", default-features = false, features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }

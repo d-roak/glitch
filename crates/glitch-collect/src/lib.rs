@@ -29,6 +29,8 @@ pub enum Error {
     InvalidCoinbaseRequest,
     #[error("Coinbase window ledger failed integrity verification")]
     CoinbaseLedger,
+    #[error("Coinbase page exceeds the remaining archive byte budget")]
+    CoinbaseArchiveBudget,
     #[error("Coinbase candle response was quarantined: {0:?}")]
     CoinbaseQuarantine(glitch_data::archived_series::Quarantine),
     #[error("request budget must be between 1 and 1000")]

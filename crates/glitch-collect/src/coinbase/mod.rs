@@ -3,7 +3,7 @@
 mod ledger;
 mod normalize;
 
-use crate::client::{RawResponse, epoch_ms};
+use crate::client::epoch_ms;
 use crate::{BudgetScope, Error, PublicClient};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -102,6 +102,28 @@ impl Backfill {
         })
     }
 
+    pub fn window(self) -> Window {
+        self.window
+    }
+
+    fn check_page(self) -> Result<(), Error> {
+        if self.window.end - self.window.start > PAGE_SIZE * self.granularity {
+            return Err(Error::InvalidCoinbaseRequest);
+        }
+        Ok(())
+    }
+
+    /// Validate and reuse or atomically publish a single page. Returns the record
+    /// and newly written bytes (zero on reuse).
+    pub fn collect_page(
+        self,
+        directory: &Path,
+        remaining_bytes: u64,
+        fetch: impl FnOnce() -> Result<PageResponse, Error>,
+    ) -> Result<(Record, u64), Error> {
+        ledger::one_page(directory, self, remaining_bytes, fetch)
+    }
+
     fn windows(self) -> impl Iterator<Item = Window> {
         let mut end = self.window.end;
         std::iter::from_fn(move || {
@@ -136,28 +158,53 @@ impl CoinbaseClient {
             return Err(Error::InvalidCoinbaseRequest);
         }
         run(directory, request, |window| {
-            let url = format!(
-                "https://api.exchange.coinbase.com/products/{}/candles?granularity={}&start={}&end={}",
-                request.product.id(),
-                request.granularity,
-                iso8601(window.start),
-                // Exclude the next bucket even if the server treats its end as inclusive.
-                iso8601(window.end - 1),
-            );
-            let response = self.0.get_raw(
-                &url,
-                REQUEST_WEIGHT,
-                budget,
-                Instant::now() + Duration::from_secs(120),
-            )?;
-            let result = status(response.status, &response.bytes);
-            if matches!(result, Err(Error::GeoBlocked)) {
-                self.0.halt_geographic();
-            }
-            result?;
-            Ok(response)
+            self.fetch_page(Backfill { window, ..request }, budget)
         })
     }
+
+    /// Fetch one page from the declared public endpoint.
+    pub fn fetch_page(
+        &mut self,
+        request: Backfill,
+        budget: &mut BudgetScope<'_>,
+    ) -> Result<PageResponse, Error> {
+        request.check_page()?;
+        let window = request.window;
+        if window.end > epoch_ms()? / 1000 {
+            return Err(Error::InvalidCoinbaseRequest);
+        }
+        let url = format!(
+            "https://api.exchange.coinbase.com/products/{}/candles?granularity={}&start={}&end={}",
+            request.product.id(),
+            request.granularity,
+            iso8601(window.start),
+            // Exclude the next bucket even if the server treats its end as inclusive.
+            iso8601(window.end - 1),
+        );
+        let response = self.0.get_raw(
+            &url,
+            REQUEST_WEIGHT,
+            budget,
+            Instant::now() + Duration::from_secs(120),
+        )?;
+        let result = status(response.status, &response.bytes);
+        if matches!(result, Err(Error::GeoBlocked)) {
+            self.0.halt_geographic();
+        }
+        result?;
+        Ok(PageResponse {
+            received_ms: response.received_ms,
+            round_trip_ms: response.round_trip_ms,
+            bytes: response.bytes,
+        })
+    }
+}
+
+/// Timing and body from a successful page response, before validation.
+pub struct PageResponse {
+    pub received_ms: u64,
+    pub round_trip_ms: u64,
+    pub bytes: Vec<u8>,
 }
 
 fn status(code: u16, bytes: &[u8]) -> Result<(), Error> {
