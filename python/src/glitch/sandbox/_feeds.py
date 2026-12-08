@@ -108,7 +108,7 @@ def _main(path: Path) -> None:
         bars: list[Bar]
         funding: list[Funding]
         if job.get("mock_bars") is not None and job["archive"]["mock"] is True:
-            bars = job["mock_bars"]
+            bars = [(t, open_, high, low, close) for t, open_, high, low, close in job["mock_bars"]]
             # The dashboard's mock candle replay assumes zero funding.
             funding = [(bar[0], "0") for bar in bars]
         else:
