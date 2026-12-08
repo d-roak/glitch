@@ -92,6 +92,9 @@ pub enum ViewerError {
 
 pub struct Viewer {
     index: String,
+    run_index: String,
+    feeds_placeholder: String,
+    jobs_placeholder: String,
     runs: BTreeMap<i64, String>,
     ledger: String,
     comparison: Option<String>,
@@ -152,13 +155,13 @@ impl Viewer {
                         .or_default()
                         .push((id, TRIALS));
                     let body = format!(
-                        "<p><strong class=\"badge\">STALE</strong> · Imported legacy study</p>\
+                        "<p><strong class=\"badge stale\">STALE</strong> · Imported legacy study</p>\
          <p class=\"trials\">{TRIALS}</p>{}\
          <details><summary>Archive metadata and ledger index</summary><pre>{}</pre></details>",
                         archive::render(&payload, &artifacts)?,
                         html_text(&serde_json::to_string_pretty(&payload)?)
                     );
-                    runs.insert(id, page(&format!("{study} · Run {id}"), &body));
+                    runs.insert(id, page_in("Runs", &format!("{study} · Run {id}"), &body));
                 }
                 continue;
             };
@@ -176,6 +179,7 @@ impl Viewer {
                 Badge::Prospective => "PROSPECTIVE",
                 Badge::Synthetic => "SYNTHETIC",
             };
+            let badge_class = badge.to_ascii_lowercase();
             let id = row.id;
             let trials = format!(
                 "Trials: {} recorded / {} declared cells. Inherited trials: unknown. Live eligible: false.",
@@ -184,10 +188,10 @@ impl Viewer {
             );
             write!(
                 native,
-                "<li><a href=\"/run/{id}\">Study run {id}</a> <strong class=\"badge\">{badge}</strong><p>{trials}</p></li>"
+                "<tr><th scope=\"row\"><a href=\"/run/{id}\">Study run {id}</a></th><td><strong class=\"badge {badge_class}\">{badge}</strong></td><td>{trials}</td></tr>"
             )?;
             let mut detail = format!(
-                "<p><strong class=\"badge\">{badge}</strong> · {reason}</p><p class=\"trials\">{trials}</p>\
+                "<p><strong class=\"badge {badge_class}\">{badge}</strong> · {reason}</p><p class=\"trials\">{trials}</p>\
 \
          <p>Frozen at {} Unix ms</p><p>Declaration SHA-256 <code>{}</code></p>\
 \
@@ -220,23 +224,26 @@ impl Viewer {
                 }
                 detail.push_str("</section>");
             }
-            runs.insert(id, page(&format!("Study run {id}"), &detail));
+            runs.insert(id, page_in("Runs", &format!("Study run {id}"), &detail));
         }
         let mut index = String::new();
         if !native.is_empty() {
-            write!(index, "<h2>Registry studies</h2><ul>{native}</ul>")?;
+            write!(
+                index,
+                "<h2>Registry studies</h2>{STUDIES_TABLE}{native}</tbody></table></div>"
+            )?;
         }
         if !imported.is_empty() {
             index.push_str("<h2>Imported studies</h2>");
             for (study, versions) in imported {
-                write!(index, "<section><h3>{study}</h3><ul>")?;
+                write!(index, "<section><h3>{study}</h3>{STUDIES_TABLE}")?;
                 for (id, trials) in versions.into_iter().rev() {
                     write!(
                         index,
-                        "<li><a href=\"/run/{id}\">Run {id}</a> <strong class=\"badge\">STALE</strong><p>{trials}</p></li>"
+                        "<tr><th scope=\"row\"><a href=\"/run/{id}\">Run {id}</a></th><td><strong class=\"badge stale\">STALE</strong></td><td>{trials}</td></tr>"
                     )?;
                 }
-                index.push_str("</ul></section>");
+                index.push_str("</tbody></table></div></section>");
             }
         }
         if index.is_empty() {
@@ -245,7 +252,11 @@ impl Viewer {
         let mut ledger =
             String::from("<p>Archived ledger entries in registry order. Live eligible: false.</p>");
         let trial_records = registry.records(Table::LedgerEntries)?;
-        let funnel = page("Hypothesis funnel", &funnel::render(&trial_records)?);
+        let funnel = page_in(
+            "Funnel",
+            "Hypothesis funnel",
+            &funnel::render(&trial_records)?,
+        );
         for (records, heading) in [
             (trial_records, "Trial ledger"),
             (registry.records(Table::Inspections)?, "Inspection ledger"),
@@ -277,8 +288,28 @@ impl Viewer {
         if maker_competition.is_some() {
             index.push_str(r#"<p><a href="/maker-competition">Maker competition</a></p>"#);
         }
+        let mut run_index = String::new();
+        if runs.is_empty() {
+            run_index.push_str("<p>No runs in this snapshot.</p>");
+        } else {
+            run_index.push_str("<div class=\"table-scroll\"><table><thead><tr><th>Registry run</th></tr></thead><tbody>");
+            for id in runs.keys().rev() {
+                write!(
+                    run_index,
+                    "<tr><td><a href=\"/run/{id}\">Run {id}</a></td></tr>"
+                )?;
+            }
+            run_index.push_str("</tbody></table></div>");
+        }
         Ok(Self {
             index: page("Studies", &index),
+            run_index: page("Runs", &run_index),
+            feeds_placeholder: page_in(
+                "Feeds",
+                "Data feeds",
+                "<p>Feed coverage is not configured.</p>",
+            ),
+            jobs_placeholder: page("Jobs", "<p>Feed jobs are not configured.</p>"),
             runs,
             ledger: page("Ledger", &ledger),
             comparison,
@@ -300,7 +331,10 @@ impl Viewer {
 
     fn get(&self, path: &str) -> Option<&str> {
         match path {
-            "/" => Some(&self.index),
+            "/" | "/studies" => Some(&self.index),
+            "/runs" => Some(&self.run_index),
+            "/feeds" => Some(&self.feeds_placeholder),
+            "/jobs" => Some(&self.jobs_placeholder),
             "/funnel" => Some(self.funnel_html()),
             "/ledger" => Some(&self.ledger),
             "/compare" => self.comparison.as_deref(),
@@ -314,13 +348,40 @@ impl Viewer {
     }
 }
 
+const STUDIES_TABLE: &str = "<div class=\"table-scroll\"><table><thead><tr><th>Run</th><th>Evidence</th><th>Trial record</th></tr></thead><tbody>";
+
+const HOST_MARKER: &str = "<span class=\"host\">Local snapshot</span>";
+
 fn page(title: &str, body: &str) -> String {
+    page_in(title, title, body)
+}
+
+fn page_in(active: &str, title: &str, body: &str) -> String {
+    let mut nav = String::new();
+    for (name, url) in [
+        ("Feeds", "/feeds"),
+        ("Studies", "/studies"),
+        ("Runs", "/runs"),
+        ("Ledger", "/ledger"),
+        ("Jobs", "/jobs"),
+        ("Compare", "/compare"),
+        ("Funnel", "/funnel"),
+    ] {
+        let current = if active == name {
+            " aria-current=\"page\""
+        } else {
+            ""
+        };
+        nav.push_str(&format!("<a href=\"{url}\"{current}>{name}</a>"));
+    }
     format!(
         "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">\
          <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>{title} · Glitch Lab</title>\
          <style>{}</style></head>\
-         <body><nav aria-label=\"Research views\"><a href=\"/\">Studies</a><a href=\"/compare\">Compare</a>\
-         <a href=\"/ledger\">Ledger</a><a href=\"/funnel\">Funnel</a></nav><main><h1>{title}</h1>{body}</main></body></html>",
+         <body><aside><a class=\"brand\" href=\"/\">Glitch <span>Lab</span></a>\
+         <nav aria-label=\"Research views\">{nav}</nav></aside>\
+         <header>{HOST_MARKER}<span class=\"badge safe\">Research only</span><strong>Live eligible: false</strong></header>\
+         <main><h1>{title}</h1>{body}</main></body></html>",
         include_str!("style.css")
     )
 }

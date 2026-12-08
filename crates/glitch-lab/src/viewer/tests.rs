@@ -168,6 +168,12 @@ fn committed_ibs_study_matches_the_static_tear_sheet() {
     let index = response(&viewer, "GET", "/", HOST);
     assert!(index.contains("<h1>Studies</h1>"));
     assert!(index.contains("polymarket-scenarios-001"));
+    if let Some(output) = std::env::var_os("GLITCH_LAB_VIEWER_SHELL_EXPORT") {
+        for (name, html) in [("studies", index.as_str()), ("study-run", legacy.as_str())] {
+            let path = Path::new(&output).join(format!("{name}.html"));
+            fs::write(path, html.split_once("\r\n\r\n").unwrap().1).unwrap();
+        }
+    }
     let polymarket = imports
         .iter()
         .find(|row| row["run"]["study_id"] == "polymarket-scenarios-001")
@@ -345,7 +351,12 @@ fn maker_competition_route_renders_the_same_sensitivity_as_static_export() {
     let viewer = Viewer::open_with_archive(&db, None, None, None, Some(&path)).unwrap();
     assert!(response(&viewer, "GET", "/", HOST).contains("href=\"/maker-competition\""));
     let html = response(&viewer, "GET", "/maker-competition", HOST);
-    assert!(html.ends_with(&maker_competition_html(&path).unwrap()));
+    let hosted_export = maker_competition_html(&path).unwrap().replacen(
+        HOST_MARKER,
+        &format!("<span class=\"host\">{HOST}</span>"),
+        1,
+    );
+    assert!(html.ends_with(&hosted_export));
     for marker in [
         "&lt;script&gt;",
         "0.5x",
@@ -356,5 +367,28 @@ fn maker_competition_route_renders_the_same_sensitivity_as_static_export() {
     ] {
         assert!(html.contains(marker), "missing {marker}");
     }
+    assert!(!html.contains("<script>"));
+}
+
+#[test]
+fn dashboard_shell_preserves_study_routes_and_shows_unconfigured_feeds() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("registry.db");
+    drop(Registry::open_rw(&db).unwrap());
+    let viewer = Viewer::open(&db, None, None).unwrap();
+    for (path, title) in [
+        ("/studies", "Studies"),
+        ("/runs", "Runs"),
+        ("/feeds", "Data feeds"),
+        ("/jobs", "Jobs"),
+    ] {
+        let html = response(&viewer, "GET", path, HOST);
+        assert!(html.starts_with("HTTP/1.1 200"));
+        assert!(html.contains(&format!("<h1>{title}</h1>")));
+        assert!(html.contains("Live eligible: false"));
+        assert!(html.contains(HOST));
+    }
+    let html = response(&viewer, "GET", "/feeds", HOST);
+    assert!(html.contains("Feed coverage is not configured"));
     assert!(!html.contains("<script>"));
 }
