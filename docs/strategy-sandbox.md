@@ -1,144 +1,66 @@
 # Dashboard strategy sandbox
 
-The [feeds Compose deployment](container-deploy.md) leaves strategy execution
-disabled pending a separate container runner. The Bubblewrap instructions below
-describe the legacy host runner.
+The [feeds Compose deployment](container-deploy.md) starts a separate strategy
+runner. A draft defines one Python class with a no-argument constructor and
+`signal(batch, params)`. It returns one signed `array('b')` value per candle
+using −1, 0, or 1. Prices and funding use `Decimal`.
 
-`glitch.sandbox.backtest` is the hourly paper runner for dashboard-authored
-Python. It takes source, trusted feed rows in `glitch.engine.replay_hourly`
-format, JSON params, a cancellation event, and explicit replay assumptions.
-The strategy defines one locally declared class with a no-argument
-constructor and a `signal(batch, params)` method. Return one signed
-`array('b')` value per candle using `-1`, `0`, or `1`. Candle prices and
-funding rates are `Decimal` values.
+## Job lifecycle
 
-Each signal evaluation starts a fresh Bubblewrap sandbox, transfers data
-over stdin, and returns a length-checked binary signal vector over stdout.
-The worker uses an isolated Ubuntu 24.04 amd64 system CPython 3.12 with
-read-only runtime mounts and just the Glitch worker and technique input
-types. It has a read-only root, an 8 MiB private `/tmp`, an empty
-environment, and private namespaces. It receives no home, procfs,
-credential files, native Glitch bindings, or host application directories.
-The private UTS namespace uses the hostname `glitch-strategy`. A
-default-deny seccomp filter allows only the calls needed for ordinary
-Python computation and private file I/O. It denies sockets, subprocesses,
-System V IPC, POSIX message queues, and `memfd_create` before source execution. A bounded stdout protocol rejects extra output. The
-runner discards worker stderr.
+The trusted feeds supervisor reads the archive and sends only the selected
+hourly rows, parameters and draft source. The channel is a Unix stream socket
+in a dedicated named volume. Feeds creates the listener for one job and
+unlinks it immediately after accepting the runner. The runner mounts the
+volume read-only and has no Docker API, archive, ledger, job database or
+secret mounts. The project supports one feeds instance and one runner.
 
-Each worker evaluation runs in its own systemd user scope with
-`MemoryMax=128M` and `MemorySwapMax=0`. Before launching Bubblewrap, the
-trusted launcher checks that its unique scope is active and both cgroup v2
-limits are present with the requested values. The cgroup covers all
-sandbox processes and charged kernel memory. A 15-second scope runtime backstop and
-short stop grace period also bound cleanup if the supervisor exits.
+Docker starts the runner with networking disabled. Each start accepts one job
+and exits. Docker's restart policy starts the next lifetime with fresh process
+namespaces and scratch storage. To avoid Docker's restart backoff, the trusted
+runner waits until it has been up for at least 10.1 seconds before exiting.
+A following trial may wait for that restart. A missing runner times out after
+13 seconds and the trial fails without a result.
 
-There are hard limits of 2 CPU seconds, 128 MiB of virtual address space, one user
-process, 1 MiB per file, 64 descriptors, and no core dumps. The input
-envelope is capped at 4 MiB, with up to 10,000 hourly candles and 65,536
-source characters. The 12-second wall budget covers the full set of signal
-evaluations. Cancellation during a signal evaluation kills the process
-group. Bubblewrap's PID namespace and parent-death handling tear down the
-sandbox when the launcher dies. Missing or misconfigured runtime components
-cause the trial to fail.
+The runner sends each evaluation to a disposable process over pipes. That
+process inherits only those pipes and a null stderr, and starts with an empty
+environment. The supervisor disables dumpability before accepting data to
+protect its memory and socket descriptors. An allowlist seccomp filter denies
+sockets, process creation and IPC before authored code runs. The runner clears
+scratch between evaluations of the same job. A closed socket cancels active
+work. The runner has a 12-second job budget, and each worker has a two CPU
+second limit. The Compose cgroup limits memory to 128 MiB with no swap, CPU
+to one core, and PID count to 16. The root filesystem is read-only and private
+scratch has an 8 MiB limit. Per-worker limits also cap virtual address space,
+file size and descriptors.
 
-The runner reruns source on prefixes at roughly 25%, 50%, 75% and one
-bar before the end, deduplicating short histories. Each prefix excludes
-funding from its next open onward. It reports the first mismatching
-zero-based bar and prefix length as a `LookaheadViolation` and aborts
-before accounting. Nondeterministic strategies can fail this
-check, and a strategy can behave differently at the sampled sizes.
-Display agreement as “no mismatch at sampled cutoffs.”
-Native paper replay calculates fills and statistics outside the sandbox
-and returns `live_eligible: false`.
+Inputs are limited to 4 MiB, 10,000 hourly candles and 65,536 source characters.
+The runner accepts only exact-length signal vectors. It checks prefixes at
+roughly 25%, 50%, 75% and one bar before the end, deduplicating short histories
+and excluding funding from each prefix's next open onward. It reports the first
+mismatch and aborts. Agreement applies only to sampled cutoffs. The trusted
+feeds supervisor computes native paper fills and metrics from the validated
+signals, caps its report, and leaves results in the existing journal with
+`live_eligible: false`.
 
-## Service configuration
+## Threat model and operations
 
-Install distribution packages `bubblewrap`, `python3.12`, and
-`libseccomp2` and their dependencies on Ubuntu 24.04 amd64. Use the
-unprivileged Bubblewrap executable and a dedicated unprivileged service
-account. Verify the root-owned runtime files are visible to the unit and
-keep the system stdlib free of site or dist packages.
+Treat authored Python as hostile and the image, feeds supervisor, Docker
+daemon, Linux kernel and host operator as trusted. Socket access is scoped
+to the two services via the named volume. Keep the runner's default Docker
+seccomp and host LSM profile enabled. A kernel-level escape could expose other
+containers, host files and credentials, or the Docker daemon. Containerization
+does not provide a separate kernel. Use a dedicated host or VM to limit that
+exposure.
 
-The supervisor needs access to its systemd user manager at
-`/run/user/<uid>` to start transient scopes, a unified cgroup v2 hierarchy
-with the memory controller enabled for that manager, and a readable
-`/sys/fs/cgroup` view of those scopes. Run under the same dedicated user
-as the manager. A missing manager, controller, swap limit, or mounted
-control file makes the runner unavailable. Keep `NoNewPrivileges=yes`
-with unprivileged Bubblewrap. The service's
-`RestrictNamespaces=`, seccomp `SystemCallFilter=`, and host LSM profile
-must permit Bubblewrap to create the requested user, mount, PID, network,
-IPC, UTS, and supported cgroup namespaces and perform its mount setup.
-Ubuntu's AppArmor policy must allow user namespace creation by the
-Bubblewrap executable. The worker installs an additional seccomp filter,
-so the unit must allow filter installation. Keep `KillMode=control-group` for the
-supervisor unit. Bubblewrap's parent-death handling and each transient
-scope's runtime limit govern teardown of the separately scoped workers. If the deployed policy denies any required
-operation, leave the runner unavailable until its exact service profile
-can pass the isolation tests. No fallback is provided.
+From the same Compose project, `docker compose stop strategy-runner` disables
+backtest execution while leaving feeds available. Restart it with
+`docker compose up -d strategy-runner`. A feeds container restart clears a
+listener file left by a hard shutdown. Keep the archive volume on rollback.
 
-Run `GLITCH_REQUIRE_SANDBOX_TESTS=1 uv run pytest python/tests/strategy_sandbox_test.py`
-on a host with Bubblewrap, user namespaces, and the cgroup prerequisites.
-The flag makes missing prerequisites fail the live test suite. Run it
-under the intended service hardening before enabling the runner.
-
-## Install the feeds supervisor
-
-Build the locked workspace's Python wheel as part of the same release as
-`glitch-feeds`. The usual Rust binaries and web bundle do not include it.
-
-```sh
-uv sync --locked
-uv build --package glitch --wheel --out-dir dist
-uv venv --python /usr/bin/python3.12 /path/to/release/backtest-venv
-uv pip install --no-deps --python /path/to/release/backtest-venv/bin/python dist/glitch-*-cp312-abi3-*.whl
-/path/to/release/backtest-venv/bin/python -I -c 'from glitch.sandbox._feeds import backtest; from glitch._native import ping; assert ping() == "pong"'
-```
-
-Install the release and its venv at their final paths and keep them read-only
-to the service. In the existing `glitch-feeds.service` configuration, set
-`Environment=GLITCH_BACKTEST_PYTHON=/path/to/release/backtest-venv/bin/python`.
-The worker launches that absolute path with an empty environment and isolated
-Python. The strategy only runs in Bubblewrap. Closing the supervisor's stdin
-lease on cancellation or server exit signals its existing process-group
-teardown. The worker allows two seconds for cleanup before forcing an
-unresponsive supervisor to exit. Use the existing SQLite journal for terminal
-states and global trial counts.
-
-Retain these settings in the feeds unit. Substitute the current archive root
-for `/path/to/data` (and retain any separately designated mock data root).
-
-```ini
-[Service]
-NoNewPrivileges=yes
-ProtectSystem=strict
-ProtectHome=read-only
-PrivateTmp=yes
-ReadWritePaths=/path/to/data
-KillMode=control-group
-Environment=GLITCH_BACKTEST_PYTHON=/path/to/release/backtest-venv/bin/python
-```
-
-The supervisor's temporary files use the service's private `/tmp`. The installed
-wheel and the native extension need read access only. On the local Ubuntu
-24.04 host, a Bubblewrap namespace probe reached exec from the shell and
-with only `NoNewPrivileges=yes`. The combined deployed profile blocked it.
-Separate transient units reproduced the denial with each of
-`ProtectSystem=strict`, `ProtectHome=read-only`, and `PrivateTmp=yes`.
-Keep those settings enabled and leave the deployed runner disabled on this
-host until it passes the tests below. The probe does not establish which
-underlying host control denied Bubblewrap. An executable-specific AppArmor
-policy and user-manager scope support are deployment prerequisites. No unit
-setting that resolves the denial while preserving the deployed protections
-has been verified.
-
-Build the feeds test executable with `cargo test --locked -p glitch-feeds --no-run`.
-Run it under a temporary user unit with the identical settings above and a
-disposable writable archive directory. Set `TMPDIR` to that directory, and
-invoke the executable with `--ignored breakout_trial_runs_in_sandbox`. This
-exercises draft creation, the queue, the real Bubblewrap/native runner and
-persisted mock results. Also run the required sandbox suite above under the
-same profile. A failing check leaves deployment verification outstanding.
+CI builds both images and exercises the deployed mock HTTP path from draft to
+persisted result. The same check asserts the actual runner cgroup limits, lack
+of network and sensitive mounts, the restart boundary, seccomp and worker limits,
+lookahead rejection, bounded output, timeout and missing-runner behavior.
 
 ## Backtest radar metrics
 

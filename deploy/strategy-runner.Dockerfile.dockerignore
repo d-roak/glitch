@@ -1,0 +1,10 @@
+**
+!python/
+!python/src/
+!python/src/glitch/
+!python/src/glitch/sandbox/
+!python/src/glitch/sandbox/_container.py
+!python/src/glitch/sandbox/_protocol.py
+!python/src/glitch/sandbox/_worker.py
+!python/src/glitch/techniques/
+!python/src/glitch/techniques/_inputs.py

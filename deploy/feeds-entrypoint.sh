@@ -8,9 +8,11 @@ case "${GLITCH_FEEDS_MODE:?set GLITCH_FEEDS_MODE to mock or real}" in
 esac
 : "${GLITCH_FEEDS_HOST:?set GLITCH_FEEDS_HOST to the reverse-proxy DNS name}"
 
-# This image never launches strategy code. Backtests fail closed until there is
-# a separate container runner with a job-scoped input/result transport.
-unset GLITCH_BACKTEST_PYTHON
+# Compose runs a single feeds instance. Clear a socket left by a hard stop.
+if [ -d /run/glitch-runner ]; then
+    rm -f /run/glitch-runner/runner.sock
+    export GLITCH_BACKTEST_PYTHON=/usr/local/bin/python3
+fi
 archive="/var/lib/glitch/$GLITCH_FEEDS_MODE"
 exec nice -n 10 glitch-feeds serve /opt/glitch/data-feeds.toml "$archive" \
     "$archive/jobs.sqlite3" 0.0.0.0:8080 --allow-wildcard \

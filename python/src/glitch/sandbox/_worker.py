@@ -41,7 +41,7 @@ def _restrict() -> None:
     ):
         resource.setrlimit(kind, (limit, limit))
 
-    seccomp = ctypes.CDLL("/lib/x86_64-linux-gnu/libseccomp.so.2")
+    seccomp = ctypes.CDLL("libseccomp.so.2")
     seccomp.seccomp_init.argtypes = [ctypes.c_uint32]
     seccomp.seccomp_init.restype = ctypes.c_void_p
     seccomp.seccomp_rule_add.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_int, ctypes.c_uint]

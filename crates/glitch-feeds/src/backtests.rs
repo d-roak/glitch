@@ -561,7 +561,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires Ubuntu Bubblewrap and a verified systemd user memory scope"]
+    #[ignore = "requires a running strategy runner and a configured supervisor"]
     fn breakout_trial_runs_in_sandbox() -> Result<()> {
         let interpreter = std::env::var_os("GLITCH_BACKTEST_PYTHON")
             .ok_or("set GLITCH_BACKTEST_PYTHON to the installed Glitch Python interpreter")?;

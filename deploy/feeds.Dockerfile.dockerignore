@@ -17,7 +17,11 @@ web/.env*
 !deploy/feeds-entrypoint.sh
 !deploy/lab-entrypoint.sh
 !python/
+!python/pyproject.toml
 !python/src/
+!python/src/glitch/**
+**/__pycache__/
+**/_native*.so
 !python/src/glitch/
 !python/src/glitch/techniques/
 !python/src/glitch/techniques/breakout.py

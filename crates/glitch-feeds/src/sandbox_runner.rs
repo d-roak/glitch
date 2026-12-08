@@ -80,7 +80,7 @@ impl SandboxRunner {
         supervise(
             &mut command,
             work.check_cancel,
-            Duration::from_secs(20),
+            Duration::from_secs(28),
             Duration::from_secs(2),
             (MAX_RESULT_BYTES + 32 * 1024) as u64,
         )
