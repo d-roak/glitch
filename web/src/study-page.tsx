@@ -4,7 +4,7 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Skeleton } from "@/components/ui/skeleton"
-import { readLab, type RunSummary } from "@/lib/lab-api"
+import { comparableLabRuns, readLab, type RunSummary } from "@/lib/lab-api"
 import { LabPage } from "./lab-page"
 import { RouteTabs } from "./route-tabs"
 
@@ -30,7 +30,7 @@ export function StudyPage({ id, params, navigate }: {
     {id === "ledger" ? <LabPage path="/ledger" /> : id === "maker-competition" ? <LabPage path="/maker-competition" />
       : tab === "code" ? <p className="text-sm text-muted-foreground">Editable source is unavailable for this Lab study.</p>
       : tab === "backtests" ? <LabRunComparison id={id} />
-      : <LabPage path={`/run/${id}`} />}
+      : <LabPage path={`/run/${id}`} includeEvidence />}
   </>
 }
 
@@ -48,8 +48,7 @@ function LabRunComparison({ id }: { id: string }) {
     })
     return () => controller.abort()
   }, [])
-  const study = runs?.find(run => run.id === id)?.study
-  const related = runs?.filter(run => run.id === id || (study != null && run.study === study)) ?? []
+  const related = comparableLabRuns(runs ?? [], id)
   return <>
     {error && <Alert variant="destructive"><AlertTitle>Lab runs unavailable</AlertTitle><AlertDescription>{error}</AlertDescription></Alert>}
     {!runs && !error && <Skeleton className="h-12" />}

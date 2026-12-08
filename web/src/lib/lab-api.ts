@@ -28,16 +28,35 @@ export function labPath(path: string): LabPath | null {
 export interface RunSummary {
   id: string
   study: string | null
+  strategy_id?: string
   evidence: string
   recorded_trials: number | null
   declared_cells: number | null
   inherited_trials: string
 }
 
+export function dashboardEvidenceRuns(runs: RunSummary[], strategyId: string) {
+  return runs.filter(run => run.strategy_id === strategyId)
+}
+
+export function comparableLabRuns(runs: RunSummary[], id: string) {
+  const current = runs.find(run => run.id === id)
+  if (current?.strategy_id !== undefined) return dashboardEvidenceRuns(runs, current.strategy_id)
+  if (current?.study == null) return current ? [current] : []
+  return runs.filter(run => run.strategy_id === undefined && run.study === current.study)
+}
+
 export interface LedgerEntry {
   id: string
   created_at_ms: string
   payload_json: string
+}
+
+export function declarationTrials(trials: LedgerEntry[], declaration: string) {
+  return trials.filter(entry => {
+    const payload = JSON.parse(entry.payload_json) as { declaration_sha256?: unknown } | null
+    return payload?.declaration_sha256 === declaration
+  })
 }
 
 export interface Comparison {

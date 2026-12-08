@@ -218,6 +218,10 @@ impl Viewer {
                     let summary = RunSummary {
                         id: id.to_string(),
                         study: Some("Dashboard backtest".into()),
+                        strategy_id: payload
+                            .get("strategy_id")
+                            .and_then(serde_json::Value::as_str)
+                            .map(str::to_owned),
                         evidence: evidence.label(),
                         recorded_trials: Some(1),
                         declared_cells: Some(1),
@@ -257,6 +261,7 @@ impl Viewer {
                     let summary = RunSummary {
                         id: id.to_string(),
                         study: Some(study.to_owned()),
+                        strategy_id: None,
                         evidence: evidence.label(),
                         recorded_trials: None,
                         declared_cells: None,
@@ -298,6 +303,7 @@ impl Viewer {
             let summary = RunSummary {
                 id: id.to_string(),
                 study: None,
+                strategy_id: None,
                 evidence: evidence.label(),
                 recorded_trials: Some(outcomes.len()),
                 declared_cells: Some(declaration.cells.len()),

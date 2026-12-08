@@ -6,9 +6,9 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Progress } from "@/components/ui/progress"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { FunnelPage, RunPage } from "./evidence-pages"
+import { FunnelPage, RunPage, StudyGateResults } from "./evidence-pages"
 import { DashboardTable } from "./dashboard-table"
-import { readLab, type Comparison, type LabPath, type LedgerEntry, type MakerReport, type RunSummary } from "@/lib/lab-api"
+import { dashboardEvidenceRuns, declarationTrials, readLab, type Comparison, type LabPath, type LedgerEntry, type MakerReport, type RunSummary } from "@/lib/lab-api"
 
 function RunsTable({ runs, studyIndex }: { runs: RunSummary[]; studyIndex: boolean }) {
   const columns: ColumnDef<RunSummary>[] = [
@@ -26,7 +26,8 @@ function RunsTable({ runs, studyIndex }: { runs: RunSummary[]; studyIndex: boole
       </span>
     } },
   ]
-  if (!studyIndex) columns.splice(1, 0, { accessorKey: "study", header: "Study", cell: ({ row }) => row.original.study ?? "Registry study" })
+  if (!studyIndex) columns.splice(1, 0, { accessorKey: "study", header: "Study", cell: ({ row }) => row.original.strategy_id === undefined
+    ? row.original.study ?? "Registry study" : `Dashboard backtest · ${row.original.strategy_id}` })
   return <DashboardTable data={runs} columns={columns} empty="No supported runs in this snapshot." />
 }
 
@@ -34,7 +35,7 @@ export function Studies({ runs, maker }: { runs: RunSummary[]; maker: boolean })
   const native = runs.filter(run => run.study === null)
   const imported = new Map<string, RunSummary[]>()
   for (const run of runs) {
-    if (run.study === null) continue
+    if (run.study === null || run.strategy_id !== undefined) continue
     const versions = imported.get(run.study) ?? []
     versions.push(run)
     imported.set(run.study, versions)
@@ -59,11 +60,11 @@ export function Studies({ runs, maker }: { runs: RunSummary[]; maker: boolean })
   </>
 }
 
-function Ledger({ trials, inspections }: { trials: LedgerEntry[]; inspections: LedgerEntry[] }) {
+function Ledger({ trials, inspections, registryInspections }: { trials: LedgerEntry[]; inspections: LedgerEntry[]; registryInspections?: boolean }) {
   return <Tabs defaultValue="trials">
     <TabsList>
       <TabsTrigger value="trials">Trial ledger ({trials.length})</TabsTrigger>
-      <TabsTrigger value="inspections">Inspection ledger ({inspections.length})</TabsTrigger>
+      <TabsTrigger value="inspections">{registryInspections ? "Registry-wide inspections" : "Inspection ledger"} ({inspections.length})</TabsTrigger>
     </TabsList>
     {([["trials", trials], ["inspections", inspections]] as const).map(([tab, entries]) => (
       <TabsContent key={tab} value={tab} className="grid gap-3">
@@ -124,14 +125,28 @@ function MakerCompetition({ report }: { report: MakerReport }) {
 
 type Loaded = { [P in LabPath]: { path: P } & Awaited<ReturnType<typeof readLab<P>>> }[LabPath]
 
-function Report({ result }: { result: Loaded }) {
+interface Scope {
+  strategyId?: string
+  declaration?: string
+  includeEvidence?: boolean
+}
+
+function Report({ result, strategyId, declaration, includeEvidence }: Scope & { result: Loaded }) {
   if (!result.data) return <Alert><AlertTitle>Report unavailable</AlertTitle><AlertDescription>This report is not configured in the Lab snapshot.</AlertDescription></Alert>
   switch (result.path) {
     case "/studies":
       return <Studies runs={result.data.runs} maker={result.data.maker_competition} />
     case "/runs":
+      if (strategyId !== undefined) return <Card>
+        <CardHeader><CardTitle>Dashboard trials recorded in Lab</CardTitle></CardHeader>
+        <CardContent className="grid gap-3">
+          <RunsTable runs={dashboardEvidenceRuns(result.data.runs, strategyId)} studyIndex />
+          <a className="justify-self-start text-sm underline" href="/strategies/lab/ledger">Registry-wide trial and inspection ledger</a>
+        </CardContent>
+      </Card>
       return <Card><CardContent><RunsTable runs={result.data.runs} studyIndex={false} /></CardContent></Card>
     case "/ledger":
+      if (declaration !== undefined) return <Ledger trials={declarationTrials(result.data.trials, declaration)} inspections={result.data.inspections} registryInspections />
       return <Ledger {...result.data} />
     case "/compare":
       return <Compare report={result.data} />
@@ -152,13 +167,28 @@ function Report({ result }: { result: Loaded }) {
     case "/maker-competition":
       return <MakerCompetition report={result.data} />
     case "/funnel":
+      if (declaration !== undefined) return <StudyGateResults report={result.data} declaration={declaration} />
       return <FunnelPage report={result.data} />
     default:
-      return <RunPage run={result.data} />
+      return <>
+        <RunPage run={result.data} />
+        {includeEvidence && result.data.kind === "native" && <NativeEvidence declaration={result.data.declaration_sha256} />}
+      </>
   }
 }
 
-export function LabPage({ path }: { path: LabPath }) {
+function NativeEvidence({ declaration }: { declaration: string }) {
+  return <Tabs defaultValue="gates">
+    <TabsList>
+      <TabsTrigger value="gates">Gate results</TabsTrigger>
+      <TabsTrigger value="ledger">Ledger</TabsTrigger>
+    </TabsList>
+    <TabsContent value="gates"><LabPage path="/funnel" declaration={declaration} /></TabsContent>
+    <TabsContent value="ledger"><LabPage path="/ledger" declaration={declaration} /></TabsContent>
+  </Tabs>
+}
+
+export function LabPage({ path, strategyId, declaration, includeEvidence }: Scope & { path: LabPath }) {
   const [result, setResult] = useState<Loaded | null>(null)
   const [error, setError] = useState<string | null>(null)
   useEffect(() => {
@@ -174,6 +204,6 @@ export function LabPage({ path }: { path: LabPath }) {
   if (!result) return <Skeleton className="h-64 w-full" />
   return <>
     {result.mock && <Alert><AlertTitle>MOCK DATA</AlertTitle><AlertDescription>Synthetic Lab records for offline review. Live eligibility is false.</AlertDescription></Alert>}
-    <Report result={result} />
+    <Report result={result} strategyId={strategyId} declaration={declaration} includeEvidence={includeEvidence} />
   </>
 }

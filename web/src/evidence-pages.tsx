@@ -221,6 +221,16 @@ function JournalIdea({ entry, labels }: { entry: FunnelIdea; labels: FunnelRepor
   </details>
 }
 
+export function StudyGateResults({ report, declaration }: { report: FunnelReport; declaration: string }) {
+  const entries = report.runs.flatMap(run => run.ideas
+    .filter(entry => entry.declaration_sha256 === declaration)
+    .map(entry => ({ run: run.run, entry })))
+  if (!entries.length) return <p className="text-sm text-muted-foreground">No gate results are journaled for this declaration.</p>
+  return <div className="grid gap-3">{entries.map(({ run, entry }) =>
+    <JournalIdea key={run} entry={entry} labels={report.gate_labels} />,
+  )}</div>
+}
+
 export function FunnelPage({ report }: { report: FunnelReport }) {
   const [status, setStatus] = useState("all")
   const statuses = [...new Set(report.runs.flatMap(run => run.ideas.map(entry => entry.status)))].sort()

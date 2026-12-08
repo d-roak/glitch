@@ -497,7 +497,7 @@ function StrategyWorkspace({ id, tab, navigate }: { id: string; tab: string; nav
               setRevision(value => value + 1)
             })} />
         </div>}
-      {tab === "evidence" && <Card>
+      {tab === "evidence" && <><Card>
         <CardHeader><CardTitle>Dashboard trial record</CardTitle></CardHeader>
         <CardContent className="grid gap-2">
           <Failure error={historyError} />
@@ -512,7 +512,9 @@ function StrategyWorkspace({ id, tab, navigate }: { id: string; tab: string; nav
             <RunStatus state={run.state} mock={run.mock} />
           </div>)}
         </CardContent>
-      </Card>}
+      </Card>
+      <LabPage path="/runs" strategyId={id} />
+      </>}
     </>}
     {detail && tab === "backtests" && <><Card>
       <CardHeader>
