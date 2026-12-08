@@ -102,6 +102,11 @@ and reach permitted network peers. The Docker daemon and host kernel are
 trusted as described above. To roll back Lab, stop its service with the same
 project and overlay and preserve `lab-data`. Feeds can continue operating.
 
-CI builds both images in mock mode and checks that Lab serves the dashboard and
-study data with the Lab token, rejects unauthorized requests and write methods,
-and runs with the intended filesystem and resource restrictions.
+CI builds the feeds, Lab and runner images in mock mode and starts the
+reverse-proxy overlay on a disposable external network. A test-only proxy
+routes the feeds and Lab hostnames, replaces client-supplied token headers,
+and forwards Origin so feeds can enforce it. CI submits a draft and polls its
+backtest through the proxy, stops the runner to verify that backtests fail
+closed, and starts it again to verify recovery. The fixture uses plain HTTP
+with no published ports. The operator's HTTPS and client authentication
+configuration is specific to the deployment.
