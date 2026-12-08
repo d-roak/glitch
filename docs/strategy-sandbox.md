@@ -1,5 +1,9 @@
 # Dashboard strategy sandbox
 
+The [feeds Compose deployment](container-deploy.md) leaves strategy execution
+disabled pending a separate container runner. The Bubblewrap instructions below
+describe the legacy host runner.
+
 `glitch.sandbox.backtest` is the hourly paper runner for dashboard-authored
 Python. It takes source, trusted feed rows in `glitch.engine.replay_hourly`
 format, JSON params, a cancellation event, and explicit replay assumptions.

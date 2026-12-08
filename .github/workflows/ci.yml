@@ -9,6 +9,22 @@ permissions:
   contents: read
 
 jobs:
+  feeds-container:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Validate reverse-proxy overlay
+        env:
+          GLITCH_PROXY_NETWORK: test-proxy
+          GLITCH_FEEDS_HOST: glitch.test
+          GLITCH_FEEDS_PROXY_TOKEN_FILE: /dev/null
+        run: docker compose -f compose.yaml -f deploy/proxy.compose.yaml config --quiet
+      - name: Build and check the feeds container
+        run: bash deploy/check-feeds-container.sh
+
   strategy-sandbox:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -46,15 +62,16 @@ jobs:
           cargo test --locked -p glitch-feeds breakout_trial_runs_in_sandbox -- --ignored
 
   verify:
-    needs: strategy-sandbox
+    needs: [strategy-sandbox, feeds-container]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
-      - name: Require sandbox checks
+      - name: Require sandbox and feeds container checks
         env:
           SANDBOX_RESULT: ${{ needs.strategy-sandbox.result }}
-        run: test "$SANDBOX_RESULT" = success
+          FEEDS_RESULT: ${{ needs.feeds-container.result }}
+        run: test "$SANDBOX_RESULT" = success && test "$FEEDS_RESULT" = success
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false

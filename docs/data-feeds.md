@@ -15,7 +15,8 @@ The service defaults to `127.0.0.1:8080`. Use a numeric loopback or Tailscale
 socket address. Tailscale ranges are `100.64.0.0/10` and `fd7a:115c:a1e0::/48`.
 Optional positional arguments after the bind address set the worker count
 (1–16, default 2) and the minimum free archive bytes (default 1 GiB). The
-explicit `--allow-wildcard` switch permits `0.0.0.0` with at least one
+explicit `--allow-wildcard` switch requires a `--proxy-token-file` and permits
+`0.0.0.0` with at least one
 `--allowed-host`. Use it only with network isolation that limits ingress to
 the tailnet. Host and Origin checks do not authenticate clients. A registry
 with real fetchers requires the service to run at niceness 10 or higher.
