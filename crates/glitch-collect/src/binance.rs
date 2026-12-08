@@ -11,7 +11,7 @@ use std::{
 use glitch_canon::sha256_hex;
 use glitch_data::archived_series::{Quarantine, Reason, ValidatedArchive};
 use glitch_num::Dec;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::{BudgetScope, Error, PublicClient, client::RawResponse};
@@ -305,6 +305,57 @@ impl Unit {
                 kind: UnitKind::Day,
             }
         })
+    }
+
+    /// Return the original successful candle retrieval timings, including on cache hits.
+    pub fn candle_windows(&self, directory: &Path) -> Result<Vec<CandleWindow>, Failure> {
+        if self.feed.usd_m == Some(UsdM::FundingRate) {
+            return Err(Failure::Declaration);
+        }
+        let stem = self.stem();
+        let (_, metadata) = read_cached(
+            &directory.join(format!("{stem}.json")),
+            &directory.join(format!("{stem}.provenance.json")),
+        )?;
+        let sources: Vec<Source> = serde_json::from_value(
+            metadata
+                .get("sources")
+                .cloned()
+                .ok_or(Failure::Declaration)?,
+        )?;
+        // A ZIP's first source is its data download. Its checksum has separate timing.
+        let from_rest = match metadata.get("source_kind").and_then(Value::as_str) {
+            Some("archive") => false,
+            Some("rest") => true,
+            _ => return Err(Failure::Declaration),
+        };
+        let count = if from_rest { sources.len() } else { 1 };
+        let mut cursor = self.start_ms;
+        let mut windows = Vec::new();
+        for source in sources.into_iter().take(count) {
+            let end = source.window_end_utc_ms;
+            if source.status != 200
+                || source.window_start_utc_ms != cursor
+                || end <= cursor
+                || end > self.end_ms
+                || !(end - cursor).is_multiple_of(self.feed.step_ms)
+                || source.retrieved_utc_ms < end
+            {
+                return Err(Failure::Declaration);
+            }
+            windows.push(CandleWindow {
+                from_rest,
+                start_ms: cursor,
+                end_ms: end,
+                retrieved_at_ms: source.retrieved_utc_ms,
+                source_rtt_ms: source.round_trip_ms,
+            });
+            cursor = end;
+        }
+        if cursor != self.end_ms {
+            return Err(Failure::Declaration);
+        }
+        Ok(windows)
     }
 
     fn poll(feed: Feed, open_utc_ms: u64, now_utc_ms: u64) -> Result<Self, Failure> {
@@ -613,10 +664,23 @@ fn validate(
     {
         return Err(unit.quarantine(Reason::Gap, Some(candles.len()), hash));
     }
+    if let Some(index) = candles.iter().enumerate().position(|(index, row)| {
+        row.open_utc_ms != unit.start_ms + index as u64 * unit.feed.step_ms
+    }) {
+        return Err(unit.quarantine(Reason::InvalidTimestamp, Some(index), hash));
+    }
     Ok(archive)
 }
 
-#[derive(Serialize)]
+pub struct CandleWindow {
+    pub from_rest: bool,
+    pub start_ms: u64,
+    pub end_ms: u64,
+    pub retrieved_at_ms: u64,
+    pub source_rtt_ms: u64,
+}
+
+#[derive(Deserialize, Serialize)]
 struct Source {
     url: String,
     window_start_utc_ms: u64,

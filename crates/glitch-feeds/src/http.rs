@@ -242,7 +242,7 @@ impl Api {
                 }
                 now_ms().and_then(|now| {
                     let buckets = feed.expected_at(period, now)?;
-                    if feed.is_coinbase() && buckets.is_empty() {
+                    if feed.uses_daily_sync() && buckets.is_empty() {
                         return Ok(error(
                             409,
                             "period has no completed UTC days within the feed history",
@@ -387,7 +387,7 @@ impl Api {
             .find(|job| job.period == period_label)
             .map(|job| job.state.as_str());
         let windows = self.queue.windows(id)?;
-        let coverage = if feed.is_coinbase() {
+        let coverage = if feed.uses_daily_sync() {
             ledger_coverage(feed, period, now, &windows)
         } else {
             self.registry
@@ -395,7 +395,7 @@ impl Api {
         };
         let freshness = self.freshness(feed, now, coverage.as_ref().ok(), &windows)?;
         let (start, end) = period.bounds();
-        let stale = feed.is_coinbase()
+        let stale = feed.uses_daily_sync()
             && (start..end).contains(&(now / crate::freshness::MINUTE_MS))
             && coinbase::stale(now, freshness.last_bucket_end);
         let state = match (latest, coverage.as_ref().map(|data| &data.buckets)) {
@@ -422,6 +422,7 @@ impl Api {
         let capabilities = feed.fetcher.map(|fetcher| match fetcher {
             FetcherName::Noop => Noop::capabilities(),
             FetcherName::CoinbaseCandles => coinbase::capabilities(feed),
+            FetcherName::BinanceKlines => crate::binance::capabilities(feed),
         });
         if enabled == Some(true)
             && jobs

@@ -147,6 +147,7 @@ enum Format {
 pub(crate) enum FetcherName {
     Noop,
     CoinbaseCandles,
+    BinanceKlines,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -183,16 +184,26 @@ const fn default_stall() -> i64 {
 }
 
 impl Feed {
-    pub fn user_coinbase(
+    pub fn managed_candles(
         id: String,
         instrument: String,
         interval_minutes: i64,
         start: String,
+        binance: bool,
     ) -> Self {
+        let (source, venue, fetcher) = if binance {
+            ("binance-spot", "binance", FetcherName::BinanceKlines)
+        } else {
+            (
+                "coinbase-exchange",
+                "coinbase",
+                FetcherName::CoinbaseCandles,
+            )
+        };
         Self {
             id,
-            source: "coinbase-exchange".into(),
-            venue: "coinbase".into(),
+            source: source.into(),
+            venue: venue.into(),
             instrument,
             interval_minutes,
             start,
@@ -203,7 +214,7 @@ impl Feed {
             session: Vec::new(),
             archive: None,
             format: None,
-            fetcher: Some(FetcherName::CoinbaseCandles),
+            fetcher: Some(fetcher),
             byte_budget: Some(2 * 1024 * 1024 * 1024),
             keep_fresh: None,
             parent: None,
@@ -222,11 +233,18 @@ impl Feed {
 
     pub fn expected_at(&self, period: Period, now_ms: i64) -> Result<Vec<i64>> {
         let mut buckets = self.expected(period)?;
-        if self.is_coinbase() {
+        if self.uses_daily_sync() {
             let today = now_ms / MINUTE_MS / DAY * DAY;
             buckets.truncate(buckets.partition_point(|minute| *minute < today));
         }
         Ok(buckets)
+    }
+
+    pub fn uses_daily_sync(&self) -> bool {
+        matches!(
+            self.fetcher,
+            Some(FetcherName::CoinbaseCandles | FetcherName::BinanceKlines)
+        )
     }
 
     pub fn is_coinbase(&self) -> bool {
@@ -418,6 +436,9 @@ impl Registry {
                 })
             {
                 return Err(format!("invalid feed: {}", feed.id).into());
+            }
+            if matches!(feed.fetcher, Some(FetcherName::BinanceKlines)) {
+                return Err("Binance sync requires a managed feed with terms acceptance".into());
             }
             if feed.is_coinbase() {
                 let product = feed

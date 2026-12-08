@@ -153,3 +153,27 @@ test("uses measured history and rejects invalid chart samples", async () => {
     await assert.rejects(clientFor(invalid).detail("base", "2024-02"), /invalid feed history/)
   }
 })
+
+test("reads connector terms and submits the accepted version with feed creation", async () => {
+  const connector = {
+    kind: "binance_klines", label: "Binance Spot", endpoint: "https://data.binance.vision",
+    terms_notice: { version: "binance-vision-v1", text: "Review the dataset terms.", url: "https://example.test/terms" },
+    params_schema: { properties: {
+      id: { pattern: "^user-" }, instrument: { enum: ["BTCUSDT"] },
+      interval_minutes: { enum: [60] }, start: { minimum_date: "2017-08-18" },
+    } },
+  }
+  const input = {
+    id: "user-spot", connector: connector.kind, instrument: "BTCUSDT",
+    interval_minutes: 60, start: "2025-01-31", terms_acceptance: connector.terms_notice.version,
+  }
+  const client = createFeedsClient(async (path, request) => {
+    if (path === "/api/connectors") return json({ connectors: [connector] })
+    assert.equal(path, "/api/feeds")
+    assert.equal(request?.method, "POST")
+    assert.equal(request?.body, JSON.stringify(input))
+    return json({ created: true }, 201)
+  })
+  assert.deepEqual(await client.connectors(), [connector])
+  await client.create(input)
+})
