@@ -96,3 +96,33 @@ the no-signal and top-of-book controls using purged validation and blocked
 permutation remain open. Treat inspected ticks as exploratory and any
 Hyperliquid price labels as settlement proxies. The Polymarket adapter needs
 ground-truth signed fills and an archive.
+
+## Fixed probability challenger and paired controls
+
+`glitch_stats::order_flow_challenger` provides a fixed forecast transform for
+one delayed feature per variant. Use `Feature::from_bbo`,
+`Feature::from_trades`, or the existing past-only `IntegratedOfi` projection.
+A trade window with zero classified volume yields no forecast input. The
+adapter retains unknown-side counts in the original replay row and keeps the
+snapshot approximation flag with the OFI feature.
+
+The probability transform is a study adaptation. Given a prior in `(0, 1)`,
+add `direction × haircut × flow` to its log odds and apply the logistic
+function. Declare continuation (`+1`) or reversal (`−1`) and a haircut in
+`(0, 1]` before evaluation. Zero flow preserves the prior. Exact decimal
+numerator and denominator terms must round-trip through their shortest
+binary64 decimal representation before division. Ratios, prior probabilities,
+log odds, forecasts, loss differences and interval bounds are statistical
+binary64 values.
+
+`compare` reuses the paired gate on the exact same forecast and outcome rows
+for all three controls. Supply the executable baseline at decision time and
+the queue probe call from the matched delayed observation. The neutral control
+forecasts 0.5. The queue probe forecasts 1 for an up call, 0 for a down call,
+and 0.5 for a covered abstention. Retain unavailable rows separately. The
+mean difference is challenger loss minus control loss. Each comparison
+reports the existing one-sided 95% HAC and block-bootstrap upper bounds and
+inherits the gate's minimum day and block coverage requirements. A paired
+proxy comparison remains proxy evidence. The forecast transform and controls
+have deterministic fixture coverage. A frozen prospective run and its trial
+ledger are still pending.

@@ -103,7 +103,7 @@ impl IntegratedOfi {
     }
 }
 
-fn round_trip_float<T: Display + FromStr + PartialEq>(term: &T) -> Result<f64, Error> {
+pub(crate) fn round_trip_float<T: Display + FromStr + PartialEq>(term: &T) -> Result<f64, Error> {
     let value: f64 = term.to_string().parse().map_err(|_| Error::NumericRange)?;
     if !value.is_finite() {
         return Err(Error::NumericRange);
