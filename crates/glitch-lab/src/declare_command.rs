@@ -1,6 +1,5 @@
-use std::{error::Error, fs, path::PathBuf, time::SystemTime};
+use std::{error::Error, fs, path::PathBuf};
 
-use glitch_canon::FixedClock;
 use glitch_lab::{declaration, study::StudyDeclaration};
 use glitch_store::ArtifactStore;
 
@@ -11,15 +10,7 @@ pub fn run(args: &[PathBuf]) -> Result<String, Box<dyn Error>> {
         return Err(USAGE.into());
     };
     let study = StudyDeclaration::from_toml(&fs::read_to_string(path)?)?;
-    let clock = FixedClock {
-        wall_ms: u64::try_from(
-            SystemTime::now()
-                .duration_since(SystemTime::UNIX_EPOCH)?
-                .as_millis(),
-        )?,
-        monotonic_ms: 0,
-    };
-    declaration::publish(registry, &ArtifactStore::new(artifact_dir), &study, &clock)?;
+    declaration::publish_now(registry, &ArtifactStore::new(artifact_dir), &study)?;
     Ok(format!(
         "{} = {}\nn_declared = {}\nsha256 = {}",
         study.trial_arithmetic(),

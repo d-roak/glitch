@@ -578,7 +578,9 @@ version = "0.1.0"
 dependencies = [
  "glitch-canon",
  "glitch-collect",
+ "glitch-lab",
  "glitch-num",
+ "glitch-store",
  "glitch-web",
  "rusqlite",
  "serde",
@@ -629,6 +631,8 @@ name = "glitch-polymarket"
 version = "0.1.0"
 dependencies = [
  "dec",
+ "glitch-engine",
+ "glitch-num",
  "proptest",
 ]
 

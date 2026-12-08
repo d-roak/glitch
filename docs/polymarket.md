@@ -153,6 +153,33 @@ events with a common occurrence and ordered deadlines. Contracts with different
 closing windows do not inherit that ordering. This diagnostic is an offline
 API for supplied intervals.
 
+#### Archived book comparison
+
+`horizon_book_coherence` accepts four archived ask books (Up and Down for
+each contract), a share clip, an explicit receipt cutoff and freshness
+limit, and an additional cost tolerance per share. All four books must share
+one source timestamp while both contracts are open. Each market declares
+its fee evidence ID and half-open validity period covering both the source
+timestamp and decision cutoff. The caller verifies the cited rates, market
+rules, opening strikes and common source clock.
+
+The diagnostic walks each ask book for the entire clip and includes
+nonlinear taker fees at each depth level. If an Up share costs `U` and a Down
+share costs `D` on average, the interval is `[max(0, 1 − D), min(1, U)]`.
+These are the values at which buying Up or Down would break even on a unit
+payout. Unit costs round upward to 18 decimal places, widening the interval
+conservatively. Crossed implied intervals, insufficient depth and
+incompatible contracts are rejected. The existing strike-order check
+reports the minimum gap and flags it only if it strictly exceeds the
+declared additional tolerance. Price, size, fees and gaps use Decimal
+throughout. The report retains the four depth estimates, fee evidence IDs,
+source time, and decision cutoff.
+
+The fixture uses synthetic books and exercises fee and depth arithmetic.
+The output is labelled `same_close_book_diagnostic`. Real comparisons still
+require an independently verified archive, and replay must account for
+quote changes between observation and any hypothetical fill.
+
 #### Conditional TWAP benchmark
 
 `glitch.models.twap_fair_value.twap_up_diagnostic` estimates an Up probability
@@ -196,6 +223,26 @@ Venue sampling, an independently verified archive, simultaneous books,
 dated depth and fee allowances, and a declared chronological trial ledger
 remain outside this benchmark. Any future Hyperliquid inputs must be
 explicitly identified as proxies.
+
+#### Conditional forecast versus archived books
+
+The Rust `horizon_model_book_gap` diagnostic compares a supplied
+`TwapForecast` with the same contract's dated Up and Down books. To use the
+Python benchmark, carry over its probability as exact decimal text, its
+observation and availability times, its source label, and the original
+contract metadata used to compute it. The Rust API checks its standard
+Decimal precision and range limits and rejects values outside those limits.
+The forecast and both books must share a source timestamp, and all evidence
+must be available by the specified cutoff. The caller verifies the clocks
+and original evidence. Synthetic inputs retain their label.
+
+The gap is the Decimal distance from the probability to the nearest point
+in the existing fee- and depth-adjusted interval. The distance is zero
+inside the interval. Only a gap strictly above the declared additional cost
+per share sets the diagnostic flag. Depth and fees are already included in
+the interval. Repeat for each horizon and use `horizon_book_coherence` for the
+cross-contract strike-order check. This API has fixture coverage and requires
+verified simultaneous books and underlying observations for an empirical study.
 
 ## Paired execution-risk sensitivity
 

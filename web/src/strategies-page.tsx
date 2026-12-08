@@ -1,5 +1,7 @@
-import { useEffect, useState, type FormEvent } from "react"
+import { lazy, Suspense, useEffect, useState, type ComponentProps, type FormEvent } from "react"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
+import { LabPage } from "./lab-page"
+import { RouteTabs } from "./route-tabs"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
@@ -9,9 +11,14 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Skeleton } from "@/components/ui/skeleton"
 import { createFeedsClient, loadBacktestArchives, type DatasetSummary } from "@/lib/feeds-api"
 import { activeRun, createStrategiesClient, parseBacktest, strategyHref, type Backtest, type Id, type RunEntry, type Strategy, type StrategyDetail } from "@/lib/strategies-api"
-import { PythonEditor } from "./python-editor"
 import { RunStatus, StrategyResult } from "./strategy-results"
 import { PerformanceRadar } from "./performance-radar"
+
+const LazyPythonEditor = lazy(() => import("./python-editor").then(module => ({ default: module.PythonEditor })))
+
+function PythonEditor(props: ComponentProps<typeof LazyPythonEditor>) {
+  return <Suspense fallback={<Skeleton className="h-72 w-full" />}><LazyPythonEditor {...props} /></Suspense>
+}
 
 const api = createStrategiesClient()
 const feedsApi = createFeedsClient()
@@ -57,8 +64,8 @@ function Options({ id, value, onChange, options, placeholder }: {
   </Select>
 }
 
-function Source({ source, setSource, disabled, dirty }: {
-  source: string; setSource: (source: string) => void; disabled: boolean; dirty?: boolean
+function Source({ source, setSource, disabled, dirty, version, onSave }: {
+  source: string; setSource: (source: string) => void; disabled: boolean; dirty?: boolean; version?: string; onSave?: () => void
 }) {
   const [dialog, setDialog] = useState<Template | null>(null)
   return <>
@@ -69,7 +76,8 @@ function Source({ source, setSource, disabled, dirty }: {
           onClick={() => dirty ? setDialog(name) : setSource(templates[name])}>{name}</Button>)}
       </div>
     </div>
-    <PythonEditor source={source} onChange={setSource} readOnly={disabled} />
+    <PythonEditor source={source} onChange={setSource} readOnly={disabled} onSave={onSave}
+      status={version ? `${dirty ? "Unsaved" : "Saved"} · ${version.slice(0, 12)}` : "New strategy draft"} />
     <Dialog open={dialog !== null} onOpenChange={open => { if (!open) setDialog(null) }}>
       <DialogContent>
         <DialogHeader><DialogTitle>Replace draft with {dialog}?</DialogTitle>
@@ -253,7 +261,7 @@ function RunResults({ primary, comparison, revision, busy, cancel }: {
   </>
 }
 
-function StrategyWorkspace({ id, navigate }: { id: string; navigate: (href: string) => void }) {
+function StrategyWorkspace({ id, tab, navigate }: { id: string; tab: string; navigate: (href: string) => void }) {
   const [detail, setDetail] = useState<StrategyDetail | null>(null)
   const [source, setSource] = useState("")
   const [version, setVersion] = useState("")
@@ -309,6 +317,17 @@ function StrategyWorkspace({ id, navigate }: { id: string; navigate: (href: stri
   }))
   const primary = selected || runOptions[0]?.value || ""
 
+  function save() {
+    if (!detail || detail.read_only || historical || busy || !dirty || !source.trim()) return
+    void action(async () => {
+      const updated = await api.save(id, source)
+      setDetail(updated)
+      setSource(updated.source)
+      setVersion(updated.version)
+      setNotice(`Saved version ${updated.version.slice(0, 12)}.`)
+    })
+  }
+
   function cancel(run: Id) {
     void action(async () => {
       const result = await api.cancel(run)
@@ -338,7 +357,12 @@ function StrategyWorkspace({ id, navigate }: { id: string; navigate: (href: stri
           </DialogContent>
         </Dialog>}
       </div>
-      <div className="grid min-w-0 items-start gap-4 lg:grid-cols-[minmax(0,1.8fr)_minmax(0,1fr)]">
+      <RouteTabs label="Strategy" active={tab} navigate={navigate} tabs={[
+        { key: "code", label: "Code", href: strategyHref(id) },
+        { key: "backtests", label: "Backtests", href: `${strategyHref(id)}?tab=backtests` },
+        { key: "evidence", label: "Evidence", href: `${strategyHref(id)}?tab=evidence` },
+      ]} />
+      {tab === "code" && (
         <Card>
           <CardHeader><CardTitle>Strategy editor</CardTitle></CardHeader>
           <CardContent className="grid gap-4">
@@ -355,20 +379,15 @@ function StrategyWorkspace({ id, navigate }: { id: string; navigate: (href: stri
               Source is available only for the current version. You can backtest this historical version.
             </p> : detail.read_only ? <>
               <Badge variant="outline" className="justify-self-start">Read-only starter</Badge>
-              <PythonEditor key={detail.version} source={detail.source} onChange={setSource} readOnly />
+              <PythonEditor key={detail.version} source={detail.source} onChange={setSource} readOnly status={`Read-only · ${detail.version.slice(0, 12)}`} />
             </> : <>
-              <Source key={detail.version} source={source} setSource={setSource} disabled={busy} dirty={dirty} />
-              <Button className="justify-self-start" disabled={busy || !dirty || !source.trim()} onClick={() => void action(async () => {
-                const updated = await api.save(id, source)
-                setDetail(updated)
-                setSource(updated.source)
-                setVersion(updated.version)
-                setNotice(`Saved version ${updated.version.slice(0, 12)}.`)
-              })}>Save as new version</Button>
+              <Source key={detail.version} source={source} setSource={setSource} disabled={busy} dirty={dirty} version={detail.version} onSave={save} />
+              <Button className="justify-self-start" disabled={busy || !dirty || !source.trim()} onClick={save}>Save as new version</Button>
             </>}
           </CardContent>
         </Card>
-        <div className="grid gap-2">
+      )}
+      {tab === "backtests" && <div className="grid gap-2">
           <Failure error={feedError} />
           <BacktestForm feeds={feeds} version={version} dirty={dirty && !historical} disabled={busy}
             start={form => void action(async () => {
@@ -377,12 +396,27 @@ function StrategyWorkspace({ id, navigate }: { id: string; navigate: (href: stri
               setComparison("")
               setRevision(value => value + 1)
             })} />
-        </div>
-      </div>
+        </div>}
+      {tab === "evidence" && <Card>
+        <CardHeader><CardTitle>Dashboard trial record</CardTitle></CardHeader>
+        <CardContent className="grid gap-2">
+          <Failure error={historyError} />
+          {!runs && !historyError && <Skeleton className="h-12" />}
+          {runs?.length === 0 && <p>No trials recorded.</p>}
+          {runs?.map(run => <div key={run.id} className="flex items-center gap-2 text-sm">
+            <Button size="sm" variant="link" onClick={() => {
+              setSelected(String(run.id))
+              setComparison("")
+              navigate(`${strategyHref(id)}?tab=backtests`)
+            }}>Trial #{run.trial_number}</Button>
+            <RunStatus state={run.state} mock={run.mock} />
+          </div>)}
+        </CardContent>
+      </Card>}
     </>}
-    <Card>
+    {detail && tab === "backtests" && <><Card>
       <CardHeader>
-        <CardTitle className="flex items-center gap-2">Past runs {runs && <Badge variant="outline">N = {runs.length}</Badge>}</CardTitle>
+        <CardTitle className="flex items-center gap-2">Dashboard backtests {runs && <Badge variant="outline">N = {runs.length}</Badge>}</CardTitle>
         <CardDescription>Every recorded trial counts, including failed and cancelled runs.</CardDescription>
       </CardHeader>
       <CardContent className="grid gap-4">
@@ -416,9 +450,77 @@ function StrategyWorkspace({ id, navigate }: { id: string; navigate: (href: stri
     </Card>
     {primary && <RunResults key={`${primary}/${comparison}`} primary={primary}
       comparison={comparison === primary ? "" : comparison} revision={revision} busy={busy} cancel={cancel} />}
+    </>}
   </>
 }
 
-export function StrategiesPage({ id, navigate }: { id: string | null; navigate: (href: string) => void }) {
-  return id === null ? <StrategyList navigate={navigate} /> : <StrategyWorkspace key={id} id={id} navigate={navigate} />
+export function StrategiesPage({ id, params, navigate }: {
+  id: string | null
+  params: URLSearchParams
+  navigate: (href: string) => void
+}) {
+  const view = params.get("view")
+  const tab = params.get("tab")
+  if (id !== null) return <StrategyWorkspace key={id} id={id} tab={tab === "backtests" || tab === "evidence" ? tab : "code"} navigate={navigate} />
+  const catalog = view === "gates" || view === "backtests" ? view : "all"
+  return <>
+    <RouteTabs label="Strategy catalog" active={catalog} navigate={navigate} tabs={[
+      { key: "all", label: "All strategies", href: "/strategies" },
+      { key: "backtests", label: "Backtests", href: "/strategies?view=backtests" },
+      { key: "gates", label: "Gate status", href: "/strategies?view=gates" },
+    ]} />
+    {catalog === "all" ? <>
+      <StrategyList navigate={navigate} />
+      <LabPage key="studies" path="/studies" />
+    </> : catalog === "gates" ? <LabPage key="gates" path="/funnel" />
+      : <><DashboardBacktests /><h2 className="text-lg font-semibold">Lab runs</h2>
+        <LabPage key="runs" path="/runs" />
+        {params.get("report") === "compare"
+          ? <LabPage key="compare" path="/compare" />
+          : <a className="justify-self-start text-sm underline" href="/strategies?view=backtests&report=compare">Archived Lab comparison</a>}
+      </>}
+  </>
+}
+
+function DashboardBacktests() {
+  const [strategies, setStrategies] = useState<Strategy[] | null>(null)
+  const [failure, setFailure] = useState<string | null>(null)
+  const [selected, setSelected] = useState("")
+  useEffect(() => {
+    let closed = false
+    void api.list().then(list => {
+      if (!closed) setStrategies(list)
+    }, error => {
+      if (!closed) setFailure(errorText(error))
+    })
+    return () => { closed = true }
+  }, [])
+  const id = selected || strategies?.[0]?.id || ""
+  return <Card>
+    <CardHeader><CardTitle>Dashboard backtests</CardTitle></CardHeader>
+    <CardContent className="grid gap-3">
+      <Failure error={failure} />
+      {!failure && !strategies && <Skeleton className="h-12" />}
+      {strategies?.length === 0 && <p>No saved strategies.</p>}
+      {id && <>
+        <label htmlFor="backtest-strategy" className="text-sm">Strategy</label>
+        <Options id="backtest-strategy" value={id} onChange={setSelected} placeholder="Select a strategy"
+          options={(strategies ?? []).map(strategy => ({ value: strategy.id, label: strategy.name }))} />
+        <DashboardRunList key={id} id={id} />
+      </>}
+    </CardContent>
+  </Card>
+}
+
+function DashboardRunList({ id }: { id: string }) {
+  const { runs, error } = useRunHistory(id, 0)
+  return <>
+    <Failure error={error} />
+    {!runs && !error && <Skeleton className="h-12" />}
+    {runs?.length === 0 && <p>No backtests recorded.</p>}
+    {runs?.map(run => <div key={run.id} className="flex items-center gap-2 text-sm">
+      <span>Trial #{run.trial_number}</span><RunStatus state={run.state} mock={run.mock} />
+    </div>)}
+    <a className="justify-self-start text-sm underline" href={`${strategyHref(id)}?tab=backtests`}>Open backtests and compare runs</a>
+  </>
 }

@@ -80,8 +80,7 @@ fn handle(
             return viewer.respond(buffer.split_at(end + 4).0, host, proxy, stream);
         }
     }
-    reply(
-        stream,
+    Response::new(stream, &buffer).error(
         "431 Request Header Fields Too Large",
         "",
         "Request headers too large",
@@ -96,22 +95,22 @@ impl Viewer {
         proxy: Option<&Proxy<'_>>,
         output: impl Write,
     ) -> io::Result<()> {
+        let response = Response::new(output, request);
         let Ok(text) = std::str::from_utf8(request) else {
-            return reply(output, "400 Bad Request", "", "Invalid request");
+            return response.error("400 Bad Request", "", "Invalid request");
         };
         let mut lines = text.split("\r\n");
         let mut parts = lines.next().unwrap_or_default().split(' ');
         let (Some(method), Some(path), Some("HTTP/1.1" | "HTTP/1.0"), None) =
             (parts.next(), parts.next(), parts.next(), parts.next())
         else {
-            return reply(output, "400 Bad Request", "", "Invalid request line");
+            return response.error("400 Bad Request", "", "Invalid request line");
         };
-        if method != "GET" {
-            return reply(
-                output,
+        if !matches!(method, "GET" | "HEAD") {
+            return response.error(
                 "405 Method Not Allowed",
-                "Allow: GET\r\n",
-                "Only GET is supported",
+                "Allow: GET, HEAD\r\n",
+                "Only GET and HEAD are supported",
             );
         }
         let headers = lines
@@ -125,12 +124,12 @@ impl Viewer {
             .filter_map(|(name, value)| name.eq_ignore_ascii_case("host").then_some(value));
         let expected_host = proxy.map_or(listener_host, |access| access.host);
         if hosts.next() != Some(expected_host) || hosts.next().is_some() {
-            return reply(
-                output,
-                "403 Forbidden",
-                "",
-                "Use the listener address shown by glitch-lab",
-            );
+            let status = if proxy.is_some() {
+                "403 Forbidden"
+            } else {
+                "400 Bad Request"
+            };
+            return response.error(status, "", "Use the listener address shown by glitch-lab");
         }
         if let Some(access) = proxy {
             let mut tokens = headers.filter_map(|(name, value)| {
@@ -142,25 +141,26 @@ impl Viewer {
                 .is_some_and(|value| glitch_web::proxy_token_matches(&access.token, value))
                 || tokens.next().is_some()
             {
-                return reply(output, "403 Forbidden", "", "Proxy authorization required");
+                return response.error("403 Forbidden", "", "Proxy authorization required");
             }
         }
         let (route, _) = path.split_once('?').unwrap_or((path, ""));
+        if route == "/healthz" {
+            return response.send("200 OK", "", "text/plain; charset=utf-8", "ok\n");
+        }
         if let Some(endpoint) = route.strip_prefix("/api/lab/") {
             return match self.api.get(endpoint) {
-                Some(body) => json_reply(output, "200 OK", "", body),
-                None if self.mock => json_reply(
-                    output,
+                Some(body) => response.json("200 OK", "", body),
+                None if self.mock => response.json(
                     "404 Not Found",
                     "",
                     r#"{"error":"Lab report unavailable","mock":true}"#,
                 ),
-                None => reply(output, "404 Not Found", "", "Lab report unavailable"),
+                None => response.error("404 Not Found", "", "Lab report unavailable"),
             };
         }
         if let Some(location) = study_redirect(route) {
-            return reply(
-                output,
+            return response.error(
                 "308 Permanent Redirect",
                 &format!("Location: {location}\r\n"),
                 "",
@@ -173,10 +173,14 @@ impl Viewer {
                 web.get(route)
             };
             if let Some(file) = file {
-                return file.write_response(output);
+                return if response.head {
+                    file.write_headers(response.output)
+                } else {
+                    file.write_response(response.output)
+                };
             }
         }
-        reply(output, "404 Not Found", "", "Page not found")
+        response.error("404 Not Found", "", "Page not found")
     }
 }
 
@@ -212,22 +216,50 @@ fn study_redirect(path: &str) -> Option<String> {
     Some(format!("/run/{id}"))
 }
 
-fn reply(output: impl Write, status: &str, headers: &str, message: &str) -> io::Result<()> {
-    let body = if message.is_empty() {
-        String::new()
-    } else {
-        serde_json::json!({"error": message}).to_string()
-    };
-    json_reply(output, status, headers, &body)
+struct Response<W> {
+    output: W,
+    head: bool,
 }
 
-fn json_reply(mut output: impl Write, status: &str, headers: &str, body: &str) -> io::Result<()> {
-    write!(
-        output,
-        "HTTP/1.1 {status}\r\n{headers}Content-Type: application/json\r\n\
-         Content-Length: {}\r\nConnection: close\r\nCache-Control: no-store\r\n\
-         Content-Security-Policy: default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'\r\n\
-         X-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\n\r\n{body}",
-        body.len()
-    )
+impl<W: Write> Response<W> {
+    fn new(output: W, request: &[u8]) -> Self {
+        Self {
+            output,
+            head: request.starts_with(b"HEAD "),
+        }
+    }
+
+    fn error(self, status: &str, headers: &str, message: &str) -> io::Result<()> {
+        let body = if message.is_empty() {
+            String::new()
+        } else {
+            serde_json::json!({"error": message}).to_string()
+        };
+        self.json(status, headers, &body)
+    }
+
+    fn json(self, status: &str, headers: &str, body: &str) -> io::Result<()> {
+        self.send(status, headers, "application/json", body)
+    }
+
+    fn send(
+        mut self,
+        status: &str,
+        headers: &str,
+        content_type: &str,
+        body: &str,
+    ) -> io::Result<()> {
+        write!(
+            self.output,
+            "HTTP/1.1 {status}\r\n{headers}Content-Type: {content_type}\r\n\
+             Content-Length: {}\r\nConnection: close\r\nCache-Control: no-store\r\n\
+             Content-Security-Policy: default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'\r\n\
+             X-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\n\r\n",
+            body.len()
+        )?;
+        if !self.head {
+            self.output.write_all(body.as_bytes())?;
+        }
+        Ok(())
+    }
 }

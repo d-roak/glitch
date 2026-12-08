@@ -128,6 +128,14 @@ function Archive({ report }: { report: ArchiveReport }) {
 
 export function RunPage({ run }: { run: RunDetail }) {
   const summary = run.summary
+  if (run.kind === "dashboard") return <Card>
+    <CardHeader><CardTitle>Dashboard backtest</CardTitle></CardHeader>
+    <CardContent className="grid gap-3 text-sm">
+      <p><Evidence value={summary.evidence} /> Trial {run.trial_number} · Strategy {run.strategy_id}</p>
+      <RawDetails title="Recorded inputs" text={run.inputs_json} />
+      {run.outcome_json === null ? <p>Awaiting a terminal result</p> : <JsonBlock text={run.outcome_json} />}
+    </CardContent>
+  </Card>
   return <>
     <Card>
       <CardHeader><CardTitle>{summary.study ?? "Registry study"}</CardTitle></CardHeader>
@@ -210,8 +218,21 @@ function JournalIdea({ entry, labels }: { entry: FunnelIdea; labels: FunnelRepor
 }
 
 export function FunnelPage({ report }: { report: FunnelReport }) {
+  const [status, setStatus] = useState("all")
+  const statuses = [...new Set(report.runs.flatMap(run => run.ideas.map(entry => entry.status)))].sort()
   if (report.runs.length === 0) return <p>No hypotheses journaled in this snapshot.</p>
-  return <>{report.runs.map(run => <Card key={run.run}>
+  return <>
+    <div className="flex items-center gap-3">
+      <label htmlFor="gate-status" className="text-sm">Gate status</label>
+      <Select value={status} onValueChange={setStatus}>
+        <SelectTrigger id="gate-status"><SelectValue /></SelectTrigger>
+        <SelectContent>
+          <SelectItem value="all">All statuses</SelectItem>
+          {statuses.map(value => <SelectItem key={value} value={`status:${value}`}>{value}</SelectItem>)}
+        </SelectContent>
+      </Select>
+    </div>
+    {report.runs.filter(run => status === "all" || run.ideas.some(entry => `status:${entry.status}` === status)).map(run => <Card key={run.run}>
     <CardHeader><CardTitle>{run.run}</CardTitle>
       <p className="text-sm text-muted-foreground">Bar lengths use log₁₀(count + 1). The final stage requires all declared gates.</p>
     </CardHeader>
@@ -221,7 +242,7 @@ export function FunnelPage({ report }: { report: FunnelReport }) {
         <Progress aria-hidden value={Number(stage.percent)} />
       </li>)}</ol>
       <h2 className="mt-3 font-semibold">Journal and rejection reasons</h2>
-      {run.ideas.map(entry => <JournalIdea key={entry.declaration_sha256} entry={entry} labels={report.gate_labels} />)}
+      {run.ideas.filter(entry => status === "all" || `status:${entry.status}` === status).map(entry => <JournalIdea key={entry.declaration_sha256} entry={entry} labels={report.gate_labels} />)}
     </CardContent>
   </Card>)}</>
 }

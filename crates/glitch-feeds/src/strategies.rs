@@ -142,6 +142,27 @@ pub fn route(api: &Api, method: &str, path: &str, query: &str, body: &[u8]) -> R
             Ok(error(405, "method not allowed"))
         };
     }
+    if let Some((id, kind @ ("runs" | "evidence"))) = tail.split_once('/')
+        && valid_id(id)
+    {
+        if method != "GET" {
+            return Ok(error(405, "method not allowed"));
+        }
+        let db = api.queue.db()?;
+        let known: bool = db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM strategies WHERE id=?1)",
+            [id],
+            |row| row.get(0),
+        )?;
+        if !known {
+            return Ok(error(404, "unknown strategy"));
+        }
+        let evidence = api.queue.evidence()?;
+        return Ok((
+            200,
+            glitch_lab::evidence::dashboard::strategy_evidence(&evidence, id, kind == "evidence")?,
+        ));
+    }
     if !valid_id(tail) {
         return Ok(error(404, "unknown strategy"));
     }

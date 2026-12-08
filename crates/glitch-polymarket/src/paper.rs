@@ -20,8 +20,8 @@ pub struct ProbabilityBounds {
     condition: String,
     rule_hash: String,
     as_of_ms: u64,
-    lower: Decimal,
-    upper: Decimal,
+    pub(super) lower: Decimal,
+    pub(super) upper: Decimal,
 }
 
 impl ProbabilityBounds {

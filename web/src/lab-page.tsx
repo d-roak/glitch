@@ -15,7 +15,7 @@ function RunsTable({ runs, studyIndex }: { runs: RunSummary[]; studyIndex: boole
     { id: "run", header: "Run", cell: ({ row }) => {
       const run = row.original
       const label = `Run ${run.id}`
-      return <a className="underline underline-offset-4" href={`/run/${encodeURIComponent(run.id)}`}>{label}</a>
+      return <a className="underline underline-offset-4" href={`/strategies/lab/${encodeURIComponent(run.id)}`}>{label}</a>
     } },
     { id: "evidence", header: "Evidence", cell: ({ row }) => <Evidence value={row.original.evidence} /> },
     { id: "trials", header: "Trial record", cell: ({ row }) => {
@@ -30,7 +30,7 @@ function RunsTable({ runs, studyIndex }: { runs: RunSummary[]; studyIndex: boole
   return <DashboardTable data={runs} columns={columns} empty="No supported runs in this snapshot." />
 }
 
-function Studies({ runs, quality, maker }: { runs: RunSummary[]; quality: boolean; maker: boolean }) {
+function Studies({ runs, maker }: { runs: RunSummary[]; maker: boolean }) {
   const native = runs.filter(run => run.study === null)
   const imported = new Map<string, RunSummary[]>()
   for (const run of runs) {
@@ -52,9 +52,8 @@ function Studies({ runs, quality, maker }: { runs: RunSummary[]; quality: boolea
       </Card>
     ))}
     <div className="flex flex-wrap gap-4 text-sm">
-      <a className="underline underline-offset-4" href="/funnel">Hypothesis funnel</a>
-      {quality && <a className="underline underline-offset-4" href="/series-quality">Series quality</a>}
-      {maker && <a className="underline underline-offset-4" href="/maker-competition">Maker competition</a>}
+      <a className="underline underline-offset-4" href="/strategies/lab/ledger">Lab trial and inspection ledger</a>
+      {maker && <a className="underline underline-offset-4" href="/strategies/lab/maker-competition">Maker competition study · Read-only</a>}
     </div>
   </>
 }
@@ -128,7 +127,7 @@ function Report({ result }: { result: Loaded }) {
   if (!result.data) return <Alert><AlertTitle>Report unavailable</AlertTitle><AlertDescription>This report is not configured in the Lab snapshot.</AlertDescription></Alert>
   switch (result.path) {
     case "/studies":
-      return <Studies runs={result.data.runs} quality={result.data.series_quality} maker={result.data.maker_competition} />
+      return <Studies runs={result.data.runs} maker={result.data.maker_competition} />
     case "/runs":
       return <Card><CardContent><RunsTable runs={result.data.runs} studyIndex={false} /></CardContent></Card>
     case "/ledger":

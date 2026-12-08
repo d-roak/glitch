@@ -5,9 +5,15 @@ use dec::{Context, Rounding};
 pub mod binary_book;
 mod costs;
 mod execution_risk;
+mod horizon_books;
+pub mod shared_binary;
 pub use execution_risk::{
     EXECUTION_RISK_ENGINE_ID, ExecutionRiskGrid, ExecutionRiskPricing, ExecutionRiskReport,
     ExecutionRiskRow, PairedBooks, RiskPoint,
+};
+pub use horizon_books::{
+    DatedHorizonBooks, HorizonBookDiagnostic, TwapForecast, TwapForecastSource,
+    TwapModelBookDiagnostic, horizon_book_coherence, horizon_model_book_gap,
 };
 mod paper;
 pub use costs::{COST_GRID_ENGINE_ID, CostGrid, CostMetrics, CostReport, CostRole, CostRow};

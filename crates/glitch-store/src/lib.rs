@@ -4,7 +4,7 @@ mod artifact;
 mod registry;
 
 pub use artifact::ArtifactStore;
-pub use registry::{Record, Registry, Table};
+pub use registry::{Record, Registry, Table, TrialAppend};
 
 use glitch_canon::sha256_hex as sha256;
 use thiserror::Error;

@@ -11,6 +11,8 @@ workspace = true
 
 [dependencies]
 dec = "=0.4.11"
+glitch-engine = { path = "../glitch-engine", version = "=0.1.0" }
+glitch-num = { path = "../glitch-num", version = "=0.1.0" }
 
 [dev-dependencies]
 proptest = "1"

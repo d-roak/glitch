@@ -2,6 +2,7 @@ use std::io;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+use glitch_lab::compare::leaderboard::command as leaderboard;
 use glitch_lab::viewer::{SERVE_USAGE, maker_competition_html, serve_command};
 use glitch_lab::{
     evidence::TrialLedger, maker_report, series_quality::Report, study::StudyDeclaration,
@@ -16,6 +17,40 @@ mod solana_fills;
 
 fn main() -> ExitCode {
     let mut args = std::env::args_os().skip(1).peekable();
+    if args.peek().is_some_and(|command| command == "report") {
+        let options: Result<Vec<_>, _> = args.skip(1).map(|arg| arg.into_string()).collect();
+        return match options {
+            Ok(options) if matches!(options.as_slice(), [flag] if flag == "--help" || flag == "-h") =>
+            {
+                println!("Usage: {}", glitch_lab::tearsheet::run::USAGE);
+                ExitCode::SUCCESS
+            }
+            Ok(options) => match glitch_lab::tearsheet::run::command(&options) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("glitch-lab: {error}");
+                    ExitCode::FAILURE
+                }
+            },
+            Err(_) => {
+                eprintln!("glitch-lab: report arguments must be UTF-8");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    if args.peek().is_some_and(|command| command == "leaderboard") {
+        let options: Vec<_> = args.skip(1).collect();
+        return match leaderboard::run(&options) {
+            Ok(output) => {
+                println!("{}", output.trim_end());
+                ExitCode::SUCCESS
+            }
+            Err(error) => {
+                eprintln!("glitch-lab: {error}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     if args.peek().is_some_and(|command| command == "declare") {
         let options: Vec<_> = args.skip(1).map(PathBuf::from).collect();
         return match declare_command::run(&options) {
@@ -218,10 +253,12 @@ fn main() -> ExitCode {
     eprintln!("       glitch-lab sharpe-report <declaration.toml> <registry.sqlite3>");
     eprintln!("       {}", declare_command::USAGE);
     eprintln!("       {MULTITEST_USAGE}");
+    eprintln!("       {}", leaderboard::USAGE);
     eprintln!("       {}", solana_fills::USAGE);
     eprintln!("       {}", polymarket_costs::USAGE);
     eprintln!("       glitch-lab validate-series <archive.json>");
     eprintln!("       {SERVE_USAGE}");
+    eprintln!("       {}", glitch_lab::tearsheet::run::USAGE);
     eprintln!("       {}", glitch_lab::seed_mock::USAGE);
     eprintln!("       {MAKER_USAGE}");
     eprintln!("       {}", gate_command::USAGE);

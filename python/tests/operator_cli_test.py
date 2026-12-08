@@ -15,7 +15,7 @@ import sys
 def guard(event, args):
     if event.startswith("socket."):
         raise AssertionError(f"Network operation attempted: {event}")
-    forbidden = {"quant.wallet", "quant.execution", "quant.config", "quant.polymarket_execution"}
+    forbidden = {"quant.wallet", "quant.execution", "quant.config", "quant.account", "quant.polymarket_execution"}
     if event == "import" and args[0] in forbidden:
         raise AssertionError(f"Forbidden module imported: {args[0]}")
 
@@ -71,12 +71,27 @@ def test_lab_entrypoint_offline(tmp_path: Path) -> None:
     commands = {
         line.split("glitch-lab ", 1)[1].split()[0] for line in root_help.stdout.splitlines() if "glitch-lab " in line
     }
-    assert commands == {"compare", "report", "serve", "research-polymarket"}
+    assert commands == {
+        "compare",
+        "declare",
+        "init",
+        "leaderboard",
+        "ledger",
+        "plan",
+        "report",
+        "research-polymarket",
+        "serve",
+        "verify",
+    }
     for command in sorted(commands):
         help_args = (command, "--help")
         result = invoke(*help_args)
         assert result.returncode == 0, result.stderr
         assert "usage: glitch-lab" in result.stdout.lower()
+
+    reject_top = invoke("leaderboard", "study.toml", "registry.sqlite3", "scores.json", "--top", "1")
+    assert reject_top.returncode == 2
+    assert "--top requires --sort metric" in reject_top.stderr
 
     output = tmp_path / "synthetic.json"
     args = ("research-polymarket", "--output", str(output))
@@ -108,3 +123,79 @@ def test_lab_entrypoint_offline(tmp_path: Path) -> None:
     assert existing.returncode == 2
     assert existing.stdout == ""
     assert output.read_bytes() == artifact
+
+
+def test_lab_registry_workflow(tmp_path: Path) -> None:
+    import sqlite3
+
+    home = tmp_path / "lab"
+    source = Path(__file__).resolve().parents[2] / "crates/glitch-lab/mock/study.toml"
+    declaration = tmp_path / "study.toml"
+    script = Path(sys.executable).with_name("glitch-lab")
+
+    def invoke(*args: str, expected: int = 0) -> subprocess.CompletedProcess[str]:
+        result = subprocess.run(
+            [str(script), *args, "--home", str(home), "--json"],
+            cwd=tmp_path,
+            env={},
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert result.returncode == expected, (result.stdout, result.stderr)
+        return result
+
+    registry = home / "registry.sqlite3"
+    assert invoke("verify", expected=2).stdout == ""
+    assert not home.exists()
+    assert json.loads(invoke("init").stdout)["status"] == "initialized"
+    assert json.loads(invoke("init").stdout)["status"] == "initialized"
+    with sqlite3.connect(registry) as db:
+        assert db.execute("PRAGMA application_id").fetchone() == (0x474C4142,)
+        assert db.execute("PRAGMA user_version").fetchone() == (1,)
+
+    original = source.read_text()
+    declaration.write_text("unknown = true\n" + original)
+    assert "unknown" in invoke("declare", str(declaration), expected=2).stderr
+    assert invoke("plan", "mock-depth-filter", expected=2).stdout == ""
+
+    declaration.write_text(original)
+    declared = json.loads(invoke("declare", str(declaration)).stdout)
+    assert declared["n_declared"] == 2
+    assert declared["live_eligible"] is False
+    assert len(declared["cells"]) == 2
+    assert json.loads(invoke("declare", str(declaration)).stdout) == declared
+    declaration.write_text(original.replace('"missing_depth"', '"another_candidate"'))
+    assert "different declaration" in invoke("declare", str(declaration), expected=2).stderr
+    declaration.unlink()
+
+    before = registry.read_bytes()
+    assert json.loads(invoke("plan", "mock-depth-filter").stdout) == declared
+    export = tmp_path / "ledger.json"
+    ledger = invoke("ledger", "mock-depth-filter", "--export", str(export)).stdout
+    assert export.read_text() == ledger
+    report = json.loads(ledger)
+    assert report["n_declared"] == 2
+    assert report["live_eligible"] is False
+    assert report["complete"] is False
+    assert len(report["rows"]) == 2
+    assert all(row["outcome"] is None for row in report["rows"])
+    assert invoke("ledger", "mock-depth-filter", "--export", str(export), expected=2).stdout == ""
+    assert export.read_text() == ledger
+    assert json.loads(invoke("verify").stdout)["status"] == "verified"
+    assert registry.read_bytes() == before
+
+    # Reinstall the original trigger so verification reaches the row digest check.
+    with sqlite3.connect(registry) as db:
+        trigger = db.execute("SELECT sql FROM sqlite_schema WHERE name = 'artifacts_no_update'").fetchone()[0]
+        db.execute("DROP TRIGGER artifacts_no_update")
+        db.execute("UPDATE artifacts SET payload_json = json_set(payload_json, '$.declaration_sha256', 'tampered')")
+        db.execute(trigger)
+    assert "SHA-256 digest" in invoke("verify", expected=2).stderr
+    registry.write_bytes(before)
+
+    digest = declared["declaration_sha256"]
+    artifact = home / "artifacts" / "sha256" / digest[:2] / digest[2:]
+    artifact.unlink()
+    assert invoke("verify", expected=2).stdout == ""
+    assert invoke("plan", "mock-depth-filter", expected=2).stdout == ""

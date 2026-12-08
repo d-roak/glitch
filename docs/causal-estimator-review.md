@@ -112,3 +112,37 @@ Supply a fresh replay for each run and keep an explicit output slot for
 every event, including warm-up and label releases. The fixtures exercise
 the checker with a trailing sum, a centered quadratic filter and delayed
 label release. Estimator-specific fixtures are pending formula review.
+
+## Replay available to estimator callers
+
+[`adaptive_replay::replay`](../crates/glitch-stats/src/adaptive_replay.rs)
+takes chronological decisions with point-in-time features and optional
+labels stamped with their actual availability. It predicts before
+applying labels that become available at the same millisecond. Earlier
+releases update the learner in release order, with ties following input
+row order. A label with unknown availability stays unresolved. The
+caller owns feature provenance and should use observed label availability
+when it differs from scheduled settlement.
+
+The generic replay performs no monetary conversion or floating-point
+arithmetic. It returns predictions in decision order for a caller to
+score against the corresponding outcomes. Estimator formulas,
+learner-specific handling of simultaneous updates, and study declaration
+and ledger integration remain separate review items.
+
+## Synthetic prequential scores
+
+[`adaptive_scoring::evaluate`](../crates/glitch-stats/src/adaptive_scoring.rs)
+runs the existing replay with a binary probability learner and scores each
+saved prediction against the label from the same decision row. Declare an
+exclusive cutoff. Every decision must precede it, and only outcomes released
+before it enter the scoring cohort. A label can therefore score its saved
+forecast even when it arrived too late to train any subsequent prediction.
+The report counts unresolved rows and releases at or after the cutoff
+separately. An empty scoring cohort returns an error.
+
+Label provenance is fixed to synthetic and the fixture release time serves
+as the scorer's settlement timestamp. The configured base rate must have
+been available by the first scored forecast. The probability inputs and
+score diagnostics use binary64. Timestamps, counts and bin indices are
+integers. This slice contains no financial amounts or financial conversions.

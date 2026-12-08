@@ -58,6 +58,8 @@ pub enum Order {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Fill {
+    /// Receipt-stream index of the book walked by a simulated taker.
+    pub book_event_index: Option<usize>,
     pub received_ms: u64,
     pub price: Decimal,
     pub shares: Decimal,
@@ -179,13 +181,13 @@ struct Resting {
 
 struct Scenario<'a> {
     market: &'a Market,
-    books: [Option<Book>; 2],
+    books: [Option<(usize, Book)>; 2],
     resting: [Option<Resting>; 2],
     trial: Trial,
 }
 
 impl Scenario<'_> {
-    fn observe(&mut self, event: &Event) -> Result<()> {
+    fn observe(&mut self, event_index: usize, event: &Event) -> Result<()> {
         let time = event.received_ms;
         match &event.data {
             EventData::Book(book) => {
@@ -194,7 +196,8 @@ impl Scenario<'_> {
                 } else {
                     Side::Down
                 });
-                *self.books.get_mut(slot).ok_or(Error::Identity)? = Some(book.clone());
+                *self.books.get_mut(slot).ok_or(Error::Identity)? =
+                    Some((event_index, book.clone()));
             }
             EventData::Gap(side) => {
                 let slot = index(*side);
@@ -237,7 +240,7 @@ impl Scenario<'_> {
                         .get_mut(order.row)
                         .ok_or(Error::Portfolio)?
                         .fills
-                        .push(fill(time, order.limit, quantity, Decimal::from(0u8)));
+                        .push(fill(time, order.limit, quantity, Decimal::from(0u8), None));
                     if order.remaining.is_zero() {
                         *resting = None;
                     }
@@ -282,7 +285,8 @@ impl Scenario<'_> {
         self.trial.attempted += 1;
         let slot = index(side);
         let row_report = self.trial.rows.last_mut().ok_or(Error::Portfolio)?;
-        let Some(book) = self.books.get_mut(slot).ok_or(Error::Identity)? else {
+        let Some((book_event_index, book)) = self.books.get_mut(slot).ok_or(Error::Identity)?
+        else {
             row_report.unavailable = true;
             self.trial.unavailable += 1;
             return Ok(());
@@ -344,7 +348,13 @@ impl Scenario<'_> {
                 level.size
             };
             let fee = fee_for(market, quantity, level.price)?;
-            row_report.fills.push(fill(now, level.price, quantity, fee));
+            row_report.fills.push(fill(
+                now,
+                level.price,
+                quantity,
+                fee,
+                Some(*book_event_index),
+            ));
             arithmetic.sub(&mut level.size, &quantity);
             arithmetic.sub(&mut remaining, &quantity);
         }
@@ -352,10 +362,17 @@ impl Scenario<'_> {
     }
 }
 
-fn fill(received_ms: u64, price: Decimal, shares: Decimal, fee: Decimal) -> Fill {
+fn fill(
+    received_ms: u64,
+    price: Decimal,
+    shares: Decimal,
+    fee: Decimal,
+    book_event_index: Option<usize>,
+) -> Fill {
     let mut notional = shares;
     context(60).mul(&mut notional, &price);
     Fill {
+        book_event_index,
         received_ms,
         price,
         shares,
@@ -401,15 +418,17 @@ pub fn replay(
                 rows: Vec::new(),
             },
         };
-        let mut remaining = events.iter().peekable();
+        let mut remaining = events.iter().enumerate().peekable();
         for &(time, order) in &orders {
-            while let Some(event) = remaining.next_if(|event| event.received_ms <= time) {
-                scenario.observe(event)?;
+            while let Some((index, event)) =
+                remaining.next_if(|(_, event)| event.received_ms <= time)
+            {
+                scenario.observe(index, event)?;
             }
             scenario.submit(time, order, config.max_book_age_ms)?;
         }
-        for event in remaining {
-            scenario.observe(event)?;
+        for (index, event) in remaining {
+            scenario.observe(index, event)?;
         }
         for order in scenario.resting.into_iter().flatten() {
             if end_ms < order.expires_ms {

@@ -44,3 +44,36 @@ performance evidence. This slice returns typed reports with deterministic
 ordering for deterministic callbacks. Archive loading and provenance,
 canonical report bytes and schemas, code and data hashes, persistent trial
 ledgers, and redemption accounting remain separate integration work.
+
+## Shared engine adapter
+
+Run `glitch_polymarket::shared_binary::BinaryBook` through
+`glitch_engine::contract::run` with an in-memory `FixtureFeed` and a frozen
+sequence of timestamped probability signals. This path is for synthetic
+accounting fixtures. Each event must declare the fixture's single fee regime
+and the engine spec must use the same tag. The validated market supplies the
+fee rate and exponent. The Rust fee function rounds up per fill to five
+decimal places. For one share at 0.95 and exponent 1, the unrounded fees
+0.003325 and 0.002375 become 0.00333 and 0.00238.
+
+The signal timestamp is the shared ledger decision clock. The replay receives
+the order 50 ms later. The sizer sees book receipts through the signal
+timestamp, including receipts exactly 50 ms before execution. Execution may
+use a newer book subject to the decision's limit. The shared ledger binds
+each fill to the exact snapshot and price level, including when multiple
+snapshots share a receipt timestamp.
+
+The adapter reserves each accepted five-share tranche through the existing
+paper ladder. It retains the reservation for the run, including after a
+partial fill or an unfilled attempt. The ledger debits only executed costs
+and rejects a run if actual fill costs exceed cash. Unresolved inventory is
+marked at acquisition notional with fees expensed. The adapter books a
+known payout at the later of outcome receipt and contract close plus the
+explicit fixture redemption lag. Positions whose payout falls outside
+coverage remain censored.
+
+This fixture adapter covers taker fills for a single market. Queue position,
+maker fills, atomic paired orders and network costs are outside this model.
+Archive provenance, strategy-pipeline and registry wiring, baseline and
+slippage metric fields, evidence badges and protocol redemption observations
+remain separate integrations.

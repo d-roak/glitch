@@ -1,6 +1,9 @@
 //! Research metrics and statistical diagnostics.
 
+pub mod adaptive_replay;
+pub mod adaptive_scoring;
 pub mod calibration;
+pub mod funding_clock;
 pub mod hour_drift;
 pub mod integrated_ofi;
 pub mod lead_lag;
@@ -13,6 +16,7 @@ pub mod relative_drift;
 pub mod scoring;
 mod sharpe;
 pub mod stability;
+pub mod time_series_drift;
 pub mod validation;
 
 pub use sharpe::*;

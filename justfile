@@ -28,3 +28,8 @@ parity-verify:
     CARGO_TARGET_DIR="$PWD/target" cargo clippy --locked --manifest-path {{parity-manifest}} --all-targets -- -D warnings
     CARGO_TARGET_DIR="$PWD/target" cargo nextest run --locked --manifest-path {{parity-manifest}} --offline -p glitch-parity
     cargo deny --locked --manifest-path {{parity-manifest}} check
+
+# Run the focused lab invariants with elapsed timings for review.
+lab-bench:
+    uv run --locked pytest -k lab_invariants --durations=0
+    cargo nextest run --locked --offline -p glitch-lab -E 'test(lab_invariants)' --status-level pass

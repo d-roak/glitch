@@ -109,9 +109,8 @@ and query keys, and caps headers and body size.
 
 Pass `--web-dir /absolute/path/to/web/dist` after building the dashboard.
 Point it at the build output only. The process loads a snapshot of the
-bundle at startup. Restart it after replacing a build. The dashboard routes
-`/`, `/feeds`, `/feeds/{id}` and `/jobs` serve the SPA even on direct
-navigation. Missing assets and unknown API routes return 404. Use relative
+bundle at startup. Restart it after replacing a build. Strategies, Data,
+and Containers support direct navigation, including their detail routes. Missing assets and unknown API routes return 404. Use relative
 `/api/…` URLs in the dashboard so reads and sync share the page's origin.
 
 Example systemd user unit (`~/.config/systemd/user/glitch-feeds.service`).
@@ -142,14 +141,16 @@ existing TLS configuration. Keep Caddy and both upstream ports reachable
 only over the tailnet, with access limited to trusted clients.
 
 Run the existing lab viewer separately on the same Tailscale address at
-port 8081 without a dashboard bundle. Route the study namespace and its
-legacy aliases to it. Its Host check still expects its own numeric
-authority. All other paths go to feeds and retain the original Host.
+port 8081 with the dashboard bundle for legacy study page links. Route
+`/api/lab/*` and the old study page URLs to it. Its Host check still expects
+its own numeric authority. New Strategies and Data pages use the feeds
+bundle and request Lab evidence through the same-origin API. Container
+pages and `/api/system/*` require the admin gateway described in the dashboard README.
 
 ```caddyfile
 glitch.droak.sh {
     bind 100.64.0.10
-    @studies path /studies /studies/* /runs /run/* /funnel /ledger /compare /series-quality /maker-competition
+    @studies path /api/lab/* /studies /studies/* /runs /run/* /funnel /ledger /compare /series-quality /maker-competition
     handle @studies {
         reverse_proxy 100.64.0.10:8081 {
             header_up Host 100.64.0.10:8081
