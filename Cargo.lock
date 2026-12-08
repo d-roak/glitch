@@ -575,9 +575,11 @@ dependencies = [
 name = "glitch-feeds"
 version = "0.1.0"
 dependencies = [
+ "glitch-web",
  "rusqlite",
  "serde",
  "serde_json",
+ "tempfile",
  "toml",
 ]
 
@@ -602,6 +604,7 @@ dependencies = [
  "glitch-num",
  "glitch-stats",
  "glitch-store",
+ "glitch-web",
  "serde",
  "serde_json",
  "tempfile",
@@ -668,6 +671,10 @@ dependencies = [
  "tempfile",
  "thiserror",
 ]
+
+[[package]]
+name = "glitch-web"
+version = "0.1.0"
 
 [[package]]
 name = "hashbrown"

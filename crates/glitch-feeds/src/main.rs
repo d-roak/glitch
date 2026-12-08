@@ -5,7 +5,7 @@ mod queue;
 
 use std::{
     env, fs,
-    net::{SocketAddr, TcpListener},
+    net::{Ipv4Addr, SocketAddr, TcpListener},
     path::PathBuf,
     sync::Arc,
     thread,
@@ -19,22 +19,95 @@ use rusqlite::Connection;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
+const USAGE: &str = "usage: glitch-feeds serve REGISTRY ARCHIVE_ROOT JOBS.sqlite3 [BIND] [WORKERS] [--allowed-host HOST]... [--web-dir DIR] [--allow-wildcard]";
+
+struct ServeOptions {
+    bind: SocketAddr,
+    workers: usize,
+    allowed_hosts: Vec<String>,
+    web_dir: Option<PathBuf>,
+}
+
+impl ServeOptions {
+    fn parse(args: impl IntoIterator<Item = String>) -> Result<Self> {
+        let mut args = args.into_iter();
+        let mut positional = Vec::new();
+        let mut allowed_hosts = Vec::new();
+        let mut web_dir = None;
+        let mut wildcard = false;
+        while let Some(arg) = args.next() {
+            match arg.as_str() {
+                "--allowed-host" => {
+                    let host = args.next().ok_or("missing --allowed-host value")?;
+                    if !valid_proxy_host(&host) {
+                        return Err(
+                            "--allowed-host requires a DNS name without a scheme or port".into(),
+                        );
+                    }
+                    allowed_hosts.push(host);
+                }
+                "--web-dir" if web_dir.is_none() => {
+                    let dir = args
+                        .next()
+                        .filter(|dir| !dir.is_empty() && !dir.starts_with("--"));
+                    web_dir = Some(PathBuf::from(dir.ok_or("missing --web-dir value")?));
+                }
+                "--allow-wildcard" if !wildcard => wildcard = true,
+                _ if arg.starts_with('-') => return Err(USAGE.into()),
+                _ => positional.push(arg),
+            }
+        }
+        let mut positional = positional.iter().map(String::as_str);
+        let value = positional.next().unwrap_or("127.0.0.1:8080");
+        let addr: SocketAddr = value
+            .parse()
+            .map_err(|_| "bind must be a numeric IP address and port")?;
+        let bind = if addr.ip() == Ipv4Addr::UNSPECIFIED && wildcard && !allowed_hosts.is_empty() {
+            addr
+        } else {
+            glitch_web::parse_bind(value)?
+        };
+        let workers = positional.next().unwrap_or("2").parse()?;
+        if !(1..=16).contains(&workers) || positional.next().is_some() {
+            return Err(USAGE.into());
+        }
+        Ok(Self {
+            bind,
+            workers,
+            allowed_hosts,
+            web_dir,
+        })
+    }
+}
+
+fn valid_proxy_host(host: &str) -> bool {
+    host.len() <= 253
+        && host.split('.').all(|label| {
+            !label.is_empty()
+                && label.len() <= 63
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+        })
+}
+
 fn main() -> Result<()> {
     let mut args = env::args().skip(1);
     if args.next().as_deref() != Some("serve") {
-        return Err(
-            "usage: glitch-feeds serve REGISTRY ARCHIVE_ROOT JOBS.sqlite3 [BIND] [WORKERS]".into(),
-        );
+        return Err(USAGE.into());
     }
     let registry = Registry::parse(&fs::read_to_string(args.next().ok_or("missing registry")?)?)?;
     let root = PathBuf::from(args.next().ok_or("missing archive root")?);
     let database = args.next().ok_or("missing jobs database")?;
-    let bind: SocketAddr = args.next().as_deref().unwrap_or("127.0.0.1:8080").parse()?;
-    let workers: usize = args.next().as_deref().unwrap_or("2").parse()?;
-    if !bind.ip().is_loopback() || !(1..=16).contains(&workers) || args.next().is_some() {
-        return Err("use a loopback address and 1 to 16 workers".into());
-    }
-    let listener = TcpListener::bind(bind)?;
+    let options = ServeOptions::parse(args)?;
+    let bundle = options
+        .web_dir
+        .as_deref()
+        .map(glitch_web::WebBundle::load)
+        .transpose()?;
+    let listener = TcpListener::bind(options.bind)?;
     let guard = fs::OpenOptions::new()
         .read(true)
         .write(true)
@@ -48,7 +121,7 @@ fn main() -> Result<()> {
         root,
         queue,
     });
-    for index in 0..workers {
+    for index in 0..options.workers {
         let api = Arc::clone(&api);
         drop(
             thread::Builder::new()
@@ -65,7 +138,7 @@ fn main() -> Result<()> {
                 })?,
         );
     }
-    http::serve(&api, listener)
+    http::serve(&api, listener, &options.allowed_hosts, bundle.as_ref())
 }
 
 impl Api {

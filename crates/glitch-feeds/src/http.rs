@@ -6,6 +6,7 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
+use glitch_web::{DASHBOARD_CSP, WebBundle};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -95,19 +96,64 @@ impl<'a> Header<'a> {
     }
 }
 
+struct Access {
+    direct_host: Option<String>,
+    proxy_hosts: Vec<String>,
+}
+
+impl Access {
+    fn new(addr: std::net::SocketAddr, proxy_hosts: &[String]) -> Self {
+        Self {
+            direct_host: (!addr.ip().is_unspecified()).then(|| glitch_web::http_authority(addr)),
+            proxy_hosts: proxy_hosts
+                .iter()
+                .map(|host| host.to_ascii_lowercase())
+                .collect(),
+        }
+    }
+
+    fn authorizes(&self, header: &Header<'_>) -> bool {
+        let Some(host) = header.header("host") else {
+            return false;
+        };
+        let scheme = if self.direct_host.as_deref() == Some(host) {
+            "http"
+        } else if self
+            .proxy_hosts
+            .iter()
+            .any(|allowed| host.eq_ignore_ascii_case(allowed))
+        {
+            "https"
+        } else {
+            return false;
+        };
+        match header.header("origin") {
+            Some(origin) => origin == format!("{scheme}://{}", host.to_ascii_lowercase()),
+            None => header.method != "POST",
+        }
+    }
+}
+
 impl Api {
     #[cfg(test)]
     pub(crate) fn respond(&self, header: &str, body: &[u8], host: &str) -> Response {
         Header::parse(header).map_or_else(
             || error(400, "invalid request headers"),
-            |header| self.route(&header, body, host),
+            |header| {
+                let access = Access {
+                    direct_host: Some(host.into()),
+                    proxy_hosts: Vec::new(),
+                };
+                if access.authorizes(&header) {
+                    self.route(&header, body)
+                } else {
+                    error(403, "invalid Host or Origin")
+                }
+            },
         )
     }
 
-    fn route(&self, header: &Header<'_>, body: &[u8], host: &str) -> Response {
-        if header.header("host") != Some(host) {
-            return error(403, "invalid Host");
-        }
+    fn route(&self, header: &Header<'_>, body: &[u8]) -> Response {
         if body.len() != header.length {
             return error(400, "invalid body length");
         }
@@ -118,9 +164,6 @@ impl Api {
                 let Some(id) = feed_path.and_then(|tail| tail.strip_suffix("/sync")) else {
                     return error(404, "unknown route");
                 };
-                if header.header("origin") != Some(format!("http://{host}").as_str()) {
-                    return error(403, "invalid Origin");
-                }
                 if header.header("content-type") != Some("application/json") {
                     return error(415, "expected application/json");
                 }
@@ -327,12 +370,18 @@ fn internal(result: Result<Response>) -> Response {
     })
 }
 
-pub(crate) fn serve(api: &Api, listener: TcpListener) -> Result<()> {
-    let host = listener.local_addr()?.to_string();
-    eprintln!("Glitch Feeds listening at http://{host}/");
+pub(crate) fn serve(
+    api: &Api,
+    listener: TcpListener,
+    proxy_hosts: &[String],
+    bundle: Option<&WebBundle>,
+) -> Result<()> {
+    let addr = listener.local_addr()?;
+    let access = Access::new(addr, proxy_hosts);
+    eprintln!("Glitch Feeds listening on {addr}");
     for incoming in listener.incoming() {
         let mut stream = incoming?;
-        if let Err(error) = handle(api, &mut stream, &host) {
+        if let Err(error) = handle(api, &mut stream, &access, bundle) {
             eprintln!("feed HTTP request ended: {error}");
         }
     }
@@ -351,7 +400,12 @@ fn read(stream: &mut TcpStream, buffer: &mut [u8], deadline: Instant) -> io::Res
     stream.read(buffer)
 }
 
-fn handle(api: &Api, stream: &mut TcpStream, host: &str) -> io::Result<()> {
+fn handle(
+    api: &Api,
+    stream: &mut TcpStream,
+    access: &Access,
+    bundle: Option<&WebBundle>,
+) -> io::Result<()> {
     stream.set_write_timeout(Some(TIMEOUT))?;
     let deadline = Instant::now() + TIMEOUT;
     let mut buffer = [0; HEADER_LIMIT + BODY_LIMIT];
@@ -404,10 +458,40 @@ fn handle(api: &Api, stream: &mut TcpStream, host: &str) -> io::Result<()> {
         }
         filled += count;
     }
-    reply(stream, api.route(&header, body, host))
+    dispatch(api, &header, body, access, bundle, stream)
 }
 
-fn reply(stream: &mut TcpStream, (code, body): Response) -> io::Result<()> {
+fn dispatch(
+    api: &Api,
+    header: &Header<'_>,
+    body: &[u8],
+    access: &Access,
+    bundle: Option<&WebBundle>,
+    mut output: impl Write,
+) -> io::Result<()> {
+    if !access.authorizes(header) {
+        return reply(output, error(403, "invalid Host or Origin"));
+    }
+    let path = header.target.split('?').next().unwrap_or_default();
+    if header.method == "GET"
+        && body.is_empty()
+        && let Some(file) = bundle.and_then(|bundle| bundle.get(path))
+    {
+        write!(
+            output,
+            "HTTP/1.1 200 OK\r\nContent-Type: {}\r\nContent-Length: {}\r\n\
+             Connection: close\r\nCache-Control: {}\r\nContent-Security-Policy: {DASHBOARD_CSP}\r\n\
+             X-Content-Type-Options: nosniff\r\n\r\n",
+            file.content_type,
+            file.body.len(),
+            file.cache_control,
+        )?;
+        return output.write_all(&file.body);
+    }
+    reply(output, api.route(header, body))
+}
+
+fn reply(mut output: impl Write, (code, body): Response) -> io::Result<()> {
     let reason = match code {
         200 => "OK",
         202 => "Accepted",
@@ -422,7 +506,7 @@ fn reply(stream: &mut TcpStream, (code, body): Response) -> io::Result<()> {
     };
     let body = body.to_string();
     write!(
-        stream,
+        output,
         "HTTP/1.1 {code} {reason}\r\nContent-Type: application/json\r\n\
         Content-Length: {}\r\nConnection: close\r\nCache-Control: no-store\r\n\
         X-Content-Type-Options: nosniff\r\n\r\n{body}",
@@ -460,5 +544,134 @@ mod tests {
                 {"id": "b", "follow_state": "stalled", "data_age_seconds": 240}
             ]})
         );
+    }
+}
+
+#[cfg(test)]
+mod serving_tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn proxy_origins_must_match_the_request_host() -> Result<()> {
+        let access = Access::new(
+            "127.0.0.1:8080".parse()?,
+            &["glitch.droak.sh".into(), "other.example".into()],
+        );
+        let accepts = |method, host, origin: Option<&str>| {
+            let origin = origin.map_or_else(String::new, |value| format!("\r\nOrigin: {value}"));
+            let raw = format!("{method} /api/health HTTP/1.1\r\nHost: {host}{origin}");
+            Header::parse(&raw).is_some_and(|header| access.authorizes(&header))
+        };
+        assert!(accepts("GET", "glitch.droak.sh", None));
+        assert!(accepts(
+            "POST",
+            "glitch.droak.sh",
+            Some("https://glitch.droak.sh")
+        ));
+        assert!(accepts(
+            "POST",
+            "127.0.0.1:8080",
+            Some("http://127.0.0.1:8080")
+        ));
+        assert!(!accepts("POST", "glitch.droak.sh", None));
+        assert!(!accepts(
+            "GET",
+            "glitch.droak.sh",
+            Some("https://other.example")
+        ));
+        assert!(!accepts(
+            "POST",
+            "glitch.droak.sh",
+            Some("http://glitch.droak.sh")
+        ));
+        assert!(!accepts("GET", "attacker.example", None));
+        Ok(())
+    }
+
+    #[test]
+    fn proxy_sync_enqueues_only_for_matching_https_origin() -> Result<()> {
+        let api = Api {
+            registry: Registry::parse(crate::tests::REGISTRY)?,
+            root: PathBuf::new(),
+            queue: Queue::new(rusqlite::Connection::open_in_memory()?)?,
+        };
+        let access = Access::new("127.0.0.1:8080".parse()?, &["glitch.droak.sh".into()]);
+        let body = br#"{"period":"2024-02"}"#;
+        for (origin, status) in [
+            ("http://glitch.droak.sh", "403 Forbidden"),
+            ("https://glitch.droak.sh", "202 Accepted"),
+        ] {
+            let raw = format!(
+                "POST /api/feeds/base/sync HTTP/1.1\r\nHost: glitch.droak.sh\r\nOrigin: {origin}\r\nContent-Type: application/json\r\nContent-Length: {}",
+                body.len()
+            );
+            let header = Header::parse(&raw).ok_or("invalid fixture")?;
+            let mut output = Vec::new();
+            dispatch(&api, &header, body, &access, None, &mut output)?;
+            assert!(String::from_utf8(output)?.starts_with(&format!("HTTP/1.1 {status}")));
+        }
+        assert_eq!(api.queue.list()?.len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn dashboard_reserves_api_and_study_routes_and_serves_safe_assets() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        fs::write(root.path().join("index.html"), "dashboard")?;
+        fs::create_dir(root.path().join("assets"))?;
+        fs::write(root.path().join("assets/app-B4A1Cd23.js"), "export {};")?;
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(
+            root.path().join("index.html"),
+            root.path().join("assets/link.js"),
+        )?;
+        let bundle = WebBundle::load(root.path())?;
+        let api = Api {
+            registry: Registry::parse(include_str!("../../../config/data-feeds.toml"))?,
+            root: root.path().into(),
+            queue: Queue::new(rusqlite::Connection::open_in_memory()?)?,
+        };
+        let access = Access::new("127.0.0.1:8080".parse()?, &["glitch.droak.sh".into()]);
+        let request = |target, host| -> Result<String> {
+            let raw = format!("GET {target} HTTP/1.1\r\nHost: {host}");
+            let header = Header::parse(&raw).ok_or("invalid fixture")?;
+            let mut output = Vec::new();
+            dispatch(&api, &header, &[], &access, Some(&bundle), &mut output)?;
+            Ok(String::from_utf8(output)?)
+        };
+        let response = request("/feeds/base?period=2024-02", "glitch.droak.sh")?;
+        assert!(response.starts_with("HTTP/1.1 200"));
+        assert!(response.ends_with("\r\n\r\ndashboard"));
+        for header in [
+            "Content-Security-Policy:",
+            "script-src 'self'",
+            "connect-src 'self'",
+            "frame-ancestors 'none'",
+            "base-uri 'none'",
+            "X-Content-Type-Options: nosniff",
+            "Cache-Control: no-store",
+        ] {
+            assert!(response.contains(header), "{header}");
+        }
+        let asset = request("/assets/app-B4A1Cd23.js", "glitch.droak.sh")?;
+        assert!(asset.contains("Content-Type: text/javascript"));
+        assert!(asset.ends_with("export {};"));
+        for target in [
+            "/api/unknown",
+            "/studies/",
+            "/assets/../index.html",
+            "/feeds/%2e%2e",
+            "/assets/%2e%2e/index.html",
+            "/assets/link.js",
+            "/assets/missing.js",
+        ] {
+            assert!(
+                request(target, "glitch.droak.sh")?.starts_with("HTTP/1.1 404"),
+                "{target}"
+            );
+        }
+        assert!(request("/", "attacker.example")?.starts_with("HTTP/1.1 403"));
+        Ok(())
     }
 }

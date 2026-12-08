@@ -1,6 +1,6 @@
 use std::{
     io::{self, Read, Write},
-    net::{IpAddr, SocketAddr, TcpListener, TcpStream},
+    net::{SocketAddr, TcpListener, TcpStream},
     thread,
     time::{Duration, Instant},
 };
@@ -10,45 +10,21 @@ use super::{HOST_MARKER, Viewer, html_text};
 const LIMIT: usize = 8192;
 const TIMEOUT: Duration = Duration::from_secs(2);
 
-fn allowed(address: IpAddr) -> bool {
-    address.is_loopback()
-        || match address {
-            IpAddr::V4(ip) => matches!(ip.octets(), [100, 64..=127, _, _]),
-            IpAddr::V6(ip) => u128::from(ip) >> 80 == 0xfd7a_115c_a1e0,
-        }
-}
-
-pub fn parse_bind(value: &str) -> io::Result<SocketAddr> {
-    let addr: SocketAddr = value
-        .parse()
-        .map_err(|_| io::Error::other("bind must be a numeric IP address and port"))?;
-    if !allowed(addr.ip()) {
-        return Err(io::Error::other(
-            "bind must be loopback or a chosen Tailscale IP",
-        ));
-    }
-    Ok(addr)
-}
+pub use glitch_web::parse_bind;
 
 pub(super) fn serve(
     viewer: &Viewer,
     bind: SocketAddr,
     mut keep_running: impl FnMut() -> bool,
 ) -> io::Result<()> {
-    if !allowed(bind.ip()) {
+    if !glitch_web::allowed_ip(bind.ip()) {
         return Err(io::Error::other(
             "bind must be loopback or a chosen Tailscale IP",
         ));
     }
     let listener = TcpListener::bind(bind)?;
     listener.set_nonblocking(true)?;
-    let local = listener.local_addr()?;
-    let authority = local.to_string();
-    let host = if local.port() == 80 {
-        authority.strip_suffix(":80").unwrap_or(&authority)
-    } else {
-        &authority
-    };
+    let host = glitch_web::http_authority(listener.local_addr()?);
     eprintln!("Glitch Lab listening at http://{host}/");
     while keep_running() {
         let stream = match listener.accept() {
@@ -60,7 +36,7 @@ pub(super) fn serve(
             Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
             Err(error) => return Err(error),
         };
-        if let Err(error) = handle(viewer, stream, host) {
+        if let Err(error) = handle(viewer, stream, &host) {
             eprintln!("Glitch Lab request ended: {error}");
         }
     }
