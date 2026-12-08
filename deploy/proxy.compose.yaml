@@ -1,5 +1,7 @@
 services:
   feeds:
+    environment:
+      GLITCH_FEEDS_HOST: ${GLITCH_FEEDS_HOST:?set GLITCH_FEEDS_HOST to the reverse-proxy DNS name}
     networks:
       default: {}
       reverse-proxy:

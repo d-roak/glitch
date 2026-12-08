@@ -122,11 +122,17 @@ impl<'a> Header<'a> {
 struct Access {
     direct_host: Option<String>,
     proxy_hosts: Vec<String>,
+    proxy_token: Option<String>,
 }
 
 impl Access {
-    fn new(addr: std::net::SocketAddr, proxy_hosts: &[String]) -> Self {
+    fn new(
+        addr: std::net::SocketAddr,
+        proxy_hosts: &[String],
+        proxy_token: Option<String>,
+    ) -> Self {
         Self {
+            proxy_token,
             direct_host: (!addr.ip().is_unspecified()).then(|| glitch_web::http_authority(addr)),
             proxy_hosts: proxy_hosts
                 .iter()
@@ -136,6 +142,13 @@ impl Access {
     }
 
     fn authorizes(&self, header: &Header<'_>) -> bool {
+        if let Some(expected) = &self.proxy_token
+            && !header
+                .header("x-glitch-proxy-token")
+                .is_some_and(|token| proxy_token_matches(expected, token))
+        {
+            return false;
+        }
         let Some(host) = header.header("host") else {
             return false;
         };
@@ -157,6 +170,15 @@ impl Access {
     }
 }
 
+fn proxy_token_matches(expected: &str, supplied: &str) -> bool {
+    expected.len() == supplied.len()
+        && expected
+            .bytes()
+            .zip(supplied.bytes())
+            .fold(0, |difference, (left, right)| difference | (left ^ right))
+            == 0
+}
+
 impl Api {
     #[cfg(test)]
     pub(crate) fn respond(&self, header: &str, body: &[u8], host: &str) -> Response {
@@ -166,11 +188,12 @@ impl Api {
                 let access = Access {
                     direct_host: Some(host.into()),
                     proxy_hosts: Vec::new(),
+                    proxy_token: None,
                 };
                 if access.authorizes(&header) {
                     self.route(&header, body)
                 } else {
-                    error(403, "invalid Host or Origin")
+                    error(403, "request not authorized")
                 }
             },
         )
@@ -841,10 +864,11 @@ pub(crate) fn serve(
     api: &Api,
     listener: TcpListener,
     proxy_hosts: &[String],
+    proxy_token: Option<String>,
     bundle: Option<&WebBundle>,
 ) -> Result<()> {
     let addr = listener.local_addr()?;
-    let access = Access::new(addr, proxy_hosts);
+    let access = Access::new(addr, proxy_hosts, proxy_token);
     eprintln!("Glitch Feeds listening on {addr}");
     for incoming in listener.incoming() {
         let mut stream = incoming?;
@@ -937,7 +961,7 @@ fn dispatch(
     output: impl Write,
 ) -> io::Result<()> {
     if !access.authorizes(header) {
-        return reply(output, error(403, "invalid Host or Origin"));
+        return reply(output, error(403, "request not authorized"));
     }
     let path = header.target.split('?').next().unwrap_or_default();
     if header.method == "GET"
@@ -1012,10 +1036,34 @@ mod serving_tests {
     use std::fs;
 
     #[test]
+    fn wildcard_listener_requires_the_proxy_token_even_with_matching_host_and_origin() -> Result<()>
+    {
+        let token = "a".repeat(64);
+        let access = Access::new(
+            "0.0.0.0:8080".parse()?,
+            &["glitch.example".into()],
+            Some(token.clone()),
+        );
+        let request = "POST /api/strategies HTTP/1.1\r\nHost: glitch.example\r\nOrigin: https://glitch.example";
+        let accepts =
+            |request: &str| Header::parse(request).is_some_and(|header| access.authorizes(&header));
+        assert!(!accepts(request));
+        assert!(!accepts(&format!(
+            "{request}\r\nX-Glitch-Proxy-Token: {}",
+            "b".repeat(64)
+        )));
+        assert!(accepts(&format!(
+            "{request}\r\nX-Glitch-Proxy-Token: {token}"
+        )));
+        Ok(())
+    }
+
+    #[test]
     fn proxy_origins_must_match_the_request_host() -> Result<()> {
         let access = Access::new(
             "127.0.0.1:8080".parse()?,
             &["glitch.droak.sh".into(), "other.example".into()],
+            None,
         );
         let accepts = |method, host, origin: Option<&str>| {
             let origin = origin.map_or_else(String::new, |value| format!("\r\nOrigin: {value}"));
@@ -1057,7 +1105,7 @@ mod serving_tests {
             min_free_bytes: 0,
             mock: false,
         };
-        let access = Access::new("127.0.0.1:8080".parse()?, &["glitch.droak.sh".into()]);
+        let access = Access::new("127.0.0.1:8080".parse()?, &["glitch.droak.sh".into()], None);
         let body = br#"{"period":"2024-02"}"#;
         for (origin, status) in [
             ("http://glitch.droak.sh", "403 Forbidden"),
@@ -1095,7 +1143,7 @@ mod serving_tests {
             min_free_bytes: 0,
             mock: false,
         };
-        let access = Access::new("127.0.0.1:8080".parse()?, &["glitch.droak.sh".into()]);
+        let access = Access::new("127.0.0.1:8080".parse()?, &["glitch.droak.sh".into()], None);
         let request = |target, host| -> Result<String> {
             let raw = format!("GET {target} HTTP/1.1\r\nHost: {host}");
             let header = Header::parse(&raw).ok_or("invalid fixture")?;

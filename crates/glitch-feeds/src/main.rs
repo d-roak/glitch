@@ -34,13 +34,14 @@ use rusqlite::Connection;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
-const USAGE: &str = "usage: glitch-feeds serve REGISTRY ARCHIVE_ROOT JOBS.sqlite3 [BIND] [WORKERS] [MIN_FREE_BYTES] [--allowed-host HOST]... [--web-dir DIR] [--allow-wildcard] [--mock]";
+const USAGE: &str = "usage: glitch-feeds serve REGISTRY ARCHIVE_ROOT JOBS.sqlite3 [BIND] [WORKERS] [MIN_FREE_BYTES] [--allowed-host HOST]... [--web-dir DIR] [--allow-wildcard --proxy-token-file FILE] [--mock]";
 
 struct ServeOptions {
     bind: SocketAddr,
     workers: usize,
     min_free_bytes: u64,
     allowed_hosts: Vec<String>,
+    proxy_token: Option<String>,
     web_dir: Option<PathBuf>,
     mock: bool,
 }
@@ -52,6 +53,7 @@ impl ServeOptions {
         let mut allowed_hosts = Vec::new();
         let mut web_dir = None;
         let mut wildcard = false;
+        let mut proxy_token_file = None;
         let mut mock = false;
         while let Some(arg) = args.next() {
             match arg.as_str() {
@@ -70,6 +72,9 @@ impl ServeOptions {
                         .filter(|dir| !dir.is_empty() && !dir.starts_with("--"));
                     web_dir = Some(PathBuf::from(dir.ok_or("missing --web-dir value")?));
                 }
+                "--proxy-token-file" if proxy_token_file.is_none() => {
+                    proxy_token_file = Some(args.next().ok_or("missing --proxy-token-file value")?);
+                }
                 "--mock" if !mock => mock = true,
                 "--allow-wildcard" if !wildcard => wildcard = true,
                 _ if arg.starts_with('-') => return Err(USAGE.into()),
@@ -81,10 +86,28 @@ impl ServeOptions {
         let addr: SocketAddr = value
             .parse()
             .map_err(|_| "bind must be a numeric IP address and port")?;
-        let bind = if addr.ip() == Ipv4Addr::UNSPECIFIED && wildcard && !allowed_hosts.is_empty() {
-            addr
+        let (bind, proxy_token) = if wildcard {
+            if addr.ip() != Ipv4Addr::UNSPECIFIED || allowed_hosts.is_empty() {
+                return Err(
+                    "--allow-wildcard requires an IPv4 wildcard and an allowed host".into(),
+                );
+            }
+            let path = proxy_token_file.ok_or("--allow-wildcard requires --proxy-token-file")?;
+            let token = fs::read_to_string(path).map_err(|_| "cannot read proxy token file")?;
+            let token = token.strip_suffix('\n').unwrap_or(&token);
+            if token.len() != 64
+                || !token
+                    .bytes()
+                    .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+            {
+                return Err("proxy token must be 64 lowercase hexadecimal characters".into());
+            }
+            (addr, Some(token.to_owned()))
         } else {
-            glitch_web::parse_bind(value)?
+            if proxy_token_file.is_some() {
+                return Err("--proxy-token-file requires --allow-wildcard".into());
+            }
+            (glitch_web::parse_bind(value)?, None)
         };
         let workers = positional.next().unwrap_or("2").parse()?;
         let min_free_bytes = positional.next().unwrap_or("1073741824").parse()?;
@@ -96,6 +119,7 @@ impl ServeOptions {
             workers,
             min_free_bytes,
             allowed_hosts,
+            proxy_token,
             web_dir,
             mock,
         })
@@ -219,7 +243,13 @@ fn main() -> Result<()> {
                 }
             })?,
     );
-    http::serve(&api, listener, &options.allowed_hosts, bundle.as_ref())
+    http::serve(
+        &api,
+        listener,
+        &options.allowed_hosts,
+        options.proxy_token,
+        bundle.as_ref(),
+    )
 }
 
 fn require_worker_priority() -> Result<()> {

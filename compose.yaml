@@ -6,6 +6,8 @@ services:
     environment:
       GLITCH_FEEDS_MODE: ${GLITCH_FEEDS_MODE:-mock}
       GLITCH_FEEDS_HOST: ${GLITCH_FEEDS_HOST:-glitch.test}
+    secrets:
+      - feeds-proxy-token
     read_only: true
     init: true
     user: "10001:10001"
@@ -17,7 +19,13 @@ services:
     volumes:
       - feeds-data:/var/lib/glitch
     healthcheck:
-      test: ["CMD-SHELL", "curl -fsS --noproxy '*' --max-time 5 -H \"Host: $$GLITCH_FEEDS_HOST\" http://127.0.0.1:8080/api/health >/dev/null"]
+      test:
+        - CMD-SHELL
+        - >-
+          token=$$(cat /run/secrets/feeds-proxy-token) &&
+          printf 'X-Glitch-Proxy-Token: %s\n' "$$token" |
+          curl -fsS --noproxy '*' --max-time 5 -H "Host: $$GLITCH_FEEDS_HOST"
+          -H @- http://127.0.0.1:8080/api/health >/dev/null
       interval: 10s
       timeout: 6s
       retries: 6
@@ -26,3 +34,7 @@ services:
 
 volumes:
   feeds-data:
+
+secrets:
+  feeds-proxy-token:
+    file: ${GLITCH_FEEDS_PROXY_TOKEN_FILE:?set GLITCH_FEEDS_PROXY_TOKEN_FILE to the proxy token file}

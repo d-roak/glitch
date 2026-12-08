@@ -14,4 +14,5 @@ unset GLITCH_BACKTEST_PYTHON
 archive="/var/lib/glitch/$GLITCH_FEEDS_MODE"
 exec nice -n 10 glitch-feeds serve /opt/glitch/data-feeds.toml "$archive" \
     "$archive/jobs.sqlite3" 0.0.0.0:8080 --allow-wildcard \
+    --proxy-token-file /run/secrets/feeds-proxy-token \
     --allowed-host "$GLITCH_FEEDS_HOST" --web-dir /opt/glitch/web "$@"

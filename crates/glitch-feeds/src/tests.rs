@@ -333,7 +333,7 @@ fn feed_detail_exposes_measured_history_independent_of_coverage_period() -> Resu
 }
 
 #[test]
-fn serve_options_require_numeric_loopback_or_tailnet() {
+fn serve_options_require_numeric_loopback_or_tailnet() -> Result<()> {
     use crate::ServeOptions;
     for bind in [
         "127.0.0.1:8080",
@@ -355,18 +355,31 @@ fn serve_options_require_numeric_loopback_or_tailnet() {
     ] {
         assert!(ServeOptions::parse([bind.into()]).is_err(), "{bind}");
     }
-    assert!(
-        ServeOptions::parse([
-            "0.0.0.0:8080".into(),
-            "--allow-wildcard".into(),
-            "--allowed-host".into(),
-            "glitch.droak.sh".into()
-        ])
-        .is_ok()
-    );
+    let wildcard = [
+        "0.0.0.0:8080",
+        "--allow-wildcard",
+        "--allowed-host",
+        "glitch.droak.sh",
+    ];
+    assert!(ServeOptions::parse(wildcard.map(str::to_owned)).is_err());
+
+    let directory = tempfile::tempdir()?;
+    let token_path = directory.path().join("proxy-token");
+    let with_token = || {
+        ServeOptions::parse(wildcard.map(str::to_owned).into_iter().chain([
+            "--proxy-token-file".into(),
+            token_path.display().to_string(),
+        ]))
+    };
+    assert!(with_token().is_err());
+    fs::write(&token_path, "invalid")?;
+    assert!(with_token().is_err());
+    fs::write(&token_path, format!("{}\n", "a".repeat(64)))?;
+    assert!(with_token().is_ok());
     assert!(
         ServeOptions::parse(["--allowed-host".into(), "https://glitch.droak.sh".into()]).is_err()
     );
+    Ok(())
 }
 
 const COINBASE_REGISTRY: &str = r#"
