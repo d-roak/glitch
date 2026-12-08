@@ -82,7 +82,7 @@ frontend glitch_docker_read
     bind /run/glitch-docker/api.sock mode 660 user root group glitch-host
     timeout client 15s
     timeout http-request 3s
-    http-request deny unless METH_GET
+    http-request deny unless { method GET }
     http-request deny if { req.hdr(upgrade) -m found }
     http-request deny if { req.hdr(transfer-encoding) -m found }
     http-request deny if { req.hdr(content-length) -m found } !{ req.hdr(content-length) -m str 0 }
