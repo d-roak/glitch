@@ -132,3 +132,42 @@ fn concurrent_puts_publish_one_complete_artifact() {
         assert_eq!(std::fs::read_dir(shard).unwrap().count(), 1);
     });
 }
+
+#[test]
+fn verifies_clean_snapshot_and_rejects_a_modified_event() {
+    let dir = tempdir().unwrap();
+    let original = dir.path().join("original.sqlite3");
+    let writer = Registry::open_rw(&original).unwrap();
+    writer
+        .append(Table::Runs, 0, &json!({"study": "synthetic"}))
+        .unwrap();
+    writer
+        .append(Table::RunEvents, 1, &json!({"status": "completed"}))
+        .unwrap();
+    drop(writer);
+    Registry::open_ro(&original).unwrap().verify().unwrap();
+
+    let copy = dir.path().join("copy.sqlite3");
+    std::fs::copy(&original, &copy).unwrap();
+    let raw = Connection::open(&copy).unwrap();
+    let trigger: String = raw
+        .query_row(
+            "SELECT sql FROM sqlite_schema WHERE name = 'run_events_no_update'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    raw.execute_batch(
+        "DROP TRIGGER run_events_no_update;
+         UPDATE run_events SET payload_json = '{\"status\":\"failed\"}';",
+    )
+    .unwrap();
+    raw.execute_batch(&trigger).unwrap();
+    drop(raw);
+
+    let snapshot = Registry::open_ro(&copy).unwrap();
+    let before = std::fs::read(&copy).unwrap();
+    assert!(matches!(snapshot.verify(), Err(Error::DigestMismatch)));
+    assert_eq!(std::fs::read(&copy).unwrap(), before);
+    Registry::open_ro(&original).unwrap().verify().unwrap();
+}

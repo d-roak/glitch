@@ -5,7 +5,10 @@ point. Pass it a path in an existing directory. Append through the typed
 `Table` API with a caller-provided UTC timestamp in milliseconds and a JSON
 value. New payloads use RFC 8785 bytes and a SHA-256 digest. Use JSON strings
 for exact decimals and integers outside the safe binary64 integer range.
-Reads verify the payload digest.
+Reads verify the payload digest. Call `Registry::verify` to scan all tables in
+one read transaction, including event payloads. The scan compares each
+payload with its stored digest. Row deletions or changes that also rewrite
+the digest require external evidence to detect.
 
 On Unix, open a settled, stable copy for `Registry::open_ro`. SQLite's immutable mode
 omits locking and recovery, so finish the writer or create a consistent backup
