@@ -558,7 +558,8 @@ mod tests {
         assert_eq!(send(&api, "GET", ideas, None, true).1["ideas"], json!([]));
         let (status, created) = send(&api, "POST", ideas, Some(draft), true);
         assert_eq!(status, 201);
-        let path = format!("{ideas}/{}", created["id"].as_str().unwrap());
+        let draft_id = created["id"].as_str().ok_or("missing draft ID")?;
+        let path = format!("{ideas}/{draft_id}");
         let edit = json!({
             "revision": 1,
             "hypothesis": "Breakouts persist after fees",
