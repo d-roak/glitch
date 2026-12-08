@@ -6,6 +6,7 @@ mod freshness;
 mod http;
 mod mock;
 mod queue;
+mod sandbox_runner;
 mod strategies;
 mod uniswap;
 mod user_feeds;
@@ -139,6 +140,9 @@ fn main() -> Result<()> {
     }
     fs::create_dir_all(&root)?;
     let _archive_guard = mock::prepare(&root, Path::new(&database), options.mock)?;
+    if options.mock {
+        mock::prepare_backtests(&root, &registry)?;
+    }
     let listener = TcpListener::bind(options.bind)?;
     let guard = fs::OpenOptions::new()
         .read(true)
@@ -198,16 +202,15 @@ fn main() -> Result<()> {
         );
     }
     let backtest_api = Arc::clone(&api);
+    let runner = sandbox_runner::SandboxRunner(
+        std::env::var_os("GLITCH_BACKTEST_PYTHON").map(PathBuf::from),
+    );
     drop(
         thread::Builder::new()
             .name("backtest-worker".into())
             .spawn(move || {
                 loop {
-                    match backtests::work_one(
-                        &backtest_api.queue,
-                        &backtest_api.root,
-                        &backtests::Unavailable,
-                    ) {
+                    match backtests::work_one(&backtest_api.queue, &backtest_api.root, &runner) {
                         Ok(true) => continue,
                         Ok(false) => {}
                         Err(error) => eprintln!("backtest worker error: {error}"),
