@@ -13,6 +13,7 @@ workspace = true
 flate2 = "1.1"
 glitch-canon = { path = "../glitch-canon", version = "0.1.0" }
 glitch-data = { path = "../glitch-data", version = "0.1.0" }
+glitch-engine = { path = "../glitch-engine", version = "0.1.0" }
 glitch-num = { path = "../glitch-num", version = "0.1.0" }
 glitch-risk = { path = "../glitch-risk", version = "0.1.0" }
 httpdate = "1.0.3"

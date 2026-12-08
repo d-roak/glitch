@@ -87,6 +87,31 @@ impl PublicClient {
         self.send(builder, request.weight(), scope)
     }
 
+    pub(crate) fn post_history(
+        &mut self,
+        request: &InfoRequest<'_>,
+        scope: &mut BudgetScope<'_>,
+    ) -> Result<(RawResponse, u64), Error> {
+        let builder = self.http.post(&self.endpoint).body(request.body()?);
+        let (response, sent_at) = self.successful_response(builder, request.weight(), scope)?;
+        let status = response.status().as_u16();
+        let bytes = read_body(response, MAX_BYTES)?;
+        let round_trip_ms =
+            u64::try_from(sent_at.elapsed().as_millis()).map_err(|_| Error::InvalidPacing)?;
+        Ok((
+            RawResponse {
+                status,
+                bytes,
+                received_ms: epoch_ms()?,
+            },
+            round_trip_ms,
+        ))
+    }
+
+    pub(crate) fn endpoint(&self) -> &str {
+        &self.endpoint
+    }
+
     /// Fetch the public mainnet leaderboard with the same shared allowance.
     pub fn leaderboard(&mut self, scope: &mut BudgetScope<'_>) -> Result<Value, Error> {
         self.send(self.http.get(LEADERBOARD), 20, scope)
@@ -103,7 +128,7 @@ impl PublicClient {
         scope: &mut BudgetScope<'_>,
         deadline: Instant,
     ) -> Result<RawResponse, Error> {
-        let response = self.request(self.http.get(url), weight, scope, Some(deadline))?;
+        let (response, _) = self.request(self.http.get(url), weight, scope, Some(deadline))?;
         let status = response.status().as_u16();
         let body = read_body(response, 1024 * 1024);
         let bytes = match (body, status) {
@@ -133,9 +158,19 @@ impl PublicClient {
         weight: u64,
         scope: &mut BudgetScope<'_>,
     ) -> Result<Vec<u8>, Error> {
-        let response = self.request(builder, weight, scope, None)?;
+        let (response, _) = self.successful_response(builder, weight, scope)?;
+        read_body(response, MAX_BYTES)
+    }
+
+    fn successful_response(
+        &mut self,
+        builder: RequestBuilder,
+        weight: u64,
+        scope: &mut BudgetScope<'_>,
+    ) -> Result<(Response, Instant), Error> {
+        let (response, sent_at) = self.request(builder, weight, scope, None)?;
         match response.status().as_u16() {
-            200..=299 => read_body(response, MAX_BYTES),
+            200..=299 => Ok((response, sent_at)),
             429 => Err(Error::RateLimited),
             451 => Err(Error::GeoBlocked),
             status => Err(Error::HttpStatus(status)),
@@ -148,7 +183,7 @@ impl PublicClient {
         weight: u64,
         scope: &mut BudgetScope<'_>,
         deadline: Option<Instant>,
-    ) -> Result<Response, Error> {
+    ) -> Result<(Response, Instant), Error> {
         match self.halt {
             Some(Halt::RateLimited) => return Err(Error::RateLimited),
             Some(Halt::GeoBlocked) => return Err(Error::GeoBlocked),
@@ -159,6 +194,7 @@ impl PublicClient {
         } else {
             self.pacer.admit(weight, scope)?;
         }
+        let sent_at = Instant::now();
         let response = builder.header(CONTENT_TYPE, "application/json").send()?;
         let status = response.status().as_u16();
         match status {
@@ -175,7 +211,7 @@ impl PublicClient {
             }
             _ => {}
         }
-        Ok(response)
+        Ok((response, sent_at))
     }
 }
 

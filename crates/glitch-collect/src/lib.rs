@@ -4,6 +4,7 @@
 
 pub mod account;
 mod client;
+pub mod hyperliquid_history;
 pub mod observe;
 mod pacing;
 pub mod solana;
