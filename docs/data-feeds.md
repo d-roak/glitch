@@ -316,3 +316,41 @@ database. `GET /api/connectors` describes the accepted Coinbase creation
 parameters. Writes require the same Host and Origin authorization as Sync.
 
 Use the [mock feed dashboard](data-feeds/mock.md) to exercise connector setup and coverage with simulated provider responses.
+
+## Strategy drafts and backtest trials
+
+The feeds server keeps drafts and trial history in its jobs SQLite database. The
+existing Host and Origin checks apply to these routes. The breakout and funding
+starters are available under IDs `breakout` and `funding`. Copy their source
+into a new draft to edit it.
+
+| Method and route | Request and response |
+| --- | --- |
+| `GET /api/strategies` | Returns `{strategies}` with IDs, names, current version hashes and `read_only`. |
+| `POST /api/strategies` | Accepts `{name, source}` and returns the new draft with status 201. |
+| `GET /api/strategies/{id}` | Returns the draft, its current `source` and the available version hashes in `versions`. |
+| `PUT /api/strategies/{id}` | Accepts `{source}` and returns the updated draft. Identical source reuses its SHA-256 version. |
+| `DELETE /api/strategies/{id}` | Hides the draft and prevents new trials. Already accepted trials and sources remain available to the worker. |
+| `POST /api/strategies/{id}/backtests` | Accepts `{version, feed_id, start, end, fee_bps, params}` and returns `{backtest_id}` with status 202. |
+| `GET /api/backtests` | Returns up to 50 trial summaries with an optional `strategy_id` filter. Pass `next_before` as `before` to fetch the next page. |
+| `GET /api/backtests/{id}` | Returns state, request, hashes, trial number, log, error and result series. Failed and cancelled runs have a null summary and empty series. |
+| `POST /api/backtests/{id}/cancel` | Cancels a queued trial immediately or requests cooperative cancellation of a running trial. |
+
+Backtest timestamps are UTC Unix milliseconds. The requested range is
+hour-aligned and half-open, with a maximum span of 366 days. Fees are numeric
+basis points and parameters are a JSON object or null. The initial selector
+accepts configured hourly Hyperliquid candle archives. It resolves the ID
+to a local archive reference at enqueue time. This interface is also the
+integration point for dataset IDs from #492. It does not initiate a network
+fetch. The runner must hash the exact input it replays.
+
+Each accepted trial receives a monotonically increasing number within its
+strategy, across all versions. Failed, interrupted and cancelled trials count.
+The response labels mock selections with `mock: true`, and `live_eligible`
+is always false. Limits include 8 KiB per source, 64 versions per draft, 128
+user drafts including deleted drafts, 32 active trials, 4,096 total trials,
+8 KiB of log, and 512 KiB per result.
+
+Until the sandbox adapter is connected, accepted trials end with
+`sandbox backtest runner is unavailable`. API tests use a fixture runner to
+exercise result handling without running submitted Python.

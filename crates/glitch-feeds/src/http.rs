@@ -20,6 +20,7 @@ use crate::{
 
 const HEADER_LIMIT: usize = 8192;
 const BODY_LIMIT: usize = 1024;
+const RESEARCH_BODY_LIMIT: usize = 64 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(2);
 
 pub(crate) struct Api {
@@ -30,9 +31,9 @@ pub(crate) struct Api {
     pub mock: bool,
 }
 
-type Response = (u16, Value);
+pub(crate) type Response = (u16, Value);
 
-fn error(code: u16, message: &str) -> Response {
+pub(crate) fn error(code: u16, message: &str) -> Response {
     (code, json!({"error": message}))
 }
 
@@ -86,7 +87,13 @@ impl<'a> Header<'a> {
             Some(_) => return None,
             None => 0,
         };
-        (length <= BODY_LIMIT).then_some(Self {
+        let path = target.split_once('?').map_or(target, |(path, _)| path);
+        let limit = if research_path(path) {
+            RESEARCH_BODY_LIMIT
+        } else {
+            BODY_LIMIT
+        };
+        (length <= limit).then_some(Self {
             method,
             target,
             fields,
@@ -171,6 +178,21 @@ impl Api {
             return error(400, "invalid body length");
         }
         let (path, query) = header.target.split_once('?').unwrap_or((header.target, ""));
+        if research_path(path) {
+            if matches!(header.method, "POST" | "PUT")
+                && !path.ends_with("/cancel")
+                && header.header("content-type") != Some("application/json")
+            {
+                return error(415, "expected application/json");
+            }
+            return internal(crate::strategies::route(
+                self,
+                header.method,
+                path,
+                query,
+                body,
+            ));
+        }
         let feed_path = path.strip_prefix("/api/feeds/");
         let result = match header.method {
             "POST" if matches!(header.target, "/api/feeds" | "/api/connectors/test") => {
@@ -653,6 +675,12 @@ fn query_parameters(query: &str, allow_venue: bool) -> Option<(Period, Option<&s
     Some((period?, venue))
 }
 
+fn research_path(path: &str) -> bool {
+    matches!(path, "/api/strategies" | "/api/backtests")
+        || path.starts_with("/api/strategies/")
+        || path.starts_with("/api/backtests/")
+}
+
 fn internal(result: Result<Response>) -> Response {
     result.unwrap_or_else(|failure| {
         eprintln!("feed API error: {failure}");
@@ -698,7 +726,7 @@ fn handle(
 ) -> io::Result<()> {
     stream.set_write_timeout(Some(TIMEOUT))?;
     let deadline = Instant::now() + TIMEOUT;
-    let mut buffer = [0; HEADER_LIMIT + BODY_LIMIT];
+    let mut buffer = vec![0; HEADER_LIMIT + RESEARCH_BODY_LIMIT];
     let mut used = 0;
     let header_end = loop {
         if used >= HEADER_LIMIT {

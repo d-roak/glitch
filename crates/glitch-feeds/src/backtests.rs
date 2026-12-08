@@ -1,0 +1,774 @@
+use std::path::{Path, PathBuf};
+
+use rusqlite::{Connection, OptionalExtension, Row, params};
+use serde::{Deserialize, Serialize};
+use serde_json::{Number, Value, json};
+
+use crate::{
+    Queue, Result,
+    coverage::{Registry, valid_id},
+    http::{Response, error, now_ms},
+    strategies::valid_sha256,
+};
+
+const HOUR_MS: i64 = 3_600_000;
+const MAX_HOURS: i64 = 24 * 366;
+const MAX_ACTIVE: i64 = 32;
+const MAX_TRIALS: i64 = 4096;
+const MAX_LOG_BYTES: usize = 8 * 1024;
+const MAX_RESULT_BYTES: usize = 512 * 1024;
+
+pub fn initialize(db: &Connection) -> Result<()> {
+    db.execute_batch(
+        "CREATE TABLE IF NOT EXISTS backtests (
+            id INTEGER PRIMARY KEY,
+            strategy_id TEXT NOT NULL,
+            strategy_sha256 TEXT NOT NULL,
+            trial_number INTEGER NOT NULL,
+            request TEXT NOT NULL,
+            archive TEXT NOT NULL,
+            mock INTEGER NOT NULL,
+            state TEXT NOT NULL CHECK(state IN ('queued','running','done','failed','cancelled')),
+            cancel_requested INTEGER NOT NULL DEFAULT 0,
+            error TEXT,
+            log TEXT NOT NULL DEFAULT '',
+            data_sha256 TEXT,
+            result TEXT,
+            UNIQUE(strategy_id, trial_number),
+            FOREIGN KEY (strategy_id, strategy_sha256)
+                REFERENCES strategy_versions(strategy_id, sha256)
+         ) STRICT;
+         CREATE INDEX IF NOT EXISTS backtests_state ON backtests(state, id);
+         CREATE INDEX IF NOT EXISTS backtests_strategy ON backtests(strategy_id, id DESC);
+         UPDATE backtests SET state=CASE WHEN cancel_requested THEN 'cancelled' ELSE 'failed' END,
+            error=CASE WHEN cancel_requested THEN NULL ELSE 'worker interrupted' END
+            WHERE state='running';",
+    )?;
+    Ok(())
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Request {
+    pub version: String,
+    pub feed_id: String,
+    pub start: i64,
+    pub end: i64,
+    pub fee_bps: Number,
+    pub params: Value,
+}
+
+impl Request {
+    fn valid(&self, now: i64) -> bool {
+        valid_sha256(&self.version)
+            && valid_id(&self.feed_id)
+            && self.start >= 0
+            && self.end <= now
+            && self.end > self.start
+            && self.start % HOUR_MS == 0
+            && self.end % HOUR_MS == 0
+            && self.end - self.start <= MAX_HOURS * HOUR_MS
+            && self
+                .fee_bps
+                .as_f64()
+                .is_some_and(|fee| (0.0..=10_000.0).contains(&fee))
+            && (self.params.is_object() || self.params.is_null())
+            && self.params.to_string().len() <= 4096
+    }
+}
+
+#[derive(Deserialize, Serialize)]
+pub(crate) struct Archive {
+    pub path: PathBuf,
+    pub instrument: String,
+    pub mock: bool,
+}
+
+/// Resolve a public selection ID to a server-owned, local hourly archive.
+pub(crate) trait ArchiveSelector {
+    fn select(&self, id: &str) -> Option<Archive>;
+}
+
+pub(crate) struct RegistryArchives<'a> {
+    pub registry: &'a Registry,
+    pub mock: bool,
+}
+
+impl ArchiveSelector for RegistryArchives<'_> {
+    fn select(&self, id: &str) -> Option<Archive> {
+        let feed = self.registry.0.get(id)?;
+        Some(Archive {
+            path: feed.hourly_backtest_archive()?.to_owned(),
+            instrument: feed.instrument.clone(),
+            mock: self.mock,
+        })
+    }
+}
+
+/// The sandbox adapter must load only the selected archive, hash the exact replay
+/// input, run the native hourly replay, and poll cancellation while work is active.
+pub(crate) trait Runner {
+    fn run(&self, work: Work<'_>) -> Outcome;
+}
+
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "production sandbox adapter is tracked in #489")
+)]
+pub(crate) struct Work<'a> {
+    pub archive_root: &'a Path,
+    pub archive: Archive,
+    pub source: String,
+    pub request: Request,
+    pub check_cancel: &'a dyn Fn() -> Result<bool>,
+}
+
+#[derive(Serialize)]
+pub(crate) struct Summary {
+    pub net_return: Number,
+    pub max_drawdown: Number,
+    pub trades: u64,
+    pub sharpe: Option<Number>,
+}
+
+#[derive(Serialize)]
+pub(crate) struct Point {
+    pub t: i64,
+    pub v: Number,
+}
+
+#[derive(Serialize)]
+pub(crate) struct Metrics {
+    pub summary: Summary,
+    pub equity: Vec<Point>,
+    pub drawdown: Vec<Point>,
+    pub fills: Vec<Value>,
+}
+
+pub(crate) struct Outcome {
+    pub data_sha256: Option<String>,
+    pub log: String,
+    pub result: std::result::Result<Metrics, String>,
+}
+
+pub(crate) struct Unavailable;
+
+impl Runner for Unavailable {
+    fn run(&self, _work: Work<'_>) -> Outcome {
+        Outcome {
+            data_sha256: None,
+            log: String::new(),
+            result: Err("sandbox backtest runner is unavailable".into()),
+        }
+    }
+}
+
+pub fn enqueue(
+    queue: &Queue,
+    strategy_id: &str,
+    body: &[u8],
+    selector: &impl ArchiveSelector,
+) -> Result<Response> {
+    let Ok(request) = serde_json::from_slice::<Request>(body) else {
+        return Ok(error(400, "invalid backtest request"));
+    };
+    if !request.valid(now_ms()?) {
+        return Ok(error(
+            400,
+            "invalid version, hourly UTC range, fee or params",
+        ));
+    }
+    let Some(archive) = selector.select(&request.feed_id) else {
+        return Ok(error(404, "unknown hourly candle archive"));
+    };
+    let db = queue.db()?;
+    let available: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM strategies JOIN strategy_versions ON id=strategy_id
+         WHERE id=?1 AND deleted=0 AND sha256=?2)",
+        params![strategy_id, request.version],
+        |row| row.get(0),
+    )?;
+    if !available {
+        return Ok(error(404, "unknown strategy or version"));
+    }
+    let full: bool = db.query_row(
+        "SELECT (SELECT count(*) FROM backtests WHERE state IN ('queued','running')) >= ?1
+             OR (SELECT count(*) FROM backtests) >= ?2",
+        params![MAX_ACTIVE, MAX_TRIALS],
+        |row| row.get(0),
+    )?;
+    if full {
+        return Ok(error(
+            409,
+            "backtest queue or trial storage capacity reached",
+        ));
+    }
+    let id: i64 = db.query_row(
+        "INSERT INTO backtests (strategy_id, strategy_sha256, trial_number, request, archive, mock, state)
+         VALUES (?1, ?2, (SELECT coalesce(max(trial_number),0)+1 FROM backtests WHERE strategy_id=?1),
+                 ?3, ?4, ?5, 'queued') RETURNING id",
+        params![strategy_id, request.version, serde_json::to_string(&request)?,
+            serde_json::to_string(&archive)?, archive.mock],
+        |row| row.get(0),
+    )?;
+    Ok((202, json!({"backtest_id": id})))
+}
+
+pub fn work_one(queue: &Queue, root: &Path, runner: &impl Runner) -> Result<bool> {
+    let claimed = queue.db()?.query_row(
+        "UPDATE backtests SET state='running'
+         WHERE id=(SELECT id FROM backtests WHERE state='queued' ORDER BY id LIMIT 1)
+         RETURNING id, request, archive, (SELECT source FROM strategy_sources WHERE sha256=strategy_sha256)",
+        [],
+        |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?, row.get::<_, String>(3)?)),
+    ).optional()?;
+    let Some((id, request, archive, source)) = claimed else {
+        return Ok(false);
+    };
+    let check_cancel = || {
+        Ok(queue.db()?.query_row(
+            "SELECT cancel_requested FROM backtests WHERE id=?1",
+            [id],
+            |row| row.get(0),
+        )?)
+    };
+    let outcome = match (
+        serde_json::from_str(&request),
+        serde_json::from_str(&archive),
+    ) {
+        (Ok(request), Ok(archive)) => runner.run(Work {
+            archive_root: root,
+            request,
+            archive,
+            source,
+            check_cancel: &check_cancel,
+        }),
+        _ => Outcome {
+            data_sha256: None,
+            log: String::new(),
+            result: Err("invalid persisted backtest input".into()),
+        },
+    };
+    finish(queue, id, outcome)?;
+    Ok(true)
+}
+
+fn finish(queue: &Queue, id: i64, outcome: Outcome) -> Result<()> {
+    let data_sha256 = outcome.data_sha256.filter(|value| valid_sha256(value));
+    let log = bounded(outcome.log);
+    let result = outcome.result.and_then(|metrics| {
+        if data_sha256.is_none() {
+            return Err("runner did not supply a valid data hash".into());
+        }
+        let serialized = serde_json::to_string(&metrics).map_err(|_| "invalid runner output")?;
+        if serialized.len() > MAX_RESULT_BYTES {
+            return Err("runner output exceeds storage limit".into());
+        }
+        Ok(serialized)
+    });
+    let (result, failure) = match result {
+        Ok(result) => (Some(result), None),
+        Err(failure) => (None, Some(bounded(failure))),
+    };
+    queue.db()?.execute(
+        "UPDATE backtests SET
+            state=CASE WHEN cancel_requested THEN 'cancelled' WHEN ?2 IS NULL THEN 'failed' ELSE 'done' END,
+            error=CASE WHEN cancel_requested THEN NULL ELSE ?3 END,
+            log=?4, data_sha256=?5, result=CASE WHEN cancel_requested THEN NULL ELSE ?2 END
+         WHERE id=?1 AND state='running'",
+        params![id, result, failure, log, data_sha256],
+    )?;
+    Ok(())
+}
+
+fn bounded(mut text: String) -> String {
+    text.truncate(text.floor_char_boundary(MAX_LOG_BYTES.min(text.len())));
+    text
+}
+
+pub fn route(
+    queue: &Queue,
+    method: &str,
+    path: &str,
+    query: &str,
+    body: &[u8],
+) -> Result<Response> {
+    if path == "/api/backtests" {
+        return if method == "GET" {
+            list(queue, query)
+        } else {
+            Ok(error(405, "method not allowed"))
+        };
+    }
+    if !query.is_empty() || !body.is_empty() {
+        return Ok(error(400, "unexpected query or body"));
+    }
+    let Some(tail) = path.strip_prefix("/api/backtests/") else {
+        return Ok(error(404, "unknown route"));
+    };
+    let (token, cancel) = tail
+        .strip_suffix("/cancel")
+        .map_or((tail, false), |id| (id, true));
+    let Some(id) = positive_id(token) else {
+        return Ok(error(404, "unknown backtest"));
+    };
+    match (method, cancel) {
+        ("GET", false) => detail(queue, id),
+        ("POST", true) => cancel_run(queue, id),
+        _ => Ok(error(405, "method not allowed")),
+    }
+}
+
+fn positive_id(token: &str) -> Option<i64> {
+    token
+        .bytes()
+        .all(|c| c.is_ascii_digit())
+        .then(|| token.parse::<i64>().ok())
+        .flatten()
+        .filter(|id| *id > 0)
+}
+
+fn cancel_run(queue: &Queue, id: i64) -> Result<Response> {
+    let db = queue.db()?;
+    let state: Option<String> = db.query_row(
+        "UPDATE backtests SET state=CASE WHEN state='queued' THEN 'cancelled' ELSE state END,
+            cancel_requested=1 WHERE id=?1 AND state IN ('queued','running','cancelled') RETURNING state",
+        [id], |row| row.get(0),
+    ).optional()?;
+    Ok(match state.as_deref() {
+        Some("cancelled") => (200, json!({"cancelled": true})),
+        Some("running") => (202, json!({"cancel_requested": true})),
+        _ if db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM backtests WHERE id=?1)",
+            [id],
+            |row| row.get::<_, bool>(0),
+        )? =>
+        {
+            error(409, "backtest has already finished")
+        }
+        _ => error(404, "unknown backtest"),
+    })
+}
+
+const METADATA: &str = "id, strategy_id, state, mock, strategy_sha256, data_sha256, trial_number,
+    error, cancel_requested, json_extract(request, '$.feed_id')";
+
+fn metadata(row: &Row<'_>) -> rusqlite::Result<Value> {
+    let state: String = row.get(2)?;
+    Ok(json!({
+        "backtest_id": row.get::<_, i64>(0)?, "strategy_id": row.get::<_, String>(1)?,
+        "mock": row.get::<_, bool>(3)?, "live_eligible": false, "state": state,
+        "strategy_sha256": row.get::<_, String>(4)?, "data_sha256": row.get::<_, Option<String>>(5)?,
+        "trial_number": row.get::<_, i64>(6)?, "error": row.get::<_, Option<String>>(7)?,
+        "cancel_requested": state == "running" && row.get::<_, bool>(8)?,
+        "feed_id": row.get::<_, String>(9)?,
+    }))
+}
+
+fn detail(queue: &Queue, id: i64) -> Result<Response> {
+    let db = queue.db()?;
+    let record = db
+        .query_row(
+            &format!("SELECT {METADATA}, log, result, request FROM backtests WHERE id=?1"),
+            [id],
+            |row| {
+                Ok((
+                    metadata(row)?,
+                    row.get::<_, String>(10)?,
+                    row.get::<_, Option<String>>(11)?,
+                    row.get::<_, String>(12)?,
+                ))
+            },
+        )
+        .optional()?;
+    let Some((mut entry, log, result, request)) = record else {
+        return Ok(error(404, "unknown backtest"));
+    };
+    let result: Value = result
+        .as_deref()
+        .map(serde_json::from_str)
+        .transpose()?
+        .unwrap_or(Value::Null);
+    let fields = entry.as_object_mut().ok_or("invalid backtest metadata")?;
+    drop(fields.insert("request".into(), serde_json::from_str(&request)?));
+    drop(fields.insert(
+        "summary".into(),
+        result.get("summary").cloned().unwrap_or(Value::Null),
+    ));
+    for field in ["equity", "drawdown", "fills"] {
+        drop(fields.insert(
+            field.into(),
+            result.get(field).cloned().unwrap_or_else(|| json!([])),
+        ));
+    }
+    drop(fields.insert("log".into(), json!(log)));
+    Ok((200, entry))
+}
+
+fn list(queue: &Queue, query: &str) -> Result<Response> {
+    let mut strategy = None;
+    let mut before = None;
+    for pair in query.split('&').filter(|_| !query.is_empty()) {
+        match pair.split_once('=') {
+            Some(("strategy_id", id)) if strategy.is_none() && valid_id(id) => strategy = Some(id),
+            Some(("before", id)) if before.is_none() => {
+                let Some(id) = positive_id(id) else {
+                    return Ok(error(400, "invalid before cursor"));
+                };
+                before = Some(id);
+            }
+            _ => {
+                return Ok(error(
+                    400,
+                    "expected optional strategy_id and before cursor",
+                ));
+            }
+        }
+    }
+    let db = queue.db()?;
+    let mut stmt = db.prepare(&format!(
+        "SELECT {METADATA}, json_extract(result, '$.summary') FROM backtests
+         WHERE (?1 IS NULL OR strategy_id=?1) AND (?2 IS NULL OR id<?2)
+         ORDER BY id DESC LIMIT 51"
+    ))?;
+    let mut entries = stmt
+        .query_map(params![strategy, before], |row| {
+            Ok((metadata(row)?, row.get::<_, Option<String>>(10)?))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let next_before = if entries.len() > 50 {
+        drop(entries.pop());
+        entries
+            .last()
+            .and_then(|(entry, _)| entry.get("backtest_id"))
+            .and_then(Value::as_i64)
+    } else {
+        None
+    };
+    let entries = entries
+        .into_iter()
+        .map(|(mut entry, summary)| {
+            let fields = entry.as_object_mut().ok_or("invalid backtest metadata")?;
+            let summary = summary
+                .as_deref()
+                .map(serde_json::from_str)
+                .transpose()?
+                .unwrap_or(Value::Null);
+            drop(fields.insert("summary".into(), summary));
+            Ok(entry)
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok((
+        200,
+        json!({"backtests": entries, "next_before": next_before}),
+    ))
+}
+
+#[cfg(test)]
+#[allow(clippy::indexing_slicing)]
+mod tests {
+    use super::*;
+    use crate::{http::Api, strategies::sha256};
+
+    fn api(queue: Queue, mock: bool) -> Result<Api> {
+        Ok(Api {
+            registry: Registry::parse(include_str!("../../../config/data-feeds.toml"))?,
+            root: PathBuf::from("fixture-archive"),
+            queue,
+            min_free_bytes: 0,
+            mock,
+        })
+    }
+
+    fn send(
+        api: &Api,
+        method: &str,
+        path: &str,
+        body: Option<Value>,
+        same_origin: bool,
+    ) -> Response {
+        let body = body.map_or_else(String::new, |value| value.to_string());
+        let origin = if same_origin {
+            "http://localhost:8080"
+        } else {
+            "https://other.invalid"
+        };
+        let header = format!(
+            "{method} {path} HTTP/1.1\r\nHost: localhost:8080\r\nOrigin: {origin}\r\nContent-Type: application/json\r\nContent-Length: {}",
+            body.len()
+        );
+        api.respond(&header, body.as_bytes(), "localhost:8080")
+    }
+
+    fn request(version: &Value, id: &str) -> Value {
+        json!({"version": version, "feed_id": id, "start": HOUR_MS,
+               "end": 2 * HOUR_MS, "fee_bps": 4.5, "params": {"lookback": 24}})
+    }
+
+    fn queue_trial(api: &Api, id: &str, version: &Value) -> Result<i64> {
+        let (code, entry) = send(
+            api,
+            "POST",
+            &format!("/api/strategies/{id}/backtests"),
+            Some(request(version, "hl-btc-1h")),
+            true,
+        );
+        assert_eq!(code, 202, "{entry}");
+        entry["backtest_id"]
+            .as_i64()
+            .ok_or_else(|| "missing backtest ID".into())
+    }
+
+    struct FixtureRunner<'a> {
+        queue: &'a Queue,
+        cancel: Option<i64>,
+    }
+
+    impl Runner for FixtureRunner<'_> {
+        fn run(&self, work: Work<'_>) -> Outcome {
+            assert_eq!(work.source, "# original");
+            assert_eq!(work.archive_root, Path::new("fixture-archive"));
+            assert_eq!(work.request.feed_id, "hl-btc-1h");
+            assert_eq!(
+                work.archive.path,
+                Path::new("datasets/btc-initial-4800h.json")
+            );
+            assert!(work.archive.mock);
+            assert!(matches!((work.check_cancel)(), Ok(false)));
+            if let Some(id) = self.cancel {
+                assert!(matches!(cancel_run(self.queue, id), Ok((202, _))));
+                assert!(matches!((work.check_cancel)(), Ok(true)));
+            }
+            Outcome {
+                data_sha256: Some(sha256(b"fixture data")),
+                log: "fixture runner".into(),
+                result: Ok(Metrics {
+                    summary: Summary {
+                        net_return: Number::from(0),
+                        max_drawdown: Number::from(0),
+                        trades: 0,
+                        sharpe: None,
+                    },
+                    equity: vec![Point {
+                        t: HOUR_MS,
+                        v: Number::from(1),
+                    }],
+                    drawdown: Vec::new(),
+                    fills: Vec::new(),
+                }),
+            }
+        }
+    }
+
+    #[test]
+    fn strategy_versions_and_backtest_lifecycle() -> Result<()> {
+        let api = api(Queue::new(Connection::open_in_memory()?)?, true)?;
+        let (_, templates) = send(&api, "GET", "/api/strategies", None, true);
+        assert_eq!(templates["strategies"].as_array().map(Vec::len), Some(2));
+        assert_eq!(
+            send(&api, "DELETE", "/api/strategies/breakout", None, true).0,
+            409
+        );
+        let create = json!({"name": "Example", "source": "# original"});
+        assert_eq!(
+            send(&api, "POST", "/api/strategies", Some(create.clone()), false).0,
+            403
+        );
+        let (code, first) = send(&api, "POST", "/api/strategies", Some(create), true);
+        assert_eq!(code, 201);
+        let id = first["id"].as_str().ok_or("missing strategy ID")?;
+        assert_eq!(first["version"], sha256(b"# original"));
+        let strategy_path = format!("/api/strategies/{id}");
+        let (code, updated) = send(
+            &api,
+            "PUT",
+            &strategy_path,
+            Some(json!({"source": "# revision"})),
+            true,
+        );
+        assert_eq!(code, 200);
+        assert_ne!(updated["version"], first["version"]);
+        assert_eq!(updated["versions"].as_array().map(Vec::len), Some(2));
+        let (_, unchanged) = send(
+            &api,
+            "PUT",
+            &strategy_path,
+            Some(json!({"source": "# revision"})),
+            true,
+        );
+        assert_eq!(unchanged, updated);
+
+        let enqueue_path = format!("{strategy_path}/backtests");
+        let mut bad = request(&first["version"], "hl-btc-1h");
+        bad["end"] = json!(2 * HOUR_MS + 1);
+        assert_eq!(send(&api, "POST", &enqueue_path, Some(bad), true).0, 400);
+        let non_hourly = request(&first["version"], "hl-btc-5m");
+        assert_eq!(
+            send(&api, "POST", &enqueue_path, Some(non_hourly), true).0,
+            404
+        );
+        let live = request(&first["version"], "cb-btc-1h");
+        assert_eq!(send(&api, "POST", &enqueue_path, Some(live), true).0, 404);
+
+        let success = queue_trial(&api, id, &first["version"])?;
+        let failed = queue_trial(&api, id, &first["version"])?;
+        let running_cancel = queue_trial(&api, id, &first["version"])?;
+        let queued_cancel = queue_trial(&api, id, &first["version"])?;
+        assert_eq!(send(&api, "DELETE", &strategy_path, None, true).0, 200);
+        assert_eq!(send(&api, "GET", &strategy_path, None, true).0, 404);
+        let deleted_input = request(&first["version"], "hl-btc-1h");
+        assert_eq!(
+            send(&api, "POST", &enqueue_path, Some(deleted_input), true).0,
+            404
+        );
+        assert_eq!(
+            send(
+                &api,
+                "POST",
+                &format!("/api/backtests/{queued_cancel}/cancel"),
+                None,
+                true
+            )
+            .0,
+            200
+        );
+        assert!(work_one(
+            &api.queue,
+            &api.root,
+            &FixtureRunner {
+                queue: &api.queue,
+                cancel: None
+            }
+        )?);
+        assert!(work_one(&api.queue, &api.root, &Unavailable)?);
+        assert!(work_one(
+            &api.queue,
+            &api.root,
+            &FixtureRunner {
+                queue: &api.queue,
+                cancel: Some(running_cancel)
+            }
+        )?);
+        assert!(!work_one(&api.queue, &api.root, &Unavailable)?);
+        for (index, (run, state)) in [
+            (success, "done"),
+            (failed, "failed"),
+            (running_cancel, "cancelled"),
+            (queued_cancel, "cancelled"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let (code, entry) = send(&api, "GET", &format!("/api/backtests/{run}"), None, true);
+            assert_eq!(code, 200);
+            assert_eq!(entry["state"], state);
+            assert_eq!(entry["trial_number"], index + 1);
+            assert_eq!(entry["mock"], true);
+            assert_eq!(entry["live_eligible"], false);
+            assert_eq!(entry["strategy_sha256"], first["version"]);
+            if run == success {
+                assert_eq!(entry["summary"]["trades"], 0);
+                assert_eq!(entry["equity"], json!([{"t": HOUR_MS, "v": 1}]));
+                assert_eq!(entry["data_sha256"], sha256(b"fixture data"));
+            } else {
+                assert!(entry["summary"].is_null());
+            }
+        }
+        let (_, history) = send(
+            &api,
+            "GET",
+            &format!("/api/backtests?strategy_id={id}&before={queued_cancel}"),
+            None,
+            true,
+        );
+        assert_eq!(history["backtests"].as_array().map(Vec::len), Some(3));
+        Ok(())
+    }
+
+    #[test]
+    fn admission_caps_and_version_ownership() -> Result<()> {
+        let api = api(Queue::new(Connection::open_in_memory()?)?, false)?;
+        let (_, template) = send(&api, "GET", "/api/strategies/breakout", None, true);
+        let version = &template["version"];
+        let (code, _) = send(
+            &api,
+            "PUT",
+            "/api/strategies/breakout",
+            Some(json!({"source": "# edit"})),
+            true,
+        );
+        assert_eq!(code, 409);
+        let (code, _) = send(
+            &api,
+            "POST",
+            "/api/strategies",
+            Some(json!({"name": "Too large", "source": "a".repeat(8193)})),
+            true,
+        );
+        assert_eq!(code, 400);
+        let (code, draft) = send(
+            &api,
+            "POST",
+            "/api/strategies",
+            Some(json!({"name": "Large draft", "source": "a".repeat(8192)})),
+            true,
+        );
+        assert_eq!(code, 201);
+        let id = draft["id"].as_str().ok_or("missing draft ID")?;
+        let (code, _) = send(
+            &api,
+            "POST",
+            &format!("/api/strategies/{id}/backtests"),
+            Some(request(version, "hl-btc-1h")),
+            true,
+        );
+        assert_eq!(code, 404);
+        let first = queue_trial(&api, "breakout", version)?;
+        for _ in 1..MAX_ACTIVE {
+            queue_trial(&api, "breakout", version)?;
+        }
+        let (code, _) = send(
+            &api,
+            "POST",
+            "/api/strategies/breakout/backtests",
+            Some(request(version, "hl-btc-1h")),
+            true,
+        );
+        assert_eq!(code, 409);
+        assert_eq!(cancel_run(&api.queue, first)?.0, 200);
+        let accepted = queue_trial(&api, "breakout", version)?;
+        assert_eq!(
+            detail(&api.queue, accepted)?.1["trial_number"],
+            MAX_ACTIVE + 1
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn restart_preserves_pending_and_accounts_for_interruption() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("jobs.sqlite3");
+        let first = api(Queue::new(Connection::open(&path)?)?, false)?;
+        let (_, template) = send(&first, "GET", "/api/strategies/funding", None, true);
+        let interrupted = queue_trial(&first, "funding", &template["version"])?;
+        let cancelled = queue_trial(&first, "funding", &template["version"])?;
+        let pending = queue_trial(&first, "funding", &template["version"])?;
+        first.queue.db()?.execute(
+            "UPDATE backtests SET state='running', cancel_requested=(id=?2) WHERE id IN (?1,?2)",
+            params![interrupted, cancelled],
+        )?;
+        drop(first);
+
+        let recovered = api(Queue::new(Connection::open(&path)?)?, false)?;
+        for (id, state) in [
+            (interrupted, "failed"),
+            (cancelled, "cancelled"),
+            (pending, "queued"),
+        ] {
+            let (_, entry) = detail(&recovered.queue, id)?;
+            assert_eq!(entry["state"], state);
+            assert_eq!(entry["mock"], false);
+        }
+        Ok(())
+    }
+}

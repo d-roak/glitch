@@ -1,7 +1,7 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs, io,
-    path::PathBuf,
+    path::{Path, PathBuf},
 };
 
 use serde::{Deserialize, Serialize};
@@ -274,6 +274,14 @@ impl Feed {
             endpoint,
             parent: None,
         }
+    }
+
+    pub fn hourly_backtest_archive(&self) -> Option<&Path> {
+        (self.dataset == Dataset::Candles
+            && self.interval_minutes == 60
+            && matches!(self.format, Some(Format::HyperliquidCandles)))
+        .then_some(self.archive.as_deref())
+        .flatten()
     }
 
     pub fn policy(&self) -> Policy {

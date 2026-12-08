@@ -1,0 +1,290 @@
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::Deserialize;
+use serde_json::json;
+
+use crate::{
+    Result, backtests,
+    coverage::valid_id,
+    http::{Api, Response, error},
+};
+
+const MAX_SOURCE_BYTES: usize = 8 * 1024;
+const MAX_STRATEGIES: i64 = 128;
+const MAX_VERSIONS: i64 = 64;
+
+pub fn initialize(db: &mut Connection) -> Result<()> {
+    let tx = db.transaction()?;
+    tx.execute_batch(
+        "CREATE TABLE IF NOT EXISTS strategy_sources (
+            sha256 TEXT PRIMARY KEY NOT NULL,
+            source TEXT NOT NULL
+         ) STRICT;
+         CREATE TABLE IF NOT EXISTS strategies (
+            id TEXT PRIMARY KEY NOT NULL,
+            name TEXT NOT NULL,
+            version TEXT NOT NULL REFERENCES strategy_sources(sha256),
+            read_only INTEGER NOT NULL,
+            deleted INTEGER NOT NULL DEFAULT 0
+         ) STRICT;
+         CREATE TABLE IF NOT EXISTS strategy_versions (
+            strategy_id TEXT NOT NULL REFERENCES strategies(id),
+            sha256 TEXT NOT NULL REFERENCES strategy_sources(sha256),
+            PRIMARY KEY (strategy_id, sha256)
+         ) STRICT;",
+    )?;
+    for (id, name, source) in [
+        (
+            "breakout",
+            "Breakout",
+            include_str!("../../../python/src/glitch/techniques/breakout.py"),
+        ),
+        (
+            "funding",
+            "Funding",
+            include_str!("../../../python/src/glitch/techniques/funding.py"),
+        ),
+    ] {
+        let version = save_source(
+            &tx,
+            &source.replace("from ._inputs", "from glitch.techniques._inputs"),
+        )?;
+        tx.execute(
+            "INSERT INTO strategies (id, name, version, read_only) VALUES (?1, ?2, ?3, 1)
+             ON CONFLICT(id) DO UPDATE SET version=excluded.version WHERE read_only=1",
+            params![id, name, version],
+        )?;
+        link_version(&tx, id, &version)?;
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+pub fn sha256(bytes: &[u8]) -> String {
+    glitch_canon::sha256_hex(bytes)
+}
+
+pub fn valid_sha256(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+}
+
+fn save_source(db: &Connection, source: &str) -> Result<String> {
+    let version = sha256(source.as_bytes());
+    db.execute(
+        "INSERT INTO strategy_sources VALUES (?1, ?2) ON CONFLICT DO NOTHING",
+        params![version, source],
+    )?;
+    Ok(version)
+}
+
+fn link_version(db: &Connection, id: &str, version: &str) -> Result<()> {
+    db.execute(
+        "INSERT INTO strategy_versions VALUES (?1, ?2) ON CONFLICT DO NOTHING",
+        params![id, version],
+    )?;
+    Ok(())
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Create {
+    name: String,
+    source: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Edit {
+    source: String,
+}
+
+fn valid_source(source: &str) -> bool {
+    source.len() <= MAX_SOURCE_BYTES && !source.trim().is_empty() && !source.contains('\0')
+}
+
+pub fn route(api: &Api, method: &str, path: &str, query: &str, body: &[u8]) -> Result<Response> {
+    if matches!(method, "GET" | "DELETE") && !body.is_empty() {
+        return Ok(error(400, "unexpected body"));
+    }
+    if path == "/api/backtests" || path.starts_with("/api/backtests/") {
+        return backtests::route(&api.queue, method, path, query, body);
+    }
+    if !query.is_empty() {
+        return Ok(error(400, "unexpected query"));
+    }
+    if path == "/api/strategies" {
+        return match method {
+            "GET" => {
+                let db = api.queue.db()?;
+                list(&db)
+            }
+            "POST" => create(api, body),
+            _ => Ok(error(405, "method not allowed")),
+        };
+    }
+    let Some(tail) = path.strip_prefix("/api/strategies/") else {
+        return Ok(error(404, "unknown route"));
+    };
+    if let Some(id) = tail.strip_suffix("/backtests").filter(|id| valid_id(id)) {
+        return if method == "POST" {
+            backtests::enqueue(
+                &api.queue,
+                id,
+                body,
+                &backtests::RegistryArchives {
+                    registry: &api.registry,
+                    mock: api.mock,
+                },
+            )
+        } else {
+            Ok(error(405, "method not allowed"))
+        };
+    }
+    if !valid_id(tail) {
+        return Ok(error(404, "unknown strategy"));
+    }
+    let mut db = api.queue.db()?;
+    match method {
+        "GET" => detail(&db, tail, 200),
+        "PUT" => edit(&mut db, tail, body),
+        "DELETE" => remove(&db, tail),
+        _ => Ok(error(405, "method not allowed")),
+    }
+}
+
+fn list(db: &Connection) -> Result<Response> {
+    let mut stmt = db.prepare(
+        "SELECT id, name, version, read_only FROM strategies WHERE deleted=0 ORDER BY read_only DESC, name, id",
+    )?;
+    let entries = stmt
+        .query_map([], |row| {
+            Ok(json!({
+                "id": row.get::<_, String>(0)?, "name": row.get::<_, String>(1)?,
+                "version": row.get::<_, String>(2)?, "read_only": row.get::<_, bool>(3)?,
+            }))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok((200, json!({"strategies": entries})))
+}
+
+fn detail(db: &Connection, id: &str, code: u16) -> Result<Response> {
+    let entry = db
+        .query_row(
+            "SELECT name, version, read_only, source FROM strategies
+         JOIN strategy_sources ON sha256=version WHERE id=?1 AND deleted=0",
+            [id],
+            |row| {
+                Ok(json!({
+                    "id": id, "name": row.get::<_, String>(0)?, "version": row.get::<_, String>(1)?,
+                    "read_only": row.get::<_, bool>(2)?, "source": row.get::<_, String>(3)?,
+                }))
+            },
+        )
+        .optional()?;
+    let Some(mut entry) = entry else {
+        return Ok(error(404, "unknown strategy"));
+    };
+    let mut stmt = db
+        .prepare("SELECT sha256 FROM strategy_versions WHERE strategy_id=?1 ORDER BY rowid DESC")?;
+    let versions = stmt
+        .query_map([id], |row| row.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let fields = entry.as_object_mut().ok_or("invalid strategy metadata")?;
+    drop(fields.insert("versions".into(), json!(versions)));
+    Ok((code, entry))
+}
+
+fn create(api: &Api, body: &[u8]) -> Result<Response> {
+    let Ok(input) = serde_json::from_slice::<Create>(body) else {
+        return Ok(error(400, "expected name and source"));
+    };
+    let name = input.name.trim();
+    if name.is_empty()
+        || name.len() > 80
+        || name.chars().any(char::is_control)
+        || !valid_source(&input.source)
+    {
+        return Ok(error(400, "invalid strategy name or source"));
+    }
+    let mut db = api.queue.db()?;
+    let tx = db.transaction()?;
+    let count: i64 = tx.query_row(
+        "SELECT count(*) FROM strategies WHERE read_only=0",
+        [],
+        |row| row.get(0),
+    )?;
+    if count >= MAX_STRATEGIES {
+        return Ok(error(409, "strategy storage capacity reached"));
+    }
+    let id: String = tx.query_row(
+        "SELECT 'strategy-' || lower(hex(randomblob(12)))",
+        [],
+        |row| row.get(0),
+    )?;
+    let version = save_source(&tx, &input.source)?;
+    tx.execute(
+        "INSERT INTO strategies (id, name, version, read_only) VALUES (?1, ?2, ?3, 0)",
+        params![id, name, version],
+    )?;
+    link_version(&tx, &id, &version)?;
+    let result = detail(&tx, &id, 201)?;
+    tx.commit()?;
+    Ok(result)
+}
+
+fn editable(db: &Connection, id: &str) -> Result<Option<Response>> {
+    let read_only: Option<bool> = db
+        .query_row(
+            "SELECT read_only FROM strategies WHERE id=?1 AND deleted=0",
+            [id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(match read_only {
+        None => Some(error(404, "unknown strategy")),
+        Some(true) => Some(error(409, "starter strategies are read-only")),
+        Some(false) => None,
+    })
+}
+
+fn edit(db: &mut Connection, id: &str, body: &[u8]) -> Result<Response> {
+    let Ok(input) = serde_json::from_slice::<Edit>(body) else {
+        return Ok(error(400, "expected source"));
+    };
+    if !valid_source(&input.source) {
+        return Ok(error(400, "invalid strategy source"));
+    }
+    let tx = db.transaction()?;
+    if let Some(response) = editable(&tx, id)? {
+        return Ok(response);
+    }
+    let version = sha256(input.source.as_bytes());
+    let full: bool = tx.query_row(
+        "SELECT count(*)>=?3 AND count(CASE WHEN sha256=?2 THEN 1 END)=0
+         FROM strategy_versions WHERE strategy_id=?1",
+        params![id, version, MAX_VERSIONS],
+        |row| row.get(0),
+    )?;
+    if full {
+        return Ok(error(409, "strategy version capacity reached"));
+    }
+    let version = save_source(&tx, &input.source)?;
+    link_version(&tx, id, &version)?;
+    tx.execute(
+        "UPDATE strategies SET version=?2 WHERE id=?1",
+        params![id, version],
+    )?;
+    let result = detail(&tx, id, 200)?;
+    tx.commit()?;
+    Ok(result)
+}
+
+fn remove(db: &Connection, id: &str) -> Result<Response> {
+    if let Some(response) = editable(db, id)? {
+        return Ok(response);
+    }
+    db.execute("UPDATE strategies SET deleted=1 WHERE id=?1", [id])?;
+    Ok((200, json!({"deleted": true})))
+}
