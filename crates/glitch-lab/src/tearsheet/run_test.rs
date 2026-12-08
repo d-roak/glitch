@@ -10,7 +10,7 @@ const SHA: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f2001
 fn pending_export_preserves_the_denominator_and_escapes_text() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("registry.sqlite3");
-    let mut registry = Registry::open_rw(&path).unwrap();
+    let registry = Registry::open_rw(&path).unwrap();
     let cell = Cell {
         id: "<script>`|".into(),
         dataset: serde_json::from_value(json!({
@@ -20,7 +20,7 @@ fn pending_export_preserves_the_denominator_and_escapes_text() {
         .unwrap(),
         config: json!({"undisplayed": "private-config-value"}),
     };
-    let id = declare_study(&mut registry, 1, SHA, &[cell]).unwrap();
+    let id = declare_study(&registry, 1, SHA, &[cell]).unwrap();
     drop(registry);
     let html = dir.path().join("report.html");
     let md = dir.path().join("report.md");
@@ -129,7 +129,10 @@ fn versioned_costs_preserve_exact_decimals_and_reject_unknown_fields() {
     run.outcomes = vec![outcome(metrics.clone())];
     let html = run.render(Format::Html).unwrap();
     assert!(html.contains(&format!("Fees: {amount} USDC")));
-    metrics["unexpected"] = json!(true);
+    metrics
+        .as_object_mut()
+        .unwrap()
+        .insert("unexpected".into(), json!(true));
     run.outcomes = vec![outcome(metrics)];
     assert!(matches!(run.render(Format::Html), Err(Error::Json(_))));
 }
