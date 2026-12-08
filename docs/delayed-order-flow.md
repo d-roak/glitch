@@ -65,8 +65,33 @@ unavailable windows. Receipts equal to a cutoff remain eligible. The first
 receipt beyond a cutoff closes that row permanently, and the verifier still
 checks the entire archive. The single-decision API uses the same replay path.
 
-Past-only integrated OFI PCA, a frozen declaration and trial ledger, and
-prospective comparison against
+## Integrated five-level OFI
+
+Use `glitch_stats::integrated_ofi::IntegratedOfi` on covered rows of
+`replay_order_flow_batch::<5>`. Pass each row's `decision_ms` and
+`features.book` as an observation. Select one market and one delayed feature
+definition, and fit once per frozen split. Every training decision must be
+strictly earlier than the evaluation boundary and appear in increasing order.
+Projection accepts decisions at or after the boundary. Keep uncovered replay
+rows in the study census.
+
+[Cont, Cucuringu and Zhang, §2.1, equation 4](https://arxiv.org/pdf/2112.13213)
+project each normalized OFI vector onto the first historical principal vector
+divided by its L1 norm. Here the five-rank weights come from centered training
+covariance. The projection uses the uncentered input vector as in equation 4.
+A deterministic Jacobi eigensolver fits the leading axis. The largest absolute
+loading is oriented positively, with the earlier rank preferred on an exact tie.
+Fewer than two covered training rows, zero variance and a numerically tied
+leading eigenvalue yield explicit errors.
+
+The statistical boundary converts each exact decimal numerator and positive
+depth denominator to `f64` only if its shortest float decimal representation
+parses back to the same decimal value. This check is on the terms. The derived
+ratios, covariance, eigenvectors, weights and integrated score are statistical
+floats. Prices, sizes and depth aggregation remain decimal. Projection preserves
+the snapshot approximation flag.
+
+A frozen declaration, complete trial ledger and prospective comparison against
 the no-signal and top-of-book controls using purged validation and blocked
 permutation remain open. Treat inspected ticks as exploratory and any
 Hyperliquid price labels as settlement proxies. The Polymarket adapter needs
