@@ -150,7 +150,7 @@ text. The transport opens only a listening socket. An HTTP crate would supply
 a broader protocol implementation, while this local viewer needs fixed routes
 and no request bodies.
 
-## Seven-gate paper validation
+## Paper validation gates
 
 `glitch-lab gate freeze study.toml registry.sqlite3 artifacts/` stores the
 canonical declaration in an existing artifact directory and seals the declared
@@ -169,9 +169,9 @@ The command prints a verdict after appending it to `ledger_entries`.
 Verdicts of `FAIL` and `CONTAMINATED` are successfully recorded runs. Invocation, declaration
 and persistence errors use a nonzero exit status. Missing, mismatched and
 malformed archives produce failed verdicts. The verdict commits to the two
-expected archive digests and the exact frozen declaration. Each recorded
-candidate attempt counts once, including rejected or unavailable results and
-the current attempt. Existing recorded trial cells in the registry also count.
+expected archive digests and the exact frozen declaration. Each reservation counts one candidate and seven baseline rules before reading
+either archive. Rejected, unavailable and interrupted attempts remain in the
+trial count. Previously recorded trial cells and legacy gate attempts also count.
 The shifted replay is a predeclared control within the same attempt.
 
 Add the following to a single-cell, `label_intervals` study declaration.
@@ -197,6 +197,8 @@ embargo_ms = 180000
 max_label_horizon_ms = 180000
 
 [gate]
+baseline_ladder = ["always_long", "sma_2_8", "sma_4_16", "momentum_4", "mean_reversion_8", "breakout_8", "random_direction"]
+ladder_margin = "0"
 author = "researcher"
 proposer_model = "provider/model-version"
 knowledge_cutoff = 1759276800000 # UTC Unix milliseconds
@@ -242,6 +244,24 @@ cutoff check. Statistical returns
 include flat periods and Sharpe is per bar. The t-statistic uses an IID
 reference. DSR uses the shared deflation benchmark with the unadjusted ledger
 count and the IID null Sharpe variance of `1 / (observations - 1)`.
+The required `beats-ladder` gate sums the candidate's net P&L across the same
+six development test windows used by every rule. It compares that total with
+the highest total from a single rule. The excess must strictly exceed the
+declared nonnegative `ladder_margin`, in the archive's normalized P&L units.
+Version 2 verdicts log the candidate and every rule's total and six window
+values. The hypothesis funnel displays them alongside the gate status.
+
+The list above is fixed for each declared source and bar cadence. SMA rules
+trade the sign of the fast versus slow open average. Momentum compares the
+current open with the open four bars ago. Mean reversion takes the opposite
+side beyond one population standard deviation of the previous eight opens.
+Breakout goes long above their high. Random direction uses a fixed seed and
+trades each eligible bar. Rules may use earlier opens for warmup, enter only
+at the next open, and close one open later. Every trade uses the archived
+fee and slippage for its entry row. Always-long repeats that one-bar trade.
+The ladder uses development data only. The one-bar delay remains a separate
+control that applies the original six checks. Existing verdicts remain readable.
+
 Keep prior trials in the same registry. Inherited counts without ledger
 records are unsupported. The archive producer is responsible for causal
 signal generation and complete costs. This version does not model funding,

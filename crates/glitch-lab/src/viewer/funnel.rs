@@ -16,7 +16,7 @@ const STAGES: [&str; 6] = [
     "t > 3 and DSR ≥ 0.95",
 ];
 
-const GATES: [(&str, &str); 7] = [
+const GATES: [(&str, &str); 8] = [
     ("sample_size", "Sample size"),
     ("costs", "2× costs"),
     ("unseen_data", "Unseen data"),
@@ -24,6 +24,7 @@ const GATES: [(&str, &str); 7] = [
     ("significance", "t-statistic"),
     ("selection_bias", "Deflated Sharpe"),
     ("look_ahead", "One-bar delay"),
+    ("beats-ladder", "Beats baseline ladder"),
 ];
 
 pub(super) fn render(records: &[Record]) -> Result<String, super::ViewerError> {
@@ -43,7 +44,9 @@ pub(super) fn render(records: &[Record]) -> Result<String, super::ViewerError> {
                     .or_default()
                     .push((idea, digest, inputs, n_trials_to_date));
             }
-            Event::GateStarted { n_trials_to_date } => {
+            Event::GateStarted {
+                n_trials_to_date, ..
+            } => {
                 started.insert(digest, n_trials_to_date);
             }
             Event::Gated { verdict } => {
@@ -115,8 +118,7 @@ pub(super) fn render(records: &[Record]) -> Result<String, super::ViewerError> {
             if let Some(gates) = gates {
                 rows.push_str("<ul>");
                 for (key, label) in GATES {
-                    if !passed(key) {
-                        let gate = &gates[key];
+                    if let Some(gate) = gates.get(key).filter(|_| !passed(key)) {
                         let reason = gate["reason"].as_str().unwrap_or("Threshold missed");
                         let flag = contamination_flag(gate);
                         write!(rows, "<li>{label} · {flag}{}</li>", html_text(reason))?;
@@ -142,6 +144,9 @@ pub(super) fn render(records: &[Record]) -> Result<String, super::ViewerError> {
                     }
                 }
                 rows.push_str("</ul>");
+                if let Some(ladder) = gates.get("beats-ladder") {
+                    render_ladder(&mut rows, ladder)?;
+                }
             }
             write!(
                 rows,
@@ -151,7 +156,7 @@ pub(super) fn render(records: &[Record]) -> Result<String, super::ViewerError> {
         }
         write!(
             html,
-            "<section><h2>{}</h2><p>Bar lengths use log₁₀(count + 1). The final stage requires all seven gates.</p><ol class=\"funnel\">",
+            "<section><h2>{}</h2><p>Bar lengths use log₁₀(count + 1). The final stage requires all declared gates.</p><ol class=\"funnel\">",
             html_text(run)
         )?;
         for (stage, count) in STAGES.into_iter().zip(counts) {
@@ -184,4 +189,48 @@ fn contamination_flag(gate: &serde_json::Value) -> &'static str {
 )]
 fn log_width(count: usize, total: usize) -> f64 {
     100.0 * (count as f64).ln_1p() / (total as f64).ln_1p()
+}
+
+fn render_ladder(rows: &mut String, gate: &serde_json::Value) -> std::fmt::Result {
+    let value = &gate["value"];
+    let text = |value: &serde_json::Value| html_text(value.as_str().unwrap_or("—"));
+    write!(rows, "<h4>Baseline ladder · {}</h4>", text(&gate["status"]))?;
+    let Some(rules) = value["rules"].as_array() else {
+        return Ok(());
+    };
+    write!(
+        rows,
+        "<p>Excess over {}: {} · Required: &gt; {}</p><table><thead><tr><th>Rule</th><th>Net total</th><th>Net by window (1–6)</th></tr></thead><tbody>",
+        text(&value["best_rule"]),
+        text(&value["excess_net"]),
+        text(
+            gate["threshold"]
+                .get("excess_net_gt")
+                .unwrap_or(&serde_json::Value::Null)
+        )
+    )?;
+    let mut row = |name, net: &serde_json::Value, windows: &serde_json::Value| {
+        let windows = windows
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(text)
+            .collect::<Vec<_>>()
+            .join(" · ");
+        write!(
+            rows,
+            "<tr><th scope=\"row\">{name}</th><td>{}</td><td>{windows}</td></tr>",
+            text(net)
+        )
+    };
+    row(
+        "Candidate".to_owned(),
+        &value["candidate_net"],
+        &value["candidate_net_by_window"],
+    )?;
+    for rule in rules {
+        row(text(&rule["rule"]), &rule["net"], &rule["net_by_window"])?;
+    }
+    rows.push_str("</tbody></table>");
+    Ok(())
 }

@@ -33,7 +33,7 @@ rect { fill: #458a94; }
 .funnel strong{float:right}
 .funnel div{height:.65rem;background:#8790a330;border-radius:.2rem;margin-top:.25rem}
 .funnel i{display:block;height:100%;background:#26887a;border-radius:inherit}
-</style></head><body><nav aria-label="Research views"><a href="/">Studies</a><a href="/compare">Compare</a><a href="/ledger">Ledger</a><a href="/funnel">Funnel</a></nav><main><h1>Hypothesis funnel</h1><p>Paper research · Live eligible: false.</p><section><h2>synthetic</h2><p>Bar lengths use log₁₀(count + 1). The final stage requires all seven gates.</p><ol class="funnel"><li><span>Hypotheses written</span> <strong>2</strong><div aria-hidden="true"><i style="width:100.00%"></i></div></li><li><span>Coded and backtested</span> <strong>2</strong><div aria-hidden="true"><i style="width:100.00%"></i></div></li><li><span>Profitable after 2× costs</span> <strong>2</strong><div aria-hidden="true"><i style="width:100.00%"></i></div></li><li><span>Unseen data gate (Sharpe ≥ 0.5)</span> <strong>1</strong><div aria-hidden="true"><i style="width:63.09%"></i></div></li><li><span>Profitable in 5 of 6 windows</span> <strong>1</strong><div aria-hidden="true"><i style="width:63.09%"></i></div></li><li><span>t > 3 and DSR ≥ 0.95</span> <strong>1</strong><div aria-hidden="true"><i style="width:63.09%"></i></div></li></ol><h3>Journal and rejection reasons</h3><details><summary>first · Passed</summary><p>An edge &lt;persists&gt;</p><p><strong>Rationale</strong> Signals may be serially correlated</p><p><strong>Failure mode</strong> The edge may vanish after costs</p><p>Declaration SHA-256 <code>adeab51d38e4bc01dff1127e9fe303ca7ca8ef865f88445afd9f89d5b51fa5f4</code></p><p>Trials to date at writing: 0 · at trial start: 1</p><p>Proposer <strong>synthetic-proposer</strong> · Knowledge cutoff <code>1038</code> (UTC Unix ms)</p><ul></ul><p><strong>Frozen inputs</strong></p><pre>{
+</style></head><body><nav aria-label="Research views"><a href="/">Studies</a><a href="/compare">Compare</a><a href="/ledger">Ledger</a><a href="/funnel">Funnel</a></nav><main><h1>Hypothesis funnel</h1><p>Paper research · Live eligible: false.</p><section><h2>synthetic</h2><p>Bar lengths use log₁₀(count + 1). The final stage requires all declared gates.</p><ol class="funnel"><li><span>Hypotheses written</span> <strong>2</strong><div aria-hidden="true"><i style="width:100.00%"></i></div></li><li><span>Coded and backtested</span> <strong>2</strong><div aria-hidden="true"><i style="width:100.00%"></i></div></li><li><span>Profitable after 2× costs</span> <strong>2</strong><div aria-hidden="true"><i style="width:100.00%"></i></div></li><li><span>Unseen data gate (Sharpe ≥ 0.5)</span> <strong>1</strong><div aria-hidden="true"><i style="width:63.09%"></i></div></li><li><span>Profitable in 5 of 6 windows</span> <strong>1</strong><div aria-hidden="true"><i style="width:63.09%"></i></div></li><li><span>t > 3 and DSR ≥ 0.95</span> <strong>1</strong><div aria-hidden="true"><i style="width:63.09%"></i></div></li></ol><h3>Journal and rejection reasons</h3><details><summary>first · Passed</summary><p>An edge &lt;persists&gt;</p><p><strong>Rationale</strong> Signals may be serially correlated</p><p><strong>Failure mode</strong> The edge may vanish after costs</p><p>Declaration SHA-256 <code>fcf91144ec29bd17f4f5091f432c383941fd5dbb78ee988e177a0285064bbde1</code></p><p>Trials to date at writing: 0 · at trial start: 8</p><p>Proposer <strong>synthetic-proposer</strong> · Knowledge cutoff <code>1038</code> (UTC Unix ms)</p><ul></ul><h4>Baseline ladder · PASS</h4><p>Excess over breakout_8: 0.03261 · Required: &gt; 0</p><table><thead><tr><th>Rule</th><th>Net total</th><th>Net by window (1–6)</th></tr></thead><tbody><tr><th scope="row">Candidate</th><td>0.04239</td><td>0.00698 · 0.00654 · 0.00691 · 0.00769 · 0.00631 · 0.00796</td></tr><tr><th scope="row">always_long</th><td>0.00461</td><td>0.00030 · 0.00010 · 0.00187 · 0.00223 · 0.00371 · -0.00360</td></tr><tr><th scope="row">sma_2_8</th><td>0.00157</td><td>0.00014 · -0.00034 · -0.00283 · 0.00057 · 0.00129 · 0.00274</td></tr><tr><th scope="row">sma_4_16</th><td>0.00731</td><td>-0.00034 · 0.00198 · 0.00161 · 0.00109 · 0.00371 · -0.00074</td></tr><tr><th scope="row">momentum_4</th><td>0.00488</td><td>0.00094 · 0.00018 · -0.00227 · 0.00226 · 0.00103 · 0.00274</td></tr><tr><th scope="row">mean_reversion_8</th><td>-0.01676</td><td>-0.00281 · -0.00247 · -0.00036 · -0.00328 · -0.00331 · -0.00453</td></tr><tr><th scope="row">breakout_8</th><td>0.00978</td><td>0.00145 · 0.00157 · 0.00070 · 0.00248 · 0.00274 · 0.00084</td></tr><tr><th scope="row">random_direction</th><td>-0.00381</td><td>-0.00240 · -0.00044 · 0.00005 · 0.00057 · -0.00011 · -0.00148</td></tr></tbody></table><p><strong>Frozen inputs</strong></p><pre>{
   &quot;controls&quot;: [
     &quot;shift_one_bar&quot;
   ],
@@ -48,10 +48,20 @@ rect { fill: #458a94; }
     &quot;author&quot;: &quot;test&quot;,
     &quot;bar_ms&quot;: 1,
     &quot;bars&quot;: 400,
-    &quot;development_sha256&quot;: &quot;7d2a9e5f7b322a38f30a98a0240b58a2b444a5cf22d65a5c382b3170a12d9b35&quot;,
+    &quot;baseline_ladder&quot;: [
+      &quot;always_long&quot;,
+      &quot;sma_2_8&quot;,
+      &quot;sma_4_16&quot;,
+      &quot;momentum_4&quot;,
+      &quot;mean_reversion_8&quot;,
+      &quot;breakout_8&quot;,
+      &quot;random_direction&quot;
+    ],
+    &quot;development_sha256&quot;: &quot;bb28a338b7bde01dc89901fbddc83549dcd62c0d2c7adf8bae9d380330b488d6&quot;,
     &quot;first_open_ms&quot;: 1000,
-    &quot;holdout_sha256&quot;: &quot;8b5686d9bfbdecb9a43d2f98d5f6031add0e3b9a8143aa4bd4a96b49740d7990&quot;,
+    &quot;holdout_sha256&quot;: &quot;8641492afca26ba72a99d1e29a6c9008e21dce10569d5543181e71ecf2af3608&quot;,
     &quot;knowledge_cutoff&quot;: 1038,
+    &quot;ladder_margin&quot;: &quot;0&quot;,
     &quot;proposer_model&quot;: &quot;synthetic-proposer&quot;,
     &quot;source&quot;: &quot;synthetic&quot;
   },
@@ -84,7 +94,7 @@ rect { fill: #458a94; }
     &quot;test_groups&quot;: 1
   },
   &quot;version&quot;: 1
-}</pre></details><details><summary>repeat · Rejected</summary><p>An edge &lt;persists&gt;</p><p><strong>Rationale</strong> Signals may be serially correlated</p><p><strong>Failure mode</strong> The edge may vanish after costs</p><p>Declaration SHA-256 <code>1fd27e17db82b19ff5480785a4ac1a25d654a7e1162e9a56e8902b15f564bf30</code></p><p>Trials to date at writing: 1 · at trial start: 2</p><p>Proposer <strong>synthetic-proposer</strong> · Knowledge cutoff <code>1038</code> (UTC Unix ms)</p><ul><li>Unseen data · holdout_access_denied</li><li>One-bar delay · Threshold missed</li><li>Failed delayed replay checks<ul><li>Unseen data · holdout_access_denied</li></ul></li></ul><p><strong>Frozen inputs</strong></p><pre>{
+}</pre></details><details><summary>repeat · Rejected</summary><p>An edge &lt;persists&gt;</p><p><strong>Rationale</strong> Signals may be serially correlated</p><p><strong>Failure mode</strong> The edge may vanish after costs</p><p>Declaration SHA-256 <code>69635e9593ecbe49ae6f8728e7fd3626c5275ae9c0f9bbfd16580b06fb06c62f</code></p><p>Trials to date at writing: 8 · at trial start: 16</p><p>Proposer <strong>synthetic-proposer</strong> · Knowledge cutoff <code>1038</code> (UTC Unix ms)</p><ul><li>Unseen data · holdout_access_denied</li><li>One-bar delay · Threshold missed</li><li>Failed delayed replay checks<ul><li>Unseen data · holdout_access_denied</li></ul></li><li>Beats baseline ladder · Threshold missed</li></ul><h4>Baseline ladder · FAIL</h4><p>Excess over always_long: 0.00000 · Required: &gt; 0</p><table><thead><tr><th>Rule</th><th>Net total</th><th>Net by window (1–6)</th></tr></thead><tbody><tr><th scope="row">Candidate</th><td>0.04315</td><td>0.00725 · 0.00695 · 0.00677 · 0.00722 · 0.00759 · 0.00737</td></tr><tr><th scope="row">always_long</th><td>0.04315</td><td>0.00725 · 0.00695 · 0.00677 · 0.00722 · 0.00759 · 0.00737</td></tr><tr><th scope="row">sma_2_8</th><td>0.04315</td><td>0.00725 · 0.00695 · 0.00677 · 0.00722 · 0.00759 · 0.00737</td></tr><tr><th scope="row">sma_4_16</th><td>0.04315</td><td>0.00725 · 0.00695 · 0.00677 · 0.00722 · 0.00759 · 0.00737</td></tr><tr><th scope="row">momentum_4</th><td>0.04315</td><td>0.00725 · 0.00695 · 0.00677 · 0.00722 · 0.00759 · 0.00737</td></tr><tr><th scope="row">mean_reversion_8</th><td>-0.05271</td><td>-0.00881 · -0.00851 · -0.00833 · -0.00878 · -0.00915 · -0.00913</td></tr><tr><th scope="row">breakout_8</th><td>0.04315</td><td>0.00725 · 0.00695 · 0.00677 · 0.00722 · 0.00759 · 0.00737</td></tr><tr><th scope="row">random_direction</th><td>-0.00261</td><td>-0.00241 · -0.00135 · 0.00075 · 0.00134 · 0.00013 · -0.00107</td></tr></tbody></table><p><strong>Frozen inputs</strong></p><pre>{
   &quot;controls&quot;: [
     &quot;shift_one_bar&quot;
   ],
@@ -99,10 +109,20 @@ rect { fill: #458a94; }
     &quot;author&quot;: &quot;test&quot;,
     &quot;bar_ms&quot;: 1,
     &quot;bars&quot;: 400,
+    &quot;baseline_ladder&quot;: [
+      &quot;always_long&quot;,
+      &quot;sma_2_8&quot;,
+      &quot;sma_4_16&quot;,
+      &quot;momentum_4&quot;,
+      &quot;mean_reversion_8&quot;,
+      &quot;breakout_8&quot;,
+      &quot;random_direction&quot;
+    ],
     &quot;development_sha256&quot;: &quot;7d2a9e5f7b322a38f30a98a0240b58a2b444a5cf22d65a5c382b3170a12d9b35&quot;,
     &quot;first_open_ms&quot;: 1000,
     &quot;holdout_sha256&quot;: &quot;8b5686d9bfbdecb9a43d2f98d5f6031add0e3b9a8143aa4bd4a96b49740d7990&quot;,
     &quot;knowledge_cutoff&quot;: 1038,
+    &quot;ladder_margin&quot;: &quot;0&quot;,
     &quot;proposer_model&quot;: &quot;synthetic-proposer&quot;,
     &quot;source&quot;: &quot;synthetic&quot;
   },

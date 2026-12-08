@@ -1,7 +1,9 @@
 //! Offline validation of a frozen, fixed-size, one-bar strategy archive.
 #![allow(clippy::disallowed_types, clippy::float_arithmetic)] // Statistics only.
 
-use std::{fs, path::Path};
+mod ladder;
+
+use std::{fs, ops::Range, path::Path};
 
 use glitch_canon::{Strict, sha256_hex};
 use glitch_num::Dec;
@@ -18,6 +20,10 @@ use crate::{
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Declaration {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    baseline_ladder: Option<Vec<ladder::Rule>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ladder_margin: Option<String>,
     author: String,
     pub(crate) proposer_model: String,
     pub(crate) knowledge_cutoff: u64,
@@ -32,7 +38,7 @@ pub(crate) struct Declaration {
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error(
-        "expected a single-cell gate declaration with the seven fixed gate thresholds, valid proposer metadata, coverage and archive hashes"
+        "expected a single-cell gate declaration with the fixed thresholds and baseline ladder, nonnegative ladder margin, valid proposer metadata, coverage and archive hashes"
     )]
     Declaration,
     #[error(transparent)]
@@ -88,6 +94,19 @@ fn declaration(study: &StudyDeclaration) -> Result<&Declaration, Error> {
 }
 
 impl Declaration {
+    fn margin(&self) -> Result<Dec, Error> {
+        let text = self.ladder_margin.as_deref().ok_or(Error::Declaration)?;
+        let value = Dec::parse(text).map_err(|_| Error::Declaration)?;
+        if self.baseline_ladder.as_deref() != Some(&ladder::RULES)
+            || value
+                .compare(&Dec::parse("0").map_err(|_| Error::Declaration)?)
+                .is_lt()
+        {
+            return Err(Error::Declaration);
+        }
+        Ok(value)
+    }
+
     pub(crate) fn has_valid_proposer(&self) -> bool {
         !self.proposer_model.trim().is_empty()
             && self.proposer_model.trim() == self.proposer_model
@@ -122,7 +141,9 @@ pub fn holdout_window(study: &StudyDeclaration) -> Result<Window, Error> {
 /// Persist the declaration before evaluation. The evaluation loads only
 /// archives whose exact byte identities are committed in this declaration.
 pub fn freeze(study: &StudyDeclaration, artifacts: &ArtifactStore) -> Result<String, Error> {
-    holdout_window(study)?;
+    let gate = declaration(study)?;
+    gate.margin()?;
+    gate.windows()?;
     Ok(artifacts.put(study.canonical_json().as_bytes())?)
 }
 
@@ -135,11 +156,12 @@ pub fn run(
     at_ms: i64,
 ) -> Result<Value, Error> {
     let declaration = declaration(study)?;
+    let margin = declaration.margin()?;
     let (development_window, holdout_window) = declaration.windows()?;
     artifacts.get(study.sha256())?;
     let mut inspection = InspectionLedger::open(registry_path, "")?;
     let mut registry = Registry::open_rw(registry_path)?;
-    let n = reserve_gate(&mut registry, study.sha256(), at_ms)?;
+    let n = reserve_gate(&mut registry, study.sha256(), at_ms, ladder::TRIALS)?;
     let development = inspection
         .read_development(&development_window, at_ms)
         .map_err(|_| "development_access_denied")
@@ -164,8 +186,30 @@ pub fn run(
     } else {
         Err("development_unavailable")
     };
-    let baseline = gates(study, declaration, &development, &holdout, n, false);
-    let shifted = gates(study, declaration, &development, &holdout, n, true);
+    let windows = development
+        .as_ref()
+        .ok()
+        .and_then(|replay| windows(study, declaration, replay.baseline.len()));
+    let mut baseline = gates(
+        declaration,
+        &development,
+        &holdout,
+        n,
+        false,
+        windows.as_ref(),
+    );
+    baseline.insert(
+        "beats-ladder".into(),
+        ladder_gate(declaration, &development, margin, windows.as_ref()),
+    );
+    let shifted = gates(
+        declaration,
+        &development,
+        &holdout,
+        n,
+        true,
+        windows.as_ref(),
+    );
     let passed = |gates: &Map<String, Value>| {
         !gates.is_empty()
             && gates
@@ -194,7 +238,7 @@ pub fn run(
         "holdout_sha256": declaration.holdout_sha256
     });
     let verdict = json!({
-        "version": 1,
+        "version": 2,
         "status": verdict_status(passes, contamination),
         "author": declaration.author,
         "proposer_model": declaration.proposer_model,
@@ -233,9 +277,34 @@ struct Period {
     stressed: Dec,
 }
 
+impl Period {
+    fn fill(side: i8, open: Dec, close: Dec, cost: Dec, zero: Dec) -> Option<Self> {
+        if side == 0 {
+            return Some(Self {
+                traded: false,
+                net: zero,
+                stressed: zero,
+            });
+        }
+        let gross = if side == 1 {
+            close.checked_sub(&open)
+        } else {
+            open.checked_sub(&close)
+        }
+        .ok()?;
+        let net = gross.checked_sub(&cost).ok()?;
+        Some(Self {
+            traded: true,
+            net,
+            stressed: net.checked_sub(&cost).ok()?,
+        })
+    }
+}
+
 struct Replay {
     baseline: Vec<Period>,
     shifted: Vec<Period>,
+    prices: Vec<(Dec, Dec)>,
 }
 
 fn load(path: &Path, digest: &str, bars: u64) -> Result<Replay, &'static str> {
@@ -278,27 +347,7 @@ fn replay(rows: &[Bar]) -> Option<Replay> {
         .array_windows::<3>()
         .zip(parsed.get(1..)?.array_windows::<2>())
     {
-        let price_change = close.checked_sub(open).ok()?;
-        let period = |side| {
-            if side == 0 {
-                return Some(Period {
-                    traded: false,
-                    net: zero,
-                    stressed: zero,
-                });
-            }
-            let gross = if side == 1 {
-                price_change
-            } else {
-                zero.checked_sub(&price_change).ok()?
-            };
-            let net = gross.checked_sub(cost).ok()?;
-            Some(Period {
-                traded: true,
-                net,
-                stressed: net.checked_sub(cost).ok()?,
-            })
-        };
+        let period = |side| Period::fill(side, *open, *close, *cost, zero);
         let observed = period(signal.signal)?;
         match (&entry.trade, observed.traded) {
             (Some(trade), true)
@@ -314,7 +363,11 @@ fn replay(rows: &[Bar]) -> Option<Replay> {
         shifted.push(period(delayed_signal)?);
         delayed_signal = signal.signal;
     }
-    Some(Replay { baseline, shifted })
+    Some(Replay {
+        baseline,
+        shifted,
+        prices: parsed,
+    })
 }
 
 fn number(value: Dec) -> Option<f64> {
@@ -337,18 +390,18 @@ fn total(mut values: impl Iterator<Item = Dec>) -> Option<Dec> {
     })
 }
 
-#[derive(Clone, Copy)]
 struct WalkForwardWindow {
     start_ms: u64,
-    profitable: Option<bool>,
+    rows: Range<usize>,
+    has_training: bool,
 }
 
 fn windows(
     study: &StudyDeclaration,
     declaration: &Declaration,
-    periods: &[Period],
+    len: usize,
 ) -> Option<[WalkForwardWindow; 6]> {
-    let labels = (1..=u64::try_from(periods.len()).ok()?)
+    let labels = (1..=u64::try_from(len).ok()?)
         .map(|bar| {
             Some(Interval {
                 start_ms: declaration.time(bar.saturating_sub(2)).ok()?,
@@ -357,27 +410,66 @@ fn windows(
         })
         .collect::<Option<Vec<_>>>()?;
     let plan = study.validation_plan(&labels).ok()?;
-    let zero = Dec::parse("0").ok()?;
     plan.walk_forward
         .iter()
         .map(|split| {
             let [block] = split.test.as_slice() else {
                 return None;
             };
-            let profitable = if split.train.is_empty() {
-                None
-            } else {
-                total(periods.get(block.rows.clone())?.iter().map(|p| p.net))
-                    .map(|net| net.compare(&zero).is_gt())
-            };
             Some(WalkForwardWindow {
                 start_ms: labels.get(block.rows.start)?.start_ms,
-                profitable,
+                rows: block.rows.clone(),
+                has_training: !split.train.is_empty(),
             })
         })
         .collect::<Option<Vec<_>>>()?
         .try_into()
         .ok()
+}
+
+fn window_returns(periods: &[Period], windows: &[Range<usize>]) -> Option<Vec<Dec>> {
+    windows
+        .iter()
+        .map(|block| total(periods.get(block.clone())?.iter().map(|p| p.net)))
+        .collect()
+}
+
+fn ladder_gate(
+    declaration: &Declaration,
+    development: &Result<Replay, &'static str>,
+    margin: Dec,
+    windows: Option<&[WalkForwardWindow; 6]>,
+) -> Value {
+    let comparison = development.as_ref().ok().and_then(|replay| {
+        let blocks = windows?
+            .iter()
+            .map(|window| window.has_training.then(|| window.rows.clone()))
+            .collect::<Option<Vec<_>>>()?;
+        ladder::compare(
+            &window_returns(&replay.baseline, &blocks)?,
+            &ladder::replay(&replay.prices)?,
+            &blocks,
+        )
+    });
+    let mut gate = gate_value(
+        comparison,
+        json!({"excess_net_gt": margin.to_canonical_string(), "declared_rules": ladder::RULES}),
+        |score| Dec::parse(&score.excess_net).is_ok_and(|excess| excess.compare(&margin).is_gt()),
+        development
+            .as_ref()
+            .err()
+            .copied()
+            .unwrap_or("ladder_unavailable"),
+    );
+    flag_contamination(
+        &mut gate,
+        windows.is_some_and(|windows| {
+            windows
+                .iter()
+                .any(|window| window.start_ms < declaration.knowledge_cutoff)
+        }),
+    );
+    Value::Object(gate)
 }
 
 fn verdict_status(pass: bool, contaminated: bool) -> &'static str {
@@ -420,12 +512,12 @@ fn gate_value<T: Serialize>(
 }
 
 fn gates(
-    study: &StudyDeclaration,
     declaration: &Declaration,
     development: &Result<Replay, &'static str>,
     holdout: &Result<Replay, &'static str>,
     n: u32,
     shifted: bool,
+    windows: Option<&[WalkForwardWindow; 6]>,
 ) -> Map<String, Value> {
     fn periods<'a>(
         replay: &'a Result<Replay, &'static str>,
@@ -443,14 +535,25 @@ fn gates(
     let held = periods(holdout, shifted);
     let full_sample = dev.and_then(sample);
     let doubled = dev.and_then(|rows| total(rows.iter().map(|row| row.stressed)));
-    let windows = dev.and_then(|rows| windows(study, declaration, rows));
-    let starts = windows.map(|windows| windows.map(|window| window.start_ms));
+    let starts = windows.map(|windows| windows.each_ref().map(|window| window.start_ms));
     let cutoff = declaration.knowledge_cutoff;
     let contaminated = starts.map(|starts| starts.map(|start| start < cutoff));
     let profitable: Option<[bool; 6]> = windows.and_then(|windows| {
+        let zero = Dec::parse("0").ok()?;
+        let rows = dev?;
         windows
-            .into_iter()
-            .map(|window| window.profitable)
+            .iter()
+            .map(|window| {
+                if !window.has_training {
+                    return None;
+                }
+                total(
+                    rows.get(window.rows.clone())?
+                        .iter()
+                        .map(|period| period.net),
+                )
+                .map(|net| net.compare(&zero).is_gt())
+            })
             .collect::<Option<Vec<_>>>()?
             .try_into()
             .ok()
