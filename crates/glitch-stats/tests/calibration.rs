@@ -247,3 +247,101 @@ fn isotonic_schemas_reject_unknown_fields() {
         .insert("extra".into(), true.into());
     assert!(serde_json::from_value::<calibration::IsotonicReport>(report).is_err());
 }
+
+fn shifted(start: i64) -> Dataset {
+    let mut data = block(start, 0.2, 0.8);
+    for row in data.rows.iter_mut().take(25) {
+        row.outcome = true;
+    }
+    data
+}
+
+#[test]
+fn platt_recovers_an_intercept_and_improves_later_scores() {
+    let report = calibration::evaluate_platt(&config(), &shifted(0), &shifted(200)).unwrap();
+    assert!((report.slope - 0.5).abs() < 1e-10);
+    assert!((report.intercept - 2.0_f64.ln()).abs() < 1e-10);
+    assert!(!report.slope_at_bound);
+    assert!(!report.intercept_at_bound);
+    assert!((report.before.model.brier - 0.25).abs() < 1e-12);
+    assert!((report.after.model.brier - 0.205).abs() < 1e-12);
+    assert!(report.after.model.log_loss < report.before.model.log_loss);
+    let temperature = calibration::evaluate(&config(), &shifted(0), &shifted(200)).unwrap();
+    assert!(report.after.model.brier < temperature.after.model.brier);
+}
+
+#[test]
+fn platt_preserves_identity_and_ignores_adversarial_test_rows() {
+    let fit = block(0, 0.2, 0.8);
+    let test = block(200, 0.2, 0.8);
+    let report = calibration::evaluate_platt(&config(), &fit, &test).unwrap();
+    assert_eq!(report.slope.to_bits(), 1.0_f64.to_bits());
+    assert_eq!(report.intercept.to_bits(), 0.0_f64.to_bits());
+    assert_eq!(
+        report.before.model.brier.to_bits(),
+        report.after.model.brier.to_bits()
+    );
+
+    let mut changed = test;
+    for row in &mut changed.rows {
+        row.outcome = !row.outcome;
+        row.model = 0.99;
+    }
+    let report = calibration::evaluate_platt(&config(), &shifted(0), &shifted(200)).unwrap();
+    let adversarial = calibration::evaluate_platt(&config(), &shifted(0), &changed).unwrap();
+    assert_eq!(report.slope.to_bits(), adversarial.slope.to_bits());
+    assert_eq!(report.intercept.to_bits(), adversarial.intercept.to_bits());
+    assert!(adversarial.after.model.brier > report.after.model.brier);
+}
+
+#[test]
+fn platt_rejects_leakage_and_unidentified_inputs() {
+    let test = shifted(200);
+    for (fit, expected) in [
+        (block(91, 0.2, 0.8), Error::Chronology),
+        (block(0, 0.2, 0.2), Error::UnidentifiedPlatt),
+        (block(0, 0.0, 0.8), Error::Probability),
+    ] {
+        assert_eq!(
+            calibration::evaluate_platt(&config(), &fit, &test).unwrap_err(),
+            expected
+        );
+    }
+    let mut pure = shifted(0);
+    for row in &mut pure.rows {
+        row.outcome = true;
+    }
+    assert!(matches!(
+        calibration::evaluate_platt(&config(), &pure, &test),
+        Err(Error::UnidentifiedPlatt)
+    ));
+    assert!(matches!(
+        calibration::evaluate_platt(&config(), &shifted(0), &shifted(199)),
+        Err(Error::Chronology)
+    ));
+}
+
+#[test]
+fn platt_outputs_are_open_and_nondecreasing_even_at_bounds() {
+    let test = block(200, f64::from_bits(1), 1.0 - f64::EPSILON / 2.0);
+    let report = calibration::evaluate_platt(&config(), &shifted(0), &test).unwrap();
+    let probabilities: Vec<_> = report
+        .after
+        .isotonic
+        .iter()
+        .map(|step| step.low_probability)
+        .collect();
+    assert!(
+        matches!(probabilities.as_slice(), [low, high] if 0.0 < *low && low < high && *high < 1.0)
+    );
+
+    let report = calibration::evaluate_platt(&config(), &block(0, 0.8, 0.2), &test).unwrap();
+    assert_eq!(report.slope.to_bits(), 0.0_f64.to_bits());
+    assert!(report.slope_at_bound);
+    assert_eq!(report.after.isotonic.len(), 1);
+    let mut json = serde_json::to_value(report).unwrap();
+    json.as_object_mut()
+        .unwrap()
+        .insert("extra".into(), true.into());
+    assert!(serde_json::from_value::<calibration::PlattReport>(json).is_err());
+}

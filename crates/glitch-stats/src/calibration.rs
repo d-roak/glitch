@@ -7,6 +7,7 @@ use crate::scoring::{self, Dataset, IsotonicBlock, ScoreError};
 
 const MIN_SLOPE: f64 = 1.0 / 64.0;
 const MAX_SLOPE: f64 = 64.0;
+const MAX_PLATT_INTERCEPT: f64 = 64.0;
 const MIN_ISOTONIC_STEP_ROWS: usize = 200;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -28,6 +29,21 @@ pub struct Report {
     /// Fixed at zero, represented in IEEE-754 binary64.
     pub intercept: f64,
     pub slope_at_bound: bool,
+    pub before: scoring::Report,
+    pub after: scoring::Report,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct PlattReport {
+    pub cutoff_ms: i64,
+    pub fit_rows: usize,
+    /// Log-odds coefficient, represented in IEEE-754 binary64.
+    pub slope: f64,
+    /// Log-odds offset, represented in IEEE-754 binary64.
+    pub intercept: f64,
+    pub slope_at_bound: bool,
+    pub intercept_at_bound: bool,
     pub before: scoring::Report,
     pub after: scoring::Report,
 }
@@ -60,6 +76,8 @@ pub enum Error {
     Probability,
     #[error("fit block requires both label classes and at least one forecast other than 0.5")]
     Unidentified,
+    #[error("Platt fit requires both label classes and at least two distinct logits")]
+    UnidentifiedPlatt,
     #[error("isotonic minimum must be at least {MIN_ISOTONIC_STEP_ROWS} rows per step")]
     IsotonicMinimum,
     #[error("isotonic step has {rows} rows, below the declared minimum of {minimum}")]
@@ -88,6 +106,73 @@ pub fn evaluate(config: &Config, fit: &Dataset, test: &Dataset) -> Result<Report
         slope,
         intercept: 0.0,
         slope_at_bound: slope == MIN_SLOPE || slope == MAX_SLOPE,
+        before,
+        after,
+    })
+}
+
+/// Fit a monotone affine logit map on the earlier block and score the fixed
+/// map on the later block.
+pub fn evaluate_platt(
+    config: &Config,
+    fit: &Dataset,
+    test: &Dataset,
+) -> Result<PlattReport, Error> {
+    validate_fit(config, fit)?;
+    let points: Vec<_> = fit
+        .rows
+        .iter()
+        .map(|row| (log_odds(row.model), row.outcome))
+        .collect();
+    let Some(&(first, _)) = points.first() else {
+        return Err(Error::UnidentifiedPlatt);
+    };
+    if !points.iter().any(|&(_, y)| y)
+        || !points.iter().any(|&(_, y)| !y)
+        || !points.iter().any(|&(x, _)| x != first)
+    {
+        return Err(Error::UnidentifiedPlatt);
+    }
+
+    let intercept_for = |slope| {
+        minimize_convex(-MAX_PLATT_INTERCEPT, MAX_PLATT_INTERCEPT, |intercept| {
+            points
+                .iter()
+                .map(|&(x, y)| logistic_residual(slope * x + intercept, y))
+                .sum()
+        })
+    };
+    // Profiling out the intercept preserves convexity. At its constrained
+    // optimum the derivative of the profile is the partial slope derivative.
+    let slope = minimize_convex(0.0, MAX_SLOPE, |slope| {
+        let intercept = intercept_for(slope);
+        points
+            .iter()
+            .map(|&(x, y)| x * logistic_residual(slope * x + intercept, y))
+            .sum()
+    });
+    let intercept = intercept_for(slope);
+    let (slope, intercept) = if (slope - 1.0).abs() <= 1e-12 && intercept.abs() <= 1e-12 {
+        (1.0, 0.0)
+    } else {
+        (slope, intercept)
+    };
+
+    let (before, after) = score_pair(config, test, |p| {
+        validate_probability(p)?;
+        Ok(if slope == 1.0 && intercept == 0.0 {
+            p
+        } else {
+            open_probability(sigmoid(slope * log_odds(p) + intercept))
+        })
+    })?;
+    Ok(PlattReport {
+        cutoff_ms: config.cutoff_ms,
+        fit_rows: fit.rows.len(),
+        slope,
+        intercept,
+        slope_at_bound: slope == 0.0 || slope == MAX_SLOPE,
+        intercept_at_bound: intercept.abs() == MAX_PLATT_INTERCEPT,
         before,
         after,
     })
@@ -199,31 +284,12 @@ fn fit_slope(config: &Config, fit: &Dataset) -> Result<f64, Error> {
 
     // The binary negative log likelihood is convex in inverse temperature.
     // For y = 1, use -sigmoid(-z) to avoid cancellation in sigmoid(z) - 1.
-    let derivative = |slope: f64| {
+    let slope = minimize_convex(MIN_SLOPE, MAX_SLOPE, |slope| {
         points
             .iter()
-            .map(|&(x, y)| {
-                let z = slope * x;
-                x * if y { -sigmoid(-z) } else { sigmoid(z) }
-            })
-            .sum::<f64>()
-    };
-    if derivative(MIN_SLOPE) >= 0.0 {
-        return Ok(MIN_SLOPE);
-    }
-    if derivative(MAX_SLOPE) <= 0.0 {
-        return Ok(MAX_SLOPE);
-    }
-    let (mut low, mut high) = (MIN_SLOPE, MAX_SLOPE);
-    for _ in 0..64 {
-        let middle = f64::midpoint(low, high);
-        if derivative(middle) > 0.0 {
-            high = middle;
-        } else {
-            low = middle;
-        }
-    }
-    let slope = f64::midpoint(low, high);
+            .map(|&(x, y)| x * logistic_residual(slope * x, y))
+            .sum()
+    });
     // Preserve the original probabilities when the fit recovers the identity
     // within rounding error.
     Ok(if (slope - 1.0).abs() <= 32.0 * f64::EPSILON {
@@ -231,6 +297,37 @@ fn fit_slope(config: &Config, fit: &Dataset) -> Result<f64, Error> {
     } else {
         slope
     })
+}
+
+/// Find the bounded minimum of a differentiable convex objective.
+fn minimize_convex(mut low: f64, mut high: f64, derivative: impl Fn(f64) -> f64) -> f64 {
+    if derivative(low) >= 0.0 {
+        return low;
+    }
+    if derivative(high) <= 0.0 {
+        return high;
+    }
+    for _ in 0..64 {
+        let middle = f64::midpoint(low, high);
+        if middle == low || middle == high {
+            break;
+        }
+        if derivative(middle) > 0.0 {
+            high = middle;
+        } else {
+            low = middle;
+        }
+    }
+    f64::midpoint(low, high)
+}
+
+fn logistic_residual(logit: f64, outcome: bool) -> f64 {
+    // Use the negative tail for positive labels to avoid subtracting from 1.
+    if outcome {
+        -sigmoid(-logit)
+    } else {
+        sigmoid(logit)
+    }
 }
 
 fn validate_probability(p: f64) -> Result<(), Error> {

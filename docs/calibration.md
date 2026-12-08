@@ -65,3 +65,31 @@ On the synthetic two-step fixture, the later block has Brier score 0.1825
 before and 0.1600 afterward. On the fixture with calibrated forecasts at the
 two support points, the scores agree exactly. Real contract archives and
 fitted-step uncertainty remain outside this evaluation.
+
+## Pooled Platt recalibration
+
+Declare a separate Platt trial using the same `Config` and call
+`glitch_stats::calibration::evaluate_platt` on earlier fit rows and later
+test rows. Guo et al. fit a sigmoid of an affine classifier score by
+minimizing validation negative log likelihood. Given only a binary
+probability, recover the score difference as x = ln(p) − ln(1 − p) and
+use z = slope × x + intercept. With loss ln(1 + exp(z)) − y × z, the
+intercept derivative is sigmoid(z) − y and the slope derivative multiplies
+that residual by x. [Guo et al. (2017), §4.1](https://arxiv.org/pdf/1706.04599)
+
+This implementation constrains the slope to [0, 64] for monotonicity and
+the intercept to [−64, 64] to keep separated fits finite. For each slope,
+solve the convex intercept problem by gradient bisection. The minimized
+loss is convex in slope, with derivative given by the slope gradient at
+the fitted intercept, so a second bisection locates the slope. Require two
+distinct logits and both outcomes. The report flags coefficients at a
+bound and records pooled point estimates in binary64, along with binary64
+probabilities and scores and integer timestamps and counts. Probabilities
+remain open even under numerical saturation. Fits within 1e-12 of both
+identity coefficients preserve the raw probability exactly.
+
+On a synthetic shifted fixture, probabilities 0.2 and 0.8 have observed
+rates 0.5 and 0.8 on each block. Platt recovers slope 0.5 and intercept ln(2).
+Later-block Brier changes from 0.250 to 0.205 and is lower than the
+temperature control on those same rows. The caller must declare and log
+each trial and supply split-safe forecasts as described above.
