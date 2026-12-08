@@ -152,8 +152,13 @@ fn routes_use_archive_and_never_mutate_registry() {
     let unknown_code = Viewer::open(&path, None, None).unwrap();
     assert_eq!(
         api_json(&unknown_code, &format!("runs/{id}")).pointer("/summary/evidence"),
-        Some(&json!("STALE"))
+        Some(&json!("STALE + EXPLORATORY"))
     );
+    let stale = api_json(&unknown_code, &format!("runs/{id}"));
+    assert_eq!(stale["evidence"]["badge"], "EXPLORATORY");
+    assert_eq!(stale["evidence"]["stale"], true);
+    assert_eq!(stale["evidence"]["consistent_return_demonstrated"], false);
+    assert_eq!(stale["evidence"]["changed_paths"], json!([]));
     assert_eq!(std::fs::read(&path).unwrap(), before);
     assert!(Viewer::open(&dir.path().join("missing.db"), None, None).is_err());
     std::fs::write(dir.path().join("registry.db-wal"), b"unsettled").unwrap();
@@ -220,7 +225,7 @@ fn committed_ibs_study_matches_the_static_tear_sheet() {
     let viewer = Viewer::open(&db, None, Some(&comparison)).unwrap();
     let legacy = api_json(&viewer, &format!("runs/{id}"));
     assert_eq!(legacy["summary"]["study"], "ibs-001");
-    assert_eq!(legacy["summary"]["evidence"], "STALE");
+    assert_eq!(legacy["summary"]["evidence"], "STALE + EXPLORATORY");
     assert_eq!(legacy["live_eligible"], false);
     assert!(
         legacy["archive_json"]
