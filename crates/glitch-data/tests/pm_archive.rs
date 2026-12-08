@@ -303,3 +303,142 @@ fn cost_study_rejects_unpinned_or_incompatible_declarations() {
         CostStudy::from_json(&charged_archive, &bytes, &glitch_canon::sha256_hex(&bytes)).is_err()
     );
 }
+
+fn fill_ledger_input(payload: &Value) -> Value {
+    let fill = &payload["fills"][0];
+    let event = |index, time, kind| {
+        json!({"tx_hash":fill["tx_hash"],"log_index":index,"block_ms":time,
+               "address":fill["maker"],"movement":kind})
+    };
+    json!({
+        "schema_version":1,
+        "condition_id":payload["contracts"][0]["condition_id"],
+        "movements":[
+            event(10, 2000, json!({"kind":"split","shares":"10.123456"})),
+            event(11, 2400, json!({"kind":"merge","shares":"1"})),
+            event(12, 301200, json!({"kind":"redeem","up_shares":"2","down_shares":"0"}))
+        ],
+        "prints":[
+            {"id":"p1","token":"1","shares":"7.123456","side":"buy",
+             "settlement":{"kind":"matched","tx_hash":fill["tx_hash"],"log_index":1}},
+            {"id":"p2","token":"1","shares":"2","side":"sell",
+             "settlement":{"kind":"matched","tx_hash":fill["tx_hash"],"log_index":2}},
+            {"id":"p3","token":"2","shares":"3","side":"buy","settlement":{"kind":"unmatched"}}
+        ]
+    })
+}
+
+fn fill_ledger_fixture() -> (Value, Value) {
+    let (mut payload, manifest) = fixture();
+    let mut mint = payload["fills"][0].clone();
+    mint["log_index"] = json!(2);
+    mint["block_ms"] = json!(2200);
+    mint["size"] = json!("2");
+    mint["match_kind"] = json!("mint");
+    let mut merge = mint.clone();
+    merge["log_index"] = json!(3);
+    merge["block_ms"] = json!(2300);
+    merge["size"] = json!("1");
+    merge["taker_side"] = json!("sell");
+    merge["match_kind"] = json!("merge");
+    payload["fills"]
+        .as_array_mut()
+        .expect("fills")
+        .extend([mint, merge]);
+    (payload, manifest)
+}
+
+fn evaluate_fill_ledger(
+    archive: &Archive,
+    mut input: Value,
+) -> Result<Value, glitch_data::pm_archive::Error> {
+    input["archive_manifest_sha256"] = json!(archive.manifest_sha256());
+    let bytes = serde_json::to_vec(&input).expect("input bytes");
+    let report = glitch_data::pm_archive::fill_ledger::evaluate(
+        archive,
+        &bytes,
+        &glitch_canon::sha256_hex(&bytes),
+    )?;
+    Ok(serde_json::to_value(report).expect("report JSON"))
+}
+
+#[test]
+fn fill_ledger_reconciles_roles_and_reports_turnover_and_sign_coverage() {
+    let (payload, manifest) = fill_ledger_fixture();
+    let archive = files(&payload, manifest, false).expect("valid archive");
+    let report = evaluate_fill_ledger(&archive, fill_ledger_input(&payload)).expect("ledger");
+    assert_eq!(
+        report["accounting"],
+        serde_json::from_str::<Value>(include_str!(
+            "../../../golden/polymarket/fill-ledger-v1.json"
+        ))
+        .expect("expected synthetic balances and turnover")
+    );
+    for (index, route, side, maker_token, maker_side) in [
+        (0, "direct", "buy", "1", "sell"),
+        (1, "mint", "buy", "2", "buy"),
+        (2, "merge", "sell", "2", "sell"),
+    ] {
+        let row = &report["fills"][index];
+        assert_eq!(row["match_kind"], route);
+        assert_eq!(row["taker"]["side"], side);
+        assert_eq!(row["taker"]["token"], "1");
+        assert_eq!(row["maker"]["token"], maker_token);
+        assert_eq!(row["maker"]["side"], maker_side);
+        assert_eq!(
+            row["taker"]["pseudonymous_address"],
+            payload["fills"][index]["taker"]
+        );
+        assert_eq!(
+            row["maker"]["pseudonymous_address"],
+            payload["fills"][index]["maker"]
+        );
+    }
+    let mut unknown = report;
+    unknown["accounting"]["unknown"] = json!(true);
+    assert!(
+        serde_json::from_value::<glitch_data::pm_archive::fill_ledger::Report>(unknown).is_err()
+    );
+}
+
+#[test]
+fn fill_ledger_rejects_missing_taker_leg_and_ambiguous_evidence() {
+    let (mut payload, manifest) = fill_ledger_fixture();
+    let archive = files(&payload, manifest.clone(), false).expect("valid archive");
+    for (pointer, value) in [
+        ("/prints/1/settlement/log_index", json!(1)),
+        ("/prints/0/token", json!("2")),
+        ("/prints/0/shares", json!("7")),
+        ("/movements/0/log_index", json!(1)),
+        ("/movements/2/block_ms", json!(300000)),
+    ] {
+        let mut input = fill_ledger_input(&payload);
+        *input.pointer_mut(pointer).expect("input field") = value;
+        assert!(evaluate_fill_ledger(&archive, input).is_err(), "{pointer}");
+    }
+    let mut input = fill_ledger_input(&payload);
+    input["prints"][0]["unknown"] = json!(true);
+    assert!(evaluate_fill_ledger(&archive, input).is_err());
+
+    payload["fills"][0]
+        .as_object_mut()
+        .expect("fill")
+        .remove("taker_side");
+    assert!(files(&payload, manifest, false).is_err());
+}
+
+#[test]
+fn fill_ledger_nets_self_counterparty_direct_fill_and_rejects_wrong_route() {
+    let (mut payload, manifest) = fill_ledger_fixture();
+    payload["fills"][0]["maker"] = payload["fills"][0]["taker"].clone();
+    let mut input = fill_ledger_input(&payload);
+    input["movements"] = json!([]);
+    input["prints"] = json!([]);
+    let archive = files(&payload, manifest.clone(), false).expect("valid archive");
+    let report = evaluate_fill_ledger(&archive, input.clone()).expect("valid ledger");
+    assert_eq!(report["accounting"]["positions"][1]["up_delta"], "1");
+    assert_eq!(report["accounting"]["sign_accuracy"]["matched_prints"], 0);
+    payload["fills"][1]["taker_side"] = json!("sell");
+    let archive = files(&payload, manifest, false).expect("valid archive schema");
+    assert!(evaluate_fill_ledger(&archive, input).is_err());
+}
