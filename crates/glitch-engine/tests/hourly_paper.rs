@@ -118,3 +118,59 @@ fn skipped_orders_wait_for_a_direction_change() -> Result<(), Error> {
     assert_eq!(result.equity.len(), 6);
     Ok(())
 }
+
+#[test]
+fn closed_session_gap_is_rejected() -> Result<(), Error> {
+    let mut bars = bars()?;
+    for bar in bars.iter_mut().skip(2) {
+        bar.start_ms += 48 * HOUR;
+    }
+    assert!(matches!(
+        simulate(&bars, &[], &[1; 5], config(true)?),
+        Err(Error::InvalidInput)
+    ));
+    Ok(())
+}
+
+#[test]
+fn literal_entry_exit_fees_and_signed_funding() -> Result<(), Error> {
+    // At 100 with 1% slippage, buy 0.24 at 101 and sell it at 99.
+    // Fees are 0.02424 and 0.02376. At the final open, funding is
+    // quantity 0.24 × mark 100 × signed rate ±0.01.
+    let bars = bars()?;
+    for (rate, paid, final_equity) in [("0.01", "0.24", "99.232"), ("-0.01", "-0.24", "99.712")] {
+        let replay = simulate(
+            &bars,
+            &[Funding {
+                time_ms: 4 * HOUR,
+                rate: Dec::parse(rate)?,
+            }],
+            &[1; 5],
+            config(true)?,
+        )?;
+        assert_eq!(replay.fills.len(), 2);
+        let entry = replay.fills.first().ok_or(Error::InvalidInput)?;
+        let exit = replay.fills.last().ok_or(Error::InvalidInput)?;
+        assert_eq!((entry.time_ms, exit.time_ms), (HOUR, 4 * HOUR));
+        assert!(!entry.reduce_only && exit.reduce_only);
+        for (actual, expected) in [
+            (entry.quantity, "0.24"),
+            (exit.quantity, "0.24"),
+            (entry.price, "101"),
+            (exit.price, "99"),
+            (entry.fee, "0.02424"),
+            (exit.fee, "0.02376"),
+            (replay.funding_paid, paid),
+        ] {
+            assert!(actual.compare(&Dec::parse(expected)?).is_eq());
+        }
+        let ending = Dec::parse(final_equity)?;
+        assert!(
+            replay
+                .equity
+                .last()
+                .is_some_and(|value| value.compare(&ending).is_eq())
+        );
+    }
+    Ok(())
+}
