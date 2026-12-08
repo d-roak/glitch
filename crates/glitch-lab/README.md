@@ -365,3 +365,48 @@ and a study declaration. It requires a new or empty directory and uses no networ
 The API advertises mock mode and the dashboard labels all mock Lab reports.
 This snapshot contains synthetic evidence with live eligibility set to false.
 The same root includes the bundled comparison, series quality and maker reports.
+
+## Declare a factorial study
+
+`glitch-lab declare study.toml registry.sqlite3 artifacts/` validates the plan,
+prints the trial-axis arithmetic and `n_declared`, and freezes canonical JSON in
+an existing artifact directory before appending its reference to the registry.
+Use the same registry across the research program. A retry of the same
+canonical declaration keeps the original timestamp. A changed declaration
+requires a new study ID. The command does not start a run.
+
+Add `[factorial]` to a study declaration to derive trial axes from its
+pipeline layers. For example, this plan yields 2 × 2 = 4 cells.
+
+```toml
+id = "trend-or-breakout"
+splitter = "chronological"
+cost_cases = ["base", "stress"]
+delays = ["0", "1"]
+controls = ["flat"]
+thresholds = { min_trades = "30" }
+
+[factorial]
+trial_layers = ["probability"]
+max_cells = 20
+
+[grid]
+market = ["BTC", "ETH"]
+
+[layers.probability]
+primary = "trend"
+challengers = ["breakout"]
+guards = ["bounds"]
+```
+
+Each listed layer contributes its primary and challengers. Guards and
+unlisted primaries apply across cells. Costs, delays and controls do not
+multiply trials. Other axes such as `market` come from `[grid]`. The example's
+cells are BTC/breakout, BTC/trend, ETH/breakout, and ETH/trend in that order.
+An optional `declared_trials` acts as an assertion. The validator checks
+`max_cells` and the existing 100,000-cell hard limit before expansion.
+Supplemental cells remain available in the legacy explicit-grid format.
+
+The factorial declaration checks the structure and freezes technique names.
+Technique catalog metadata, dataset requirements, and staged selection links
+are still tracked in #138.
