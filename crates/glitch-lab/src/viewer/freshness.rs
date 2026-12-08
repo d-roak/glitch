@@ -119,7 +119,7 @@ pub(super) fn health_banner(reader: &dyn feeds::FeedReader) -> String {
         String::new()
     } else {
         format!(
-            "<div class=\"error health\" role=\"status\"><strong>Stalled feeds</strong><ul>{list}</ul></div>"
+            "<div class=\"error health\" role=\"status\"><strong class=\"badge failed\">Stalled feeds</strong><ul>{list}</ul></div>"
         )
     }
 }

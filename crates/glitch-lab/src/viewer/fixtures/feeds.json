@@ -45,7 +45,7 @@
     {
       "feed": {
         "id": "btc-funding",
-        "venue": "Hyperliquid",
+        "venue": "Coinbase",
         "source": "Funding archive",
         "instrument": "BTC",
         "dataset": "Funding history",
@@ -79,7 +79,7 @@
     {
       "feed": {
         "id": "btc-ticks",
-        "venue": "Hyperliquid",
+        "venue": "Coinbase",
         "source": "Public recording",
         "instrument": "BTC",
         "dataset": "Trades",
@@ -100,7 +100,7 @@
     {
       "feed": {
         "id": "eth-ticks",
-        "venue": "Hyperliquid",
+        "venue": "Coinbase",
         "source": "Public recording",
         "instrument": "ETH",
         "dataset": "Trades",
@@ -117,7 +117,7 @@
     {
       "feed": {
         "id": "sol-book",
-        "venue": "Hyperliquid",
+        "venue": "Coinbase",
         "source": "Public recording",
         "instrument": "SOL",
         "dataset": "Book snapshots",

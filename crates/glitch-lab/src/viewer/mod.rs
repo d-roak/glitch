@@ -7,6 +7,7 @@ mod feeds_tests;
 mod freshness;
 mod funnel;
 mod http;
+mod icons;
 mod maker;
 mod paper;
 #[cfg(test)]
@@ -380,15 +381,16 @@ fn page_in(active: &str, title: &str, body: &str) -> String {
         } else {
             ""
         };
-        nav.push_str(&format!("<a href=\"{url}\"{current}>{name}</a>"));
+        let icon = icons::nav(name);
+        nav.push_str(&format!("<a data-slot=\"sidebar-menu-button\" class=\"sidebar-menu-button\" href=\"{url}\"{current}><svg class=\"lucide\" aria-hidden=\"true\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\">{icon}</svg>{name}</a>"));
     }
     format!(
         "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">\
          <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>{title} · Glitch Lab</title>\
          <style>{}</style></head>\
-         <body><aside><a class=\"brand\" href=\"/\">Glitch <span>Lab</span></a>\
+         <body><aside data-slot=\"sidebar\" class=\"sidebar\"><a class=\"brand\" href=\"/\">Glitch <span>Lab</span></a>\
          <nav aria-label=\"Research views\">{nav}</nav></aside>\
-         <header>{HOST_MARKER}<span class=\"badge safe\">Research only</span><strong>Live eligible: false</strong></header>\
+         <header>{HOST_MARKER}<span class=\"badge\">Research only</span><strong>Live eligible: false</strong></header>\
          <main><h1>{title}</h1>{body}</main></body></html>",
         include_str!("style.css")
     )

@@ -62,6 +62,11 @@ fn built_in_demo_renders_the_golden_feed_table_without_a_backend() {
         .unwrap();
         fs::write(path.join("feeds-table.html"), table).unwrap();
     }
+    let css = include_str!("style.css");
+    assert!(css.contains("color-scheme: dark;"));
+    assert!(!css.contains("prefers-color-scheme"));
+    assert!(css.contains("--sidebar-primary: oklch(0.922 0 0);"));
+    assert!(css.contains("progress::-webkit-progress-value { background: var(--primary); }"));
     assert_eq!(table, include_str!("fixtures/feeds-table.html").trim_end());
 
     let filtered = request(
@@ -109,4 +114,17 @@ fn live_reader_reports_errors_and_escapes_external_fields() {
     assert!(html.contains("&lt;img src=x&gt;"));
     assert!(html.contains("&quot; onfocus=&quot;x"));
     assert!(!html.contains("<img src=x>"));
+}
+
+#[test]
+fn sync_payload_uses_selected_period_and_the_demo_path_skips_network() {
+    let source = include_str!("feeds.js");
+    let (demo, network) = source.split_once("if (mutating) return;").unwrap();
+    assert!(demo.contains("if (demo)"));
+    assert!(demo.contains("Demo job queued"));
+    assert!(network.contains("/api/feeds/${encodeURIComponent(sync)}/sync"));
+    assert!(network.contains("method: \"POST\""));
+    assert!(network.contains("\"Content-Type\": \"application/json\""));
+    assert!(network.contains("JSON.stringify({ period })"));
+    assert!(network.contains("job_id: jobId"));
 }
