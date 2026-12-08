@@ -13,7 +13,8 @@ const REPORT_USAGE: &str = "glitch-lab report INPUT [--format html|markdown] [--
 
 fn usage() -> String {
     format!(
-        "Usage: {COMPARE_USAGE}\n       {REPORT_USAGE}\n       {SERVE_USAGE}\n       {}\n",
+        "Usage: {COMPARE_USAGE}\n       {REPORT_USAGE}\n       {}\n       {SERVE_USAGE}\n       {}\n",
+        tearsheet::run::USAGE,
         leaderboard::USAGE
     )
 }
@@ -24,7 +25,12 @@ pub(crate) fn lab_main(py: Python<'_>, argv: Vec<String>) -> PyResult<String> {
         && matches!(flag.as_str(), "--help" | "-h")
         && let Some(help) = match command.as_str() {
             "compare" => Some(COMPARE_USAGE),
-            "report" => Some(REPORT_USAGE),
+            "report" => {
+                return Ok(format!(
+                    "Usage: {REPORT_USAGE}\n       {}\n",
+                    tearsheet::run::USAGE
+                ));
+            }
             "serve" => Some(SERVE_USAGE),
             _ => None,
         }
@@ -48,6 +54,13 @@ fn run(argv: &[String]) -> Result<String, Box<dyn std::error::Error>> {
     }
     if matches!(argv, [command] if command == "research-polymarket") {
         return crate::binary_scenarios::report();
+    }
+    if let [command, options @ ..] = argv
+        && command == "report"
+        && options.iter().skip(1).any(|arg| arg == "--registry")
+    {
+        tearsheet::run::command(options)?;
+        return Ok(String::new());
     }
     let args: Vec<_> = argv.iter().map(String::as_str).collect();
     let (args, json_output) = match args.as_slice() {

@@ -1,5 +1,7 @@
 //! Static reports over validated archived comparisons.
 
+pub mod run;
+
 use crate::compare::Comparison;
 
 pub fn html(comparison: &Comparison) -> String {

@@ -124,6 +124,32 @@ unavailable results last. Every report marks the selection adjustment
 rendered text in a `content` field with its `format`. Reports contain no
 generation time or input path.
 
+### Export a native runner record
+
+```sh
+glitch-lab report 42 --registry snapshot.sqlite3 --html run-42.html --md run-42.md
+```
+
+Use a settled copy of the registry. The numeric ID selects a native runner
+record, and the report validates its declaration and outcome checkpoints.
+Pass `--code-sha256` with the current evaluator digest to compare it to the
+recorded digest. A missing or different digest shows STALE. Runner v1 only
+records the digest, so individual changed paths are unavailable.
+
+Each format preserves declared cells, recorded outcomes, pending cells,
+reasons and dataset coverage metadata. Failed attempts and inherited counts
+are unknown from the final outcomes. Reported versioned engine metrics are
+descriptive. Raw evaluator config and arbitrary metric extensions are omitted.
+These exports do not rank cells or establish live eligibility.
+
+With neither output option, the command creates
+`reports/lab/tearsheets/<id>.html`. Use `--out` as an alias for `--html`,
+including for an existing local `.feedback/` directory, which Git ignores.
+Explicit output paths need existing parent directories. The command refuses to
+overwrite files and caps each output at 2 MiB. The native binary and the Python
+console use the same Rust implementation. Comparison-file reports still use
+the stdout interface above.
+
 ## Archive legacy studies
 
 ```sh
