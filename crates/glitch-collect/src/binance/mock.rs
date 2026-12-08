@@ -91,8 +91,22 @@ impl Unit {
                 .and_then(|(_, value)| value.parse().ok())
                 .ok_or(Error::InvalidPacing)
         };
-        let start = bound("startTime")?;
-        let end = bound("endTime")?;
+        self.mock_klines(bound("startTime")?, bound("endTime")?)
+    }
+
+    /// Parse one simulated kline using the same parser as the REST collector.
+    pub fn mock_sample(&self) -> Result<Value, Failure> {
+        let bytes = self.mock_klines(self.start_ms, self.start_ms)?;
+        Ok(serde_json::to_value(rest_rows(
+            self,
+            &bytes,
+            1,
+            0,
+            &sha256_hex(&bytes),
+        )?)?)
+    }
+
+    fn mock_klines(&self, start: u64, end: u64) -> Result<Vec<u8>, Error> {
         let rows: Vec<_> = (start..=end)
             .step_by(self.feed.step_ms as usize)
             .map(|open| {

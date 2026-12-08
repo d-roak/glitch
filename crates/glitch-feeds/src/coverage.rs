@@ -199,6 +199,7 @@ pub(crate) enum FetcherName {
     CoinbaseCandles,
     BinanceKlines,
     MockHyperliquid,
+    UniswapV3,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -224,6 +225,8 @@ pub(crate) struct Feed {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub byte_budget: Option<u64>,
     pub keep_fresh: Option<Schedule>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub endpoint: Option<String>,
     parent: Option<String>,
 }
 
@@ -240,16 +243,16 @@ impl Feed {
         instrument: String,
         interval_minutes: i64,
         start: String,
-        binance: bool,
+        fetcher: FetcherName,
+        endpoint: Option<String>,
     ) -> Self {
-        let (source, venue, fetcher) = if binance {
-            ("binance-spot", "binance", FetcherName::BinanceKlines)
-        } else {
-            (
-                "coinbase-exchange",
-                "coinbase",
-                FetcherName::CoinbaseCandles,
-            )
+        let (source, venue) = match fetcher {
+            FetcherName::BinanceKlines => ("binance-spot", "binance"),
+            FetcherName::CoinbaseCandles => ("coinbase-exchange", "coinbase"),
+            FetcherName::UniswapV3 => ("uniswap-v3", "uniswap"),
+            FetcherName::Noop | FetcherName::MockHyperliquid => {
+                unreachable!("not a managed connector")
+            }
         };
         Self {
             id,
@@ -268,6 +271,7 @@ impl Feed {
             fetcher: Some(fetcher),
             byte_budget: Some(2 * 1024 * 1024 * 1024),
             keep_fresh: None,
+            endpoint,
             parent: None,
         }
     }
@@ -296,7 +300,9 @@ impl Feed {
     pub fn uses_daily_sync(&self) -> bool {
         matches!(
             self.fetcher,
-            Some(FetcherName::CoinbaseCandles | FetcherName::BinanceKlines)
+            Some(
+                FetcherName::CoinbaseCandles | FetcherName::BinanceKlines | FetcherName::UniswapV3
+            )
         )
     }
 
@@ -521,8 +527,13 @@ impl Registry {
                         .into(),
                 );
             }
-            if matches!(feed.fetcher, Some(FetcherName::BinanceKlines)) {
-                return Err("Binance sync requires a managed feed with terms acceptance".into());
+            if feed.endpoint.is_some()
+                || matches!(
+                    feed.fetcher,
+                    Some(FetcherName::BinanceKlines | FetcherName::UniswapV3)
+                )
+            {
+                return Err("custom endpoints, Binance and Uniswap require managed feeds".into());
             }
             if feed.is_coinbase() {
                 let product = feed

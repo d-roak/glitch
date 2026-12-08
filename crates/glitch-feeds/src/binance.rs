@@ -52,6 +52,19 @@ pub(crate) fn collector() -> Result<impl FnMut(&Unit, &Path, bool) -> Result<Vec
     })
 }
 
+pub(crate) fn spot_feed(instrument: &str, interval: i64) -> Result<SpotFeed> {
+    let venue_interval = match interval {
+        1 => "1m",
+        5 => "5m",
+        15 => "15m",
+        60 => "1h",
+        240 => "4h",
+        1440 => "1d",
+        _ => return Err("invalid Binance interval".into()),
+    };
+    Ok(SpotFeed::new(instrument, venue_interval)?)
+}
+
 impl<F> Fetcher for Binance<'_, F>
 where
     F: FnMut(&Unit, &Path, bool) -> Result<Vec<CandleWindow>>,
@@ -61,16 +74,7 @@ where
             return Err("period has no completed UTC days within the feed history".into());
         }
         let interval = self.feed.interval_minutes;
-        let venue_interval = match interval {
-            1 => "1m",
-            5 => "5m",
-            15 => "15m",
-            60 => "1h",
-            240 => "4h",
-            1440 => "1d",
-            _ => return Err("invalid Binance interval".into()),
-        };
-        let spot = SpotFeed::new(&self.feed.instrument, venue_interval)?;
+        let spot = spot_feed(&self.feed.instrument, interval)?;
         let directory = self.root.join("feeds/binance").join(&self.feed.id);
         fs::create_dir_all(&directory)?;
         let guard = fs::File::open(&directory)?;

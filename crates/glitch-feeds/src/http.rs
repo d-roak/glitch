@@ -173,15 +173,21 @@ impl Api {
         let (path, query) = header.target.split_once('?').unwrap_or((header.target, ""));
         let feed_path = path.strip_prefix("/api/feeds/");
         let result = match header.method {
-            "POST" if header.target == "/api/feeds" => {
+            "POST" if matches!(header.target, "/api/feeds" | "/api/connectors/test") => {
                 if header.header("content-type") != Some("application/json") {
                     return error(415, "expected application/json");
                 }
                 let Ok(input) = serde_json::from_slice::<Create>(body) else {
                     return error(400, "invalid connector parameters");
                 };
-                if !input.valid() {
+                if !input.valid(self.mock) {
                     return error(400, "invalid connector parameters");
+                }
+                if header.target == "/api/connectors/test" {
+                    if !self.mock {
+                        return error(409, "Test endpoint is available in mock mode");
+                    }
+                    return internal(input.sample().map(|rows| (200, json!({"rows": rows}))));
                 }
                 self.queue
                     .create_user_feed(&input)
@@ -204,7 +210,23 @@ impl Api {
                     let Ok(edit) = serde_json::from_slice::<Edit>(body) else {
                         return error(400, "expected enabled as a boolean");
                     };
-                    Some(edit.enabled)
+                    match (edit.enabled, edit.endpoint) {
+                        (Some(enabled), None) => Some(enabled),
+                        (None, Some(endpoint))
+                            if self.mock && user_feeds::valid_endpoint(&endpoint) =>
+                        {
+                            return internal(self.queue.edit_mock_endpoint(id, &endpoint).map(
+                                |result| match result {
+                                    Mutation::Applied => (200, json!({"updated": true})),
+                                    _ => error(
+                                        409,
+                                        "only unsynced mock Uniswap endpoints can be edited",
+                                    ),
+                                },
+                            ));
+                        }
+                        _ => return error(400, "expected enabled or a valid mock endpoint"),
+                    }
                 } else {
                     if !body.is_empty() {
                         return error(400, "unexpected body");
@@ -295,7 +317,7 @@ impl Api {
             }
             "GET" if body.is_empty() => {
                 if header.target == "/api/connectors" {
-                    return (200, user_feeds::connectors());
+                    return (200, user_feeds::connectors(self.mock));
                 }
                 if header.target == "/api/health" {
                     return internal(self.health().map(|health| (200, health)));
@@ -486,6 +508,7 @@ impl Api {
             FetcherName::Noop => Noop::capabilities(),
             FetcherName::CoinbaseCandles => coinbase::capabilities(feed),
             FetcherName::BinanceKlines => crate::binance::capabilities(feed),
+            FetcherName::UniswapV3 => crate::uniswap::capabilities(feed),
         });
         if enabled == Some(true)
             && jobs

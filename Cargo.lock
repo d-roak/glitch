@@ -576,12 +576,14 @@ name = "glitch-feeds"
 version = "0.1.0"
 dependencies = [
  "glitch-collect",
+ "glitch-num",
  "glitch-web",
  "rusqlite",
  "serde",
  "serde_json",
  "tempfile",
  "toml",
+ "url",
 ]
 
 [[package]]

@@ -766,41 +766,59 @@ fn rest(
             .sha256
             .as_deref()
             .ok_or(Error::HttpStatus(source.status))?;
-        let failure = |reason, row| unit.quarantine(reason, row, hash);
-        let rows: Vec<Vec<Value>> = serde_json::from_slice(&response.bytes)
-            .map_err(|_| failure(Reason::MalformedArchive, None))?;
-        if rows.len() as u64 != (end - cursor) / unit.feed.step_ms {
-            return Err(failure(Reason::Gap, None));
-        }
-        for row in rows {
-            let at = Some(candles.len());
-            let fields: Option<Vec<_>> = row
-                .iter()
-                .enumerate()
-                .map(|(index, value)| {
-                    if matches!(index, 0 | 6 | 8) {
-                        value.as_u64().map(|number| number.to_string())
-                    } else {
-                        value.as_str().map(str::to_owned)
-                    }
-                })
-                .collect();
-            let fields = fields.ok_or_else(|| failure(Reason::MalformedArchive, at))?;
-            let fields: Vec<_> = fields.iter().map(String::as_str).collect();
-            candles.push(
-                candle(
-                    &fields,
-                    1,
-                    unit.feed.step_ms,
-                    unit.feed.usd_m == Some(UsdM::MarkPriceKlines),
-                )
-                .map_err(|reason| failure(reason, at))?,
-            );
-        }
+        candles.extend(rest_rows(
+            unit,
+            &response.bytes,
+            (end - cursor) / unit.feed.step_ms,
+            candles.len(),
+            hash,
+        )?);
         cursor = end;
         sources.push(source);
     }
     Ok((candles, sources))
+}
+
+fn rest_rows(
+    unit: &Unit,
+    bytes: &[u8],
+    expected: u64,
+    offset: usize,
+    hash: &str,
+) -> Result<Vec<Candle>, Failure> {
+    let mut candles = Vec::new();
+    let failure = |reason, row| unit.quarantine(reason, row, hash);
+    let rows: Vec<Vec<Value>> =
+        serde_json::from_slice(bytes).map_err(|_| failure(Reason::MalformedArchive, None))?;
+    if rows.len() as u64 != expected {
+        return Err(failure(Reason::Gap, None));
+    }
+    for row in rows {
+        let at = Some(offset + candles.len());
+        let fields: Option<Vec<_>> = row
+            .iter()
+            .enumerate()
+            .map(|(index, value)| {
+                if matches!(index, 0 | 6 | 8) {
+                    value.as_u64().map(|number| number.to_string())
+                } else {
+                    value.as_str().map(str::to_owned)
+                }
+            })
+            .collect();
+        let fields = fields.ok_or_else(|| failure(Reason::MalformedArchive, at))?;
+        let fields: Vec<_> = fields.iter().map(String::as_str).collect();
+        candles.push(
+            candle(
+                &fields,
+                1,
+                unit.feed.step_ms,
+                unit.feed.usd_m == Some(UsdM::MarkPriceKlines),
+            )
+            .map_err(|reason| failure(reason, at))?,
+        );
+    }
+    Ok(candles)
 }
 
 /// Owns the Binance pacing state and latches terminal HTTP responses.

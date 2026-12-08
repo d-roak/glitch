@@ -307,3 +307,5 @@ registry allows 16 managed feeds. Built-in declarations remain read-only.
 The feed service initializes the `user_feeds` table in its jobs SQLite
 database. `GET /api/connectors` describes the accepted Coinbase creation
 parameters. Writes require the same Host and Origin authorization as Sync.
+
+Use the [mock feed dashboard](data-feeds/mock.md) to exercise connector setup and coverage with simulated provider responses.
