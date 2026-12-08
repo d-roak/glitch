@@ -128,7 +128,7 @@ function Archive({ report }: { report: ArchiveReport }) {
 
 export function RunPage({ run }: { run: RunDetail }) {
   const summary = run.summary
-  const calibration = <a className="underline underline-offset-4" href={`/calibration/${encodeURIComponent(summary.id)}`}>Calibration</a>
+  const calibration = <a className="underline underline-offset-4" href={`/api/lab/calibration/${encodeURIComponent(summary.id)}`}>Calibration</a>
   if (run.kind === "dashboard") return <Card>
     <CardHeader><CardTitle>Dashboard backtest</CardTitle></CardHeader>
     <CardContent className="grid gap-3 text-sm">

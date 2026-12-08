@@ -920,7 +920,7 @@ fn registered_pre_twap_provenance_appears_in_run_view() {
     fs::remove_file(payload_path).unwrap();
     fs::remove_file(manifest_path).unwrap();
     let viewer = Viewer::open(&db, Some(HASH), None).unwrap();
-    let coverage = response(&viewer, "GET", "/coverage", HOST);
+    let coverage = response(&viewer, "GET", "/api/lab/coverage", HOST);
     assert!(coverage.starts_with("HTTP/1.1 200"));
     assert!(coverage.contains("<svg"));
     assert!(coverage.contains("2050–2100 (50 ms)"));
@@ -932,24 +932,28 @@ fn registered_pre_twap_provenance_appears_in_run_view() {
     assert!(coverage.contains("coarse: unavailable · pre_twap: unavailable"));
     let (headers, _) = coverage.split_once("\r\n\r\n").unwrap();
     assert_eq!(
-        response(&viewer, "HEAD", "/coverage", HOST),
+        response(&viewer, "HEAD", "/api/lab/coverage", HOST),
         format!("{headers}\r\n\r\n")
     );
     assert!(coverage.contains(&format!("id=\"{}\"", entry.record().id())));
-    let run_path = format!("/calibration/{id}");
+    let run_path = format!("/api/lab/calibration/{id}");
     let calibration = response(&viewer, "GET", &run_path, HOST);
     assert!(calibration.starts_with("HTTP/1.1 200"));
     assert!(calibration.contains("not computed"));
     assert!(!calibration.contains("<svg"));
-    for route in ["/calibration/0", "/calibration/01", "/calibration/999"] {
+    for route in [
+        "/api/lab/calibration/0",
+        "/api/lab/calibration/01",
+        "/api/lab/calibration/999",
+    ] {
         assert!(response(&viewer, "GET", route, HOST).starts_with("HTTP/1.1 404"));
     }
-    assert!(response(&viewer, "POST", "/coverage", HOST).starts_with("HTTP/1.1 405"));
+    assert!(response(&viewer, "POST", "/api/lab/coverage", HOST).starts_with("HTTP/1.1 405"));
     assert_eq!(fs::read(&db).unwrap(), before);
     let body = api_json(&viewer, &format!("runs/{id}"));
     assert_eq!(
         body.pointer("/cells/0/coverage_href"),
-        Some(&json!(format!("/coverage#{}", entry.record().id())))
+        Some(&json!(format!("/api/lab/coverage#{}", entry.record().id())))
     );
     assert_eq!(
         body.pointer("/summary/evidence"),

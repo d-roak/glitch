@@ -318,7 +318,7 @@ impl Viewer {
                     let coverage_href = datasets
                         .get(cell.dataset.id())
                         .filter(|entry| entry.record() == &cell.dataset)
-                        .map(|entry| format!("/coverage#{}", entry.record().id()));
+                        .map(|entry| format!("/api/lab/coverage#{}", entry.record().id()));
                     Ok::<_, serde_json::Error>(json!({
                         "id": cell.id,
                         "coverage_href": coverage_href,

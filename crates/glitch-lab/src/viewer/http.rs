@@ -148,21 +148,11 @@ impl Viewer {
         if route == "/healthz" {
             return response.send("200 OK", "", "text/plain; charset=utf-8", "ok\n");
         }
-        if let Some(endpoint) = route.strip_prefix("/api/lab/") {
-            return match self.api.get(endpoint) {
-                Some(body) => response.json("200 OK", "", body),
-                None if self.mock => response.json(
-                    "404 Not Found",
-                    "",
-                    r#"{"error":"Lab report unavailable","mock":true}"#,
-                ),
-                None => response.error("404 Not Found", "", "Lab report unavailable"),
-            };
-        }
-        if route == "/coverage" {
+        let report = route.strip_prefix("/api/lab").unwrap_or(route);
+        if report == "/coverage" {
             return response.html(&self.coverage_html);
         }
-        if let Some(id) = route.strip_prefix("/calibration/") {
+        if let Some(id) = report.strip_prefix("/calibration/") {
             if run_id(id) && self.api.contains_key(&format!("runs/{id}")) {
                 let badge = if self.mock {
                     "<p><strong>Mock snapshot · synthetic fixtures</strong></p>"
@@ -177,6 +167,17 @@ impl Viewer {
                 ));
             }
             return response.error("404 Not Found", "", "Run not found");
+        }
+        if let Some(endpoint) = route.strip_prefix("/api/lab/") {
+            return match self.api.get(endpoint) {
+                Some(body) => response.json("200 OK", "", body),
+                None if self.mock => response.json(
+                    "404 Not Found",
+                    "",
+                    r#"{"error":"Lab report unavailable","mock":true}"#,
+                ),
+                None => response.error("404 Not Found", "", "Lab report unavailable"),
+            };
         }
         if let Some(location) = study_redirect(route) {
             return response.error(

@@ -36,7 +36,10 @@ See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rule
 Strategies includes the dashboard strategy catalog and read-only Lab studies.
 Run details open at `/strategies/lab/{id}` and the hypothesis journal opens at
 `/strategies?view=gates`. Series quality opens at `/data/quality`.
-Route `/api/lab/*` to Lab and dashboard strategy APIs to feeds on the same origin.
+Route `/api/lab/*` to Lab with the prefix intact. The dashboard and its
+strategy APIs go to feeds on the same origin. The coverage and calibration
+links navigate to HTML reports at `/api/lab/coverage` and
+`/api/lab/calibration/{run_id}` through the same Lab proxy rule.
 The dashboard shows errors independently for each upstream.
 
 To exercise all Lab pages with deterministic inputs, seed a new or empty

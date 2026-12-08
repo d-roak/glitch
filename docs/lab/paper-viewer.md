@@ -23,7 +23,11 @@ exports remain available.
 
 ## Coverage and calibration availability
 
-Open `/coverage` for the dataset catalog's registered time windows,
+The dashboard uses same-origin HTML links under `/api/lab/*`. Forward those
+URLs to Lab with the prefix intact. The pages use the same authentication and
+read-only request handling as the JSON endpoints.
+
+Open `/api/lab/coverage` for the dataset catalog's registered time windows,
 documented gaps, and archive regime boundaries. Dataset IDs are link targets
 from native run cells with a matching registration. The SVG shows the
 registered window and the recorded overlays, and the text lists exact gap
@@ -31,7 +35,7 @@ durations. Where a registration lacks gap or regime metadata the page
 reports it as unavailable. The viewer reads the settled registry metadata
 without reopening source recordings.
 
-Open `/calibration/<run_id>` from a run to see its score availability. The
+Open `/api/lab/calibration/<run_id>` from a run to see its score availability. The
 current viewer has no registered score report reader and displays
 `not computed` for supported runs, with no chart or numeric placeholders.
 

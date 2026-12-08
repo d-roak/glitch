@@ -107,7 +107,21 @@ lab_token = Path(os.environ["GLITCH_LAB_PROXY_TOKEN_FILE"]).read_text().strip()
 lab = {"service": "lab", "host": "lab.test", "credential": lab_token}
 assert 'id="root"' in request("/studies", 200, **lab)
 studies = "/api/lab/studies"
-assert json.loads(request(studies, 200, **lab))["mock"] is True
+# Match the documented same-origin split: dashboard pages go to feeds and
+# only /api/lab/* goes to Lab.
+def dashboard_request(path):
+    return request(path, 200, **(lab if path.startswith("/api/lab/") else {}))
+
+lab_studies = json.loads(dashboard_request(studies))
+assert lab_studies["mock"] is True
+run_id = lab_studies["runs"][0]["id"]
+assert 'id="root"' in dashboard_request(f"/strategies/lab/{run_id}")
+coverage_page = "/api/lab/coverage"
+calibration_page = f"/api/lab/calibration/{run_id}"
+assert "<h1>Dataset coverage</h1>" in dashboard_request(coverage_page)
+assert "not computed" in dashboard_request(calibration_page)
+for report in [coverage_page, calibration_page]:
+    request(report, 403, **(lab | {"credential": None}))
 request(studies, 403, **(lab | {"credential": None}))
 request(studies, 403, **(lab | {"credential": token}))
 request(studies, 403, **(lab | {"host": "unexpected.test"}))
