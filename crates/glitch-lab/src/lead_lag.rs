@@ -288,17 +288,20 @@ pub fn evaluate_chronological(
     }
     let early = evaluate(&declaration.estimator, early)?;
     let later = evaluate(&declaration.estimator, later)?;
-    let stability = std::array::from_fn(|index| {
-        let first = &early.clocks[index].best_lags_ms;
-        let second = &later.clocks[index].best_lags_ms;
-        if first.is_empty() || second.is_empty() {
-            Stability::Unavailable
-        } else if first == second {
-            Stability::SamePeaks
-        } else {
-            Stability::ChangedPeaks
-        }
-    });
+    let [early_source, early_receipt] = &early.clocks;
+    let [later_source, later_receipt] = &later.clocks;
+    let stability =
+        [(early_source, later_source), (early_receipt, later_receipt)].map(|(first, second)| {
+            let first = &first.best_lags_ms;
+            let second = &second.best_lags_ms;
+            if first.is_empty() || second.is_empty() {
+                Stability::Unavailable
+            } else if first == second {
+                Stability::SamePeaks
+            } else {
+                Stability::ChangedPeaks
+            }
+        });
     Ok(ChronologicalReport {
         declaration: declaration.clone(),
         evidence_class: EvidenceClass::Exploratory,
