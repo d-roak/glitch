@@ -3,6 +3,7 @@
 pub mod calibration;
 pub mod hour_drift;
 pub mod lead_lag;
+pub mod metrics;
 pub mod multitest;
 pub mod permutation;
 pub mod predictive_gate;

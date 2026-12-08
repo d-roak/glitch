@@ -4,6 +4,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use glitch_canon::{sha256_hex, sha256_parts};
+use glitch_engine::contract::EngineResult;
+use glitch_stats::metrics::{MetricContext, MetricError, MetricRegistry, ProviderSpec};
 use glitch_store::{Record, Registry, Table};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -17,6 +19,8 @@ const CELL_EVENT: &str = "study_cell_v1";
 pub enum StudyError {
     #[error(transparent)]
     Catalog(#[from] CatalogError),
+    #[error(transparent)]
+    Metrics(#[from] MetricError),
     #[error("expected a fresh study registry")]
     ExistingRegistry,
     #[error(transparent)]
@@ -68,6 +72,20 @@ pub enum Outcome {
 }
 
 impl Outcome {
+    /// Build the versioned metrics payload for a checked engine run. The caller
+    /// supplies the provider selection and equity unit from the study declaration.
+    pub fn from_engine_result(
+        registry: &MetricRegistry,
+        specs: &[ProviderSpec],
+        result: &EngineResult,
+        context: &MetricContext<'_>,
+    ) -> Result<Self, StudyError> {
+        let report = registry.compute(specs, result, context)?;
+        Ok(Self::Completed {
+            metrics: BTreeMap::from([("engine_metrics_v1".into(), serde_json::to_value(report)?)]),
+        })
+    }
+
     fn valid(&self) -> bool {
         match self {
             Self::Completed { .. } => true,
