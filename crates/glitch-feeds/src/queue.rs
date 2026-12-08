@@ -80,6 +80,9 @@ impl Queue {
             ) STRICT;
             CREATE UNIQUE INDEX IF NOT EXISTS active_feed_jobs ON feed_jobs(feed, period)
                 WHERE state IN ('queued', 'running');
+            CREATE TABLE IF NOT EXISTS paused_feed_schedules (
+                feed TEXT PRIMARY KEY NOT NULL
+            ) STRICT;
             CREATE TABLE IF NOT EXISTS scheduled_feed_jobs (
                 job_id INTEGER PRIMARY KEY REFERENCES feed_jobs(id),
                 feed TEXT NOT NULL,
@@ -163,10 +166,15 @@ impl Queue {
              ON CONFLICT(feed, period) WHERE state IN ('queued','running') DO NOTHING",
             params![feed, period, i64::try_from(total)?],
         )?;
-        Ok(Some(db.query_row(
-            "SELECT id FROM feed_jobs WHERE feed=?1 AND period=?2 AND state IN ('queued','running')",
-            params![feed, period], |row| row.get(0),
-        )?))
+        Ok(db
+            .query_row(
+                "SELECT j.id FROM feed_jobs j
+             WHERE j.feed=?1 AND j.period=?2 AND j.state IN ('queued','running')
+                 AND NOT EXISTS (SELECT 1 FROM scheduled_feed_jobs s WHERE s.job_id=j.id)",
+                params![feed, period],
+                |row| row.get(0),
+            )
+            .optional()?)
     }
 
     pub fn claim(&self) -> Result<Option<Job>> {
@@ -186,9 +194,30 @@ impl Queue {
             .optional()?)
     }
 
+    pub fn following(&self, feed: &str) -> Result<bool> {
+        Ok(self.db()?.query_row(
+            "SELECT NOT EXISTS(SELECT 1 FROM paused_feed_schedules WHERE feed=?1)",
+            [feed],
+            |row| row.get(0),
+        )?)
+    }
+
+    pub fn set_following(&self, feed: &str, following: bool) -> Result<()> {
+        self.db()?.execute(
+            if following {
+                "DELETE FROM paused_feed_schedules WHERE feed=?1"
+            } else {
+                "INSERT INTO paused_feed_schedules (feed) VALUES (?1) ON CONFLICT DO NOTHING"
+            },
+            [feed],
+        )?;
+        Ok(())
+    }
+
     pub fn scheduled_candidate(&self, feed: &str, close: i64) -> Result<bool> {
         Ok(self.db()?.query_row(
-            "SELECT NOT EXISTS(SELECT 1 FROM scheduled_feed_jobs
+            "SELECT NOT EXISTS(SELECT 1 FROM paused_feed_schedules WHERE feed=?1)
+                AND NOT EXISTS(SELECT 1 FROM scheduled_feed_jobs
                                WHERE feed=?1 AND bucket_end_ms>=?2)
                 AND NOT EXISTS(SELECT 1 FROM feed_jobs
                                WHERE feed=?1 AND state IN ('queued','running'))",
@@ -211,7 +240,8 @@ impl Queue {
                 &format!(
                     "INSERT INTO feed_jobs (feed, period, state, buckets_total, started_at)
                 SELECT ?1, ?2, 'running', 1, unixepoch()
-                WHERE NOT EXISTS(SELECT 1 FROM scheduled_feed_jobs
+                WHERE NOT EXISTS(SELECT 1 FROM paused_feed_schedules WHERE feed=?1)
+                  AND NOT EXISTS(SELECT 1 FROM scheduled_feed_jobs
                                  WHERE feed=?1 AND bucket_end_ms>=?3)
                   AND NOT EXISTS(SELECT 1 FROM feed_jobs
                                  WHERE feed=?1 AND state IN ('queued','running'))

@@ -35,14 +35,17 @@ impl WebBundle {
     }
 
     pub fn get(&self, path: &str) -> Option<&File> {
-        let detail = path.strip_prefix("/feeds/").is_some_and(|id| {
-            !id.is_empty()
-                && id.len() <= 80
-                && id
-                    .bytes()
-                    .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
-        });
-        if matches!(path, "/" | "/index.html" | "/feeds" | "/jobs") || detail {
+        let detail = path
+            .strip_prefix("/feeds/")
+            .or_else(|| path.strip_prefix("/archive/"))
+            .is_some_and(|id| {
+                !id.is_empty()
+                    && id.len() <= 80
+                    && id.bytes().all(|byte| {
+                        byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-'
+                    })
+            });
+        if matches!(path, "/" | "/index.html" | "/feeds" | "/archive" | "/jobs") || detail {
             return Some(&self.index);
         }
         self.files.get(path)

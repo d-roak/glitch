@@ -9,7 +9,7 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "
 import { Skeleton } from "@/components/ui/skeleton"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { formatPeriod } from "@/lib/feed-period"
-import type { FeedDetail as Detail } from "@/lib/feeds-api"
+import type { DatasetDetail, FeedDetail as Detail } from "@/lib/feeds-api"
 import { formatAge, formatCoverage, formatLatency, formatUtc } from "@/lib/feed-format"
 import { StatusBadge } from "./dashboard-status"
 import { JobTable } from "./jobs-page"
@@ -84,68 +84,98 @@ function FeedControls({ enabled, endpoint, canEditEndpoint, setEndpoint, setEnab
   </div>
 }
 
-export function FeedDetail({ id, detail, loading, error, close, setEndpoint, setEnabled, remove }: {
+export function FeedDetail({ id, detail, loading, error, close, setFollowing, setEndpoint, setEnabled, remove }: {
   id: string | null
-  detail: Detail | null
+  detail: Detail | DatasetDetail | null
   loading: boolean
   error: string | null
   close: () => void
+  setFollowing: (following: boolean) => Promise<void>
   setEndpoint: (endpoint: string) => Promise<void>
   setEnabled: (enabled: boolean) => Promise<void>
   remove: () => Promise<void>
 }) {
+  const [followingPending, setFollowingPending] = useState(false)
+  const [followError, setFollowError] = useState<string | null>(null)
+  async function changeFollowing(following: boolean) {
+    setFollowingPending(true)
+    setFollowError(null)
+    try {
+      await setFollowing(following)
+    } catch (failure) {
+      setFollowError(failure instanceof Error ? failure.message : String(failure))
+    } finally {
+      setFollowingPending(false)
+    }
+  }
+  const archive = detail && "dataset_id" in detail ? detail : null
   return (
     <Sheet open={id !== null} onOpenChange={open => { if (!open) close() }}>
       <SheetContent className="w-full overflow-y-auto sm:max-w-2xl">
         <SheetHeader>
           <SheetTitle>{detail ? `${detail.feed.instrument} · ${detail.feed.source}` : id}</SheetTitle>
-          <SheetDescription>{detail ? `${detail.feed.dataset.replaceAll("_", " ")} · ${detail.feed.interval_minutes}m · ${formatPeriod(detail.period)} UTC` : "Feed detail"}</SheetDescription>
+          <SheetDescription>{detail ? `${detail.feed.dataset.replaceAll("_", " ")} · ${detail.feed.interval_minutes}m${archive ? ` · ${formatPeriod(archive.period)} UTC` : ""}` : "Feed detail"}</SheetDescription>
         </SheetHeader>
         <div className="grid gap-5 px-4 pb-6">
           {loading && <Skeleton className="h-52 w-full" />}
           {error && <p role="alert" className="text-red-300">{error}</p>}
           {detail && (
             <>
-              <div className="flex flex-wrap gap-2"><StatusBadge state={detail.status} /><StatusBadge state={detail.follow_state} /></div>
-              {detail.builtin === false && <FeedControls key={detail.feed.id} enabled={detail.enabled !== false} endpoint={detail.feed.endpoint} canEditEndpoint={detail.jobs.length === 0} setEndpoint={setEndpoint} setEnabled={setEnabled} remove={remove} />}
-              <dl className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-3">
-                <div><dt className="text-muted-foreground">Coverage</dt><dd>{formatCoverage(detail.covered_fraction)}</dd></div>
-                <div><dt className="text-muted-foreground">Last data</dt><dd>{formatUtc(detail.last_bucket_end)}<br />{formatAge(detail.data_age_seconds)}</dd></div>
-                <div><dt className="text-muted-foreground">Source round trip</dt><dd>{formatLatency(detail.source_rtt_ms)}</dd></div>
-              </dl>
-              {detail.clock_skew && <p className="text-sm text-amber-300">Clock skew detected in the source evidence.</p>}
-              <Card>
-                <CardHeader><CardTitle>Freshness and ingest latency · 24h</CardTitle></CardHeader>
-                <CardContent>
-                  {detail.history?.length ? (
-                    <>
-                      <p className="mb-2 text-xs text-muted-foreground">Dots mark ingest latency (ms) when the fetch ledger first records a newer bucket. The dashed line shows its age in seconds at each sample. Times are UTC.</p>
-                      <ChartContainer config={chart} className="h-48 w-full">
-                        <LineChart accessibilityLayer data={detail.history}>
-                          <CartesianGrid vertical={false} />
-                          <XAxis dataKey="at_ms" type="number" domain={["dataMin", "dataMax"]} tickFormatter={ms => new Date(ms).toISOString().slice(11, 16)} />
-                          <YAxis yAxisId="latency" width={36} />
-                          <YAxis yAxisId="age" orientation="right" width={36} />
-                          <ChartTooltip content={<ChartTooltipContent labelFormatter={(_label, items) => formatUtc(items[0]?.payload?.at_ms)} />} />
-                          <Line yAxisId="latency" dataKey="ingest_latency_ms" stroke="var(--color-ingest_latency_ms)" strokeWidth={0} dot={{ r: 3, fill: "var(--color-ingest_latency_ms)" }} isAnimationActive={false} />
-                          <Line yAxisId="age" dataKey="data_age_seconds" stroke="var(--color-data_age_seconds)" strokeDasharray="5 4" dot={false} isAnimationActive={false} />
-                        </LineChart>
-                      </ChartContainer>
-                    </>
-                  ) : <p className="text-sm text-muted-foreground">No time series available for this feed.</p>}
-                </CardContent>
-              </Card>
-              <Separator />
-              <Tabs defaultValue="gaps">
-                <TabsList><TabsTrigger value="gaps">Gaps</TabsTrigger><TabsTrigger value="jobs">Job history</TabsTrigger><TabsTrigger value="quarantine">Quarantine</TabsTrigger></TabsList>
-                <TabsContent value="gaps" className="mt-2">
-                  {detail.gapRanges || detail.buckets ? <GapList ranges={detail.gapRanges ?? gapRanges(detail.buckets?.gaps ?? [], detail.feed.interval_minutes)} /> : <p className="text-sm text-muted-foreground">{detail.error ?? "Gap data unavailable."}</p>}
-                </TabsContent>
-                <TabsContent value="jobs" className="mt-2"><JobTable jobs={detail.jobs} /></TabsContent>
-                <TabsContent value="quarantine" className="mt-2">
-                  {detail.quarantine_reasons?.length ? <ul className="list-disc space-y-2 pl-5 text-sm">{detail.quarantine_reasons.map(reason => <li key={reason}>{reason}</li>)}</ul> : <p className="text-sm text-muted-foreground">No quarantine reasons recorded for this period.</p>}
-                </TabsContent>
-              </Tabs>
+              <div className="flex flex-wrap gap-2">{archive ? <StatusBadge state={archive.status} /> : detail.enabled === false ? "Disabled" : <StatusBadge state={detail.follow_state} />}</div>
+              {!archive && detail.following !== undefined && <>
+                <Button className="w-fit" size="sm" variant="outline" disabled={followingPending}
+                  onClick={() => void changeFollowing(!detail.following)}>
+                  {detail.following ? "Stop following" : "Start following"}
+                </Button>
+                {followError && <p role="alert" className="text-sm text-red-300">{followError}</p>}
+              </>}
+              {!archive && detail.builtin === false && <FeedControls key={detail.feed.id} enabled={detail.enabled !== false} endpoint={detail.feed.endpoint} canEditEndpoint={detail.jobs.length === 0} setEndpoint={setEndpoint} setEnabled={setEnabled} remove={remove} />}
+              {archive ? <dl className="grid grid-cols-2 gap-3 text-sm">
+                <div><dt className="text-muted-foreground">Coverage</dt><dd>{formatCoverage(archive.covered_fraction)}</dd></div>
+                <div><dt className="text-muted-foreground">Dataset ID</dt><dd className="break-all">{archive.dataset_id}</dd></div>
+                <div><dt className="text-muted-foreground">Venue</dt><dd>{archive.feed.venue}</dd></div>
+                <div><dt className="text-muted-foreground">Source</dt><dd>{archive.feed.source}</dd></div>
+              </dl> : <>
+                <dl className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-3">
+                  <div><dt className="text-muted-foreground">Last data</dt><dd>{formatUtc(detail.last_bucket_end)}<br />{formatAge(detail.data_age_seconds)}</dd></div>
+                  <div><dt className="text-muted-foreground">Source round trip</dt><dd>{formatLatency(detail.source_rtt_ms)}</dd></div>
+                </dl>
+                {detail.clock_skew && <p className="text-sm text-amber-300">Clock skew detected in the source evidence.</p>}
+                <Card>
+                  <CardHeader><CardTitle>Freshness and ingest latency · 24h</CardTitle></CardHeader>
+                  <CardContent>
+                    {detail.history?.length ? (
+                      <>
+                        <p className="mb-2 text-xs text-muted-foreground">Dots mark ingest latency (ms) when the fetch ledger first records a newer bucket. The dashed line shows its age in seconds at each sample. Times are UTC.</p>
+                        <ChartContainer config={chart} className="h-48 w-full">
+                          <LineChart accessibilityLayer data={detail.history}>
+                            <CartesianGrid vertical={false} />
+                            <XAxis dataKey="at_ms" type="number" domain={["dataMin", "dataMax"]} tickFormatter={ms => new Date(ms).toISOString().slice(11, 16)} />
+                            <YAxis yAxisId="latency" width={36} />
+                            <YAxis yAxisId="age" orientation="right" width={36} />
+                            <ChartTooltip content={<ChartTooltipContent labelFormatter={(_label, items) => formatUtc(items[0]?.payload?.at_ms)} />} />
+                            <Line yAxisId="latency" dataKey="ingest_latency_ms" stroke="var(--color-ingest_latency_ms)" strokeWidth={0} dot={{ r: 3, fill: "var(--color-ingest_latency_ms)" }} isAnimationActive={false} />
+                            <Line yAxisId="age" dataKey="data_age_seconds" stroke="var(--color-data_age_seconds)" strokeDasharray="5 4" dot={false} isAnimationActive={false} />
+                          </LineChart>
+                        </ChartContainer>
+                      </>
+                    ) : <p className="text-sm text-muted-foreground">No time series available for this feed.</p>}
+                  </CardContent>
+                </Card>
+              </>}
+              {archive && <>
+                <Separator />
+                <Tabs defaultValue="gaps">
+                  <TabsList><TabsTrigger value="gaps">Gaps</TabsTrigger><TabsTrigger value="jobs">Job history</TabsTrigger><TabsTrigger value="quarantine">Quarantine</TabsTrigger></TabsList>
+                  <TabsContent value="gaps" className="mt-2">
+                  {archive.gapRanges || archive.buckets ? <GapList ranges={archive.gapRanges ?? gapRanges(archive.buckets?.gaps ?? [], detail.feed.interval_minutes)} /> : <p className="text-sm text-muted-foreground">{archive.error ?? "Gap data unavailable."}</p>}
+                  </TabsContent>
+                  <TabsContent value="jobs" className="mt-2"><JobTable jobs={detail.jobs.filter(job => job.scheduled_bucket_end_ms == null)} /></TabsContent>
+                  <TabsContent value="quarantine" className="mt-2">
+                  {archive.quarantine_reasons?.length ? <ul className="list-disc space-y-2 pl-5 text-sm">{archive.quarantine_reasons.map(reason => <li key={reason}>{reason}</li>)}</ul> : <p className="text-sm text-muted-foreground">No quarantine reasons recorded for this period.</p>}
+                  </TabsContent>
+                </Tabs>
+              </>}
             </>
           )}
         </div>

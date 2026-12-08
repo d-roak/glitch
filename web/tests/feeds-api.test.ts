@@ -6,23 +6,23 @@ import { createFeedsClient } from "../src/lib/feeds-api.ts"
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } })
 
-test("requests coverage and submits the actual sync request shape using same-origin paths", async () => {
+test("requests archive coverage and submits a backfill using same-origin paths", async () => {
   const calls: [string, RequestInit | undefined][] = []
   const fetcher: typeof fetch = async (input, init) => {
     calls.push([String(input), init])
-    return init?.method === "POST" ? json({ job_id: 7 }, 202) : json({ feeds: [] })
+    return init?.method === "POST" ? json({ job_id: 7 }, 202) : json({ datasets: [] })
   }
   const client = createFeedsClient(fetcher)
-  assert.deepEqual(await client.list("2026-09"), { feeds: [], mock: false, rangeStart: null, rangeEnd: null, presets: [] })
+  assert.deepEqual(await client.list("2026-09"), { datasets: [], mock: false, rangeStart: null, rangeEnd: null, presets: [] })
   assert.deepEqual(await client.sync("hl-btc-1h", "2026-09"), { job_id: 7 })
   assert.deepEqual(calls, [
-    ["/api/feeds?period=2026-09", { redirect: "error", cache: "no-store" }],
-    ["/api/feeds/hl-btc-1h/sync", {
+    ["/api/datasets?period=2026-09", { redirect: "error", cache: "no-store" }],
+    ["/api/backfills", {
       redirect: "error",
       cache: "no-store",
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: '{"period":"2026-09"}',
+      body: '{"dataset_id":"hl-btc-1h","period":"2026-09"}',
     }],
   ])
   await assert.rejects(client.sync("..", "2026-09"), /Invalid feed ID/)
@@ -33,10 +33,10 @@ test("a missing API route stays an error and does not change later requests", as
   const calls: string[] = []
   const client = createFeedsClient(async (input) => {
     calls.push(String(input))
-    return calls.length === 1 ? json({ error: "unknown route" }, 404) : json({ feeds: [] })
+    return calls.length === 1 ? json({ error: "unknown route" }, 404) : json({ datasets: [] })
   })
   await assert.rejects(client.list("2026-11"), /unknown route/)
-  assert.deepEqual(await client.list("2026-11"), { feeds: [], mock: false, rangeStart: null, rangeEnd: null, presets: [] })
+  assert.deepEqual(await client.list("2026-11"), { datasets: [], mock: false, rangeStart: null, rangeEnd: null, presets: [] })
   assert.equal(calls.length, 2)
 })
 
@@ -45,11 +45,11 @@ test("job and detail route failures remain visible in API mode", async () => {
   const client = createFeedsClient(async (input) => {
     calls.push(String(input))
     switch (String(input)) {
-      case "/api/feeds?period=2026-11": return json({ feeds: [] })
+      case "/api/datasets?period=2026-11": return json({ datasets: [] })
       case "/api/jobs": return json({ jobs: [] })
       case "/api/jobs/3/cancel": return json({ error: "unknown route" }, 404)
       case "/api/health": return json({ error: "health unavailable" }, 503)
-      case "/api/feeds/missing?period=2026-11": return json({ error: "unknown feed" }, 404)
+      case "/api/datasets/missing?period=2026-11": return json({ error: "unknown feed" }, 404)
       default: return json({ error: "feed has no fetcher" }, 409)
     }
   })
@@ -60,8 +60,8 @@ test("job and detail route failures remain visible in API mode", async () => {
   await assert.rejects(client.detail("missing", "2026-11"), /unknown feed/)
   await assert.rejects(client.sync("missing", "2026-11"), /feed has no fetcher/)
   assert.deepEqual(calls, [
-    "/api/feeds?period=2026-11", "/api/jobs", "/api/jobs/3/cancel", "/api/health",
-    "/api/feeds/missing?period=2026-11", "/api/feeds/missing/sync",
+    "/api/datasets?period=2026-11", "/api/jobs", "/api/jobs/3/cancel", "/api/health",
+    "/api/datasets/missing?period=2026-11", "/api/backfills",
   ])
 })
 
@@ -70,13 +70,13 @@ test("invalid responses and a network or server error surface as errors", async 
     () => json({ error: "archive unavailable" }, 500),
     () => new Response("<html></html>", { status: 200 }),
     () => json({ unexpected: [] }),
-    () => json({ feeds: [{ feed: null }] }),
+    () => json({ datasets: [{ feed: null }] }),
     () => { throw new Error("offline") },
   ]
   for (const [index, response] of responses.entries()) {
     const client = createFeedsClient(async () => response())
     await assert.rejects(client.list("2026-11"), [
-      /archive unavailable/, /invalid JSON/i, /invalid feeds/i, /invalid feeds/i, /offline/,
+      /archive unavailable/, /invalid JSON/i, /invalid datasets/i, /invalid datasets/i, /offline/,
     ][index])
   }
 })
@@ -87,14 +87,14 @@ test("sends inclusive UTC ranges to the API and reads backend mock metadata", as
   const client = createFeedsClient(async (input, init) => {
     calls.push(String(input))
     if (init?.method === "POST") {
-      assert.deepEqual(JSON.parse(String(init.body)), { period })
+      assert.deepEqual(JSON.parse(String(init.body)), { dataset_id: "cb-btc-1h", period })
       return json({ job_id: 3 }, 202)
     }
-    return json({ feeds: [], mock: true, range_start: "2024-01-01", range_end: "2026-12-08", presets: [{ label: "Since inception", from: "2024-01-01" }] })
+    return json({ datasets: [], mock: true, range_start: "2024-01-01", range_end: "2026-12-08", presets: [{ label: "Since inception", from: "2024-01-01" }] })
   })
-  assert.deepEqual(await client.list(period), { feeds: [], mock: true, rangeStart: "2024-01-01", rangeEnd: "2026-12-08", presets: [{ label: "Since inception", from: "2024-01-01" }] })
+  assert.deepEqual(await client.list(period), { datasets: [], mock: true, rangeStart: "2024-01-01", rangeEnd: "2026-12-08", presets: [{ label: "Since inception", from: "2024-01-01" }] })
   assert.deepEqual(await client.sync("cb-btc-1h", period), { job_id: 3 })
-  assert.deepEqual(calls, [`/api/feeds?period=${period}`, "/api/feeds/cb-btc-1h/sync"])
+  assert.deepEqual(calls, [`/api/datasets?period=${period}`, "/api/backfills"])
 })
 
 test("accepts a stale feed reported by the API", async () => {
@@ -104,10 +104,10 @@ test("accepts a stale feed reported by the API", async () => {
       source: "coinbase-exchange", dataset: "candles", start: "2020-01-01",
       interval_minutes: 60, fetcher: "coinbase_candles",
     },
-    period: "2026-12", status: "stale", follow_state: "not following", live_eligible: false,
+    dataset_id: "cb-btc-1h", period: "2026-12", status: "stale", follow_state: "not following", live_eligible: false,
   }
-  const client = createFeedsClient(async () => json({ feeds: [feed] }))
-  assert.deepEqual(await client.list("2026-12"), { feeds: [feed], mock: false, rangeStart: null, rangeEnd: null, presets: [] })
+  const client = createFeedsClient(async () => json({ datasets: [feed] }))
+  assert.deepEqual(await client.list("2026-12"), { datasets: [feed], mock: false, rangeStart: null, rangeEnd: null, presets: [] })
 })
 
 test("uses measured history and rejects invalid chart samples", async () => {
@@ -116,7 +116,7 @@ test("uses measured history and rejects invalid chart samples", async () => {
   const detail = {
     feed: { id: "base", venue: "spot", instrument: "BTC", source: "fixture",
       dataset: "candles", start: "2024-02-01", interval_minutes: 1, fetcher: null },
-    period: "2024-02", status: "partial", follow_state: "n/a", live_eligible: false,
+    dataset_id: "base", period: "2024-02", status: "partial", follow_state: "n/a", live_eligible: false,
     jobs: [],
   }
   const clientFor = (history: unknown) => createFeedsClient(async () => json({ ...detail, history }))
@@ -131,7 +131,7 @@ test("accepts quarantine reason text and rejects malformed detail reasons", asyn
   const detail = {
     feed: { id: "base", venue: "spot", instrument: "BTC", source: "fixture",
       dataset: "candles", start: "2024-02-01", interval_minutes: 1, fetcher: null },
-    period: "2024-02", status: "failed", follow_state: "n/a", live_eligible: false,
+    dataset_id: "base", period: "2024-02", status: "failed", follow_state: "n/a", live_eligible: false,
     jobs: [],
   }
   const clientFor = (quarantine_reasons: unknown) =>
@@ -191,7 +191,7 @@ test("cancels queued and running jobs through the same-origin API and surfaces c
 
 test("uses the backend mock flag for feed and job pages", async () => {
   const request = (async (path: string) => Response.json(
-    path === "/api/jobs" ? { jobs: [], mock: true } : { feeds: [], mock: true },
+    path === "/api/jobs" ? { jobs: [], mock: true } : { datasets: [], mock: true },
   )) as typeof fetch
   const client = createFeedsClient(request)
   assert.equal((await client.list("2026-09")).mock, true)
@@ -209,7 +209,7 @@ test("uses backend mock status and keeps endpoint testing separate from creation
   const calls: string[] = []
   const client = createFeedsClient(async (path, request) => {
     calls.push(String(path))
-    if (path === "/api/feeds?period=2024-02") return json({ feeds: [], mock: true })
+    if (path === "/api/datasets?period=2024-02") return json({ datasets: [], mock: true })
     if (path === "/api/connectors/test") {
       assert.equal(request?.method, "POST")
       assert.equal(request?.body, JSON.stringify(definition))
@@ -223,6 +223,14 @@ test("uses backend mock status and keeps endpoint testing separate from creation
   assert.equal((await client.list("2024-02")).mock, true)
   assert.deepEqual(await client.testEndpoint(definition), sample)
   await client.setEndpoint(definition.id, definition.endpoint)
-  assert.deepEqual(calls, ["/api/feeds?period=2024-02", "/api/connectors/test", "/api/feeds/user-pool"])
+  assert.deepEqual(calls, ["/api/datasets?period=2024-02", "/api/connectors/test", "/api/feeds/user-pool"])
   await assert.rejects(createFeedsClient(async () => json({ rows: sample })).testEndpoint(definition), /invalid mock sample/)
+})
+
+test("loads live feeds without a historical period", async () => {
+  const client = createFeedsClient(async path => {
+    assert.equal(path, "/api/feeds")
+    return json({ feeds: [], mock: true })
+  })
+  assert.deepEqual(await client.live(), { feeds: [], mock: true })
 })

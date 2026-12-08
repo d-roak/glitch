@@ -42,6 +42,19 @@ struct SyncRequest {
     period: String,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FollowRequest {
+    following: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BackfillRequest {
+    dataset_id: String,
+    period: String,
+}
+
 struct Header<'a> {
     method: &'a str,
     target: &'a str,
@@ -172,6 +185,7 @@ impl Api {
         }
         let (path, query) = header.target.split_once('?').unwrap_or((header.target, ""));
         let feed_path = path.strip_prefix("/api/feeds/");
+        let dataset_path = path.strip_prefix("/api/datasets/");
         let result = match header.method {
             "POST" if matches!(header.target, "/api/feeds" | "/api/connectors/test") => {
                 if header.header("content-type") != Some("application/json") {
@@ -195,6 +209,26 @@ impl Api {
                         Mutation::Applied => (201, json!({"created": true})),
                         _ => error(409, "feed ID already used or registry capacity reached"),
                     })
+            }
+            "PATCH"
+                if !header.target.contains('?')
+                    && let Some(id) = feed_path.and_then(|tail| tail.strip_suffix("/follow")) =>
+            {
+                let Some(feed) = self.registry.0.get(id) else {
+                    return error(404, "unknown scheduled feed");
+                };
+                if feed.keep_fresh.is_none() {
+                    return error(409, "feed has no follow schedule");
+                }
+                if header.header("content-type") != Some("application/json") {
+                    return error(415, "expected application/json");
+                }
+                let Ok(input) = serde_json::from_slice::<FollowRequest>(body) else {
+                    return error(400, "expected following as a boolean");
+                };
+                self.queue
+                    .set_following(id, input.following)
+                    .map(|()| (200, json!({"following": input.following})))
             }
             "PATCH" | "DELETE" if feed_path.is_some() && !header.target.contains('?') => {
                 let Some(id) = feed_path.filter(|id| valid_id(id)) else {
@@ -262,21 +296,33 @@ impl Api {
                 })
             }
             "POST" if query.is_empty() && !header.target.contains('?') => {
-                let Some(id) = feed_path.and_then(|tail| tail.strip_suffix("/sync")) else {
-                    return error(404, "unknown route");
+                let (id, period) = if path == "/api/backfills" {
+                    if header.header("content-type") != Some("application/json") {
+                        return error(415, "expected application/json");
+                    }
+                    let Ok(request) = serde_json::from_slice::<BackfillRequest>(body) else {
+                        return error(400, "expected dataset_id and period");
+                    };
+                    (request.dataset_id, request.period)
+                } else {
+                    let Some(id) = feed_path.and_then(|tail| tail.strip_suffix("/sync")) else {
+                        return error(404, "unknown route");
+                    };
+                    if header.header("content-type") != Some("application/json") {
+                        return error(415, "expected application/json");
+                    }
+                    let Ok(request) = serde_json::from_slice::<SyncRequest>(body) else {
+                        return error(400, "expected period");
+                    };
+                    (id.to_owned(), request.period)
                 };
-                if header.header("content-type") != Some("application/json") {
-                    return error(415, "expected application/json");
-                }
-                let Ok(period) = serde_json::from_slice::<SyncRequest>(body)
-                    .map_err(|_| ())
-                    .and_then(|request| Period::selection(&request.period).map_err(|_| ()))
-                else {
+                let Ok(period) = Period::selection(&period) else {
                     return error(400, "expected YYYY-MM or YYYY-MM-DD..YYYY-MM-DD");
                 };
                 if !period.sync_allowed() {
                     return error(400, "sync ranges are limited to 31 UTC days");
                 }
+                let id = id.as_str();
                 let user = if id.starts_with(user_feeds::PREFIX) {
                     match self.queue.user_feeds() {
                         Ok(feeds) => feeds.into_iter().find(|user| user.feed.id == id),
@@ -310,7 +356,10 @@ impl Api {
                     Ok(
                         match self.queue.enqueue_enabled(id, period, buckets.len())? {
                             Some(job_id) => (202, json!({"job_id": job_id})),
-                            None => error(409, "feed is disabled or removed"),
+                            None => error(
+                                409,
+                                "series is disabled, removed or busy following this period",
+                            ),
                         },
                     )
                 })
@@ -321,6 +370,12 @@ impl Api {
                 }
                 if header.target == "/api/health" {
                     return internal(self.health().map(|health| (200, health)));
+                }
+                if header.target == "/api/backfills" {
+                    return internal(self.queue.list().map(|mut jobs| {
+                        jobs.retain(|job| job.scheduled_bucket_end_ms.is_none());
+                        (200, json!({"jobs": jobs}))
+                    }));
                 }
                 if header.target == "/api/jobs" {
                     let schedules: Vec<_> = self
@@ -344,16 +399,21 @@ impl Api {
                         )
                     }));
                 }
-                if path != "/api/feeds" && feed_path.is_none() {
+                if !header.target.contains('?') && (path == "/api/feeds" || feed_path.is_some()) {
+                    return internal(self.live_feeds(feed_path));
+                }
+                let archive = path == "/api/datasets" || dataset_path.is_some();
+                let id = dataset_path.or(feed_path);
+                if !archive && path != "/api/feeds" && feed_path.is_none() {
                     return error(404, "unknown route");
                 }
-                let Some((period, venue)) = query_parameters(query, feed_path.is_none()) else {
+                let Some((period, venue)) = query_parameters(query, id.is_none()) else {
                     return error(
                         400,
                         "expected period=YYYY-MM or YYYY-MM-DD..YYYY-MM-DD and optional venue on the feeds list",
                     );
                 };
-                self.feeds(feed_path, period, venue)
+                self.coverage_response(id, period, venue, archive)
             }
             "GET" => return error(400, "unexpected body"),
             _ => return error(405, "method not allowed"),
@@ -361,8 +421,60 @@ impl Api {
         internal(result)
     }
 
-    fn feeds(&self, id: Option<&str>, period: Period, venue: Option<&str>) -> Result<Response> {
+    fn live_feeds(&self, id: Option<&str>) -> Result<Response> {
         let users = self.queue.user_feeds()?;
+        let entries = self
+            .registry
+            .0
+            .values()
+            .filter(|feed| feed.keep_fresh.is_some())
+            .map(|feed| (feed, None))
+            .chain(users.iter().map(|user| (&user.feed, Some(user.enabled))));
+        let now = now_ms()?;
+        let jobs = self.queue.list()?;
+        let mut feeds = Vec::new();
+        for (feed, enabled) in entries.filter(|(feed, _)| id.is_none_or(|id| id == feed.id)) {
+            let windows = self.queue.windows(&feed.id)?;
+            let mut freshness = self.freshness(feed, now, None, &windows)?;
+            if enabled == Some(true) && rate_limited(jobs.iter().filter(|job| job.feed == feed.id))
+            {
+                freshness.follow_state = "stalled";
+            }
+            let mut value = serde_json::Map::from_iter([
+                ("feed".into(), json!(feed)),
+                ("builtin".into(), json!(enabled.is_none())),
+                ("enabled".into(), json!(enabled.unwrap_or(true))),
+                ("live_eligible".into(), json!(false)),
+            ]);
+            if let Value::Object(metrics) = serde_json::to_value(freshness)? {
+                value.extend(metrics);
+            }
+            if feed.keep_fresh.is_some() {
+                value.insert("following".into(), json!(self.queue.following(&feed.id)?));
+            }
+            if id.is_some() {
+                value.insert("history".into(), json!(history(now, &windows)));
+                let jobs: Vec<_> = jobs.iter().filter(|job| job.feed == feed.id).collect();
+                value.insert("jobs".into(), json!(jobs));
+                return Ok((200, Value::Object(value)));
+            }
+            feeds.push(Value::Object(value));
+        }
+        Ok(if id.is_some() {
+            error(404, "unknown live feed")
+        } else {
+            (200, json!({"feeds": feeds}))
+        })
+    }
+
+    fn coverage_response(
+        &self,
+        id: Option<&str>,
+        period: Period,
+        venue: Option<&str>,
+        archive: bool,
+    ) -> Result<Response> {
+        let users = self.queue.user_series(archive)?;
         let entries = self
             .registry
             .0
@@ -381,11 +493,27 @@ impl Api {
             };
             return self
                 .feed(feed, enabled, period, &jobs, true, now)
-                .map(|feed| (200, feed));
+                .map(|row| {
+                    (
+                        200,
+                        if archive {
+                            dataset_row(row, &feed.id)
+                        } else {
+                            row
+                        },
+                    )
+                });
         }
         let feeds = entries
             .filter(|(feed, _)| venue.is_none_or(|venue| feed.venue == venue))
-            .map(|(feed, enabled)| self.feed(feed, enabled, period, &jobs, false, now))
+            .map(|(feed, enabled)| {
+                let row = self.feed(feed, enabled, period, &jobs, false, now)?;
+                Ok(if archive {
+                    dataset_row(row, &feed.id)
+                } else {
+                    row
+                })
+            })
             .collect::<Result<Vec<_>>>()?;
         let today = now / crate::freshness::MINUTE_MS;
         let range_end = crate::coverage::date_label(today)?;
@@ -401,10 +529,16 @@ impl Api {
         } else {
             Vec::new()
         };
-        Ok((
-            200,
-            json!({"feeds": feeds, "range_start": range_start, "range_end": range_end, "presets": presets}),
-        ))
+        let response = serde_json::Map::from_iter([
+            (
+                if archive { "datasets" } else { "feeds" }.into(),
+                json!(feeds),
+            ),
+            ("range_start".into(), json!(range_start)),
+            ("range_end".into(), json!(range_end)),
+            ("presets".into(), json!(presets)),
+        ]);
+        Ok((200, Value::Object(response)))
     }
 
     fn health(&self) -> Result<Value> {
@@ -417,6 +551,9 @@ impl Api {
             .values()
             .filter(|feed| feed.policy().follows)
         {
+            if !self.queue.following(&feed.id)? {
+                continue;
+            }
             let archive = self
                 .registry
                 .coverage(&feed.id, period, now, |archive| archive.read(&self.root))
@@ -435,13 +572,15 @@ impl Api {
         archive: Option<&ArchiveCoverage>,
         windows: &[FetchedWindow],
     ) -> Result<Freshness> {
-        let last_success = if feed.keep_fresh.is_some() {
+        let mut policy = feed.policy();
+        policy.follows &= self.queue.following(&feed.id)?;
+        let last_success = if policy.follows {
             self.queue.last_scheduled_success(&feed.id, now)?
         } else {
             None
         };
         let mut freshness = calculate(
-            feed.policy(),
+            policy,
             now,
             archive.and_then(|data| data.latest),
             last_success,
@@ -465,9 +604,7 @@ impl Api {
         let period_label = period.to_string();
         let latest = jobs
             .iter()
-            .find(|job| {
-                job.period == period_label && (!self.mock || job.scheduled_bucket_end_ms.is_none())
-            })
+            .find(|job| job.period == period_label && job.scheduled_bucket_end_ms.is_none())
             .map(|job| job.state.as_str());
         let windows = self.queue.windows(id)?;
         let coverage = if feed.uses_ledger_coverage() {
@@ -510,13 +647,7 @@ impl Api {
             FetcherName::BinanceKlines => crate::binance::capabilities(feed),
             FetcherName::UniswapV3 => crate::uniswap::capabilities(feed),
         });
-        if enabled == Some(true)
-            && jobs
-                .iter()
-                .find(|job| matches!(job.state.as_str(), "done" | "failed"))
-                .and_then(|job| job.error.as_deref())
-                .is_some_and(|error| error == glitch_collect::Error::RateLimited.to_string())
-        {
+        if enabled == Some(true) && rate_limited(jobs.iter().copied()) {
             drop(value.insert("follow_state".into(), json!("stalled")));
         }
         drop(value.insert("fetcher_capabilities".into(), json!(capabilities)));
@@ -580,6 +711,20 @@ impl Api {
         }
         Ok(Value::Object(value))
     }
+}
+
+fn rate_limited<'a>(mut jobs: impl Iterator<Item = &'a Job>) -> bool {
+    jobs.find(|job| matches!(job.state.as_str(), "done" | "failed"))
+        .and_then(|job| job.error.as_deref())
+        .is_some_and(|error| error == glitch_collect::Error::RateLimited.to_string())
+}
+
+fn dataset_row(mut row: Value, id: &str) -> Value {
+    // Keep the existing archive series key so the runner can continue using feed_id.
+    if let Value::Object(fields) = &mut row {
+        fields.insert("dataset_id".into(), json!(id));
+    }
+    row
 }
 
 fn ledger_coverage(
@@ -941,6 +1086,9 @@ mod serving_tests {
         ] {
             assert!(response.contains(header), "{header}");
         }
+        for path in ["/archive", "/archive/base"] {
+            assert!(request(path, "glitch.droak.sh")?.ends_with("\r\n\r\ndashboard"));
+        }
         let asset = request("/assets/app-B4A1Cd23.js", "glitch.droak.sh")?;
         assert!(asset.contains("Content-Type: text/javascript"));
         assert!(asset.ends_with("export {};"));
@@ -949,6 +1097,7 @@ mod serving_tests {
             "/studies/",
             "/assets/../index.html",
             "/feeds/%2e%2e",
+            "/archive/%2e%2e",
             "/assets/%2e%2e/index.html",
             "/assets/link.js",
             "/assets/missing.js",
