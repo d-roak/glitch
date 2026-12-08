@@ -19,11 +19,11 @@ All requests use GET and return `Cache-Control: no-store`. Missing or invalid pr
 | Route | Response |
 | --- | --- |
 | `/api/system/containers` | Array of running and stopped containers with name, image, state, available health status, creation time as Unix seconds and ports. `since`, `restarts`, `cpu`, and `memory` are null pending dedicated data sources. |
-| `/api/system/logs` | JSON object with `lines` (records with `timestamp`, `stream` and `text`), `truncated`, and `next_cursor`. |
-| `/api/system/logs?…&follow=1` | Server-sent events. Each default event has a JSON log record. The `end` event contains `status` (`complete`, `limit`, or `unavailable`) and a `next_cursor` on completion. |
+| `/api/system/logs` | JSON object with timestamped `lines` as strings, `truncated`, and a Unix-second string `cursor`. |
+| `/api/system/logs?…&follow=1` | Server-sent events. Each event contains a JSON page with string `lines` and a string `cursor`. The final `end` event has empty lines and a `status` of `complete`, `limit`, or `unavailable`. |
 | `/api/system/terminal` | `{configured, url}`. The operator supplies a separately authenticated HTTPS ttyd URL on another hostname. |
 
-The logs endpoint requires `source=container:<name>`. It resolves the exact name against a fresh inventory and requests logs by the daemon's immutable container ID. `since`, optional `until`, and `cursor` accept Unix seconds. Use `since` or `cursor`, with a one-hour default lookback and a 24-hour ceiling. `until` applies to snapshots. Snapshots stop at the current second if omitted. The returned cursor is a time boundary for forward refresh. Docker's tail window can omit older events on busy sources, and the cursor does not page back through history. Search `q` is a case-insensitive substring on the redacted window. `limit` defaults to 100 and permits 1–200 input records.
+The logs endpoint requires `source=container:<name>`. It resolves the exact name against a fresh inventory and requests logs by the daemon's immutable container ID. `since` accepts Unix seconds and the dashboard presets `15m`, `1h`, `24h`, and `7d`. The default lookback is one hour and the ceiling is seven days. The optional Unix-second `cursor` takes precedence within the selected range. Unix-second `until` applies to snapshots and defaults to the current second. The snapshot cursor marks its upper time boundary, even when the tail window omits older lines. During follow the cursor advances at clean EOF. If paused before that or stopped by a cap, resuming may replay lines from the preceding cursor. Search `q` is a case-insensitive substring on the redacted window. `limit` defaults to 100 and permits 1–500 input records.
 
 The log reader accepts Docker's multiplexed stdout/stderr with timestamps and complete UTF-8 lines. It stops at 256 KiB incoming, 8 KiB per record, or the requested line limit. Raw TTY logs and unsupported drivers return an upstream error. After a snapshot, use its cursor to start follow near the current time. Follow requests run for up to ten seconds on Docker, with a bounded transport timeout, and share two slots. The listener accepts at most sixteen simultaneous connections and caps request headers at 8 KiB with a three-second deadline.
 
@@ -124,7 +124,13 @@ location ^~ /api/system/ {
     proxy_pass http://127.0.0.1:38740;
 }
 
-# Route pages through the authenticated dashboard as usual.
+# In a server with root set to the built dashboard:
+location = /system {
+    try_files /index.html =404;
+}
+location ^~ /system/ {
+    try_files /index.html =404;
+}
 ```
 
 Put only the following directive in the root-owned, mode-0600 nginx include. nginx overwrites any caller-supplied header of this name.

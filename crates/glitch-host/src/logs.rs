@@ -2,11 +2,9 @@ use std::collections::BTreeMap;
 use std::io::{self, Read};
 use std::time::{Duration, Instant};
 
-use serde_json::{Value, json};
-
 pub const FOLLOW_SECONDS: u64 = 10;
-const MAX_RANGE: u64 = 86_400;
-const MAX_LINES: usize = 200;
+const MAX_RANGE: u64 = 7 * 86_400;
+const MAX_LINES: usize = 500;
 const MAX_LINE_BYTES: usize = 8_192;
 const MAX_BYTES: usize = 256 * 1024;
 
@@ -32,14 +30,16 @@ impl Query {
         let name = name
             .strip_prefix("container:")
             .filter(|name| crate::docker::valid_name(name))?;
-        let start = fields.remove("since");
-        let cursor = fields.remove("cursor");
-        if start.is_some() && cursor.is_some() {
-            return None;
-        }
-        let since = match start.or(cursor) {
+        let start = match fields.remove("since").as_deref() {
+            Some("15m") => now.saturating_sub(900),
+            Some("1h") | None => now.saturating_sub(3600),
+            Some("24h") => now.saturating_sub(86_400),
+            Some("7d") => now.saturating_sub(MAX_RANGE),
             Some(value) => value.parse::<u64>().ok()?,
-            None => now.saturating_sub(3600),
+        };
+        let since = match fields.remove("cursor") {
+            Some(value) => value.parse::<u64>().ok()?,
+            None => start,
         };
         let until = match fields.remove("until") {
             Some(value) => Some(value.parse::<u64>().ok()?),
@@ -56,7 +56,8 @@ impl Query {
         };
         let search = fields.remove("q").map(|value| value.to_lowercase());
         if !fields.is_empty()
-            || !(now.saturating_sub(MAX_RANGE)..=now).contains(&since)
+            || !(now.saturating_sub(MAX_RANGE)..=now).contains(&start)
+            || !(start..=now).contains(&since)
             || until.is_some_and(|until| follow || !(since..=now).contains(&until))
             || !(1..=MAX_LINES).contains(&limit)
             || search
@@ -144,7 +145,7 @@ pub enum End {
 pub fn read(
     input: impl Read,
     query: &Query,
-    mut emit: impl FnMut(Value) -> io::Result<()>,
+    mut emit: impl FnMut(String) -> io::Result<()>,
 ) -> io::Result<End> {
     let deadline = Instant::now() + Duration::from_secs(if query.follow { 13 } else { 4 });
     let mut input = io::BufReader::new(input);
@@ -183,9 +184,8 @@ pub fn read(
             .as_ref()
             .is_none_or(|search| text.to_lowercase().contains(search))
         {
-            emit(
-                json!({"timestamp": timestamp, "stream": if stream == 1 { "stdout" } else { "stderr" }, "text": text}),
-            )?;
+            let stream = if stream == 1 { "stdout" } else { "stderr" };
+            emit(format!("{timestamp} [{stream}] {text}"))?;
         }
     }
     Ok(End::Limit)
@@ -230,18 +230,36 @@ mod tests {
             assert!(Query::parse(&format!("source={source}"), NOW).is_none());
         }
         for suffix in [
-            "limit=201",
+            "limit=501",
             "limit=0",
-            "since=1",
+            "since=100001",
             "until=100001",
             "follow=1&until=99999",
-            "cursor=99999&since=99999",
+            "cursor=99998&since=99999",
             "source=container:b",
             "details=true",
         ] {
             assert!(Query::parse(&format!("source=container:a&{suffix}"), NOW).is_none());
         }
         assert!(Query::parse("source=container%3Abridge_1&since=99800&until=99900", NOW).is_some());
+    }
+
+    #[test]
+    fn accepts_dashboard_time_ranges_and_follow_cursor() {
+        for since in ["15m", "1h", "24h", "7d"] {
+            let history = Query::parse(
+                &format!("source=container:bridge&q=&since={since}&limit=500"),
+                NOW,
+            );
+            assert!(history.is_some_and(|history| history.limit == 500 && !history.follow));
+            let follow = Query::parse(
+                &format!(
+                    "source=container:bridge&q=&since={since}&limit=500&cursor=99999&follow=1"
+                ),
+                NOW,
+            );
+            assert!(follow.is_some_and(|follow| follow.since == 99_999 && follow.follow));
+        }
     }
 
     #[test]
@@ -268,14 +286,14 @@ mod tests {
             })?,
             End::Complete
         );
-        assert_eq!(
-            view.first().map(|record| &record["text"]),
-            Some(&json!("ready for connections"))
+        assert!(
+            view.first()
+                .is_some_and(|line| line.ends_with(" [stdout] ready for connections"))
         );
         assert!(
             view.iter()
                 .skip(1)
-                .all(|record| record["text"] == "[redacted]")
+                .all(|line| line.ends_with(" [stdout] [redacted]"))
         );
         let query = Query::parse("source=container:bridge&q=quiet", NOW)
             .ok_or_else(|| io::Error::other("query"))?;

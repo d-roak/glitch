@@ -203,15 +203,21 @@ fn serve_logs(config: &Config, stream: &mut TcpStream, raw: Option<&str>) -> io:
     };
     if query.follow {
         stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\nX-Accel-Buffering: no\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n")?;
-        let end = logs::read(upstream, &query, |record| {
-            writeln!(stream, "data: {record}\n")
+        let cursor = query.since.to_string();
+        let end = logs::read(upstream, &query, |line| {
+            let page = json!({"lines": [line], "cursor": cursor});
+            writeln!(stream, "data: {page}\n")
         });
-        let event = match end {
-            Ok(logs::End::Complete) => json!({"status": "complete", "next_cursor": until}),
-            Ok(logs::End::Limit) => json!({"status": "limit"}),
-            Err(_) => json!({"status": "unavailable"}),
+        let (status, cursor) = match end {
+            Ok(logs::End::Complete) => (
+                "complete",
+                until.min(unix_seconds()?).max(query.since).to_string(),
+            ),
+            Ok(logs::End::Limit) => ("limit", cursor),
+            Err(_) => ("unavailable", cursor),
         };
-        return writeln!(stream, "event: end\ndata: {event}\n");
+        let page = json!({"lines": [], "cursor": cursor, "status": status});
+        return writeln!(stream, "event: end\ndata: {page}\n");
     }
     let mut lines = Vec::new();
     match logs::read(upstream, &query, |record| {
@@ -223,7 +229,7 @@ fn serve_logs(config: &Config, stream: &mut TcpStream, raw: Option<&str>) -> io:
             "200 OK",
             &json!({
                 "lines": lines, "truncated": end == logs::End::Limit,
-                "next_cursor": (end == logs::End::Complete).then_some(until)
+                "cursor": until.to_string()
             }),
         ),
         Err(_) => error(stream, "502 Bad Gateway"),
