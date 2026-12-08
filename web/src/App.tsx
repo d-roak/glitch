@@ -49,6 +49,8 @@ function feedId(path: string) {
 
 interface Snapshot extends FeedList {
   mode: string
+  demo: boolean
+  canCreateFeed: boolean
   feeds: FeedSummary[]
   jobs: Job[]
   cancelDisabledReason: string | null
@@ -89,13 +91,15 @@ export default function App() {
     let shouldPoll = false
     async function load() {
       try {
+        const dashboard = await api.connect()
+        if (closed) return
         const [list, live, [jobs, health, detail]] = await Promise.all([
-          archive ? api.list(period) : Promise.resolve(null),
-          mode === "Feeds" ? api.live() : Promise.resolve(null),
+          archive ? dashboard.list(period) : Promise.resolve(null),
+          mode === "Feeds" ? dashboard.live() : Promise.resolve(null),
           Promise.allSettled([
-            api.jobs(),
-            mode === "Feeds" ? api.health() : Promise.resolve({ feeds: [] }),
-            id ? (archive ? api.detail(id, period) : api.liveDetail(id)) : Promise.resolve(null),
+            dashboard.jobs(),
+            mode === "Feeds" ? dashboard.health() : Promise.resolve({ feeds: [] }),
+            id ? (archive ? dashboard.detail(id, period) : dashboard.liveDetail(id)) : Promise.resolve(null),
           ]),
         ])
         if (closed) return
@@ -103,7 +107,7 @@ export default function App() {
         if (jobs.status === "rejected") errors.push(`Jobs: ${message(jobs.reason)}`)
         if (health.status === "rejected") errors.push(`Health: ${message(health.reason)}`)
         setSnapshot({
-          mode, errors,
+          mode, errors, demo: dashboard.demo, canCreateFeed: dashboard.canCreateFeed,
           feeds: live?.feeds ?? [],
           datasets: list?.datasets ?? [],
           rangeStart: list?.rangeStart ?? null,
@@ -201,6 +205,7 @@ export default function App() {
           <section className="grid min-w-0 gap-4 p-3 sm:p-5" aria-labelledby="page-title">
             <h1 id="page-title" className="text-2xl font-semibold tracking-tight">{title}</h1>
             {research ? <Suspense fallback={<Skeleton className="h-64 w-full" />}><LabPage key={research} path={research} /></Suspense> : <>
+            {snapshot?.demo && <Alert role="status"><AlertTitle>DEMO DATA</AlertTitle><AlertDescription>Synthetic feed evidence and simulated jobs.</AlertDescription></Alert>}
             {snapshot?.mock && <Alert><AlertTitle>MOCK DATA</AlertTitle><AlertDescription>Provider responses are generated offline.</AlertDescription></Alert>}
             {stalled.length > 0 && <Alert variant="destructive">
               <CircleAlert aria-hidden="true" /><AlertTitle>Stalled feeds</AlertTitle>
@@ -217,17 +222,17 @@ export default function App() {
             {!snapshot && !loadError && <Skeleton className="h-64 w-full" />}
             {snapshot && !loadError && (jobsPage ? (
               <JobsPage retry={job => void mutate(String(job.id), async () => {
-                const result = await api.sync(job.feed, job.period)
+                const result = await (await api.connect()).sync(job.feed, job.period)
                 return `Backfill accepted as job #${result.job_id}.`
               })} jobs={snapshot.jobs} cancelRunning={snapshot.cancelRunning} cancelDisabledReason={snapshot.cancelDisabledReason} pending={pending !== null}
-                cancel={jobId => void mutate(String(jobId), async () => { const result = await api.cancel(jobId); return result === "requested" ? `Cancellation requested for job #${jobId}.` : `Cancelled job #${jobId}.` })} />
+                cancel={jobId => void mutate(String(jobId), async () => { const result = await (await api.connect()).cancel(jobId); return result === "requested" ? `Cancellation requested for job #${jobId}.` : `Cancelled job #${jobId}.` })} />
             ) : archive ? (
               <ArchivePage period={period} rangeStart={snapshot.rangeStart} rangeEnd={snapshot.rangeEnd} presets={snapshot.presets} setPeriod={value => { if (value !== period) { setPeriod(value); setSnapshot(null) } }} feeds={snapshot.datasets} jobs={snapshot.jobs} pending={pending}
                 open={id => navigate(`/archive/${encodeURIComponent(id)}`)}
-                sync={id => void mutate(id, async () => { const result = await api.sync(id, period); return `Backfill accepted as job #${result.job_id}.` })} />
+                sync={id => void mutate(id, async () => { const result = await (await api.connect()).sync(id, period); return `Backfill accepted as job #${result.job_id}.` })} />
             ) : (
               <FeedsPage feeds={snapshot.feeds} open={id => navigate(`/feeds/${encodeURIComponent(id)}`)}
-                addFeed={<AddFeed connectors={api.connectors} testEndpoint={snapshot.mock ? api.testEndpoint : undefined} create={async input => {
+                addFeed={snapshot.canCreateFeed && <AddFeed connectors={api.connectors} testEndpoint={snapshot.mock ? api.testEndpoint : undefined} create={async input => {
                   await api.create(input)
                   refresh(value => value + 1)
                 }} />} />

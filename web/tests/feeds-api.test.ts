@@ -234,3 +234,46 @@ test("loads live feeds without a historical period", async () => {
   })
   assert.deepEqual(await client.live(), { feeds: [], mock: true })
 })
+
+test("dashboard falls back only on feed discovery 404 and keeps demo jobs off the network", async () => {
+  const calls: string[] = []
+  let now = Date.parse("2026-12-08T12:00:00Z")
+  const client = createFeedsClient(async (path) => {
+    calls.push(String(path))
+    return json({ error: "unknown route" }, 404)
+  }, () => now)
+  const dashboard = await client.connect()
+  assert.equal(dashboard.demo, true)
+  const { feeds } = await dashboard.live()
+  assert.ok(feeds.some(feed => feed.follow_state === "live"))
+  assert.ok((await dashboard.health()).feeds.some(feed => feed.follow_state === "stalled"))
+  const archive = await dashboard.list("2026-12")
+  assert.deepEqual(new Set(archive.datasets.map(row => row.status)),
+    new Set(["complete", "partial", "syncing", "empty", "failed", "no-fetcher", "retention-limited", "stale"]))
+  const { job_id } = await dashboard.sync("binance-doge-15m", "2026-12")
+  assert.equal((await dashboard.jobs()).jobs.find(job => job.id === job_id)?.state, "queued")
+  assert.equal(await dashboard.cancel(job_id), "cancelled")
+  const { job_id: retried } = await dashboard.sync("binance-doge-15m", "2026-12")
+  now += 11_000
+  assert.equal((await dashboard.jobs()).jobs.find(job => job.id === retried)?.state, "done")
+  assert.equal((await dashboard.detail("binance-doge-15m", "2026-12")).status, "complete")
+  assert.ok((await dashboard.liveDetail("binance-btc-1m")).history?.length)
+  assert.equal(await client.connect(), dashboard)
+  assert.deepEqual(calls, ["/api/feeds"])
+})
+
+test("dashboard discovery preserves errors and uses the real API after successful discovery", async () => {
+  const calls: string[] = []
+  const client = createFeedsClient(async path => {
+    calls.push(String(path))
+    if (calls.length === 1) return json({ error: "service unavailable" }, 503)
+    if (path === "/api/feeds") return json({ feeds: [], mock: true })
+    return json({ error: "archive unavailable" }, 404)
+  })
+  await assert.rejects(client.connect(), /service unavailable/)
+  const dashboard = await client.connect()
+  assert.equal(dashboard.demo, false)
+  assert.deepEqual(await dashboard.live(), { feeds: [], mock: true })
+  await assert.rejects(dashboard.list("2026-12"), /archive unavailable/)
+  assert.deepEqual(calls, ["/api/feeds", "/api/feeds", "/api/datasets?period=2026-12"])
+})
