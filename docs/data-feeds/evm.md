@@ -26,10 +26,28 @@ is classified as a revert. Other well-formed error codes remain RPC errors.
 A transport rate-limit signal stops the ladder and marks its remaining
 samples unavailable. These exact-input observations cover only the requested
 sizes and do not imply an interpolated curve, executable bid/ask at a
-common base size, observed trades, or cumulative depth.
+common base size or cumulative depth.
+
+The response also includes one `swap_logs` observation per venue. The first
+fixture emits two synthetic swaps in both directions. The second fixture
+reports `not_supported` because it has no configured event source. The event
+source binds an emitter and token order independently of the quoter. The
+allowlisted event layout is the
+[Uniswap v3 Swap event ABI](https://github.com/Uniswap/v3-core/blob/main/contracts/interfaces/pool/IUniswapV3PoolEvents.sol).
+Sharing this event ABI says nothing about the venue's pricing mechanism.
+
+The log request filters by the pinned header hash, emitter and event topic.
+Returned logs must match the block and emitter, be non-removed and have
+unique log indices. Observations are sorted by log index. Amounts are positive
+decimal strings in raw token units, with direction derived from signed pool
+balance deltas. A successful empty block returns an empty list. Malformed or
+oversized batches are unavailable. Quote results survive log failures. A rate
+limit stops subsequent reads, including logs when it occurred during quoting.
+This is one-block fixture coverage. The logs do not establish execution costs
+or confirm the simulated quotes.
 
 The next steps are a bounded HTTPS transport with public-address validation,
-operator configuration and registry integration, pinned swap-log reads,
+operator configuration and registry integration, live swap-log collection,
 gas-cost accounting, and shared market API/dashboard wiring. Public AMM
 work needs exact tick traversal and reference tests for concentrated
 liquidity before v2 constant-product support. Hooks and other curves have no

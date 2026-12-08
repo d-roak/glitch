@@ -582,6 +582,7 @@ dependencies = [
  "glitch-num",
  "glitch-store",
  "glitch-web",
+ "num-bigint",
  "rusqlite",
  "serde",
  "serde_json",

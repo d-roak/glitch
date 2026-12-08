@@ -1896,5 +1896,13 @@ fn evm_quote_fixture_requires_mock_mode_and_authorized_origin() -> Result<()> {
         response.get("live_eligible"),
         Some(&serde_json::json!(false))
     );
+    let statuses: Vec<_> = response
+        .get("swap_logs")
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|row| row.get("status").and_then(serde_json::Value::as_str))
+        .collect();
+    assert_eq!(statuses, ["observed", "not_supported"]);
     Ok(())
 }

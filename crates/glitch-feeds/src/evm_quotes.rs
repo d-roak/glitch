@@ -1,6 +1,8 @@
 //! Bounded, exact-input quote sampling through an allowlisted EVM ABI.
 //! The HTTP route uses only the offline transport.
 
+mod swaps;
+
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -18,6 +20,7 @@ struct Venue<'a> {
     id: &'a str,
     contract: &'a str,
     abi: Abi,
+    swaps: Option<swaps::Source<'a>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -36,6 +39,7 @@ enum Read {
     BlockNumber,
     Block,
     Call,
+    Logs,
 }
 
 impl Read {
@@ -45,6 +49,7 @@ impl Read {
             Self::BlockNumber => "eth_blockNumber",
             Self::Block => "eth_getBlockByNumber",
             Self::Call => "eth_call",
+            Self::Logs => "eth_getLogs",
         }
     }
 }
@@ -155,6 +160,7 @@ struct QuoteBatch<'a> {
     block: Value,
     source_time_ms: u64,
     samples: Vec<QuoteRow<'a>>,
+    swap_logs: Vec<swaps::Batch<'a>>,
 }
 
 #[derive(Debug, Serialize)]
@@ -210,6 +216,10 @@ fn sample<'a>(
         .checked_mul(1000)
         .ok_or(Failure::InvalidResponse)?;
 
+    let block_hash = header
+        .get("hash")
+        .and_then(Value::as_str)
+        .filter(|hash| swaps::valid_hash(hash));
     let mut rows = Vec::new();
     let mut rate_limited = false;
     for venue in venues {
@@ -246,11 +256,23 @@ fn sample<'a>(
             }
         }
     }
+    let mut swap_logs = Vec::new();
+    for venue in venues {
+        let observation = swaps::observe(rpc, venue.swaps, block_hash, height, &mut rate_limited);
+        swap_logs.push(swaps::Batch {
+            venue: venue.id,
+            block: block.clone(),
+            block_hash: block_hash.map(str::to_owned),
+            source_time_ms,
+            observation,
+        });
+    }
     Ok(QuoteBatch {
         chain_id,
         block,
         source_time_ms,
         samples: rows,
+        swap_logs,
     })
 }
 
@@ -259,11 +281,17 @@ const MOCK_VENUES: [Venue<'static>; 2] = [
         id: "mock-pamm-a",
         contract: "0x0000000000000000000000000000000000000001",
         abi: Abi::QuoterV2 { fee_pips: 500 },
+        swaps: Some(swaps::Source::V3Swap {
+            contract: swaps::MOCK_CONTRACT,
+            token0: USDC,
+            token1: ETH,
+        }),
     },
     Venue {
         id: "mock-pamm-b",
         contract: "0x0000000000000000000000000000000000000002",
         abi: Abi::QuoterV2 { fee_pips: 3000 },
+        swaps: None,
     },
 ];
 
@@ -386,8 +414,9 @@ fn mock_rpc(request: Value) -> RpcResult<Value> {
         (Some("eth_getBlockByNumber"), [block, transactions])
             if block == "0x1500000" && transactions == false =>
         {
-            json!({"number": "0x1500000", "timestamp": "0x67748580"})
+            json!({"number": "0x1500000", "timestamp": "0x67748580", "hash": swaps::MOCK_BLOCK_HASH})
         }
+        (Some("eth_getLogs"), [filter]) => swaps::mock_logs(filter)?,
         (Some("eth_call"), [call, block]) if block == "0x1500000" => mock_call(call)?,
         _ => return Err(Failure::InvalidResponse),
     };
