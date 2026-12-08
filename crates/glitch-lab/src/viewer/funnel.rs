@@ -85,6 +85,9 @@ pub(super) fn render(records: &[Record]) -> Result<String, super::ViewerError> {
             }
             let n = started.get(digest).copied();
             let status = match (verdict, n, survivor) {
+                (Some(verdict), _, _) if verdict["status"] == "CONTAMINATED" => {
+                    "CONTAMINATED · exploratory only"
+                }
                 (_, _, true) => "Passed",
                 (Some(_), _, false) => "Rejected",
                 (None, Some(_), false) => "Started · verdict missing",
@@ -101,24 +104,37 @@ pub(super) fn render(records: &[Record]) -> Result<String, super::ViewerError> {
                 html_text(&idea.failure_mode),
                 n.map_or_else(String::new, |n| format!(" · at trial start: {n}"))
             )?;
+            if let (Some(model), Some(cutoff)) = (&idea.proposer_model, idea.knowledge_cutoff) {
+                write!(
+                    rows,
+                    "<p>Proposer <strong>{}</strong> · Knowledge cutoff <code>{cutoff}</code> (UTC Unix ms)</p>",
+                    html_text(model)
+                )?;
+            } else {
+                rows.push_str(
+                    "<p>Proposer knowledge cutoff unavailable in legacy journal record.</p>",
+                );
+            }
             if let Some(gates) = gates {
                 rows.push_str("<ul>");
                 for (key, label) in GATES {
                     if let Some(gate) = gates.get(key).filter(|_| !passed(key)) {
                         let reason = gate["reason"].as_str().unwrap_or("Threshold missed");
-                        write!(rows, "<li>{label} · {}</li>", html_text(reason))?;
+                        let flag = contamination_flag(gate);
+                        write!(rows, "<li>{label} · {flag}{}</li>", html_text(reason))?;
                         if key == "look_ahead" {
                             rows.push_str("<li>Failed delayed replay checks<ul>");
                             for (shifted_key, shifted_label) in GATES {
                                 let Some(shifted) = gate["shifted_gates"].get(shifted_key) else {
                                     continue;
                                 };
-                                if shifted["status"] == "FAIL" {
+                                if shifted["status"] != "PASS" {
                                     let reason =
                                         shifted["reason"].as_str().unwrap_or("Threshold missed");
+                                    let flag = contamination_flag(shifted);
                                     write!(
                                         rows,
-                                        "<li>{shifted_label} · {}</li>",
+                                        "<li>{shifted_label} · {flag}{}</li>",
                                         html_text(reason)
                                     )?;
                                 }
@@ -158,6 +174,14 @@ pub(super) fn render(records: &[Record]) -> Result<String, super::ViewerError> {
     Ok(html)
 }
 
+fn contamination_flag(gate: &serde_json::Value) -> &'static str {
+    if gate["status"] == "CONTAMINATED" {
+        "CONTAMINATED · "
+    } else {
+        ""
+    }
+}
+
 #[allow(
     clippy::disallowed_types,
     clippy::float_arithmetic,
@@ -180,7 +204,7 @@ fn render_ladder(rows: &mut String, gate: &serde_json::Value) -> std::fmt::Resul
         text(&value["best_rule"]),
         text(&value["excess_net"]),
         text(
-            &gate["threshold"]
+            gate["threshold"]
                 .get("excess_net_gt")
                 .unwrap_or(&serde_json::Value::Null)
         )

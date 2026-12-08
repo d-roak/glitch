@@ -25,6 +25,8 @@ pub(crate) struct Declaration {
     #[serde(skip_serializing_if = "Option::is_none")]
     ladder_margin: Option<String>,
     author: String,
+    pub(crate) proposer_model: String,
+    pub(crate) knowledge_cutoff: u64,
     source: String,
     first_open_ms: u64,
     bar_ms: u64,
@@ -36,7 +38,7 @@ pub(crate) struct Declaration {
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error(
-        "expected a single-cell gate declaration with the fixed thresholds and baseline ladder, nonnegative ladder margin, valid coverage and archive hashes"
+        "expected a single-cell gate declaration with the fixed thresholds and baseline ladder, nonnegative ladder margin, valid proposer metadata, coverage and archive hashes"
     )]
     Declaration,
     #[error(transparent)]
@@ -75,6 +77,7 @@ fn declaration(study: &StudyDeclaration) -> Result<&Declaration, Error> {
             .any(|(name, value)| study.thresholds().get(*name).map(String::as_str) != Some(*value))
         || gate.author.trim().is_empty()
         || gate.author.trim() != gate.author
+        || !gate.has_valid_proposer()
         || gate.bars < 20
         || [&gate.development_sha256, &gate.holdout_sha256]
             .iter()
@@ -102,6 +105,12 @@ impl Declaration {
             return Err(Error::Declaration);
         }
         Ok(value)
+    }
+
+    pub(crate) fn has_valid_proposer(&self) -> bool {
+        !self.proposer_model.trim().is_empty()
+            && self.proposer_model.trim() == self.proposer_model
+            && (1..(1 << 53)).contains(&self.knowledge_cutoff)
     }
 
     fn development_bars(&self) -> u64 {
@@ -177,12 +186,30 @@ pub fn run(
     } else {
         Err("development_unavailable")
     };
-    let mut baseline = gates(study, declaration, &development, &holdout, n, false);
+    let windows = development
+        .as_ref()
+        .ok()
+        .and_then(|replay| windows(study, declaration, replay.baseline.len()));
+    let mut baseline = gates(
+        declaration,
+        &development,
+        &holdout,
+        n,
+        false,
+        windows.as_ref(),
+    );
     baseline.insert(
         "beats-ladder".into(),
-        ladder_gate(study, declaration, &development, margin),
+        ladder_gate(declaration, &development, margin, windows.as_ref()),
     );
-    let shifted = gates(study, declaration, &development, &holdout, n, true);
+    let shifted = gates(
+        declaration,
+        &development,
+        &holdout,
+        n,
+        true,
+        windows.as_ref(),
+    );
     let passed = |gates: &Map<String, Value>| {
         !gates.is_empty()
             && gates
@@ -190,6 +217,10 @@ pub fn run(
                 .all(|gate| gate.get("status").and_then(Value::as_str) == Some("PASS"))
     };
     let shifted_passes = passed(&shifted);
+    let contaminated =
+        |gates: &Map<String, Value>| gates.values().any(|gate| gate["status"] == "CONTAMINATED");
+    let shifted_status = verdict_status(shifted_passes, contaminated(&shifted));
+    let contamination = contaminated(&baseline) || contaminated(&shifted);
     let passes = shifted_passes && passed(&baseline);
     let mut gates = baseline;
     gates.insert(
@@ -197,7 +228,7 @@ pub fn run(
         json!({
             "value": shifted_passes,
             "threshold": {"shift_bars": 1, "fill": "next_open", "required": "PASS"},
-            "status": if shifted_passes { "PASS" } else { "FAIL" },
+            "status": shifted_status,
             "shifted_gates": shifted
         }),
     );
@@ -208,8 +239,10 @@ pub fn run(
     });
     let verdict = json!({
         "version": 2,
-        "status": if passes { "PASS" } else { "FAIL" },
+        "status": verdict_status(passes, contamination),
         "author": declaration.author,
+        "proposer_model": declaration.proposer_model,
+        "knowledge_cutoff": declaration.knowledge_cutoff,
         "inputs_sha256": sha256_hex(inputs.to_string().as_bytes()),
         "inputs": inputs,
         "n_trials_to_date": n,
@@ -357,11 +390,17 @@ fn total(mut values: impl Iterator<Item = Dec>) -> Option<Dec> {
     })
 }
 
+struct WalkForwardWindow {
+    start_ms: u64,
+    rows: Range<usize>,
+    has_training: bool,
+}
+
 fn windows(
     study: &StudyDeclaration,
     declaration: &Declaration,
     len: usize,
-) -> Option<[Range<usize>; 6]> {
+) -> Option<[WalkForwardWindow; 6]> {
     let labels = (1..=u64::try_from(len).ok()?)
         .map(|bar| {
             Some(Interval {
@@ -377,10 +416,11 @@ fn windows(
             let [block] = split.test.as_slice() else {
                 return None;
             };
-            if split.train.is_empty() {
-                return None;
-            }
-            Some(block.rows.clone())
+            Some(WalkForwardWindow {
+                start_ms: labels.get(block.rows.start)?.start_ms,
+                rows: block.rows.clone(),
+                has_training: !split.train.is_empty(),
+            })
         })
         .collect::<Option<Vec<_>>>()?
         .try_into()
@@ -395,20 +435,23 @@ fn window_returns(periods: &[Period], windows: &[Range<usize>]) -> Option<Vec<De
 }
 
 fn ladder_gate(
-    study: &StudyDeclaration,
     declaration: &Declaration,
     development: &Result<Replay, &'static str>,
     margin: Dec,
+    windows: Option<&[WalkForwardWindow; 6]>,
 ) -> Value {
     let comparison = development.as_ref().ok().and_then(|replay| {
-        let blocks = windows(study, declaration, replay.baseline.len())?;
+        let blocks = windows?
+            .iter()
+            .map(|window| window.has_training.then(|| window.rows.clone()))
+            .collect::<Option<Vec<_>>>()?;
         ladder::compare(
             &window_returns(&replay.baseline, &blocks)?,
             &ladder::replay(&replay.prices)?,
             &blocks,
         )
     });
-    gate_value(
+    let mut gate = gate_value(
         comparison,
         json!({"excess_net_gt": margin.to_canonical_string(), "declared_rules": ladder::RULES}),
         |score| Dec::parse(&score.excess_net).is_ok_and(|excess| excess.compare(&margin).is_gt()),
@@ -417,7 +460,39 @@ fn ladder_gate(
             .err()
             .copied()
             .unwrap_or("ladder_unavailable"),
-    )
+    );
+    flag_contamination(
+        &mut gate,
+        windows.is_some_and(|windows| {
+            windows
+                .iter()
+                .any(|window| window.start_ms < declaration.knowledge_cutoff)
+        }),
+    );
+    Value::Object(gate)
+}
+
+fn verdict_status(pass: bool, contaminated: bool) -> &'static str {
+    if contaminated {
+        "CONTAMINATED"
+    } else if pass {
+        "PASS"
+    } else {
+        "FAIL"
+    }
+}
+
+fn flag_contamination(gate: &mut Map<String, Value>, contaminated: bool) {
+    if contaminated {
+        gate.insert("status".into(), json!("CONTAMINATED"));
+        if let Some(reason) = gate.insert(
+            "reason".into(),
+            json!("Evaluation starts before the proposer knowledge cutoff"),
+        ) && !reason.is_null()
+        {
+            gate.insert("unavailable_reason".into(), reason);
+        }
+    }
 }
 
 fn gate_value<T: Serialize>(
@@ -425,24 +500,24 @@ fn gate_value<T: Serialize>(
     threshold: Value,
     passes: impl FnOnce(&T) -> bool,
     reason: &str,
-) -> Value {
+) -> Map<String, Value> {
     let pass = value.as_ref().is_some_and(passes);
     let unavailable = value.is_none();
-    json!({
-        "value": value,
-        "threshold": threshold,
-        "status": if pass { "PASS" } else { "FAIL" },
-        "reason": unavailable.then_some(reason),
-    })
+    Map::from_iter([
+        ("value".into(), json!(value)),
+        ("threshold".into(), threshold),
+        ("status".into(), json!(verdict_status(pass, false))),
+        ("reason".into(), json!(unavailable.then_some(reason))),
+    ])
 }
 
 fn gates(
-    study: &StudyDeclaration,
     declaration: &Declaration,
     development: &Result<Replay, &'static str>,
     holdout: &Result<Replay, &'static str>,
     n: u32,
     shifted: bool,
+    windows: Option<&[WalkForwardWindow; 6]>,
 ) -> Map<String, Value> {
     fn periods<'a>(
         replay: &'a Result<Replay, &'static str>,
@@ -460,16 +535,30 @@ fn gates(
     let held = periods(holdout, shifted);
     let full_sample = dev.and_then(sample);
     let doubled = dev.and_then(|rows| total(rows.iter().map(|row| row.stressed)));
-    let splits = dev.and_then(|rows| {
+    let starts = windows.map(|windows| windows.each_ref().map(|window| window.start_ms));
+    let cutoff = declaration.knowledge_cutoff;
+    let contaminated = starts.map(|starts| starts.map(|start| start < cutoff));
+    let profitable: Option<[bool; 6]> = windows.and_then(|windows| {
         let zero = Dec::parse("0").ok()?;
-        let totals = window_returns(rows, &windows(study, declaration, rows.len())?)?;
-        Some(
-            totals
-                .into_iter()
+        let rows = dev?;
+        windows
+            .iter()
+            .map(|window| {
+                if !window.has_training {
+                    return None;
+                }
+                total(
+                    rows.get(window.rows.clone())?
+                        .iter()
+                        .map(|period| period.net),
+                )
                 .map(|net| net.compare(&zero).is_gt())
-                .collect::<Vec<_>>(),
-        )
+            })
+            .collect::<Option<Vec<_>>>()?
+            .try_into()
+            .ok()
     });
+    let holdout_start = declaration.time(declaration.development_bars()).ok();
     let t = full_sample
         .as_ref()
         .map(SharpeSample::t_statistic)
@@ -486,34 +575,46 @@ fn gates(
         })
         .filter(|dsr| dsr.is_finite());
     let dev_reason = development.as_ref().err().copied();
-    let walk_forward = gate_value(
-        splits
-            .as_ref()
-            .map(|values| values.iter().filter(|pass| **pass).count()),
+    let mut walk_forward = gate_value(
+        profitable.map(|values| values.into_iter().filter(|pass| *pass).count()),
         json!({"windows": 6, "profitable_gte": 5}),
         |count| *count >= 5,
         dev_reason.unwrap_or("invalid_splits"),
     );
-    let mut result = json!({
+    walk_forward.insert("profitable_by_window".into(), json!(profitable));
+    walk_forward.insert("start_ms_by_window".into(), json!(starts));
+    walk_forward.insert("contaminated_by_window".into(), json!(contaminated));
+    flag_contamination(
+        &mut walk_forward,
+        contaminated.is_some_and(|windows| windows.contains(&true)),
+    );
+    let mut unseen_data = gate_value(
+        held.and_then(sample).map(|s| s.sharpe()),
+        json!({"last_percent": 30, "sharpe_gte": 0.5}),
+        |s| *s >= 0.5,
+        holdout
+            .as_ref()
+            .err()
+            .copied()
+            .unwrap_or("undefined_sharpe"),
+    );
+    unseen_data.insert("start_ms".into(), json!(holdout_start));
+    flag_contamination(
+        &mut unseen_data,
+        holdout_start.is_some_and(|start| start < cutoff),
+    );
+    let result = json!({
         "sample_size": gate_value(dev.map(|rows| rows.iter().filter(|row| row.traded).count()),
             json!({"minimum_round_trips": 100}), |count| *count >= 100, dev_reason.unwrap_or("unavailable")),
         "costs": gate_value(doubled.map(|net| net.to_canonical_string()),
             json!({"multiplier": 2, "net_return_gt": "0"}), |_| doubled.zip(Dec::parse("0").ok())
                 .is_some_and(|(net, zero)| net.compare(&zero).is_gt()), dev_reason.unwrap_or("invalid_total")),
-        "unseen_data": gate_value(held.and_then(sample).map(|s| s.sharpe()),
-            json!({"last_percent": 30, "sharpe_gte": 0.5}), |s| *s >= 0.5,
-            holdout.as_ref().err().copied().unwrap_or("undefined_sharpe")),
+        "unseen_data": unseen_data,
         "walk_forward": walk_forward,
         "significance": gate_value(t, json!({"t_gt": 3.0}), |t| *t > 3.0, dev_reason.unwrap_or("undefined_t")),
         "selection_bias": gate_value(dsr, json!({"dsr_gte": 0.95}), |dsr| *dsr >= 0.95,
             dev_reason.unwrap_or("undefined_dsr")),
     });
-    if let Some(window) = result
-        .get_mut("walk_forward")
-        .and_then(Value::as_object_mut)
-    {
-        window.insert("profitable_by_window".into(), json!(splits));
-    }
     match result {
         Value::Object(gates) => gates,
         _ => Map::new(),

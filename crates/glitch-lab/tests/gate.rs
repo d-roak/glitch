@@ -71,7 +71,13 @@ fn archive(n: usize, mut seed: u32, strategy: Strategy) -> Vec<u8> {
     serde_json::to_vec(&rows).unwrap()
 }
 
-fn study(id: &str, development: &[u8], holdout: &[u8], margin: &str) -> StudyDeclaration {
+fn study(
+    id: &str,
+    development: &[u8],
+    holdout: &[u8],
+    margin: &str,
+    cutoff: u64,
+) -> StudyDeclaration {
     StudyDeclaration::from_toml(&format!(
         r#"
 id = "{id}"
@@ -103,6 +109,8 @@ deflated_sharpe = "0.95"
 baseline_ladder = ["always_long", "sma_2_8", "sma_4_16", "momentum_4", "mean_reversion_8", "breakout_8", "random_direction"]
 ladder_margin = "{margin}"
 author = "test"
+proposer_model = "synthetic-proposer"
+knowledge_cutoff = {cutoff}
 source = "synthetic"
 first_open_ms = 1000
 bar_ms = 1
@@ -117,23 +125,23 @@ holdout_sha256 = "{}"
 }
 
 fn run(root: &Path, seed: u32, strategy: Strategy, repeat: bool, corrupt: bool) -> Value {
-    run_with_margin(root, seed, strategy, repeat, corrupt, "0")
+    run_with_options(root, seed, strategy, repeat, corrupt, ("0", 1038))
 }
 
-fn run_with_margin(
+fn run_with_options(
     root: &Path,
     seed: u32,
     strategy: Strategy,
     repeat: bool,
     corrupt: bool,
-    margin: &str,
+    (margin, cutoff): (&str, u64),
 ) -> Value {
     let development = archive(280, seed, strategy);
     let holdout = archive(120, seed + 1, strategy);
     let registry = root.join("registry.sqlite3");
     let artifacts = ArtifactStore::new(root);
     let id = if repeat { "repeat" } else { "first" };
-    let study = study(id, &development, &holdout, margin);
+    let study = study(id, &development, &holdout, margin, cutoff);
     let mut registry_writer = Registry::open_rw(&registry).unwrap();
     let idea = Idea {
         id: id.into(),
@@ -141,7 +149,20 @@ fn run_with_margin(
         hypothesis: "An edge <persists>".into(),
         rationale: "Signals may be serially correlated".into(),
         failure_mode: "The edge may vanish after costs".into(),
+        proposer_model: Some("synthetic-proposer".into()),
+        knowledge_cutoff: Some(cutoff),
     };
+    let mismatched = Idea {
+        knowledge_cutoff: Some(cutoff + 1),
+        ..idea.clone()
+    };
+    assert!(mismatched.write(&study, &mut registry_writer, 0).is_err());
+    let missing = Idea {
+        proposer_model: None,
+        knowledge_cutoff: None,
+        ..idea.clone()
+    };
+    assert!(missing.write(&study, &mut registry_writer, 0).is_err());
     idea.write(&study, &mut registry_writer, 0).unwrap();
     let duplicate = Idea {
         id: "another".into(),
@@ -255,6 +276,8 @@ fn corrupt_development_fails_without_burning_holdout() {
     let root = tempfile::tempdir().unwrap();
     let result = run(root.path(), 42, Strategy::PersistentEdge, false, true);
     assert_eq!(result["status"], "FAIL");
+    assert_eq!(result["n_trials_to_date"], 8);
+    assert_eq!(result["gates"]["beats-ladder"]["value"], Value::Null);
     let registry = root.path().join("registry.sqlite3");
     let inspection = InspectionLedger::open(&registry, "owner").unwrap();
     assert_eq!(inspection.events().unwrap().len(), 3); // seal, unseal, development read
@@ -304,19 +327,19 @@ fn tying_the_best_baseline_is_rejected() {
 #[test]
 fn margin_is_strict_and_ladder_cannot_be_cherry_picked() {
     let root = tempfile::tempdir().unwrap();
-    let result = run_with_margin(
+    let result = run_with_options(
         root.path(),
         42,
         Strategy::PersistentTimingEdge,
         false,
         false,
-        "0.03261",
+        ("0.03261", 1038),
     );
     let ladder = &result["gates"]["beats-ladder"];
     assert_eq!(ladder["value"]["excess_net"], "0.03261");
     assert_eq!(ladder["status"], "FAIL");
 
-    let study = study("invalid", b"[]", b"[]", "0");
+    let study = study("invalid", b"[]", b"[]", "0", 1038);
     let json = study.canonical_json().replace(",\"random_direction\"", "");
     let truncated = StudyDeclaration::from_json(json.as_bytes()).unwrap();
     assert_ne!(truncated.sha256(), study.sha256());
@@ -324,4 +347,80 @@ fn margin_is_strict_and_ladder_cannot_be_cherry_picked() {
         gate::freeze(&truncated, &ArtifactStore::new(root.path())),
         Err(gate::Error::Declaration)
     ));
+}
+
+#[test]
+fn holdout_before_cutoff_is_exploratory_even_when_profitable() {
+    let root = tempfile::tempdir().unwrap();
+    let result = run_with_options(
+        root.path(),
+        42,
+        Strategy::PersistentEdge,
+        false,
+        false,
+        ("0", 1281),
+    );
+    assert_eq!(result["status"], "CONTAMINATED");
+    assert_eq!(result["gates"]["unseen_data"]["status"], "CONTAMINATED");
+    assert!(result["gates"]["unseen_data"]["value"].as_f64().unwrap() >= 0.5);
+    assert_eq!(
+        result["gates"]["look_ahead"]["shifted_gates"]["unseen_data"]["status"],
+        "CONTAMINATED"
+    );
+    assert_eq!(result["live_eligible"], false);
+}
+
+#[test]
+fn overlapping_walk_forward_window_blocks_a_clean_holdout_from_passing_overall() {
+    let root = tempfile::tempdir().unwrap();
+    let result = run_with_options(
+        root.path(),
+        42,
+        Strategy::PersistentEdge,
+        false,
+        false,
+        ("0", 1039),
+    );
+    assert_eq!(result["status"], "CONTAMINATED");
+    assert_eq!(result["gates"]["unseen_data"]["status"], "PASS");
+    let walk = &result["gates"]["walk_forward"];
+    assert_eq!(walk["status"], "CONTAMINATED");
+    assert_eq!(result["gates"]["beats-ladder"]["status"], "CONTAMINATED");
+    assert_eq!(walk["start_ms_by_window"][0], 1038);
+    assert_eq!(
+        walk["contaminated_by_window"],
+        json!([true, false, false, false, false, false])
+    );
+    let viewer = Viewer::open(&root.path().join("registry.sqlite3"), None, None).unwrap();
+    assert!(viewer.funnel_html().contains("first · CONTAMINATED"));
+    assert!(viewer.funnel_html().contains("Walk-forward · CONTAMINATED"));
+}
+
+#[test]
+fn legacy_journal_records_still_render() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("registry.sqlite3");
+    let registry = Registry::open_rw(&path).unwrap();
+    registry
+        .append(
+            Table::LedgerEntries,
+            0,
+            &json!({
+                "declaration_sha256": "a".repeat(64),
+                "event": {
+                    "event": "idea_written",
+                    "idea": {"id": "legacy", "run": "synthetic", "hypothesis": "h",
+                        "rationale": "r", "failure_mode": "f"},
+                    "inputs": {},
+                    "n_trials_to_date": 0
+                }
+            }),
+        )
+        .unwrap();
+    let viewer = Viewer::open(&path, None, None).unwrap();
+    assert!(
+        viewer
+            .funnel_html()
+            .contains("Proposer knowledge cutoff unavailable in legacy journal record.")
+    );
 }
