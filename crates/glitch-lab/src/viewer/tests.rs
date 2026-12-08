@@ -43,6 +43,12 @@ fn dashboard_trial_appears_in_runs_and_ledger() {
         api_json(&viewer, "runs").pointer("/runs/0/study"),
         Some(&json!("Dashboard backtest"))
     );
+    for endpoint in ["runs", "studies"] {
+        assert_eq!(
+            api_json(&viewer, endpoint).pointer("/runs/0/strategy_id"),
+            Some(&json!("breakout"))
+        );
+    }
     let detail = api_json(&viewer, "runs/1");
     assert_eq!(detail.get("strategy_id"), Some(&json!("breakout")));
     assert_eq!(detail.get("trial_number"), Some(&json!(1)));

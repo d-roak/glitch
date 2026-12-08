@@ -54,6 +54,17 @@ Open `/strategies/lab/1` or `/strategies?view=gates` on the listener address. Th
 the input files through its regular report readers and labels the responses
 and dashboard as mock. Use a fresh directory to seed again.
 
+### Strategy evidence
+
+A dashboard strategy's Evidence tab links to the read-only Lab records with the
+same recorded strategy ID. The Backtests tab keeps the dashboard's job history
+and result comparison. Registry records mirrored from dashboard backtests are
+labelled in the catalog's Backtests view and are excluded from Imported studies.
+
+Native Lab studies show journaled gate results and trial entries for the exact
+declaration hash in Evidence. Inspection records describe data windows and are
+labelled registry-wide. Imported studies retain their archived evidence.
+
 ### Container operations
 
 The Containers sidebar opens `/containers`. Each inventory row opens
