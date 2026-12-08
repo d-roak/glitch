@@ -64,3 +64,7 @@ The [first recording](docs/experiments/ticks-001.md) saved 328,156 records acros
 Python techniques produce research signals for the Rust replay engine.
 Read the [architecture](docs/architecture.md), [research documentation](docs/README.md)
 and [operator rules](AGENTS.md). Historical study results confer no live execution eligibility.
+
+## License
+
+Copyright (C) 2026 Oak. Glitch is free software under the [GNU General Public License v3.0](LICENSE) (SPDX `GPL-3.0-only`). It comes with no warranty. Research code and results are for paper and offline study; nothing here is investment advice.
