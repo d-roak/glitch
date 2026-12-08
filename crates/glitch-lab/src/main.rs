@@ -7,6 +7,7 @@ use glitch_lab::{
     evidence::TrialLedger, maker_report, series_quality::Report, study::StudyDeclaration,
 };
 
+mod declare_command;
 mod gate_command;
 mod golden;
 mod idea_command;
@@ -15,6 +16,19 @@ mod solana_fills;
 
 fn main() -> ExitCode {
     let mut args = std::env::args_os().skip(1).peekable();
+    if args.peek().is_some_and(|command| command == "declare") {
+        let options: Vec<_> = args.skip(1).map(PathBuf::from).collect();
+        return match declare_command::run(&options) {
+            Ok(output) => {
+                println!("{output}");
+                ExitCode::SUCCESS
+            }
+            Err(error) => {
+                eprintln!("glitch-lab: {error}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     if args.peek().is_some_and(|command| command == "golden") {
         let options: Vec<_> = args.skip(1).map(PathBuf::from).collect();
         let root = match options.as_slice() {
@@ -202,6 +216,7 @@ fn main() -> ExitCode {
     eprintln!("       glitch-lab golden check [golden-directory]");
     eprintln!("Usage: glitch-lab import-legacy <checkout> <registry-directory>");
     eprintln!("       glitch-lab sharpe-report <declaration.toml> <registry.sqlite3>");
+    eprintln!("       {}", declare_command::USAGE);
     eprintln!("       {MULTITEST_USAGE}");
     eprintln!("       {}", solana_fills::USAGE);
     eprintln!("       {}", polymarket_costs::USAGE);

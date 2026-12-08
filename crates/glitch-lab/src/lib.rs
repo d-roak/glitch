@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 pub mod catalog;
 pub mod code_manifest;
 pub mod compare;
+pub mod declaration;
 pub mod evidence;
 pub mod gate;
 pub mod legacy;
