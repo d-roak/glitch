@@ -196,3 +196,44 @@ Venue sampling, an independently verified archive, simultaneous books,
 dated depth and fee allowances, and a declared chronological trial ledger
 remain outside this benchmark. Any future Hyperliquid inputs must be
 explicitly identified as proxies.
+
+## Paired execution-risk sensitivity
+
+In Rust, declare an `ExecutionRiskGrid` of explicit decimal probability points
+and a collateral cost per attempt that incurs a chain revert. Evaluate the grid
+against `PairedBooks::CompleteSet` or `PairedBooks::ThresholdDominance` with the
+existing clip, buffer and quote-time inputs. The typed report carries the engine
+ID, pair and quote-time inputs, plus an ordered row for each declared point.
+Rows retain negative and zero EV, a failed floor or buffer gate, and pricing
+errors such as insufficient bid depth. All quantities, fees, probabilities and
+outputs are decimal. This API has no serialized configuration or CLI surface.
+
+The paired plan supplies the after-fee payout floor. When only one leg settles,
+the unwind sells that token into its own bid side, consuming the best levels
+first. Proceeds round down to six decimal places and the existing taker fee
+rounds up per level. Stranded loss is the greater of zero and entry cost minus
+net sale proceeds. Both legs must have sufficient bid depth for the full clip.
+A snapshot prices a counterfactual unwind at displayed depth. Later bid depth
+and actual fills are unobserved.
+
+By linearity of expectation, multiply the paired plan's net floor by the
+probability of both legs settling, then subtract each leg's unwind loss times
+the probability of only that leg settling. Subtract the incremental revert
+cost times the probability of a revert. These are unconditional probabilities
+for one paired attempt. The two one-leg outcomes and the both-settled outcome
+are mutually exclusive. A revert may overlap a one-leg outcome, in which
+case both charges apply. Attempts with no settlement and no revert contribute
+zero. Only strictly positive EV on an available plan marks a paper candidate.
+
+The depth walk follows the distinction between ask costs and bid proceeds in
+[Gebele, Mutzel and Matthes](https://arxiv.org/html/2608.00666v1). The separation
+of off-chain matching and chain reverts follows the transaction lifecycle in
+[Shen et al.](https://arxiv.org/html/2606.16852v2). The EV is a deterministic
+accounting adaptation of those mechanisms. The grid probabilities and
+incremental revert cost are scenario inputs with no empirical estimates.
+
+Multi-strike optimization and the monotone KL diagnostic remain out of this
+slice. The checked [Chainlink opening-price rule](https://docs.polymarket.com/changelog/predictions)
+and [hourly Binance example](https://polymarket.com/event/bitcoin-up-or-down-september-14-2026-4pm-et)
+use the opening reference for the named window. A set of three distinct
+strikes sharing a verified in-scope settlement rule was not established.

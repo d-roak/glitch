@@ -4,6 +4,11 @@
 use dec::{Context, Rounding};
 pub mod binary_book;
 mod costs;
+mod execution_risk;
+pub use execution_risk::{
+    EXECUTION_RISK_ENGINE_ID, ExecutionRiskGrid, ExecutionRiskPricing, ExecutionRiskReport,
+    ExecutionRiskRow, PairedBooks, RiskPoint,
+};
 mod paper;
 pub use costs::{COST_GRID_ENGINE_ID, CostGrid, CostMetrics, CostReport, CostRole, CostRow};
 mod settlement;
@@ -28,6 +33,7 @@ pub enum Error {
     Book,
     OrderSize,
     Depth,
+    ExitDepth,
     Buffer,
     Portfolio,
     Probability,
@@ -45,6 +51,7 @@ impl std::fmt::Display for Error {
             Self::Book => "book levels are crossed, duplicated, misordered, or exceed the limit",
             Self::OrderSize => "shares must meet the market minimum and two-decimal precision",
             Self::Depth => "insufficient ask depth for the requested shares",
+            Self::ExitDepth => "insufficient bid depth to unwind a stranded leg",
             Self::Buffer => "buffer per share exceeds one collateral unit",
             Self::Portfolio => "paper entries violate tranche, chronology, or cash limits",
             Self::Settlement => "invalid settlement terms, lifecycle event, or redemption amount",
