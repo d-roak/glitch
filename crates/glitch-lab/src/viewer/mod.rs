@@ -198,14 +198,20 @@ impl Viewer {
         for row in registry.records(Table::Runs)? {
             let Some(declaration) = read_declaration(&row)? else {
                 let payload: serde_json::Value = serde_json::from_str(&row.payload_json)?;
-                if payload["kind"].as_str() == Some(crate::evidence::dashboard::KIND) {
+                if payload.get("kind").and_then(serde_json::Value::as_str)
+                    == Some(crate::evidence::dashboard::KIND)
+                {
                     let id = row.id;
-                    let outcome = payload["identity"]
-                        .as_str()
+                    let outcome = payload
+                        .get("identity")
+                        .and_then(serde_json::Value::as_str)
                         .and_then(|id| dashboard_outcomes.get(id));
                     let evidence = unverified(
                         false,
-                        payload["provenance"]["mock"].as_bool().unwrap_or(false),
+                        payload
+                            .pointer("/provenance/mock")
+                            .and_then(serde_json::Value::as_bool)
+                            .unwrap_or(false),
                     );
                     let summary = RunSummary {
                         id: id.to_string(),
@@ -221,9 +227,9 @@ impl Viewer {
                             "kind": "dashboard",
                             "summary": summary,
                             "live_eligible": false,
-                            "strategy_id": payload["strategy_id"],
-                            "trial_number": payload["trial_number"],
-                            "inputs_json": serde_json::to_string_pretty(&payload["provenance"])?,
+                            "strategy_id": payload.get("strategy_id"),
+                            "trial_number": payload.get("trial_number"),
+                            "inputs_json": serde_json::to_string_pretty(&payload.get("provenance"))?,
                             "outcome_json": outcome.map(serde_json::to_string_pretty).transpose()?,
                         }))?,
                     );

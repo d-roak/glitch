@@ -102,19 +102,20 @@ pub fn strategy_evidence(
     let outcomes = terminal_outcomes(&entries);
     for row in registry.records(Table::Runs)? {
         let payload: Value = serde_json::from_str(&row.payload_json)?;
-        if payload["strategy_id"].as_str() == Some(strategy) {
-            if let Some(identity) = payload["identity"].as_str() {
+        if payload.get("strategy_id").and_then(Value::as_str) == Some(strategy) {
+            let identity = payload.get("identity").and_then(Value::as_str);
+            if let Some(identity) = identity {
                 identities.insert(identity.to_owned());
             }
             runs.push(json!({
                 "id": row.id.to_string(),
                 "payload_sha256": row.payload_sha256,
-                "outcome": payload["identity"].as_str().and_then(|id| outcomes.get(id)),
+                "outcome": identity.and_then(|id| outcomes.get(id)),
                 "run": payload,
             }));
         }
     }
-    let mut response = json!({"runs": runs, "n_trials_to_date": trial_count(&entries)?});
+    let total = trial_count(&entries)?;
     if include_ledger {
         let mut linked = Vec::new();
         for (row, entry) in ledger.iter().zip(&entries) {
@@ -126,9 +127,9 @@ pub fn strategy_evidence(
                 }));
             }
         }
-        response["ledger"] = json!(linked);
+        return Ok(json!({"runs": runs, "n_trials_to_date": total, "ledger": linked}));
     }
-    Ok(response)
+    Ok(json!({"runs": runs, "n_trials_to_date": total}))
 }
 
 pub(crate) fn terminal_outcomes(entries: &[Entry]) -> std::collections::BTreeMap<&str, &Value> {
