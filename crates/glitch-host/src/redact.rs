@@ -6,11 +6,12 @@ pub const MASK: &str = "[redacted]";
 pub struct Redactor {
     pem: bool,
     continuation: bool,
+    recovery_remaining: u8,
 }
 
 impl Redactor {
     pub fn awaits_continuation(&self) -> bool {
-        self.continuation || self.pem
+        self.continuation || self.pem || self.recovery_remaining != 0
     }
 
     pub fn line<'a>(&mut self, message: &'a str) -> Cow<'a, str> {
@@ -21,21 +22,37 @@ impl Redactor {
         };
         let lowercase = message.to_ascii_lowercase();
         let trimmed = lowercase.trim();
-        let pem_begin = trimmed.starts_with("-----begin ");
-        let pem_end = trimmed.starts_with("-----end ");
-        let protected = self.pem || self.continuation;
+        let payload = strip_level(trimmed);
+        let pem_begin = payload.contains("-----begin ");
+        let pem_end = payload.contains("-----end ");
+        let recovery_label = [
+            "recovery phrase",
+            "wallet seed",
+            "seed phrase",
+            "recovery_words",
+            "mnemonic",
+        ]
+        .iter()
+        .any(|label| payload.contains(label));
+        let protected = self.pem || self.continuation || self.recovery_remaining != 0;
         if pem_begin || pem_end {
             self.pem = pem_begin;
         }
-
-        let label = trimmed.trim_end_matches([':', '=', ' ', '"', '\'', '{', '[']);
+        // A recovery phrase may be wrapped across several log records.
+        if recovery_label {
+            self.recovery_remaining = 24;
+        } else if !payload.is_empty() {
+            self.recovery_remaining = self.recovery_remaining.saturating_sub(1);
+        }
+        let label = payload.trim_end_matches([':', '=', ' ', '"', '\'', '{', '[']);
         let bare = label
             .rsplit_once([':', '='])
             .map_or(label, |(_, tail)| tail);
         let bare = bare.trim_start_matches([' ', '"', '\'', '{', '[']);
-        self.continuation = (self.continuation && trimmed.is_empty())
+        self.continuation = (self.continuation && payload.is_empty())
             || sensitive_label(bare)
-            || (contains_label(bare) && trimmed.ends_with([':', '=', '[', '{']));
+            || ((contains_label(bare) || recovery_label)
+                && payload.ends_with([':', '=', '[', '{']));
 
         if protected
             || pem_begin
@@ -44,14 +61,18 @@ impl Redactor {
             || lowercase.contains("://")
             || (lowercase.contains('?') && lowercase.contains('='))
             || lowercase.contains("-----")
-            || lowercase.contains("seed phrase")
+            || recovery_label
+            || lowercase.contains("identified by")
+            || lowercase.contains("verification code")
+            || lowercase.contains("#access=")
+            || numbered_recovery_words(payload)
             || lowercase.contains("basic ")
             || has_cli_credentials(&lowercase)
             || has_userinfo(&lowercase)
             || looks_opaque(&message)
             // Redact contextless PEM payloads and JSON/indented continuations
             // even when Docker's tail window omitted the opening record.
-            || standalone_base64(trimmed)
+            || standalone_base64(payload)
             || (trimmed.len() >= 4 && trimmed.bytes().all(|byte| byte.is_ascii_alphanumeric())
                 && trimmed.bytes().any(|byte| byte.is_ascii_digit()))
             || trimmed.starts_with(['"', '\''])
@@ -69,6 +90,12 @@ fn sensitive_label(label: &str) -> bool {
     let compact: String = label.chars().filter(char::is_ascii_alphanumeric).collect();
     [
         "authorization",
+        "requirepass",
+        "masterauth",
+        "rediscliauth",
+        "xauth",
+        "authkey",
+        "recoverywords",
         "password",
         "passwd",
         "passcode",
@@ -96,10 +123,25 @@ fn sensitive_label(label: &str) -> bool {
     .any(|label| compact.contains(label))
         || matches!(
             compact.as_str(),
-            "auth" | "bearer" | "key" | "pwd" | "pw" | "pass"
+            "auth"
+                | "bearer"
+                | "key"
+                | "pwd"
+                | "pw"
+                | "pass"
+                | "session"
+                | "sid"
+                | "psk"
+                | "seed"
+                | "otp"
+                | "pin"
+                | "refresh"
+                | "salt"
         )
-        || label.ends_with("_pass")
-        || label.ends_with("-pass")
+        || (!compact.is_empty()
+            && ["pass", "pwd", "key"]
+                .iter()
+                .any(|suffix| compact.ends_with(suffix)))
 }
 
 fn contains_label(message: &str) -> bool {
@@ -109,16 +151,55 @@ fn contains_label(message: &str) -> bool {
 }
 
 fn has_cli_credentials(message: &str) -> bool {
-    let mut args = message.split_ascii_whitespace();
-    let mut curl = false;
-    let mut redis = false;
-    args.any(|arg| {
-        let arg = arg.trim_start_matches(['"', '\'']);
-        curl |= arg == "curl" || arg.ends_with("/curl");
-        redis |= arg == "redis-cli" || arg.ends_with("/redis-cli");
-        (curl && (arg.starts_with("-u") || arg.starts_with("--user")))
-            || (redis && (arg.starts_with("-a") || arg.starts_with("--user")))
+    let mut command = "";
+    let mut docker_login = false;
+    message.split_ascii_whitespace().any(|arg| {
+        let arg = arg.trim_matches(['"', '\'', '`']);
+        let basename = arg.rsplit('/').next().unwrap_or(arg);
+        if matches!(
+            basename,
+            "curl" | "redis-cli" | "mysql" | "sshpass" | "docker" | "smbclient"
+        ) {
+            command = basename;
+        }
+        docker_login |= command == "docker" && arg == "login";
+        let short = |flag| {
+            arg.strip_prefix('-')
+                .is_some_and(|options| !options.starts_with('-') && options.contains(flag))
+        };
+        match command {
+            "curl" => short('u') || arg.starts_with("--user") || arg.starts_with("--proxy-user"),
+            "redis-cli" => short('a') || arg.starts_with("--user"),
+            "mysql" | "sshpass" => short('p'),
+            "docker" => docker_login && short('p'),
+            // SMB credentials can use user%password rather than a colon.
+            "smbclient" => short('u') || arg.contains('%'),
+            _ => false,
+        }
     })
+}
+
+fn strip_level(message: &str) -> &str {
+    [
+        "trace ", "debug ", "info ", "warn ", "warning ", "error ", "fatal ",
+    ]
+    .iter()
+    .find_map(|prefix| message.strip_prefix(prefix))
+    .unwrap_or(message)
+}
+
+fn numbered_recovery_words(message: &str) -> bool {
+    let mut words = message.split_ascii_whitespace();
+    let Some(number) = words
+        .next()
+        .and_then(|word| word.trim_end_matches(['.', ':', ')']).parse::<u8>().ok())
+    else {
+        return false;
+    };
+    (1..=24).contains(&number)
+        && words
+            .next()
+            .is_some_and(|word| word.bytes().all(|byte| byte.is_ascii_lowercase()))
 }
 
 fn has_userinfo(message: &str) -> bool {

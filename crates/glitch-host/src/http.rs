@@ -218,7 +218,9 @@ fn serve_logs(config: &Config, stream: &mut TcpStream, raw: Option<&str>) -> io:
         Ok(page) => page,
         Err(_) => return error(stream, "502 Bad Gateway"),
     };
-    let stalled = page.more && page.cursor == query.cursor;
+    let stalled = page.more
+        && page.cursor.stamp == query.cursor.stamp
+        && page.cursor.consumed == query.cursor.consumed;
     let page = json!({
         "lines": page.lines,
         "cursor": page.cursor.to_string(),
@@ -244,7 +246,17 @@ mod tests {
     #[test]
     fn startup_rejects_missing_secret_and_unsafe_addresses() {
         assert!(Config::new("127.0.0.1:8080", "https://admin.example", "", None, PROXY).is_err());
-        assert!(Config::new("0.0.0.0:8080", "https://admin.example", SECRET, None, PROXY).is_err());
+        assert!(Config::new("0.0.0.0:8080", "https://admin.example", SECRET, None, PROXY).is_ok());
+        assert!(
+            Config::new(
+                "203.0.113.1:8080",
+                "https://admin.example",
+                SECRET,
+                None,
+                PROXY
+            )
+            .is_err()
+        );
         for (origin, terminal) in [
             ("https://admin.example", "https://ADMIN.example./"),
             ("https://admin.example.", "https://admin.example/"),

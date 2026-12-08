@@ -6,10 +6,11 @@ mod log_clock;
 mod logs;
 mod redact;
 
-use std::io;
-use std::net::{SocketAddr, TcpListener};
+use std::io::{self, Read, Write};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 use std::{env, thread};
 
 use reqwest::Url;
@@ -47,12 +48,19 @@ fn https_url(value: &str) -> io::Result<Url> {
     Ok(url)
 }
 
-fn loopback(value: &str) -> io::Result<SocketAddr> {
+fn bind_address(value: &str) -> io::Result<SocketAddr> {
     let address: SocketAddr = value
         .parse()
         .map_err(|_| invalid("invalid socket address"))?;
-    if !address.ip().is_loopback() || address.port() == 0 {
-        return Err(invalid("expected a loopback address and port"));
+    let ip = address.ip();
+    let private = match ip {
+        IpAddr::V4(ip) => ip.is_private(),
+        IpAddr::V6(ip) => ip.is_unique_local(),
+    };
+    if !(ip.is_loopback() || ip.is_unspecified() || private) || address.port() == 0 {
+        return Err(invalid(
+            "expected a private, loopback or wildcard socket address",
+        ));
     }
     Ok(address)
 }
@@ -65,7 +73,7 @@ impl Config {
         terminal: Option<&str>,
         proxy: &str,
     ) -> io::Result<Self> {
-        let bind = loopback(bind)?;
+        let bind = bind_address(bind)?;
         let url = https_url(origin)?;
         let canonical_origin = url.origin().ascii_serialization();
         if origin != canonical_origin {
@@ -118,7 +126,41 @@ fn required_env(name: &'static str) -> io::Result<String> {
     env::var(name).map_err(|_| invalid(name))
 }
 
+fn healthcheck(mut address: SocketAddr) -> io::Result<()> {
+    if address.ip().is_unspecified() {
+        address.set_ip(if address.is_ipv4() {
+            Ipv4Addr::LOCALHOST.into()
+        } else {
+            Ipv6Addr::LOCALHOST.into()
+        });
+    }
+    let timeout = Duration::from_secs(1);
+    let mut socket = TcpStream::connect_timeout(&address, timeout)?;
+    socket.set_write_timeout(Some(timeout))?;
+    socket.set_read_timeout(Some(timeout))?;
+    socket.write_all(
+        b"GET /api/system/terminal HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+    )?;
+    let mut status = [0; 12];
+    socket.read_exact(&mut status)?;
+    if &status != b"HTTP/1.1 401" {
+        return Err(io::Error::other(
+            "expected unauthenticated health probe to return 401",
+        ));
+    }
+    Ok(())
+}
+
 fn main() -> io::Result<()> {
+    let mut arguments = env::args().skip(1);
+    match (arguments.next().as_deref(), arguments.next()) {
+        (Some("--healthcheck"), None) => {
+            return healthcheck(bind_address(&required_env("GLITCH_HOST_BIND")?)?);
+        }
+        (None, None) => {}
+        _ => return Err(invalid("unknown command argument")),
+    }
+
     let terminal = match env::var("GLITCH_HOST_TERMINAL") {
         Ok(value) => Some(value),
         Err(env::VarError::NotPresent) => None,

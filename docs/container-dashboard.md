@@ -1,15 +1,39 @@
 # Admin container service
 
-`glitch-host` is a separate Linux binary for the Containers, Logs and Terminal pages. Run it on the Docker host. The dashboard reverse proxy authenticates the pages and API, then sends a shared secret to the loopback API. A separate local HAProxy listener enforces the Docker method and path allowlist.
+`glitch-host` and its HAProxy Docker gateway run as separate Linux containers. The dashboard HTTPS reverse proxy authenticates the pages and API, then sends a shared secret to the inventory container on a private bridge. HAProxy exposes a group-restricted Unix socket through a shared volume. Only HAProxy receives the Docker daemon socket.
 
 ```text
-Admin browser ── HTTPS + password ── nginx
-                                     ├─ dashboard bundle
-                                     └─ loopback + secret ── glitch-host
-                                                              │
-                                              group-only Unix socket
-                                                              │
-                                                   HAProxy ── Docker
+Admin browser ── HTTPS + password ── gateway
+                                      ├─ dashboard bundle
+                                      └─ private network + secret ── glitch-host
+                                                                       │
+                                                     group-only shared Unix socket
+                                                                       │
+                                                            HAProxy ── Docker
+```
+
+## Images and Compose interface
+
+The unified Compose project is tracked in #541. Build both images with the repository root as the build context. These image definitions do not configure or publish host ports.
+
+| Component | Dockerfile | Container user | Interface |
+| --- | --- | --- | --- |
+| Inventory | `deploy/container-inventory.Dockerfile` | `10001:10001` | HTTP on private port 38740 |
+| Docker gateway | `deploy/container-socket-proxy.Dockerfile` | `10002:10001` | `/run/glitch-docker/api.sock` only |
+
+Use a private bridge shared by the HTTPS gateway and inventory container. Set `GLITCH_HOST_BIND=0.0.0.0:38740` and use the DNS alias `glitch-host`. Keep the port unpublished and omit host networking. Run both images with a read-only root filesystem, all capabilities dropped, no-new-privileges, and resource limits. The Docker gateway can run with networking disabled. Both images include liveness probes. The inventory probe verifies that a local request without the shared header returns 401.
+
+Mount a named volume at `/run/glitch-docker` in both containers, writable in the Docker gateway and read-only in the inventory container. The image directories use owner `10002:10001` and mode `0750` for Docker’s volume initialization. The socket uses `0660`. Preserve the ownership and mode if provisioning the volume separately. Mount the host Docker socket only into the Docker gateway at `/run/docker.sock` and grant that container the host socket’s numeric group using `group_add`. Mounting the daemon socket read-only does not restrict HTTP methods. The HAProxy configuration enforces exactly two GET paths and the expected query shape. A compromise of the Docker gateway process could still reach the raw daemon socket. The inventory container shares only the constrained socket.
+
+Pass the following values to the inventory container through a restricted Compose environment file with mode 0600. Set the same random 32-byte hexadecimal secret in the authenticated gateway, outside the image and repository.
+
+```ini
+GLITCH_HOST_BIND=0.0.0.0:38740
+GLITCH_HOST_ORIGIN=https://admin.example.net
+GLITCH_HOST_DOCKER_PROXY=/run/glitch-docker/api.sock
+GLITCH_HOST_SECRET=<64 hexadecimal characters>
+# Optional. Omit the line to disable the terminal link.
+GLITCH_HOST_TERMINAL=https://terminal.example.net/
 ```
 
 ## API
@@ -23,88 +47,15 @@ All requests use GET and return `Cache-Control: no-store`. Invalid proxy credent
 | `/api/system/logs?…&follow=1` | One bounded Server-Sent Events window. Its `end` event contains the JSON page. The dashboard reconnects automatically. |
 | `/api/system/terminal` | `{configured, url}`. The operator supplies a separately authenticated HTTPS ttyd URL on another hostname. |
 
-The logs endpoint requires `source=container:<name>`. It resolves the exact name against a fresh inventory and requests logs by immutable container ID. `since` accepts Unix seconds and the dashboard presets `15m`, `1h`, `24h`, and `7d`. The default lookback is one hour and the ceiling is seven days. The optional cursor resumes within that range. An expired cursor is clamped to the selected range and marks the result truncated. `until` applies to snapshots and defaults to the current time. Search supports up to 256 characters and runs only on redacted text.
+The logs endpoint requires `source=container:<name>`. It resolves the exact name against a fresh inventory and requests logs by immutable container ID. `since` accepts Unix seconds and the dashboard presets `15m`, `1h`, `24h`, and `7d`. The default lookback is one hour and the ceiling is seven days. The optional cursor resumes within that range. An expired cursor is clamped and marks the result truncated. `until` applies to snapshots and defaults to the current time. Search supports up to 256 characters and runs only on redacted text.
 
-The initial snapshot asks Docker for a tail with one extra context record. When Docker's tail or the byte ceiling limits the view, the page reports truncation. Append requests read from the previous checkpoint and count records sharing its nanosecond timestamp. Every capped page retains the last consumed checkpoint. A `more` status signals unread records and a `limit` status signals the cap prevented progress. A quiet window completes at its upper time boundary. This avoids holding open a Docker follow connection during idle periods.
+The service reads each window in order from its start. It replays up to 30 seconds before the requested boundary and carries the earliest unresolved stream context in follow cursors, subject to the history and read limits. The replay updates stdout and stderr independently and never emits context records or searches their text. The first record at the window boundary is masked when its stream has no prior context. If pre-roll consumes the byte budget before the selected window, the response reports a non-advancing limit. Out-of-order records make the page visibly truncated and invalid UTF-8 bodies are masked.
 
-Log reads allow up to 500 records and 256 KiB incoming. Records over 8 KiB are masked if they fit within the request budget. The service accepts Docker multiplexed stdout/stderr. Raw TTY logs and unsupported drivers return an upstream error. Up to two follow requests may run concurrently. The listener accepts at most sixteen simultaneous connections and caps request headers at 8 KiB with a three-second deadline and responses with a two-second write deadline. Local connections can still exhaust the admission slots during the header window, so keep the bind on loopback and protect local access according to the host's trust model.
+Log reads allow up to 500 records and 256 KiB incoming. Records over 8 KiB are masked if they fit within the request budget. A capped page resumes at the last consumed checkpoint, with `more` when records remain and `limit` when progress is blocked. The service accepts Docker multiplexed stdout/stderr. Raw TTY logs and unsupported drivers return an upstream error. Up to two follow requests may run concurrently. The listener accepts at most sixteen simultaneous connections and caps request headers at 8 KiB with a three-second deadline and responses with a two-second write deadline. Other containers on the same bridge can still occupy admission slots during the bounded header window.
 
-The service masks whole lines matching credential patterns and URLs before search or serialization. It also masks ambiguous continuation lines, possible PEM body lines at a tail boundary, and split records, while stripping standard ANSI colour codes from ordinary text. Pattern-based redaction has gaps for unlabeled or application-specific secrets. Restrict access to operators cleared to read the underlying container logs, and configure applications to omit secrets and private message bodies at the source. The service keeps temporary request buffers in memory and writes no log bodies to disk. Disable reverse-proxy access logging for this API, since URLs may contain private search terms.
+Log redaction is conservative and bounded. Older context may be unavailable, and unlabeled or application-specific secrets can resemble ordinary text. Restrict access to operators cleared to read the underlying container logs, and configure applications to omit secrets and private message bodies at the source. The service keeps temporary request buffers in memory and writes no log bodies to disk. Disable reverse-proxy access logging for this API, since URLs may contain private search terms.
 
-## Service account and environment
-
-Build with `cargo build --locked --release -p glitch-host`. Install the binary as root-owned `/usr/local/bin/glitch-host`. Create a dedicated `glitch-host` system account and group. Give this account access to the HAProxy frontend socket only. Keep it outside Docker and journal groups.
-
-Create a root-owned regular file at `/etc/glitch-host.env` with mode 0600. Set the following values. Generate a unique 32-byte random hexadecimal secret and configure the identical value in the restricted nginx include.
-
-```ini
-GLITCH_HOST_BIND=127.0.0.1:38740
-GLITCH_HOST_ORIGIN=https://admin.example.net
-GLITCH_HOST_DOCKER_PROXY=/run/glitch-docker/api.sock
-GLITCH_HOST_SECRET=<64 hexadecimal characters>
-# Optional. Omit the line to disable the terminal link.
-GLITCH_HOST_TERMINAL=https://terminal.example.net/
-```
-
-Example systemd unit:
-
-```ini
-[Unit]
-Description=Glitch read-only container API
-After=haproxy.service
-Requires=haproxy.service
-
-[Service]
-User=glitch-host
-Group=glitch-host
-EnvironmentFile=/etc/glitch-host.env
-ExecStart=/usr/local/bin/glitch-host
-NoNewPrivileges=yes
-ProtectSystem=strict
-ProtectHome=yes
-PrivateTmp=yes
-PrivateDevices=yes
-InaccessiblePaths=-/run/docker.sock
-RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
-CapabilityBoundingSet=
-LimitCORE=0
-Restart=on-failure
-
-[Install]
-WantedBy=multi-user.target
-```
-
-## Docker socket proxy
-
-Use a maintained HAProxy release with the following dedicated frontend and backend. Create `/run/glitch-docker` at boot (for example via systemd-tmpfiles) as `root:glitch-host` mode 0750. HAProxy must own the socket lifecycle and have access to Docker's raw socket. Adjust the HAProxy service's group or runtime directory permissions for your distribution. If it uses a chroot, make the Docker socket reachable at the backend path inside the jail and validate from that service's namespace. The Rust service only reads through the group-restricted frontend. Preserve the method and path allowlist even when sharing an existing HAProxy instance.
-
-```haproxy
-frontend glitch_docker_read
-    mode http
-    bind /run/glitch-docker/api.sock mode 660 user root group glitch-host
-    timeout client 15s
-    timeout http-request 3s
-    http-request deny unless { method GET }
-    http-request deny if { req.hdr(upgrade) -m found }
-    http-request deny if { req.hdr(transfer-encoding) -m found }
-    http-request deny if { req.hdr(content-length) -m found } !{ req.hdr(content-length) -m str 0 }
-    acl container_list path -m str /v1.44/containers/json
-    acl container_logs path_reg ^/v1[.]44/containers/[0-9a-f]{64}/logs$
-    acl list_query query -m str all=1
-    acl logs_query query -m reg ^stdout=true&stderr=true&timestamps=true&tail=(all|[1-9][0-9]{0,2})&since=[0-9]{1,20}[.][0-9]{9}&until=[0-9]{1,20}[.][0-9]{9}&follow=false$
-    http-request deny unless container_list list_query or container_logs logs_query
-    default_backend glitch_docker_daemon
-
-backend glitch_docker_daemon
-    mode http
-    timeout connect 2s
-    timeout server 15s
-    server docker unix@/run/docker.sock
-```
-
-Docker API v1.44 supplies the versioned container list and multiplexed log response. [Docker Engine API v1.44](https://docs.docker.com/reference/api/engine/version/v1.44/)
-
-## HTTPS reverse proxy
+## HTTPS gateway
 
 Use a dedicated admin virtual host. Place HTTP basic auth at server scope so the dashboard pages and API use the same credentials. Reject unmatched hosts in the default server. Configure TLS and restrict access to the intended operator network.
 
@@ -124,8 +75,8 @@ location ^~ /api/system/ {
     include /etc/nginx/glitch-host-secret.conf;
     proxy_buffering off;
     proxy_cache off;
-    proxy_read_timeout 16s;
-    proxy_pass http://127.0.0.1:38740;
+    proxy_read_timeout 10s;
+    proxy_pass http://glitch-host:38740;
 }
 
 # In a server with root set to the built dashboard:
@@ -137,10 +88,6 @@ location ^~ /system/ {
 }
 ```
 
-Put only the following directive in the root-owned, mode-0600 nginx include. nginx overwrites any caller-supplied header of this name.
+The root-owned, mode-0600 include sets `proxy_set_header X-Glitch-Host-Secret "<same 64 hexadecimal characters>";`. nginx overwrites a caller-supplied header of this name.
 
-```nginx
-proxy_set_header X-Glitch-Host-Secret "<same 64 hexadecimal characters>";
-```
-
-Before exposing the admin site, validate the HAProxy and nginx configuration, verify a direct headerless request gets 401, verify the HTTPS API requires a password, and verify an authenticated request with a foreign Origin gets 403. Check list and log follow on a known non-TTY container. Confirm the Docker proxy rejects Docker methods other than GET and paths outside its allowlist. Roll back by removing the nginx API location and stopping the service and its dedicated socket proxy.
+Before exposing the admin site, validate the deployed gateway configuration, check an unauthenticated direct request for 401 and an authenticated request with a foreign Origin for 403, then exercise list and follow on a known non-TTY container. Confirm the Docker gateway denies methods other than GET and paths outside its allowlist. Roll back by removing the API location and stopping these two containers.

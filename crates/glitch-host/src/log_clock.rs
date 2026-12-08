@@ -87,6 +87,10 @@ impl Stamp {
         )))
     }
 
+    pub fn preceding(self, seconds: u64) -> Self {
+        Self(self.0.saturating_sub(Duration::from_secs(seconds)))
+    }
+
     pub fn as_seconds(self) -> u64 {
         self.0.as_secs()
     }
@@ -108,19 +112,33 @@ impl fmt::Display for Stamp {
 pub struct Cursor {
     pub stamp: Stamp,
     pub consumed: usize,
+    pub context: Option<Stamp>,
 }
 
 impl Cursor {
     pub fn at(stamp: Stamp) -> Self {
-        Self { stamp, consumed: 0 }
+        Self {
+            stamp,
+            consumed: 0,
+            context: None,
+        }
     }
 
     pub fn parse(value: &str) -> Option<Self> {
-        let (stamp, count) = value.split_once('~').unwrap_or((value, "0"));
-        let consumed = count.parse().ok()?;
-        (consumed <= 50_000).then_some(Self {
-            stamp: Stamp::parse(stamp)?,
+        let mut fields = value.split('~');
+        let stamp = Stamp::parse(fields.next()?)?;
+        let consumed = fields.next().unwrap_or("0").parse().ok()?;
+        let context = match fields.next() {
+            Some(value) => Some(Stamp::parse(value)?),
+            None => None,
+        };
+        (fields.next().is_none()
+            && consumed <= 50_000
+            && context.is_none_or(|context| context <= stamp))
+        .then_some(Self {
+            stamp,
             consumed,
+            context,
         })
     }
 
@@ -134,6 +152,10 @@ impl Cursor {
 
 impl fmt::Display for Cursor {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(out, "{}~{}", self.stamp, self.consumed)
+        write!(out, "{}~{}", self.stamp, self.consumed)?;
+        if let Some(context) = self.context {
+            write!(out, "~{context}")?;
+        }
+        Ok(())
     }
 }

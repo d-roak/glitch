@@ -109,8 +109,8 @@ impl Docker {
             ("stdout", "true".to_owned()),
             ("stderr", "true".to_owned()),
             ("timestamps", "true".to_owned()),
-            ("tail", query.tail()),
-            ("since", query.cursor.stamp.to_string()),
+            ("tail", "all".to_owned()),
+            ("since", query.upstream_start().to_string()),
             ("until", query.until.to_string()),
             ("follow", "false".to_owned()),
         ]);
