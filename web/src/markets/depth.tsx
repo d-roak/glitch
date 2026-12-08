@@ -15,12 +15,17 @@ export function DepthChart({ data, pair, visible, stale = false }: { data: Depth
     }))
   }), [data, pair, visible, stale])
 
+  const referenceVenue = pair.venues.find(venue => venue.id === data.reference.venue)
+  const showsPoolDepth = pair.venues.some(venue => venue.kind === "amm" &&
+    lines.some(line => line.key === `${venue.id}-bids`))
+
   return <>
     <p className="text-xs text-muted-foreground">
-      Reference mid {number(data.reference.price)} {pair.quote} · {pair.venues.find(venue => venue.id === data.reference.venue)?.name ?? data.reference.venue} · {time(data.reference.source_time_ms)} · {statusLabel[data.reference.status]}
+      {referenceVenue?.kind === "amm" ? "Reserve-ratio reference" : "Reference mid"} {number(data.reference.price)} {pair.quote} · {referenceVenue?.name ?? data.reference.venue} · {time(data.reference.source_time_ms)} · {statusLabel[data.reference.status]}
     </p>
     <LinePlot label={`Cumulative depth in ${pair.base} versus reference mid`} lines={lines} centerX
       xLabel={value => bps(value)} yLabel={value => compact.format(10 ** value)} />
+    {showsPoolDepth && <p className="text-xs text-muted-foreground">Pool depth uses pre-fee marginal prices along the reserve curve.</p>}
     <p className="text-xs text-muted-foreground">Offset from reference mid (bps) · cumulative size ({pair.base}, log scale) · solid ask · dashed bid</p>
     <ul className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
       {visible.map(id => {

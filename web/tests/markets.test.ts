@@ -94,6 +94,7 @@ test("pool ladders retain one-sided block observations and failed exact inputs",
   assert.equal(result.status, "stale")
   assert.equal(result.source_time_ms, blockTime)
   assert.equal(result.data?.block, "0x1500000")
+  assert.equal(result.data?.reserves, null)
   assert.equal(result.data?.feeLabel, "Mock pool fee included")
   assert.deepEqual(result.data?.quotes[0], {
     size: "0.098000000000000001", source_time_ms: blockTime, gasUnits: "82000",
@@ -102,4 +103,15 @@ test("pool ladders retain one-sided block observations and failed exact inputs",
   assert.equal(result.data?.failures[0].amountInAtomic, "5000000000000000000")
   assert.equal(result.data?.failures[0].reason, "reverted")
   assert.equal(result.data?.failures[0].source_time_ms, blockTime)
+})
+
+test("constant-product ladders read positive reserves from the existing payload", async t => {
+  const snapshot = { mock: true, curve: "constant_product", base_reserve: "1000",
+    quote_reserve: "2500100", source_time_ms: 1735689600000, quotes: [] }
+  const route = "/api/markets/ETH-USDC/venues/mock-amm/book"
+  const signal = new AbortController().signal
+  const fetch = t.mock.method(globalThis, "fetch", async () => Response.json(snapshot))
+  assert.deepEqual((await readLadder(route, signal)).data?.reserves, { base: 1000, quote: 2500100 })
+  fetch.mock.mockImplementation(async () => Response.json({ ...snapshot, quote_reserve: "0" }))
+  await assert.rejects(readLadder(route, signal), /Invalid market data response/)
 })
