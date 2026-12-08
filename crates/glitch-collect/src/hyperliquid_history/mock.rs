@@ -16,10 +16,8 @@ pub fn capture(
     directory: &Path,
     empty: bool,
 ) -> Result<(), CaptureError> {
-    let feed = match interval {
-        Some(interval) => Feed::candles(market, interval)?,
-        None => Feed::funding(market)?,
-    };
+    // Built-in archive fixtures can cover markets outside the managed feed census.
+    let feed = Feed { market, interval };
     feed.check_window(window, received_ms)?;
     let start = window.start_ms();
     let end = window.end_ms();
