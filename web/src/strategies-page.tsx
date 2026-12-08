@@ -11,6 +11,7 @@ import { createFeedsClient, loadBacktestArchives, type DatasetSummary } from "@/
 import { activeRun, createStrategiesClient, parseBacktest, strategyHref, type Backtest, type Id, type RunEntry, type Strategy, type StrategyDetail } from "@/lib/strategies-api"
 import { PythonEditor } from "./python-editor"
 import { RunStatus, StrategyResult } from "./strategy-results"
+import { PerformanceRadar } from "./performance-radar"
 
 const api = createStrategiesClient()
 const feedsApi = createFeedsClient()
@@ -197,12 +198,13 @@ function useRunHistory(id: string, revision: number) {
   return { runs, error }
 }
 
-function RunPanel({ id, revision, cancel, busy }: { id: string; revision: number; cancel: () => void; busy: boolean }) {
+function useRunDetail(id: string, revision: number) {
   const [run, setRun] = useState<Backtest | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [retry, setRetry] = useState(0)
 
   useEffect(() => {
+    if (!id) return
     let closed = false
     let timer: ReturnType<typeof setTimeout>
     async function load() {
@@ -220,15 +222,35 @@ function RunPanel({ id, revision, cancel, busy }: { id: string; revision: number
     return () => { closed = true; clearTimeout(timer) }
   }, [id, revision, retry])
 
+  return { run, error, retry: () => setRetry(value => value + 1) }
+}
+
+function RunPanel({ result, cancel, busy }: { result: ReturnType<typeof useRunDetail>; cancel: () => void; busy: boolean }) {
+  const { run, error, retry } = result
   return <div className="grid min-w-0 content-start gap-2">
     <Failure error={error} />
-    {error && <Button type="button" variant="outline" onClick={() => setRetry(value => value + 1)}>Retry run detail</Button>}
+    {error && <Button type="button" variant="outline" onClick={retry}>Retry run detail</Button>}
     {!run && !error && <Skeleton className="h-32" />}
     {run && <>
       {activeRun(run.state) && <Button type="button" variant="outline" disabled={busy || Boolean(error)} onClick={cancel} className="justify-self-start">Cancel trial #{run.trial_number}</Button>}
       <StrategyResult run={run} />
     </>}
   </div>
+}
+
+function RunResults({ primary, comparison, revision, busy, cancel }: {
+  primary: string; comparison: string; revision: number; busy: boolean; cancel: (id: string) => void
+}) {
+  const first = useRunDetail(primary, revision)
+  const second = useRunDetail(comparison, revision)
+  const runs = [first.run, second.run].filter((run): run is Backtest => run?.state === "done" && Boolean(run.summary?.metrics?.length))
+  return <>
+    {runs.length > 0 && <PerformanceRadar runs={runs} />}
+    <div className={comparison ? "grid min-w-0 gap-4 lg:grid-cols-2" : "grid min-w-0 gap-4"}>
+      <RunPanel result={first} busy={busy} cancel={() => cancel(primary)} />
+      {comparison && <RunPanel result={second} busy={busy} cancel={() => cancel(comparison)} />}
+    </div>
+  </>
 }
 
 function StrategyWorkspace({ id, navigate }: { id: string; navigate: (href: string) => void }) {
@@ -392,10 +414,8 @@ function StrategyWorkspace({ id, navigate }: { id: string; navigate: (href: stri
         </ul>}
       </CardContent>
     </Card>
-    <div className={comparison ? "grid min-w-0 gap-4 lg:grid-cols-2" : "grid min-w-0 gap-4"}>
-      {primary && <RunPanel key={`primary-${primary}`} id={primary} revision={revision} busy={busy} cancel={() => cancel(primary)} />}
-      {comparison && comparison !== primary && <RunPanel key={`compare-${comparison}`} id={comparison} revision={revision} busy={busy} cancel={() => cancel(comparison)} />}
-    </div>
+    {primary && <RunResults key={`${primary}/${comparison}`} primary={primary}
+      comparison={comparison === primary ? "" : comparison} revision={revision} busy={busy} cancel={cancel} />}
   </>
 }
 

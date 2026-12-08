@@ -34,13 +34,24 @@ export interface Point {
   v: string | number
 }
 
+export interface PerformanceMetric {
+  key: string
+  label: string
+  value: number | null
+  unit: "percent" | "ratio"
+  score: number | null
+  bound_low: number
+  bound_high: number
+  reason: string | null
+}
+
 export interface Backtest extends Omit<RunEntry, "id"> {
   error: string | null
   log: string | string[]
   live_eligible: false
   strategy_sha256: string | null
   data_sha256: string | null
-  summary: { net_return: string | number; max_drawdown: string | number; trades: number; sharpe: string | number | null } | null
+  summary: { net_return: string | number; max_drawdown: string | number; trades: number; sharpe: string | number | null; metrics?: PerformanceMetric[] } | null
   equity: Point[]
   drawdown: Point[]
   fills: Record<string, unknown>[]
@@ -104,10 +115,26 @@ function point(value: unknown): value is Point {
   return record(value) && (typeof value.t === "string" || numeric(value.t)) && numeric(value.v)
 }
 
+function finite(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value)
+}
+
+function metric(value: unknown): value is PerformanceMetric {
+  return record(value) && typeof value.key === "string" && value.key.length > 0
+    && typeof value.label === "string" && value.label.length > 0
+    && (value.unit === "percent" || value.unit === "ratio")
+    && finite(value.bound_low) && finite(value.bound_high) && value.bound_low < value.bound_high
+    && (value.value === null
+      ? value.score === null && typeof value.reason === "string" && value.reason.length > 0
+      : finite(value.value) && finite(value.score) && value.score >= 0 && value.score <= 1 && value.reason === null)
+}
+
 function summary(value: unknown): value is Backtest["summary"] {
   return value === null || (record(value) && numeric(value.net_return) && numeric(value.max_drawdown)
     && typeof value.trades === "number" && Number.isSafeInteger(value.trades) && value.trades >= 0
-    && (value.sharpe === null || numeric(value.sharpe)))
+    && (value.sharpe === null || numeric(value.sharpe))
+    && (value.metrics === undefined || (Array.isArray(value.metrics) && value.metrics.every(metric)
+      && new Set(value.metrics.map(item => item.key)).size === value.metrics.length)))
 }
 
 function backtest(value: unknown): value is Backtest {

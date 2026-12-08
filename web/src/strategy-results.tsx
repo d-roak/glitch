@@ -60,6 +60,7 @@ export function StrategyResult({ run }: { run: Backtest }) {
         </div>)}
       </dl>}
       {run.state === "done" && <>
+        {!run.summary?.metrics?.length && <p className="text-sm text-muted-foreground">Radar metrics are unavailable for this trial.</p>}
         <Series label="Equity" points={run.equity} color="var(--chart-1)" />
         <Series label="Drawdown" points={run.drawdown} color="var(--chart-2)" />
         <Fills fills={run.fills} />

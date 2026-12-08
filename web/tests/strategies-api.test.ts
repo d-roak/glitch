@@ -150,3 +150,23 @@ test("an absent backend and malformed version details fail visibly", async () =>
   }))
   await assert.rejects(invalid.detail(strategyId), /invalid strategy detail/)
 })
+
+test("radar metrics distinguish missing values from a valid zero", async () => {
+  const absent = {
+    key: "profit_factor", label: "Profit factor", value: null, unit: "ratio",
+    score: null, bound_low: 0, bound_high: 3, reason: "No losing round trips.",
+  }
+  const zero = { key: "win_rate", label: "Win rate", value: 0, unit: "percent", score: 0, bound_low: 0, bound_high: 1, reason: null }
+  const summary = { net_return: 0, max_drawdown: 0, trades: 1, sharpe: null, metrics: [absent, zero] }
+  const client = createStrategiesClient(async () => Response.json({
+    state: "done", trial_number: 1, mock: true, live_eligible: false, error: null, log: "",
+    strategy_sha256: oldVersion, data_sha256: oldVersion, summary, equity: [], drawdown: [], fills: [],
+  }))
+  assert.deepEqual((await client.run(1)).summary?.metrics, [absent, zero])
+  for (const invalid of [{ ...absent, score: 0 }, { ...zero, score: 1.1 }, { ...zero, bound_high: 0 }, { ...zero, reason: "missing" }]) {
+    summary.metrics = [invalid]
+    await assert.rejects(client.run(1), /invalid backtest response/)
+  }
+  summary.metrics = [zero, zero]
+  await assert.rejects(client.run(1), /invalid backtest response/)
+})
