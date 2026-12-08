@@ -426,3 +426,41 @@ fn lab_invariants_fresh_studies_have_identical_canonical_rows() {
     };
     assert_eq!(run("first.sqlite3"), run("second.sqlite3"));
 }
+
+#[test]
+fn splitter_planning_errors_are_retained_in_the_trial_ledger() {
+    use glitch_lab::splitter::NamedSplitter;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (catalog, paths, mut cells) = fixture(dir.path());
+    cells.truncate(1);
+    let cell = cells.first_mut().unwrap();
+    cell.config = json!({"splitter": "unknown_fixture_splitter"});
+    let registry = Registry::open_rw(&dir.path().join("registry")).unwrap();
+    let study = declare_study(&registry, 30, HASH, &cells).unwrap();
+    run_study(
+        &registry,
+        study,
+        HASH,
+        &catalog,
+        &[("btc".into(), paths)].into(),
+        |input| {
+            let splitter = input
+                .cell
+                .config
+                .get("splitter")
+                .and_then(Value::as_str)
+                .unwrap();
+            Outcome::from(NamedSplitter::resolve(splitter, None).unwrap_err())
+        },
+    )
+    .unwrap();
+    let events = export(&registry);
+    assert_eq!(events.len(), 1);
+    assert_eq!(
+        events.first().unwrap().get("outcome"),
+        Some(
+            &json!({"status": "untestable", "reason": "unavailable splitter: unknown_fixture_splitter"})
+        )
+    );
+}

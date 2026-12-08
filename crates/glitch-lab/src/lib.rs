@@ -20,6 +20,7 @@ mod mock_reports;
 mod runner;
 pub mod seed_mock;
 pub mod series_quality;
+pub mod splitter;
 pub mod study;
 pub use glitch_stats::validation::Interval as LabelInterval;
 pub mod tearsheet;

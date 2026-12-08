@@ -5,6 +5,8 @@ use glitch_stats::validation::{self, Config, Interval, Plan};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::splitter::{NamedSplitter, SplitError, SplitPlan, SplitWindow, Splitter};
+
 pub type Cell = BTreeMap<String, String>;
 
 #[derive(Debug, thiserror::Error)]
@@ -39,9 +41,9 @@ pub enum StudyError {
     AccountingAlternatives,
     #[error("unsupported study declaration version {0}")]
     Version(u8),
-    #[error("the label_intervals splitter requires a validation configuration")]
+    #[error("the selected label-based splitter requires a validation configuration")]
     MissingValidation,
-    #[error("validation configuration requires the label_intervals splitter")]
+    #[error("validation configuration requires a label-based splitter")]
     UnexpectedValidation,
     #[error(transparent)]
     Validation(#[from] validation::Error),
@@ -158,8 +160,12 @@ impl StudyDeclaration {
         validate_values("id", [&fields.id])?;
         validate_values("splitter", [&fields.splitter])?;
         match (fields.splitter.as_str(), fields.validation) {
-            ("label_intervals", Some(config)) => config.validate()?,
-            ("label_intervals", None) => return Err(StudyError::MissingValidation),
+            ("label_intervals" | "purged_walk_forward" | "cpcv", Some(config)) => {
+                config.validate()?
+            }
+            ("label_intervals" | "purged_walk_forward" | "cpcv", None) => {
+                return Err(StudyError::MissingValidation);
+            }
             (_, Some(_)) => return Err(StudyError::UnexpectedValidation),
             (_, None) => {}
         }
@@ -257,6 +263,15 @@ impl StudyDeclaration {
             canonical,
             digest,
         })
+    }
+
+    /// Resolve a named splitter from the frozen declaration for one trial.
+    pub fn split_plan(
+        &self,
+        window: SplitWindow,
+        labels: Option<&[Interval]>,
+    ) -> Result<SplitPlan, SplitError> {
+        NamedSplitter::resolve(&self.fields.splitter, self.fields.validation)?.folds(window, labels)
     }
 
     /// Produce the research split plan using the configuration frozen in this declaration.
