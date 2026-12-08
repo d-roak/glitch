@@ -21,11 +21,9 @@ Asynchronous intervals can reuse increments in several products, so the
 normalized score can exceed one in magnitude. It is an exploratory contrast
 score.
 
-The only float inputs are dimensionless levels. Changes, squared-variation
-norms, covariation and normalized scores are computed with binary64. Timestamps
-and counts are integers. The API accepts no monetary values. A future adapter
-must keep raw prices in exact arithmetic, document and check its conversion
-boundary, and split streams at recording gaps before evaluation.
+The estimator uses binary64 for dimensionless levels, increments,
+squared-variation norms, covariation and normalized scores. Timestamps and
+counts are integers. Raw midpoint prices stay in exact decimal arithmetic.
 
 ## Reading archived observations
 
@@ -44,15 +42,34 @@ Wall/monotonic divergence measures recorder clock behavior. Neither quantity
 identifies true one-way latency or provides a bound on exchange clock offset.
 
 Each midpoint is the exact decimal average of the best bid and ask, encoded
-as a string. This adapter uses no binary64 values. The estimator still needs
-an explicit, checked conversion to dimensionless levels and a timestamp tie
-policy. The adapter's receipt-time bounds are an input to a retrospective
-study, with the separate delayed order-flow replay available for causal
-feature construction.
+as a string. This adapter uses no binary64 values.
+
+## Comparing the two clocks
+
+Freeze a `glitch_lab::lead_lag::Declaration` with `grid.lags_ms` and an
+explicit `quantum_exponent` before evaluating the archive. Pass the
+`PairReplay` from `read_pair` and the declaration to
+`glitch_lab::lead_lag::evaluate`. The report retains the archive hashes,
+window and coverage limits, observed age and divergence maxima when available,
+and one trial for every lag on each clock. If coverage is unavailable or
+sample preparation fails, the affected rows retain that outcome.
+
+For each clock and series, keep the last archived book at a tied timestamp.
+Subtract the series' first retained midpoint in exact decimal arithmetic.
+Convert the resulting changes into counts of the declared power-of-ten
+quantum. Require an exact decimal → binary64 → decimal round trip, and
+bound the centered counts to ±2^52 so increments between any two retained
+levels are exact in binary64. The report's covariation is in squared quantum
+counts. The normalized contrast is dimensionless. Do not review a failed
+conversion and choose a new quantum under the same declaration.
+
+The clocks can produce different peaks on the same books. Source time is an
+exchange timestamp. Receipt time includes transport and recorder behavior.
+This comparison is retrospective and exploratory. Hyperliquid BBO observations
+are venue-local proxies for external settlement sources.
 
 Synthetic fixtures check interval accounting, lag direction, exact midpoint
-accounting and archive coverage. The declared cross-asset feature and target
-study, paired clock sensitivity, chronological stability and placebo trials
-remain open. No market recordings have been evaluated by this module.
-Hyperliquid BBO observations are venue-local proxies for external settlement
-sources.
+accounting, archive coverage, and distinct clock peaks. The delayed cross-asset
+features and targets, chronological stability, placebo and permutation trials,
+and durable trial registration remain open. No market recordings have been
+evaluated by this module.

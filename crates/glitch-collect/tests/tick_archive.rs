@@ -482,6 +482,8 @@ fn paired_bbo_preserves_async_clocks_and_exact_midpoints() {
         let dir = tempfile::tempdir().unwrap();
         paired_archive(dir.path(), "", late_price);
         let batch = read_pair(dir.path(), pair_request()).unwrap();
+        let exported = serde_json::to_value(&batch).unwrap();
+        let batch: glitch_data::lead_lag::PairReplay = serde_json::from_value(exported).unwrap();
         let quotes = batch.quotes.unwrap();
         assert_eq!(quotes.btc.len(), 2);
         assert_eq!(quotes.follower.len(), 2);

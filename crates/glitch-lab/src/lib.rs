@@ -11,6 +11,7 @@ pub mod code_manifest;
 pub mod compare;
 pub mod evidence;
 pub mod gate;
+pub mod lead_lag;
 pub mod legacy;
 pub mod maker_report;
 mod mock_evidence;

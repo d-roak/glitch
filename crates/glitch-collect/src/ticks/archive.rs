@@ -8,7 +8,7 @@ use std::{
 use flate2::bufread::MultiGzDecoder;
 use glitch_canon::{Strict, sha256_hex, sha256_reader};
 use glitch_data::tick::schema::{MAX_FRAME_BYTES, ParsedMessage, parse_message};
-use serde::{Deserialize, Deserializer, Serialize, de};
+use serde::{Deserialize, Deserializer, de};
 use serde_json::{Value, value::RawValue};
 
 const GIB: u64 = 1024 * 1024 * 1024;
@@ -39,17 +39,7 @@ impl From<io::Error> for ArchiveError {
     }
 }
 
-#[derive(Debug, Serialize)]
-pub struct VerifiedArchive {
-    pub declaration_sha256: String,
-    pub summary_sha256: String,
-    pub records: u64,
-    pub raw_bytes: u64,
-    pub trade_events: u64,
-    pub complete: bool,
-    pub continuous_connection: bool,
-    pub live_eligible: bool,
-}
+pub use glitch_data::lead_lag::VerifiedArchive;
 
 // Historical metadata contains additional runtime and environment fields.
 #[derive(Deserialize)]
