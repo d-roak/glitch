@@ -15,6 +15,7 @@ from glitch.sandbox import (
     SandboxCancelled,
     SandboxError,
     _decode,
+    _listener_lease,
     _run,
     backtest,
 )
@@ -59,12 +60,27 @@ def test_missing_transport_fails_closed(tmp_path: Path) -> None:
         _run("raise AssertionError", BARS, [], None, Event(), tmp_path / "missing" / "runner.sock")
 
 
-def test_listener_never_unlinks_existing_socket(tmp_path: Path) -> None:
+def test_listener_preserves_unexpected_file(tmp_path: Path) -> None:
     socket_path = tmp_path / "runner.sock"
     socket_path.write_text("existing listener")
-    with pytest.raises(SandboxError, match="runner unavailable"):
+    with pytest.raises(SandboxError, match="unexpected listener path"):
         _run("raise AssertionError", BARS, [], None, Event(), socket_path)
     assert socket_path.read_text() == "existing listener"
+
+
+def test_listener_keeps_active_socket_and_reclaims_orphan(tmp_path: Path) -> None:
+    socket_path = tmp_path / "runner.sock"
+    with _listener_lease(socket_path), socket.socket(socket.AF_UNIX) as active:
+        active.bind(str(socket_path))
+        active.listen()
+        with pytest.raises(SandboxError, match="another evaluation owns the listener"):
+            _run("raise AssertionError", BARS, [], None, Event(), socket_path)
+        assert socket_path.is_socket()
+
+    assert socket_path.is_socket()
+    with _listener_lease(socket_path), socket.socket(socket.AF_UNIX) as replacement:
+        replacement.bind(str(socket_path))
+        replacement.listen()
 
 
 def test_frame_rejects_oversized_declaration_before_reading_body() -> None:

@@ -3,9 +3,14 @@
 from __future__ import annotations
 
 import json
+import os
 import select
 import socket
+import stat
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
+from fcntl import LOCK_EX, LOCK_NB, flock
 from pathlib import Path
 from threading import Event
 from time import monotonic
@@ -63,6 +68,29 @@ def _decode(output: bytes, count: int) -> list[int]:
     return [-1 if value == 255 else value for value in output[1:]]
 
 
+@contextmanager
+def _listener_lease(socket_path: Path) -> Iterator[None]:
+    # Feeds is the sole writer to this dedicated volume. Lock its directory
+    # inode so ownership disappears on process death without leaving a lock file.
+    directory = os.open(socket_path.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        try:
+            flock(directory, LOCK_EX | LOCK_NB)
+        except BlockingIOError as error:
+            raise SandboxError("Strategy runner unavailable: another evaluation owns the listener") from error
+        try:
+            mode = socket_path.lstat().st_mode
+        except FileNotFoundError:
+            pass
+        else:
+            if not stat.S_ISSOCK(mode):
+                raise SandboxError("Strategy runner unavailable: unexpected listener path")
+            socket_path.unlink()
+        yield
+    finally:
+        os.close(directory)
+
+
 def _run(
     source: str, bars: list[Bar], funding: list[Funding], params: Json, cancel: Event, socket_path: Path
 ) -> list[int]:
@@ -76,8 +104,7 @@ def _run(
         raise SandboxError("Strategy exceeded its input budget")
 
     try:
-        with socket.socket(socket.AF_UNIX) as listener:
-            # One feeds worker owns this listener. Never unlink an existing socket here.
+        with _listener_lease(socket_path), socket.socket(socket.AF_UNIX) as listener:
             listener.bind(str(socket_path))
             bound = True
             try:

@@ -415,6 +415,24 @@ subprocess.run(["docker", "compose", "stop", "strategy-runner"], check=True)
 result = run_trial(draft)
 assert result["state"] == "failed" and "no container connected" in result["error"], result
 assert result["summary"] is None, result
+# Reproduce a supervisor exiting abruptly after binding and before accepting.
+subprocess.run(
+    ["docker", "compose", "exec", "-T", "feeds", "python3", "-I", "-B", "-"],
+    input="""
+import os
+import socket
+from pathlib import Path
+from glitch.sandbox import _listener_lease
+from glitch.sandbox._protocol import SOCKET_PATH
+
+with _listener_lease(Path(SOCKET_PATH)), socket.socket(socket.AF_UNIX) as listener:
+    listener.bind(SOCKET_PATH)
+    listener.listen()
+    os._exit(0)
+""",
+    text=True,
+    check=True,
+)
 subprocess.run(["docker", "compose", "start", "strategy-runner"], check=True)
 recovered = run_trial(draft)
 assert recovered["state"] == "done", recovered
