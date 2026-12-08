@@ -92,10 +92,16 @@ fn rejects_invalid_predictions_even_on_unresolved_rows() {
 #[test]
 fn schemas_reject_unknown_fields() {
     let mut declared = serde_json::to_value(config()).unwrap();
-    declared["future"] = true.into();
+    declared
+        .as_object_mut()
+        .unwrap()
+        .insert("future".into(), true.into());
     assert!(serde_json::from_value::<Config>(declared).is_err());
     let report = evaluate(&config(), LastLabel(0.5), &[row(1, Some((2, true)))]).unwrap();
     let mut actual = serde_json::to_value(report).unwrap();
-    actual["future"] = true.into();
+    actual
+        .as_object_mut()
+        .unwrap()
+        .insert("future".into(), true.into());
     assert!(serde_json::from_value::<glitch_stats::adaptive_scoring::Report>(actual).is_err());
 }
