@@ -86,7 +86,8 @@ candle closed during the last completed UTC day.
 | --- | --- |
 | `GET /api/feeds?period=2026-09` | Coverage summaries, optionally filtered with `&venue=hyperliquid`. |
 | `GET /api/feeds/hl-btc-1h?period=2026-09` | Coverage detail and feed job history. |
-| `GET /api/jobs` | Job history in descending ID order. |
+| `GET /api/jobs` | Job history in descending ID order and declared keep-fresh schedules. |
+| `GET /api/health` | Only lagging and stalled feeds, with IDs, follow states and ages. |
 | `POST /api/feeds/{id}/sync` | Enqueue for a declared feed with a fetcher. Send `Content-Type: application/json` and `{"period":"2026-09"}`. Returns HTTP 202 and the job ID, or 409 when the feed has no fetcher. |
 
 Requests must use the listener's HTTP authority or a DNS name configured with
@@ -165,14 +166,45 @@ registry's optional `max_lag_intervals` and `stall_intervals` default to 2
 and 5, respectively. A scheduled feed is stalled after the stall threshold
 without a successful keep-fresh fetch, or when it has no successful
 keep-fresh fetch yet. Otherwise it is live within the lag threshold and
-lagging beyond it. This release has no scheduler, so
-`GET /api/health` currently returns `{"feeds":[]}`. When following is active,
-it lists only lagging and stalled feed IDs, follow states and ages.
+lagging beyond it. `last_scheduled_success_ms` is the latest usable retrieval
+timestamp for an exact scheduled bucket whose job completed successfully.
+Manual, failed, interrupted and no-op jobs cannot refresh this timestamp.
+`GET /api/health` returns `{"feeds":[]}` when there are no lagging or stalled
+feeds.
 
 A fetcher declares a live capability (`none`, `poll` or `stream`) and a
 poll offset in milliseconds for polling. The API exposes these under
-`fetcher_capabilities`. The no-op declares `none` with a null offset. Future
-pollers should retrieve after the bucket close plus the declared offset.
+`fetcher_capabilities`. The no-op declares `none` with a null offset. The registry can schedule it to
+exercise the runner offline. The seed registry leaves schedules disabled
+until public venue adapters are wired into the runner (#459).
+
+Only `noop` feeds accept `keep_fresh` for now. Coinbase syncs are manual.
+To declare a schedule, add this inline table to a `noop` base feed:
+
+```toml
+keep_fresh = { interval_minutes = 1, poll_offset_ms = 2000 }
+```
+
+This example targets the previous one-minute candle at two seconds past each
+UTC minute. The cadence must be a multiple of the feed bucket and divide the
+UTC day. The offset must be nonnegative and smaller than one feed bucket.
+The registry accepts at most 16 schedules, each with a minimum cadence of one
+minute. Schedules use the latest due slot only, respect the feed's start and
+session, and skip earlier slots after downtime. The worker persists each
+scheduled attempt before calling the fetcher and never retries the same slot,
+including after restart or clock rewind. Scheduled attempts share the worker
+cap and wait while a sync is active for that feed. A bucket ending at midnight
+belongs to the month in which it started.
+
+Scheduled jobs expose `scheduled_bucket_end_ms` and `scheduled_due_ms` in
+job history. Both are null for manual jobs. `GET /api/jobs` includes the
+configured feed IDs, cadences and offsets in `schedules`.
+
+The optional top-level `disk_floor_bytes` defaults to 1 GiB and must be
+positive. Before each scheduled job, the worker checks free space on the
+archive root and job database filesystems with GNU `df`. Low space or a
+failed check prevents the job from starting. Schedules resume automatically
+when space recovers.
 
 The worker context records each successfully retrieved window, including
 the original wall-clock retrieval timestamp and measured monotonic source
@@ -182,7 +214,7 @@ the job. `ingest_latency_p50_ms` and `ingest_latency_p95_ms` use the
 nearest-rank percentile across the 100 most recent distinct sampled bucket
 closes. Coinbase samples the last actual candle close per page when present. For a repeatedly retrieved bucket, the first measured retrieval
 determines ingest latency. `source_rtt_ms` reflects the most recent valid
-retrieval. Missing evidence yields null. Future closes and impossible
+retrieval. Missing evidence yields null. Future archive timestamps or closes and impossible
 retrieval timestamps set `clock_skew` and are excluded from the freshness
 metrics.
 
@@ -201,8 +233,8 @@ outside this service.
   snapshot formats, plus venue timezone, holiday and DST calendars.
 - Add Binance and Hyperliquid queue adapters, with the Binance Vision operator
   acceptance gate and Hyperliquid retention-limited coverage.
-- Capped recurring keep-fresh jobs and schedule metadata. The dashboard and
-  public venue fetchers are tracked separately.
+- Add a scheduled single-bucket path for venue adapters. Until then only `noop`
+  feeds accept `keep_fresh`.
 
 ## Binance USD-M futures archives
 
