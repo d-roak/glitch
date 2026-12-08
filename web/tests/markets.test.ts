@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { getCatalog, marketEndpoint, marketRoute, parseCandles, readBook, readQuotes } from "../src/markets/api.ts"
+import { getCatalog, marketEndpoint, marketRoute, parseCandles, readBook, readLadder, readQuotes } from "../src/markets/api.ts"
 import { groupBook, latestQuote, limitPlot, rollingAverage } from "../src/markets/model.ts"
 
 test("market direct links are bounded to catalog, pair and optional venue", () => {
@@ -67,4 +67,32 @@ test("quotes retain independent side states and the server's bps ranking", async
   assert.deepEqual(latestQuote(result.data?.venues[0].samples ?? [])?.ask, { price: null, status: "insufficient_depth" })
   assert.equal(result.data?.ranking[0].spread_bps, 4.999999)
   assert.deepEqual(limitPlot([[0, 1], [1, 9], [2, 3], null, [4, 8], [5, 1]], 2), [[0, 1], [1, 9], null])
+})
+
+test("pool ladders retain one-sided block observations and failed exact inputs", async t => {
+  const blockTime = 1735689600000
+  t.mock.method(globalThis, "fetch", async () => Response.json({
+    mock: true, status: "stale", source_time_ms: blockTime, block: "0x1500000",
+    fee: { label: "Mock pool fee included" },
+    quotes: [{
+      size: "0.098000000000000001", source_time_ms: blockTime, quoter_gas_units: "0x14050",
+      bid: { status: "missing" }, ask: { status: "ok", price: "2551.02040816" },
+    }],
+    failures: [{
+      token_in: "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2", amount_in_atomic: "5000000000000000000",
+      source_time_ms: blockTime, reason: "reverted",
+    }],
+  }))
+  const result = await readLadder("/api/markets/ETH-USDC/venues/mock-pamm-b/book", new AbortController().signal)
+  assert.equal(result.status, "stale")
+  assert.equal(result.source_time_ms, blockTime)
+  assert.equal(result.data?.block, "0x1500000")
+  assert.equal(result.data?.feeLabel, "Mock pool fee included")
+  assert.deepEqual(result.data?.quotes[0], {
+    size: "0.098000000000000001", source_time_ms: blockTime, gasUnits: "82000",
+    bid: { status: "missing", price: null }, ask: { status: "ok", price: 2551.02040816 },
+  })
+  assert.equal(result.data?.failures[0].amountInAtomic, "5000000000000000000")
+  assert.equal(result.data?.failures[0].reason, "reverted")
+  assert.equal(result.data?.failures[0].source_time_ms, blockTime)
 })
