@@ -8,12 +8,36 @@ use glitch_lab::{
 };
 
 mod gate_command;
+mod golden;
 mod idea_command;
 mod polymarket_costs;
 mod solana_fills;
 
 fn main() -> ExitCode {
     let mut args = std::env::args_os().skip(1).peekable();
+    if args.peek().is_some_and(|command| command == "golden") {
+        let options: Vec<_> = args.skip(1).map(PathBuf::from).collect();
+        let root = match options.as_slice() {
+            [check] if check == std::path::Path::new("check") => std::path::Path::new("golden"),
+            [check, root] if check == std::path::Path::new("check") => root,
+            _ => {
+                eprintln!("Usage: glitch-lab golden check [golden-directory]");
+                return ExitCode::FAILURE;
+            }
+        };
+        return match golden::check(root) {
+            Ok(digests) => {
+                for digest in digests {
+                    println!("{digest}");
+                }
+                ExitCode::SUCCESS
+            }
+            Err(error) => {
+                eprintln!("glitch-lab: {error}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     if args.peek().is_some_and(|command| command == "seed-mock") {
         let paths: Vec<_> = args.skip(1).map(PathBuf::from).collect();
         let [root] = paths.as_slice() else {
@@ -175,6 +199,7 @@ fn main() -> ExitCode {
         };
     }
 
+    eprintln!("       glitch-lab golden check [golden-directory]");
     eprintln!("Usage: glitch-lab import-legacy <checkout> <registry-directory>");
     eprintln!("       glitch-lab sharpe-report <declaration.toml> <registry.sqlite3>");
     eprintln!("       {MULTITEST_USAGE}");

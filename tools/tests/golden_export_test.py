@@ -28,8 +28,12 @@ def test_snapshot_is_idempotent_and_append_only(tmp_path: Path) -> None:
     write_snapshot(root, "risk", canonical({"result": "2"}), source, commit, "changed result")
     verify(root, base)
     entries = json.loads((root / "MANIFEST.json").read_bytes())
-    (root / entries[0]["file"]).write_bytes(canonical({"result": "3"}))
+    old_snapshot = root / entries[0]["file"]
+    old_snapshot.write_bytes(old_snapshot.read_bytes() + b" ")
     with pytest.raises(ValueError, match="digest"):
+        verify(root, base)
+    old_snapshot.unlink()
+    with pytest.raises(FileNotFoundError):
         verify(root, base)
     (root / "MANIFEST.json").write_bytes(canonical([]))
     with pytest.raises(ValueError, match="append-only"):

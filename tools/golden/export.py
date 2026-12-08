@@ -57,15 +57,18 @@ def read_manifest(blob: bytes) -> list[dict[str, str]]:
     files: set[str] = set()
     versions: dict[str, int] = {}
     for entry in entries:
-        required = {"module", "file", "sha256", "python_source_sha256", "created_in_commit"}
-        if not isinstance(entry, dict) or set(entry) not in (required, required | {"reason"}):
+        if not isinstance(entry, dict):
+            raise ValueError("Invalid manifest entry")
+        source_key = "rust_source_sha256" if entry.get("module") == "hourly-replay" else "python_source_sha256"
+        required = {"module", "file", "sha256", source_key, "created_in_commit"}
+        if set(entry) not in (required, required | {"reason"}):
             raise ValueError("Invalid manifest entry fields")
         if not all(isinstance(value, str) for value in entry.values()):
             raise ValueError("Manifest fields must be strings")
         module = entry["module"]
-        if module not in (*MODULES, "rounding-sites"):
+        if module not in (*MODULES, "rounding-sites", "hourly-replay"):
             raise ValueError(f"Unknown module {module}")
-        for key, width in (("sha256", 64), ("python_source_sha256", 64), ("created_in_commit", 40)):
+        for key, width in (("sha256", 64), (source_key, 64), ("created_in_commit", 40)):
             if not re.fullmatch(rf"[0-9a-f]{{{width}}}", entry[key]):
                 raise ValueError(f"Invalid manifest {key}")
         version = versions.get(module, 0) + 1
