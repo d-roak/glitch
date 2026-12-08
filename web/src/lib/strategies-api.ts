@@ -2,28 +2,24 @@ export type Id = string | number
 export type RunState = "queued" | "running" | "done" | "failed" | "cancelled"
 
 export interface Strategy {
-  id: Id
+  id: string
   name: string
-}
-
-export interface Version {
-  version: number
-  source?: string
+  version: string
+  read_only: boolean
 }
 
 export interface StrategyDetail extends Strategy {
-  versions: Version[]
-  source?: string
-  version?: number
+  versions: string[]
+  source: string
 }
 
 export interface BacktestInput {
-  version: number
+  version: string
   feed_id: string
-  start: string
-  end: string
+  start: number
+  end: number
   fee_bps: number
-  params: Record<string, unknown>
+  params: Record<string, unknown> | null
 }
 
 export interface RunEntry {
@@ -55,7 +51,7 @@ export const activeRun = (state: RunState) => state === "queued" || state === "r
 export function strategyPath(path: string) {
   const match = /^\/strategies(?:\/([^/]+))?\/?$/.exec(path)
   if (!match) return undefined
-  return match[1] ? identifier(match[1]) ? match[1] : undefined : null
+  return match[1] ? strategyId(match[1]) ? match[1] : undefined : null
 }
 
 export const strategyHref = (id: Id) => `/strategies/${encodeURIComponent(id)}`
@@ -73,12 +69,24 @@ function positive(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value > 0
 }
 
-function strategy(value: unknown): value is Strategy {
-  return record(value) && identifier(value.id) && typeof value.name === "string"
+function strategyId(value: unknown): value is string {
+  return typeof value === "string" && /^[a-z0-9-]{1,80}$/.test(value)
 }
 
-function version(value: unknown): value is Version {
-  return record(value) && positive(value.version) && (value.source === undefined || typeof value.source === "string")
+function version(value: unknown): value is string {
+  return typeof value === "string" && /^[a-f0-9]{64}$/.test(value)
+}
+
+function strategy(value: unknown): value is Strategy {
+  return record(value) && strategyId(value.id) && typeof value.name === "string"
+    && version(value.version) && typeof value.read_only === "boolean"
+}
+
+function detail(value: unknown): StrategyDetail {
+  if (!strategy(value) || !record(value) || typeof value.source !== "string"
+    || !Array.isArray(value.versions) || !value.versions.every(version)
+    || !value.versions.includes(value.version)) invalid("strategy detail")
+  return { ...value, source: value.source, versions: value.versions }
 }
 
 const states = ["queued", "running", "done", "failed", "cancelled"]
@@ -122,26 +130,31 @@ function entries(value: unknown, key: string): unknown[] {
   return list
 }
 
-function dateOnly(text: string) {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) return false
-  const date = new Date(text)
-  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === text
+const hourMs = 3_600_000
+
+function utcHour(text: string) {
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:00$/.test(text)) return NaN
+  const date = new Date(`${text}:00Z`)
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 16) === text ? date.getTime() : NaN
 }
 
-export function parseBacktest(version: number, form: FormData): BacktestInput {
+export function parseBacktest(savedVersion: string, form: FormData, now = Date.now()): BacktestInput {
   const text = (key: string) => String(form.get(key) ?? "").trim()
   const feed_id = text("feed_id")
-  const start = text("start")
-  const end = text("end")
+  const start = utcHour(text("start"))
+  const end = utcHour(text("end"))
   const fee = text("fee_bps")
   const fee_bps = Number(fee)
-  if (!positive(version) || !feed_id) throw new Error("Choose a saved version and hourly candle feed.")
-  if (!dateOnly(start) || !dateOnly(end) || start >= end) throw new Error("Choose an end date after the start date.")
-  if (!fee || !Number.isFinite(fee_bps) || fee_bps < 0) throw new Error("Enter a nonnegative fee in basis points.")
+  if (!version(savedVersion) || !strategyId(feed_id)) throw new Error("Choose a saved version and hourly candle feed.")
+  if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || start >= end || end > now || end - start > 366 * 24 * hourMs) {
+    throw new Error("Choose whole UTC hours from 1970 onward. The end must be after the start, within 366 days, and in the past.")
+  }
+  if (!fee || !Number.isFinite(fee_bps) || fee_bps < 0 || fee_bps > 10_000) throw new Error("Enter a fee between 0 and 10,000 basis points.")
   let params: unknown
   try { params = JSON.parse(text("params")) } catch { throw new Error("Enter valid JSON for Python parameters.") }
-  if (!record(params)) throw new Error("Python parameters must be a JSON object.")
-  return { version, feed_id, start, end, fee_bps, params }
+  if (!record(params) && params !== null) throw new Error("Python parameters must be a JSON object or null.")
+  if (new TextEncoder().encode(JSON.stringify(params)).length > 4096) throw new Error("Python parameters must fit in 4,096 bytes.")
+  return { version: savedVersion, feed_id, start, end, fee_bps, params }
 }
 
 export function createStrategiesClient(fetcher: typeof fetch = (...args) => fetch(...args)) {
@@ -159,7 +172,6 @@ export function createStrategiesClient(fetcher: typeof fetch = (...args) => fetc
       throw new Error(record(error) && typeof error.error === "string"
         ? error.error : `Strategy API request failed (HTTP ${response.status}).`)
     }
-    if (method === "DELETE" || method === "PUT" || path.endsWith("/cancel")) return
     return response.json().catch(() => invalid("JSON"))
   }
 
@@ -170,38 +182,39 @@ export function createStrategiesClient(fetcher: typeof fetch = (...args) => fetc
       return list
     },
     async create(name: string, source: string) {
-      const result = await request("/strategies", "POST", { name, source })
-      if (!record(result)) invalid("created strategy")
-      const id = result.strategy_id ?? result.id
-      if (!identifier(id)) invalid("created strategy")
-      return id
+      return detail(await request("/strategies", "POST", { name, source })).id
     },
-    async detail(id: Id): Promise<StrategyDetail> {
-      const result = await request(`/strategies/${segment(id)}`)
-      if (!strategy(result) || !record(result) || !Array.isArray(result.versions) || !result.versions.every(version)
-        || (result.source !== undefined && typeof result.source !== "string")
-        || (result.version !== undefined && !positive(result.version))) invalid("strategy detail")
-      const { id: strategyId, name, versions, source, version: latest } = result
-      return { id: strategyId, name, versions, source, version: latest }
+    async detail(id: string) {
+      return detail(await request(`/strategies/${segment(id)}`))
     },
-    async save(id: Id, source: string) {
-      await request(`/strategies/${segment(id)}`, "PUT", { source })
+    async save(id: string, source: string) {
+      return detail(await request(`/strategies/${segment(id)}`, "PUT", { source }))
     },
-    async remove(id: Id) {
-      await request(`/strategies/${segment(id)}`, "DELETE")
+    async remove(id: string) {
+      const result = await request(`/strategies/${segment(id)}`, "DELETE")
+      if (!record(result) || result.deleted !== true) invalid("archive receipt")
     },
-    async start(id: Id, input: BacktestInput) {
+    async start(id: string, input: BacktestInput) {
       const result = await request(`/strategies/${segment(id)}/backtests`, "POST", input)
-      if (!record(result) || !identifier(result.backtest_id)) invalid("backtest receipt")
+      if (!record(result) || !positive(result.backtest_id)) invalid("backtest receipt")
       return result.backtest_id
     },
-    async runs(id: Id): Promise<RunEntry[]> {
-      return entries(await request(`/backtests?strategy_id=${segment(id)}`), "backtests").map(value => {
-        if (!record(value) || !runFields(value)) invalid("backtest list")
-        const id = value.backtest_id ?? value.id
-        if (!identifier(id)) invalid("backtest list")
-        return { id, state: value.state, trial_number: value.trial_number, mock: value.mock } as RunEntry
-      })
+    async runs(id: string): Promise<RunEntry[]> {
+      const runs: RunEntry[] = []
+      let before: number | null = null
+      do {
+        const result = await request(`/backtests?strategy_id=${segment(id)}${before === null ? "" : `&before=${before}`}`)
+        if (!record(result) || (result.next_before !== null && !positive(result.next_before))) invalid("backtest list")
+        const page = entries(result, "backtests")
+        for (const value of page) {
+          if (!record(value) || !runFields(value) || !positive(value.backtest_id)) invalid("backtest list")
+          runs.push({ id: value.backtest_id, state: value.state, trial_number: value.trial_number, mock: value.mock } as RunEntry)
+        }
+        const next = result.next_before
+        if (next !== null && (!page.length || (before !== null && next >= before))) invalid("backtest cursor")
+        before = next
+      } while (before !== null)
+      return runs
     },
     async run(id: Id) {
       const result = await request(`/backtests/${segment(id)}`)
@@ -209,7 +222,10 @@ export function createStrategiesClient(fetcher: typeof fetch = (...args) => fetc
       return result
     },
     async cancel(id: Id) {
-      await request(`/backtests/${segment(id)}/cancel`, "POST")
+      const result = await request(`/backtests/${segment(id)}/cancel`, "POST")
+      if (record(result) && result.cancelled === true) return "cancelled"
+      if (record(result) && result.cancel_requested === true) return "requested"
+      invalid("cancellation receipt")
     },
   }
 }

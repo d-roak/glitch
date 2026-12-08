@@ -33,6 +33,8 @@ export interface FeedSummary {
     fetcher: string | null
     parent: string | null
     endpoint?: string
+    archive?: string | null
+    format?: string | null
   }
   builtin?: boolean
   enabled?: boolean

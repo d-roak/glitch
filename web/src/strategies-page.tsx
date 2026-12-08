@@ -35,7 +35,6 @@ class Momentum:
 }
 
 type Template = keyof typeof templates
-type Draft = { version: number; source: string; original: string }
 
 function errorText(error: unknown) {
   return error instanceof Error ? error.message : String(error)
@@ -128,7 +127,7 @@ function StrategyList({ navigate }: { navigate: (href: string) => void }) {
         {!strategies && !loadError && <Skeleton className="h-16" />}
         {strategies?.length === 0 && <p className="text-sm text-muted-foreground">No strategies saved yet.</p>}
         {strategies?.map(strategy => <Button key={strategy.id} variant="outline" className="h-auto justify-start whitespace-normal" asChild>
-          <a href={strategyHref(strategy.id)}>{strategy.name}</a>
+          <a href={strategyHref(strategy.id)}>{strategy.name}{strategy.read_only && <Badge variant="outline" className="ml-auto">Read-only</Badge>}</a>
         </Button>)}
       </CardContent>
     </Card>
@@ -136,12 +135,12 @@ function StrategyList({ navigate }: { navigate: (href: string) => void }) {
 }
 
 function BacktestForm({ feeds, version, dirty, disabled, start }: {
-  feeds: FeedSummary[]; version: number; dirty: boolean; disabled: boolean; start: (form: FormData) => void
+  feeds: FeedSummary[]; version: string; dirty: boolean; disabled: boolean; start: (form: FormData) => void
 }) {
   const [feed, setFeed] = useState("")
   return <Card>
-    <CardHeader><CardTitle>Backtest version {version}</CardTitle>
-      <CardDescription>{dirty ? "This run uses the saved source. Save a new version to run your draft." : "Choose the hourly candle feed and UTC date range."}</CardDescription>
+    <CardHeader><CardTitle>Backtest <code className="text-sm">{version.slice(0, 12)}</code></CardTitle>
+      <CardDescription>{dirty ? "This run uses the saved source. Save a new version to run your draft." : "Choose an hourly archive and UTC hours. The end is exclusive."}</CardDescription>
     </CardHeader>
     <CardContent>
       <form className="grid gap-4" onSubmit={event => {
@@ -156,10 +155,10 @@ function BacktestForm({ feeds, version, dirty, disabled, start }: {
             options={feeds.map(({ feed }) => ({ value: feed.id, label: feed.id }))} />
         </div>
         <div className="grid grid-cols-2 gap-3">
-          <label className="grid gap-2 text-sm font-medium">Start (UTC)<Input name="start" type="date" required /></label>
-          <label className="grid gap-2 text-sm font-medium">End (UTC)<Input name="end" type="date" required /></label>
+          <label className="grid gap-2 text-sm font-medium">Start (UTC)<Input name="start" type="datetime-local" step={3600} required /></label>
+          <label className="grid gap-2 text-sm font-medium">End (UTC)<Input name="end" type="datetime-local" step={3600} required /></label>
         </div>
-        <label className="grid gap-2 text-sm font-medium">Fee (basis points)<Input name="fee_bps" type="number" step="any" min="0" required /></label>
+        <label className="grid gap-2 text-sm font-medium">Fee (basis points)<Input name="fee_bps" type="number" step="any" min="0" max="10000" required /></label>
         <label className="grid gap-2 text-sm font-medium">Parameters (JSON)
           <textarea name="params" defaultValue="{}" required rows={3}
             className="rounded-md border bg-input/30 px-3 py-2 font-mono text-sm focus-visible:outline-ring" />
@@ -232,20 +231,10 @@ function RunPanel({ id, revision, cancel, busy }: { id: string; revision: number
   </div>
 }
 
-function loadDraft(detail: StrategyDetail, version: number): Draft {
-  const source = detail.versions.find(entry => entry.version === version)?.source
-    ?? (version === (detail.version ?? Math.max(...detail.versions.map(entry => entry.version))) ? detail.source : undefined)
-  if (source === undefined) throw new Error(`The API did not return source for version ${version}.`)
-  return { version, source, original: source }
-}
-
-function latest(detail: StrategyDetail) {
-  return detail.version ?? Math.max(...detail.versions.map(entry => entry.version))
-}
-
 function StrategyWorkspace({ id, navigate }: { id: string; navigate: (href: string) => void }) {
   const [detail, setDetail] = useState<StrategyDetail | null>(null)
-  const [draft, setDraft] = useState<Draft | null>(null)
+  const [source, setSource] = useState("")
+  const [version, setVersion] = useState("")
   const [loadError, setLoadError] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [feedError, setFeedError] = useState<string | null>(null)
@@ -256,7 +245,6 @@ function StrategyWorkspace({ id, navigate }: { id: string; navigate: (href: stri
   const [revision, setRevision] = useState(0)
   const [selected, setSelected] = useState("")
   const [comparison, setComparison] = useState("")
-  const [versionPrompt, setVersionPrompt] = useState<number | null>(null)
   const { runs, error: historyError } = useRunHistory(id, revision)
 
   useEffect(() => {
@@ -265,7 +253,8 @@ function StrategyWorkspace({ id, navigate }: { id: string; navigate: (href: stri
       try {
         const detail = await api.detail(id)
         if (closed) return
-        setDraft(loadDraft(detail, latest(detail)))
+        setSource(detail.source)
+        setVersion(detail.version)
         setDetail(detail)
         setLoadError(null)
       } catch (error) {
@@ -275,7 +264,7 @@ function StrategyWorkspace({ id, navigate }: { id: string; navigate: (href: stri
     void load()
     feedsApi.list(new Date().toISOString().slice(0, 7)).then(result => {
       if (!closed) {
-        setFeeds(result.feeds.filter(({ feed, enabled }) => enabled !== false && feed.dataset === "candles" && feed.interval_minutes === 60))
+        setFeeds(result.feeds.filter(({ feed, enabled }) => enabled !== false && feed.dataset === "candles" && feed.interval_minutes === 60 && feed.format === "hyperliquid_candles" && Boolean(feed.archive)))
         setFeedError(null)
       }
     }, error => { if (!closed) setFeedError(errorText(error)) })
@@ -291,15 +280,8 @@ function StrategyWorkspace({ id, navigate }: { id: string; navigate: (href: stri
     finally { setBusy(false) }
   }
 
-  function switchVersion(version: number) {
-    if (!detail) return
-    try {
-      setDraft(loadDraft(detail, version))
-      setError(null)
-    } catch (error) { setError(errorText(error)) }
-  }
-
-  const dirty = Boolean(draft && draft.source !== draft.original)
+  const dirty = Boolean(detail && source !== detail.source)
+  const historical = Boolean(detail && version !== detail.version)
   const runOptions = (runs ?? []).map(run => ({
     value: String(run.id), label: `#${run.trial_number} · ${run.state}${run.mock ? " · MOCK" : ""}`,
   }))
@@ -307,8 +289,8 @@ function StrategyWorkspace({ id, navigate }: { id: string; navigate: (href: stri
 
   function cancel(run: Id) {
     void action(async () => {
-      await api.cancel(run)
-      setNotice("Cancellation requested. The run status comes from the server.")
+      const result = await api.cancel(run)
+      setNotice(result === "cancelled" ? "Backtest cancelled." : "Cancellation requested.")
       setRevision(value => value + 1)
     })
   }
@@ -319,10 +301,10 @@ function StrategyWorkspace({ id, navigate }: { id: string; navigate: (href: stri
     {loadError && <Button variant="outline" onClick={() => { setLoadError(null); setRetry(value => value + 1) }}>Retry strategy</Button>}
     {notice && <p role="status" className="text-sm">{notice}</p>}
     {!detail && !loadError && <Skeleton className="h-64" />}
-    {detail && draft && <>
+    {detail && <>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="break-all text-xl font-semibold">{detail.name}</h2>
-        <Dialog>
+        {!detail.read_only && <Dialog>
           <DialogTrigger asChild><Button variant="outline" disabled={busy}>Archive strategy</Button></DialogTrigger>
           <DialogContent>
             <DialogHeader><DialogTitle>Archive {detail.name}?</DialogTitle>
@@ -332,7 +314,7 @@ function StrategyWorkspace({ id, navigate }: { id: string; navigate: (href: stri
               <DialogClose asChild><Button variant="destructive" onClick={() => void action(async () => { await api.remove(id); navigate("/strategies") })}>Archive</Button></DialogClose>
             </DialogFooter>
           </DialogContent>
-        </Dialog>
+        </Dialog>}
       </div>
       <div className="grid min-w-0 items-start gap-4 lg:grid-cols-[minmax(0,1.8fr)_minmax(0,1fr)]">
         <Card>
@@ -340,38 +322,35 @@ function StrategyWorkspace({ id, navigate }: { id: string; navigate: (href: stri
           <CardContent className="grid gap-4">
             <div className="grid max-w-xs gap-2 text-sm font-medium">
               <label htmlFor="strategy-version">Version history</label>
-              <Options id="strategy-version" value={String(draft.version)} placeholder="Select a version"
-                options={detail.versions.toSorted((a, b) => b.version - a.version).map(entry => ({
-                  value: String(entry.version), label: `Version ${entry.version}${entry.version === latest(detail) ? " · latest" : ""}`,
+              <Options id="strategy-version" value={version} placeholder="Select a version"
+                options={[detail.version, ...detail.versions.filter(hash => hash !== detail.version)].map(hash => ({
+                  value: hash, label: `${hash.slice(0, 12)}${hash === detail.version ? " · current" : ""}`,
                 }))}
-                onChange={value => {
-                  if (busy) return
-                  if (dirty) setVersionPrompt(Number(value))
-                  else switchVersion(Number(value))
-                }} />
+                onChange={value => { if (!busy) setVersion(value) }} />
+              <code className="break-all text-xs text-muted-foreground">{version}</code>
             </div>
-            <Source key={draft.version} source={draft.source} setSource={source => setDraft(current => current && { ...current, source })} disabled={busy} dirty={dirty} />
-            <Button className="justify-self-start" disabled={busy || !dirty || !draft.source.trim()} onClick={() => void action(async () => {
-              await api.save(id, draft.source)
-              // A version was created even if the following read fails.
-              setDraft(current => current && { ...current, original: current.source })
-              try {
-                const updated = await api.detail(id)
-                setDraft(loadDraft(updated, latest(updated)))
+            {historical ? <p className="text-sm text-muted-foreground">
+              Source is available only for the current version. You can backtest this historical version.
+            </p> : detail.read_only ? <>
+              <Badge variant="outline" className="justify-self-start">Read-only starter</Badge>
+              <PythonEditor key={detail.version} source={detail.source} onChange={setSource} readOnly />
+            </> : <>
+              <Source key={detail.version} source={source} setSource={setSource} disabled={busy} dirty={dirty} />
+              <Button className="justify-self-start" disabled={busy || !dirty || !source.trim()} onClick={() => void action(async () => {
+                const updated = await api.save(id, source)
                 setDetail(updated)
-                setNotice(`Saved version ${latest(updated)}.`)
-              } catch (error) {
-                setNotice("The server accepted the save. Reload this page to open the saved version.")
-                throw error
-              }
-            })}>Save as new version</Button>
+                setSource(updated.source)
+                setVersion(updated.version)
+                setNotice(`Saved version ${updated.version.slice(0, 12)}.`)
+              })}>Save as new version</Button>
+            </>}
           </CardContent>
         </Card>
         <div className="grid gap-2">
           <Failure error={feedError} />
-          <BacktestForm feeds={feeds} version={draft.version} dirty={dirty} disabled={busy}
+          <BacktestForm feeds={feeds} version={version} dirty={dirty && !historical} disabled={busy}
             start={form => void action(async () => {
-              const run = await api.start(id, parseBacktest(draft.version, form))
+              const run = await api.start(id, parseBacktest(version, form))
               setSelected(String(run))
               setComparison("")
               setRevision(value => value + 1)
@@ -417,16 +396,6 @@ function StrategyWorkspace({ id, navigate }: { id: string; navigate: (href: stri
       {primary && <RunPanel key={`primary-${primary}`} id={primary} revision={revision} busy={busy} cancel={() => cancel(primary)} />}
       {comparison && comparison !== primary && <RunPanel key={`compare-${comparison}`} id={comparison} revision={revision} busy={busy} cancel={() => cancel(comparison)} />}
     </div>
-    <Dialog open={versionPrompt !== null} onOpenChange={open => { if (!open) setVersionPrompt(null) }}>
-      <DialogContent>
-        <DialogHeader><DialogTitle>Discard unsaved edits?</DialogTitle>
-          <DialogDescription>Opening version {versionPrompt} replaces your current draft.</DialogDescription></DialogHeader>
-        <DialogFooter>
-          <DialogClose asChild><Button variant="outline">Keep editing</Button></DialogClose>
-          <Button onClick={() => { if (versionPrompt !== null) switchVersion(versionPrompt); setVersionPrompt(null) }}>Open version</Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
   </>
 }
 
