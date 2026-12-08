@@ -68,8 +68,25 @@ exchange timestamp. Receipt time includes transport and recorder behavior.
 This comparison is retrospective and exploratory. Hyperliquid BBO observations
 are venue-local proxies for external settlement sources.
 
-Synthetic fixtures check interval accounting, lag direction, exact midpoint
-accounting, archive coverage, and distinct clock peaks. The delayed cross-asset
-features and targets, chronological stability, placebo and permutation trials,
-and durable trial registration remain open. No market recordings have been
-evaluated by this module.
+## Comparing chronological blocks
+
+Before scanning a capture, freeze a `ChronologicalDeclaration` with the
+estimator settings, the first `PairRequest` and `later_start_ms`. The two
+inclusive requests from `requests()` have equal duration, matching coverage
+limits, and a receipt-time separation strictly greater than the maximum
+source age. This keeps the original source timestamps disjoint as well.
+Call `read_pair` for each request against the same finalized capture and pass
+the resulting replays to `evaluate_chronological` in chronological order.
+
+Both blocks keep every lag on both clocks with their own coverage diagnostics.
+Compare the same clock across blocks. `same_peaks` means both complete sets
+of nonzero absolute-score maxima contain exactly the same lag values.
+`changed_peaks` includes cases where tied sets overlap but differ. If either
+block has no peak, the comparison is `unavailable`. Read the signed scores
+and overlap counts from the trial rows when interpreting identical peaks.
+The comparison is descriptive and carries an explicit exploratory label.
+
+Synthetic fixtures check distinct source and receipt peaks, changes across
+blocks, and failure retention. Delayed cross-asset features and targets,
+placebo and permutation trials, durable trial registration, and evaluation
+on real recordings remain open.
