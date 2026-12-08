@@ -646,19 +646,22 @@ fn mock_seed_uses_real_report_readers_and_marks_their_responses() {
     let viewer = Viewer::open_mock(&root, None).unwrap();
     for endpoint in ["compare", "series-quality", "maker-competition"] {
         let report = api_json(&viewer, endpoint);
-        assert_eq!(report["mock"], true);
-        assert_eq!(report["live_eligible"], false);
+        assert_eq!(report.get("mock"), Some(&json!(true)));
+        assert_eq!(report.get("live_eligible"), Some(&json!(false)));
     }
     let comparison = api_json(&viewer, "compare");
-    assert_eq!(comparison["rows"][0]["id"], "Candidate");
-    assert_eq!(comparison["rows"][2]["score"], serde_json::Value::Null);
+    assert_eq!(comparison.pointer("/rows/0/id"), Some(&json!("Candidate")));
+    assert_eq!(
+        comparison.pointer("/rows/2/score"),
+        Some(&serde_json::Value::Null)
+    );
     let quality = api_json(&viewer, "series-quality");
-    assert_eq!(quality["status"], "validated");
-    assert_eq!(quality["instrument_count"], 4);
+    assert_eq!(quality.get("status"), Some(&json!("validated")));
+    assert_eq!(quality.get("instrument_count"), Some(&json!(4)));
     let maker = api_json(&viewer, "maker-competition");
     assert_eq!(
-        maker["strategies"][0]["levels"][2]["blocked_loss_reserve"],
-        "2.50"
+        maker.pointer("/strategies/0/levels/2/blocked_loss_reserve"),
+        Some(&json!("2.50"))
     );
 
     // The marker is mandatory even if all the expected report files exist.

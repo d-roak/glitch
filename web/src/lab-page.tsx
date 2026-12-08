@@ -8,7 +8,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { FunnelPage, RunPage } from "./evidence-pages"
 import { DashboardTable } from "./dashboard-table"
-import { readLab, type Comparison, type LabPath, type LedgerEntry, type MakerReport, type RunSummary, type SeriesQuality } from "@/lib/lab-api"
+import { readLab, type Comparison, type LabPath, type LedgerEntry, type MakerReport, type RunSummary } from "@/lib/lab-api"
 
 function RunsTable({ runs, studyIndex, demo }: { runs: RunSummary[]; studyIndex: boolean; demo: boolean }) {
   const columns: ColumnDef<RunSummary>[] = [
