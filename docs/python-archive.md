@@ -35,3 +35,18 @@ git worktree add ../glitch-archive 79b7b70a3bdc2ae1b57cc28b471e43eaa20df864
 ```
 
 [pre-removal]: https://github.com/d-roak/glitch/tree/79b7b70a3bdc2ae1b57cc28b471e43eaa20df864
+
+Preview a checkout before creating a registry:
+
+```sh
+glitch-lab import-legacy --dry-run /path/to/checkout
+```
+
+The preview lists the discovered studies, source paths and SHA-256 digests
+of their current bytes. It checks the documented counts against the
+strategy-batch and replication ledger rows, the internet research comparison
+table, and the IBS and tick results. Counts are included only for those
+sources present in the checkout. A count mismatch or unexpected table format
+fails the preview. The counts measure different things and should not be
+summed as an inherited trial total. The preview does not open a registry or
+predict registry IDs.
