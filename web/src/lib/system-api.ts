@@ -9,6 +9,8 @@ export type SystemRow = Record<string, unknown>
 export interface LogPage {
   lines: string[]
   cursor: string | null
+  truncated: boolean
+  status?: "complete" | "more" | "limit"
 }
 
 export function systemPath(path: string): SystemRoute | undefined {
@@ -57,12 +59,14 @@ export function visibleLogLines(lines: string[]): string[] {
 }
 
 function logPage(data: unknown): LogPage {
-  const { lines, cursor } = systemRecord(data)
+  const { lines, cursor, truncated, status } = systemRecord(data)
   if (!Array.isArray(lines) || !lines.every(line => typeof line === "string" && line.length < maxLogCharacters)
-    || !(cursor === null || (typeof cursor === "string" && cursor.length > 0))) {
+    || !(cursor === null || (typeof cursor === "string" && cursor.length > 0))
+    || !(truncated === undefined || typeof truncated === "boolean")
+    || !(status === undefined || status === "complete" || status === "more" || status === "limit")) {
     throw new Error("The container service returned an unexpected log page.")
   }
-  return { lines, cursor }
+  return { lines, cursor, truncated: truncated === true, status }
 }
 
 export function containerNames(data: unknown): string[] {
@@ -81,10 +85,10 @@ export function terminalUrl(data: unknown, dashboardOrigin: string): string | nu
   if (configured === false) return null
   if (configured === true && typeof url === "string") {
     const target = URL.canParse(url) ? new URL(url) : null
-    if (target && ["https:", "http:"].includes(target.protocol) && target.origin !== dashboardOrigin
+    if (target && target.protocol === "https:" && target.hostname.replace(/\.+$/, "") !== new URL(dashboardOrigin).hostname.replace(/\.+$/, "")
       && !target.username && !target.password) return target.href
   }
-  throw new Error("The configured terminal must use an HTTP or HTTPS URL on a separate origin.")
+  throw new Error("The configured terminal must use an HTTPS URL on a separate origin.")
 }
 
 function logPath(query: LogQuery, cursor: string | null, follow = false) {
@@ -123,6 +127,7 @@ export function createSystemClient(request = fetch) {
 
       let pending = ""
       let data = ""
+      let event = ""
       try {
         while (!signal.aborted) {
           const { value, done } = await reader.read()
@@ -133,8 +138,18 @@ export function createSystemClient(request = fetch) {
             const line = pending.slice(0, end).replace(/\r$/, "")
             pending = pending.slice(end + 1)
             if (line === "") {
-              if (data) onPage(logPage(JSON.parse(data)))
+              if (data) {
+                const page = logPage(JSON.parse(data))
+                onPage(page)
+                if (event === "end") {
+                  if (!page.status) throw new Error("The log stream did not report its outcome.")
+                  return page.status
+                }
+              }
               data = ""
+              event = ""
+            } else if (line.startsWith("event:")) {
+              event = line.slice(6).trim()
             } else if (line.startsWith("data:")) {
               data += line.slice(5).replace(/^ /, "") + "\n"
             }
@@ -143,6 +158,7 @@ export function createSystemClient(request = fetch) {
           }
           if (pending.length + data.length > maxLogCharacters) throw new Error("A log stream event exceeded the display limit.")
         }
+        if (!signal.aborted) throw new Error("The log stream disconnected before completing its window.")
       } finally {
         await reader.cancel().catch(() => undefined)
         reader.releaseLock()

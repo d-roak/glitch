@@ -6,7 +6,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use crate::{Config, Slot, logs};
+use crate::{Config, Slot, log_clock::Stamp, logs};
 
 const HEADER_LIMIT: usize = 8 * 1024;
 const FOLLOW_LIMIT: usize = 2;
@@ -81,6 +81,10 @@ impl<'a> Request<'a> {
                 .headers
                 .get("origin")
                 .is_some_and(|origin| *origin != config.origin)
+            || self
+                .headers
+                .get("sec-fetch-site")
+                .is_some_and(|site| !matches!(*site, "same-origin" | "none"))
             || self.headers.contains_key("authorization")
         {
             return Err("403 Forbidden");
@@ -116,12 +120,29 @@ fn read_headers(stream: &mut TcpStream) -> io::Result<Vec<u8>> {
 
 fn json_response(stream: &mut TcpStream, status: &str, value: &Value) -> io::Result<()> {
     let body = value.to_string();
-    write!(
-        stream,
+    let header = format!(
         "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n",
         body.len()
-    )?;
-    stream.write_all(body.as_bytes())
+    );
+    let response = [header.as_bytes(), body.as_bytes()].concat();
+    write_bounded(stream, &response)
+}
+
+fn write_bounded(stream: &mut TcpStream, mut response: &[u8]) -> io::Result<()> {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while !response.is_empty() {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        stream.set_write_timeout(Some(remaining))?;
+        let written = stream.write(response)?;
+        if written == 0 {
+            return Err(io::ErrorKind::WriteZero.into());
+        }
+        response = response.get(written..).ok_or(io::ErrorKind::WriteZero)?;
+    }
+    Ok(())
 }
 
 fn error(stream: &mut TcpStream, status: &str) -> io::Result<()> {
@@ -167,15 +188,12 @@ pub fn serve(config: &Config, mut stream: TcpStream) -> io::Result<()> {
     }
 }
 
-fn unix_seconds() -> io::Result<u64> {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|time| time.as_secs())
-        .map_err(io::Error::other)
-}
-
 fn serve_logs(config: &Config, stream: &mut TcpStream, raw: Option<&str>) -> io::Result<()> {
-    let now = unix_seconds()?;
+    let now = Stamp::from_duration(
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(io::Error::other)?,
+    );
     let Some(query) = raw.and_then(|raw| logs::Query::parse(raw, now)) else {
         return error(stream, "400 Bad Request");
     };
@@ -192,48 +210,28 @@ fn serve_logs(config: &Config, stream: &mut TcpStream, raw: Option<&str>) -> io:
         Ok(None) => return error(stream, "404 Not Found"),
         Err(_) => return error(stream, "502 Bad Gateway"),
     };
-    let until = query.until.unwrap_or(if query.follow {
-        now + logs::FOLLOW_SECONDS
-    } else {
-        now
-    });
-    let upstream = match config.docker.logs(&id, &query, until) {
-        Ok(upstream) => upstream,
+    let page = match config
+        .docker
+        .logs(&id, &query)
+        .and_then(|upstream| logs::read(upstream, &query))
+    {
+        Ok(page) => page,
         Err(_) => return error(stream, "502 Bad Gateway"),
     };
+    let stalled = page.more && page.cursor == query.cursor;
+    let page = json!({
+        "lines": page.lines,
+        "cursor": page.cursor.to_string(),
+        "truncated": page.truncated,
+        "status": if stalled { "limit" } else if page.more { "more" } else { "complete" },
+    });
     if query.follow {
-        stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\nX-Accel-Buffering: no\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n")?;
-        let cursor = query.since.to_string();
-        let end = logs::read(upstream, &query, |line| {
-            let page = json!({"lines": [line], "cursor": cursor});
-            writeln!(stream, "data: {page}\n")
-        });
-        let (status, cursor) = match end {
-            Ok(logs::End::Complete) => (
-                "complete",
-                until.min(unix_seconds()?).max(query.since).to_string(),
-            ),
-            Ok(logs::End::Limit) => ("limit", cursor),
-            Err(_) => ("unavailable", cursor),
-        };
-        let page = json!({"lines": [], "cursor": cursor, "status": status});
-        return writeln!(stream, "event: end\ndata: {page}\n");
+        let response = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\nX-Accel-Buffering: no\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\nevent: end\ndata: {page}\n\n"
+        );
+        return write_bounded(stream, response.as_bytes());
     }
-    let mut lines = Vec::new();
-    match logs::read(upstream, &query, |record| {
-        lines.push(record);
-        Ok(())
-    }) {
-        Ok(end) => json_response(
-            stream,
-            "200 OK",
-            &json!({
-                "lines": lines, "truncated": end == logs::End::Limit,
-                "cursor": until.to_string()
-            }),
-        ),
-        Err(_) => error(stream, "502 Bad Gateway"),
-    }
+    json_response(stream, "200 OK", &page)
 }
 
 #[cfg(test)]
@@ -247,6 +245,12 @@ mod tests {
     fn startup_rejects_missing_secret_and_unsafe_addresses() {
         assert!(Config::new("127.0.0.1:8080", "https://admin.example", "", None, PROXY).is_err());
         assert!(Config::new("0.0.0.0:8080", "https://admin.example", SECRET, None, PROXY).is_err());
+        for (origin, terminal) in [
+            ("https://admin.example", "https://ADMIN.example./"),
+            ("https://admin.example.", "https://admin.example/"),
+        ] {
+            assert!(Config::new("127.0.0.1:8080", origin, SECRET, Some(terminal), PROXY).is_err());
+        }
         assert!(
             Config::new(
                 "127.0.0.1:8080",
@@ -286,6 +290,12 @@ mod tests {
         };
         let end = format!("X-Glitch-Host-Secret: {SECRET}\r\n");
         assert_eq!(auth("Host: admin.example\r\n"), Err("401 Unauthorized"));
+        assert_eq!(
+            auth(&format!(
+                "Host: admin.example\r\nSec-Fetch-Site: cross-site\r\n{end}"
+            )),
+            Err("403 Forbidden")
+        );
         assert_eq!(
             auth("Host: admin.example\r\nX-Glitch-Host-Secret: forged\r\n"),
             Err("401 Unauthorized")

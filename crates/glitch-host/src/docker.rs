@@ -102,26 +102,22 @@ impl Docker {
         Ok(Some(id.to_owned()))
     }
 
-    pub fn logs(&self, id: &str, query: &crate::logs::Query, until: u64) -> io::Result<Response> {
+    pub fn logs(&self, id: &str, query: &crate::logs::Query) -> io::Result<Response> {
         let mut url = reqwest::Url::parse(&format!("{API}/containers/{id}/logs"))
             .map_err(|_| unavailable())?;
         url.query_pairs_mut().extend_pairs([
             ("stdout", "true".to_owned()),
             ("stderr", "true".to_owned()),
             ("timestamps", "true".to_owned()),
-            ("tail", query.limit.to_string()),
-            ("since", query.since.to_string()),
-            ("until", until.to_string()),
-            ("follow", query.follow.to_string()),
+            ("tail", query.tail()),
+            ("since", query.cursor.stamp.to_string()),
+            ("until", query.until.to_string()),
+            ("follow", "false".to_owned()),
         ]);
         let response = self
             .client
             .get(url)
-            .timeout(if query.follow {
-                Duration::from_secs(12)
-            } else {
-                Duration::from_secs(3)
-            })
+            .timeout(Duration::from_secs(3))
             .send()
             .map_err(|_| unavailable())?;
         if response.status() != reqwest::StatusCode::OK

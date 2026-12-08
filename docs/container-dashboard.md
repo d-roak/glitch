@@ -14,20 +14,22 @@ Admin browser ── HTTPS + password ── nginx
 
 ## API
 
-All requests use GET and return `Cache-Control: no-store`. Missing or invalid proxy credentials return 401. Wrong Host or a supplied foreign Origin returns 403. The same-origin GET requests some browsers send without an Origin header are accepted after proxy authentication.
+All requests use GET and return `Cache-Control: no-store`. Invalid proxy credentials return 401. Wrong Host, a supplied foreign Origin, or cross-origin Fetch Metadata returns 403. Clients without Origin or Fetch Metadata still require the proxy secret.
 
 | Route | Response |
 | --- | --- |
-| `/api/system/containers` | Array of running and stopped containers with name, image, state, available health status, creation time as Unix seconds and ports. `since`, `restarts`, `cpu`, and `memory` are null pending dedicated data sources. |
-| `/api/system/logs` | JSON object with timestamped `lines` as strings, `truncated`, and a Unix-second string `cursor`. |
-| `/api/system/logs?…&follow=1` | Server-sent events. Each event contains a JSON page with string `lines` and a string `cursor`. The final `end` event has empty lines and a `status` of `complete`, `limit`, or `unavailable`. |
+| `/api/system/containers` | Array of running and stopped containers with name, image, state, creation time as Unix seconds and ports. `since`, `restarts`, `cpu`, and `memory` are null pending dedicated data sources. |
+| `/api/system/logs` | JSON page with timestamped string `lines`, a string `cursor`, `truncated`, and `status`. |
+| `/api/system/logs?…&follow=1` | One bounded Server-Sent Events window. Its `end` event contains the JSON page. The dashboard reconnects automatically. |
 | `/api/system/terminal` | `{configured, url}`. The operator supplies a separately authenticated HTTPS ttyd URL on another hostname. |
 
-The logs endpoint requires `source=container:<name>`. It resolves the exact name against a fresh inventory and requests logs by the daemon's immutable container ID. `since` accepts Unix seconds and the dashboard presets `15m`, `1h`, `24h`, and `7d`. The default lookback is one hour and the ceiling is seven days. The optional Unix-second `cursor` takes precedence within the selected range. Unix-second `until` applies to snapshots and defaults to the current second. The snapshot cursor marks its upper time boundary, even when the tail window omits older lines. During follow the cursor advances at clean EOF. If paused before that or stopped by a cap, resuming may replay lines from the preceding cursor. Search `q` is a case-insensitive substring on the redacted window. `limit` defaults to 100 and permits 1–500 input records.
+The logs endpoint requires `source=container:<name>`. It resolves the exact name against a fresh inventory and requests logs by immutable container ID. `since` accepts Unix seconds and the dashboard presets `15m`, `1h`, `24h`, and `7d`. The default lookback is one hour and the ceiling is seven days. The optional cursor resumes within that range. An expired cursor is clamped to the selected range and marks the result truncated. `until` applies to snapshots and defaults to the current time. Search supports up to 256 characters and runs only on redacted text.
 
-The log reader accepts Docker's multiplexed stdout/stderr with timestamps and complete UTF-8 lines. It stops at 256 KiB incoming, 8 KiB per record, or the requested line limit. Raw TTY logs and unsupported drivers return an upstream error. After a snapshot, use its cursor to start follow near the current time. Follow requests run for up to ten seconds on Docker, with a bounded transport timeout, and share two slots. The listener accepts at most sixteen simultaneous connections and caps request headers at 8 KiB with a three-second deadline.
+The initial snapshot asks Docker for a tail with one extra context record. When Docker's tail or the byte ceiling limits the view, the page reports truncation. Append requests read from the previous checkpoint and count records sharing its nanosecond timestamp. Every capped page retains the last consumed checkpoint. A `more` status signals unread records and a `limit` status signals the cap prevented progress. A quiet window completes at its upper time boundary. This avoids holding open a Docker follow connection during idle periods.
 
-The service masks whole lines matching credential patterns and URLs before search or serialization. Pattern-based redaction has gaps for unlabeled or application-specific secrets. Restrict access to operators cleared to read the underlying container logs, and configure applications to omit secrets and private message bodies at the source. The service keeps temporary request buffers in memory and writes no log bodies to disk. Disable reverse-proxy access logging for this API, since URLs may contain private search terms.
+Log reads allow up to 500 records and 256 KiB incoming. Records over 8 KiB are masked if they fit within the request budget. The service accepts Docker multiplexed stdout/stderr. Raw TTY logs and unsupported drivers return an upstream error. Up to two follow requests may run concurrently. The listener accepts at most sixteen simultaneous connections and caps request headers at 8 KiB with a three-second deadline and responses with a two-second write deadline. Local connections can still exhaust the admission slots during the header window, so keep the bind on loopback and protect local access according to the host's trust model.
+
+The service masks whole lines matching credential patterns and URLs before search or serialization. It also masks ambiguous continuation lines, possible PEM body lines at a tail boundary, and split records, while stripping standard ANSI colour codes from ordinary text. Pattern-based redaction has gaps for unlabeled or application-specific secrets. Restrict access to operators cleared to read the underlying container logs, and configure applications to omit secrets and private message bodies at the source. The service keeps temporary request buffers in memory and writes no log bodies to disk. Disable reverse-proxy access logging for this API, since URLs may contain private search terms.
 
 ## Service account and environment
 
@@ -74,7 +76,7 @@ WantedBy=multi-user.target
 
 ## Docker socket proxy
 
-Use a maintained HAProxy release with the following dedicated frontend and backend. Create `/run/glitch-docker` at boot (for example via systemd-tmpfiles) as `root:glitch-host` mode 0750. HAProxy must own the socket lifecycle and have access to Docker's raw socket. Adjust the HAProxy service's group or runtime directory permissions for your distribution. The Rust service only reads through the group-restricted frontend. Preserve the method and path allowlist even when sharing an existing HAProxy instance.
+Use a maintained HAProxy release with the following dedicated frontend and backend. Create `/run/glitch-docker` at boot (for example via systemd-tmpfiles) as `root:glitch-host` mode 0750. HAProxy must own the socket lifecycle and have access to Docker's raw socket. Adjust the HAProxy service's group or runtime directory permissions for your distribution. If it uses a chroot, make the Docker socket reachable at the backend path inside the jail and validate from that service's namespace. The Rust service only reads through the group-restricted frontend. Preserve the method and path allowlist even when sharing an existing HAProxy instance.
 
 ```haproxy
 frontend glitch_docker_read
@@ -88,7 +90,9 @@ frontend glitch_docker_read
     http-request deny if { req.hdr(content-length) -m found } !{ req.hdr(content-length) -m str 0 }
     acl container_list path -m str /v1.44/containers/json
     acl container_logs path_reg ^/v1[.]44/containers/[0-9a-f]{64}/logs$
-    http-request deny unless container_list or container_logs
+    acl list_query query -m str all=1
+    acl logs_query query -m reg ^stdout=true&stderr=true&timestamps=true&tail=(all|[1-9][0-9]{0,2})&since=[0-9]{1,20}[.][0-9]{9}&until=[0-9]{1,20}[.][0-9]{9}&follow=false$
+    http-request deny unless container_list list_query or container_logs logs_query
     default_backend glitch_docker_daemon
 
 backend glitch_docker_daemon

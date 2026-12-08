@@ -2,7 +2,9 @@
 
 mod docker;
 mod http;
+mod log_clock;
 mod logs;
+mod redact;
 
 use std::io;
 use std::net::{SocketAddr, TcpListener};
@@ -75,10 +77,10 @@ impl Config {
             return Err(invalid("proxy secret must be 64 hexadecimal characters"));
         }
         let terminal = terminal.map(https_url).transpose()?;
-        if terminal
-            .as_ref()
-            .is_some_and(|terminal| terminal.host() == url.host())
-        {
+        if terminal.as_ref().is_some_and(|terminal| {
+            terminal.host_str().map(|host| host.trim_end_matches('.'))
+                == url.host_str().map(|host| host.trim_end_matches('.'))
+        }) {
             return Err(invalid("terminal must use a separate hostname"));
         }
         Ok(Self {

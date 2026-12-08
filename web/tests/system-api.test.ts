@@ -27,7 +27,7 @@ test("log reads encode filters and restrict requests to container sources", asyn
     assert.equal(init?.signal, signal)
     return Response.json({ lines: ["<script>message</script>"], cursor: "next" })
   })
-  assert.deepEqual(await client.logs(query, "opaque&cursor", signal), { lines: ["<script>message</script>"], cursor: "next" })
+  assert.deepEqual(await client.logs(query, "opaque&cursor", signal), { lines: ["<script>message</script>"], cursor: "next", truncated: false, status: undefined })
   await assert.rejects(client.logs({ ...query, container: "unit:host" }, null, signal), /Select an available container/)
   assert.equal(calls, 1)
 })
@@ -50,7 +50,7 @@ test("follow reads SSE across chunk boundaries and resumes after the snapshot", 
     assert.equal(new Headers(init?.headers).get("accept"), "text/event-stream")
     const body = new ReadableStream({
       start(controller) {
-        for (const chunk of [": heartbeat\r\n\r\ndata: {", '"lines":["hello"],\r\ndata: "cursor":"next"}\r', "\n\r\n"]) {
+        for (const chunk of [": heartbeat\r\n\r\ndata: {", '"lines":["hello"],\r\ndata: "cursor":"next"}\r', "\n\r\nevent: end\r\ndata: {\"lines\":[],\"cursor\":\"last\",\"status\":\"complete\"}\r\n\r\n"]) {
           controller.enqueue(new TextEncoder().encode(chunk))
         }
         controller.close()
@@ -59,15 +59,18 @@ test("follow reads SSE across chunk boundaries and resumes after the snapshot", 
     return new Response(body, { headers: { "content-type": "text/event-stream" } })
   })
   const pages: unknown[] = []
-  await client.follow(query, "checkpoint", signal, page => pages.push(page))
-  assert.deepEqual(pages, [{ lines: ["hello"], cursor: "next" }])
+  assert.equal(await client.follow(query, "checkpoint", signal, page => pages.push(page)), "complete")
+  assert.deepEqual(pages, [
+    { lines: ["hello"], cursor: "next", truncated: false, status: undefined },
+    { lines: [], cursor: "last", truncated: false, status: "complete" },
+  ])
 })
 
-test("terminal links require an absolute separate HTTP(S) origin with no userinfo", () => {
+test("terminal links require an absolute separate HTTPS origin with no userinfo", () => {
   const origin = "https://dashboard.example"
   assert.equal(terminalUrl({ configured: false }, origin), null)
   assert.equal(terminalUrl({ configured: true, url: "https://terminal.example" }, origin), "https://terminal.example/")
-  for (const url of ["/terminal", "//other.example", origin + "/terminal", "javascript:alert(1)", "https://user@other.example"]) {
+  for (const url of ["/terminal", "//other.example", "http://terminal.example", origin + "/terminal", "https://dashboard.example./", "javascript:alert(1)", "https://user@other.example"]) {
     assert.throws(() => terminalUrl({ configured: true, url }, origin), /separate origin/)
   }
 })
