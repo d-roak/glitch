@@ -1,4 +1,4 @@
-use std::fs;
+use std::fs::{self, OpenOptions, TryLockError};
 use std::path::Path;
 
 use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
@@ -73,6 +73,32 @@ impl Registry {
         }
         migration.commit()?;
         Ok(Self { db, writable: true })
+    }
+
+    /// Run a study session under a nonblocking advisory lock on the database
+    /// inode. SQLite's transaction locks still protect individual operations.
+    pub fn with_writer_lock<T, E: From<Error>>(
+        &self,
+        action: impl FnOnce() -> Result<T, E>,
+    ) -> Result<T, E> {
+        if !self.writable {
+            return Err(Error::ReadOnly.into());
+        }
+        let path = Path::new(self.db.path().ok_or(Error::InvalidPath)?);
+        let file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(path)
+            .map_err(Error::from)?;
+        file.try_lock().map_err(|error| match error {
+            TryLockError::WouldBlock => Error::WriterLocked(path.into()),
+            TryLockError::Error(error) => error.into(),
+        })?;
+        let result = action();
+        // Another thread may have forked while the session was active. Release
+        // the lock even if that child's copy of the descriptor has yet to close.
+        file.unlock().map_err(Error::from)?;
+        result
     }
 
     /// Open a settled snapshot. The caller must keep the file unchanged for

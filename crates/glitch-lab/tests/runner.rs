@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 
 const HASH: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
 const CHILD_DIR: &str = "GLITCH_RUNNER_KILL_TEST_DIR";
+const CONTENDER_DIR: &str = "GLITCH_RUNNER_CONTENDER_TEST_DIR";
 
 fn fixture(dir: &Path) -> (DatasetCatalog, DatasetFiles, Vec<Cell>) {
     let source = dir.join("source");
@@ -91,12 +92,19 @@ fn rejects_content_or_provenance_drift_in_a_later_cell_before_writing() {
     }
 }
 
-fn export(registry: &Registry) -> Vec<Value> {
+fn payloads(registry: &Registry) -> Vec<Value> {
     registry
         .records(Table::RunEvents)
         .unwrap()
         .iter()
         .map(|row| serde_json::from_str(&row.payload_json).unwrap())
+        .collect()
+}
+
+fn export(registry: &Registry) -> Vec<Value> {
+    payloads(registry)
+        .into_iter()
+        .filter(|event| event.get("kind").and_then(Value::as_str) == Some("study_cell_v1"))
         .collect()
 }
 
@@ -131,6 +139,25 @@ fn interrupted_worker_fixture() {
 }
 
 #[test]
+fn competing_runner_fixture() {
+    let Some(dir) = std::env::var_os(CONTENDER_DIR) else {
+        return;
+    };
+    let registry = Registry::open_rw(&Path::new(&dir).join("interrupted")).unwrap();
+    if let Err(error) = run_study(
+        &registry,
+        1,
+        HASH,
+        &DatasetCatalog::default(),
+        &Default::default(),
+        |_| unreachable!("competing evaluator ran"),
+    ) {
+        eprintln!("{error}");
+        std::process::exit(1);
+    }
+}
+
+#[test]
 fn killed_runner_resumes_to_identical_canonical_rows() {
     let dir = tempfile::tempdir().unwrap();
     let mut child = Command::new(std::env::current_exe().unwrap())
@@ -146,17 +173,32 @@ fn killed_runner_resumes_to_identical_canonical_rows() {
     {
         thread::sleep(Duration::from_millis(10));
     }
+    let contender = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "competing_runner_fixture", "--nocapture"])
+        .env(CONTENDER_DIR, dir.path())
+        .output()
+        .unwrap();
     if child.try_wait().unwrap().is_none() {
         child.kill().unwrap();
     }
     child.wait().unwrap();
     assert!(dir.path().join("ready").exists());
+    assert_eq!(contender.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&contender.stderr).contains("registry writer is locked"));
 
     let (catalog, paths, cells) = fixture(dir.path());
     let bindings = [("btc".into(), paths)].into();
     let resumed = Registry::open_rw(&dir.path().join("interrupted")).unwrap();
     let checkpoint = resumed.records(Table::RunEvents).unwrap();
-    assert_eq!(checkpoint.len(), 1);
+    assert_eq!(checkpoint.len(), 3);
+    assert!(matches!(
+        run_study(&resumed, 1, &"0".repeat(64), &catalog, &bindings, |_| {
+            unreachable!("stale evaluator ran")
+        }),
+        Err(glitch_lab::StudyError::EvaluatorMismatch)
+    ));
+    assert_eq!(resumed.records(Table::RunEvents).unwrap(), checkpoint);
+
     let clean = Registry::open_rw(&dir.path().join("clean")).unwrap();
     let clean_id = declare_study(&clean, 30, HASH, &cells).unwrap();
     let evaluate = |input: glitch_lab::CellInput<'_>| {
@@ -172,9 +214,41 @@ fn killed_runner_resumes_to_identical_canonical_rows() {
     .unwrap();
     run_study(&clean, clean_id, HASH, &catalog, &bindings, evaluate).unwrap();
     let rows = resumed.records(Table::RunEvents).unwrap();
-    assert_eq!(rows.len(), 3);
-    assert_eq!(rows.first(), checkpoint.first());
-    assert_eq!(rows, clean.records(Table::RunEvents).unwrap());
+    assert!(rows.starts_with(&checkpoint));
+    let canonical_outcomes = |registry: &Registry| -> Vec<_> {
+        registry
+            .records(Table::RunEvents)
+            .unwrap()
+            .into_iter()
+            .filter_map(|row| {
+                let payload: Value = serde_json::from_str(&row.payload_json).unwrap();
+                (payload.get("kind").and_then(Value::as_str) == Some("study_cell_v1"))
+                    .then_some(row.payload_json)
+            })
+            .collect()
+    };
+    assert_eq!(canonical_outcomes(&resumed), canonical_outcomes(&clean));
+    let attempts: Vec<_> = payloads(&resumed)
+        .into_iter()
+        .filter(|event| {
+            event.get("kind").and_then(Value::as_str) == Some("study_cell_attempt_v1")
+                && event.get("cell_id").and_then(Value::as_str) == Some("second")
+        })
+        .map(|event| {
+            (
+                event.get("state").unwrap().clone(),
+                event.get("attempt").unwrap().clone(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        attempts,
+        vec![
+            (json!("started"), json!(1)),
+            (json!("aborted"), json!(1)),
+            (json!("started"), json!(2))
+        ]
+    );
     assert!(export(&resumed).iter().all(|event| {
         event
             .get("live_execution_eligible")
@@ -202,20 +276,18 @@ fn rejects_changed_evaluator_and_concurrent_append_without_overwriting() {
     let evaluate = |_| Outcome::Untestable {
         reason: "fixture".into(),
     };
-    let conflict = run_study(&registry, study, HASH, &catalog, &paths, |_| {
-        run_study(&second_writer, study, HASH, &catalog, &paths, |_| {
-            evaluate(())
-        })
-        .unwrap();
+    run_study(&registry, study, HASH, &catalog, &paths, |_| {
+        let before = payloads(&registry);
+        let conflict = run_study(&second_writer, study, HASH, &catalog, &paths, |_| {
+            unreachable!("competing evaluator ran");
+        });
+        let error = conflict.unwrap_err().to_string();
+        assert!(error.contains("locked"), "{error}");
+        assert_eq!(payloads(&registry), before);
         evaluate(())
-    });
-    assert!(matches!(
-        conflict,
-        Err(glitch_lab::StudyError::Registry(
-            glitch_store::Error::ChangedTail
-        ))
-    ));
-    assert_eq!(registry.records(Table::RunEvents).unwrap().len(), 3);
+    })
+    .unwrap();
+    assert_eq!(export(&registry).len(), 3);
 }
 
 #[test]
@@ -278,4 +350,50 @@ fn persists_versioned_engine_metrics_and_period_returns() {
             && row["metric"]["name"] == "pnl_net"
             && row["metric"]["value"] == "0"
     ));
+}
+
+#[test]
+fn resumes_legacy_checkpoints_and_rejects_malformed_attempt_history() {
+    let dir = tempfile::tempdir().unwrap();
+    let (catalog, paths, cells) = fixture(dir.path());
+    let bindings = [("btc".into(), paths)].into();
+    let old = Registry::open_rw(&dir.path().join("original")).unwrap();
+    let study = declare_study(&old, 30, HASH, &cells).unwrap();
+    let evaluate = |_| Outcome::Untestable {
+        reason: "fixture".into(),
+    };
+    run_study(&old, study, HASH, &catalog, &bindings, |_| evaluate(())).unwrap();
+
+    let resumed = Registry::open_rw(&dir.path().join("resumed")).unwrap();
+    let resumed_id = declare_study(&resumed, 30, HASH, &cells).unwrap();
+    let outcomes = export(&old);
+    resumed
+        .append(Table::RunEvents, 30, outcomes.first().unwrap())
+        .unwrap();
+    let legacy = resumed.records(Table::RunEvents).unwrap();
+    run_study(&resumed, resumed_id, HASH, &catalog, &bindings, |input| {
+        assert_ne!(input.cell.id, "first");
+        evaluate(())
+    })
+    .unwrap();
+    assert!(
+        resumed
+            .records(Table::RunEvents)
+            .unwrap()
+            .starts_with(&legacy)
+    );
+    assert_eq!(export(&resumed), outcomes);
+
+    let invalid = Registry::open_rw(&dir.path().join("invalid")).unwrap();
+    let invalid_id = declare_study(&invalid, 30, HASH, &cells).unwrap();
+    let mut event = payloads(&old).into_iter().next().unwrap();
+    *event.get_mut("attempt").unwrap() = json!(2);
+    let id = invalid.append(Table::RunEvents, 30, &event).unwrap();
+    assert!(matches!(
+        run_study(&invalid, invalid_id, HASH, &catalog, &bindings, |_| {
+            unreachable!("invalid history reached evaluator")
+        }),
+        Err(glitch_lab::StudyError::InvalidCheckpoint(row)) if row == id
+    ));
+    assert_eq!(payloads(&invalid), vec![event]);
 }

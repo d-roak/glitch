@@ -27,6 +27,8 @@ pub enum Error {
     UnsettledSnapshot,
     #[error("cannot represent this path as a SQLite file URI")]
     InvalidPath,
+    #[error("registry writer is locked: {0}")]
+    WriterLocked(std::path::PathBuf),
     #[error("registry was opened read-only")]
     ReadOnly,
     #[error("registry table changed since the checkpoint; reload before resuming")]

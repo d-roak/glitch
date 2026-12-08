@@ -14,6 +14,7 @@ use crate::{CatalogError, DatasetCatalog, DatasetRecord, verify_file};
 
 const DECLARATION: &str = "study_declaration_v1";
 const CELL_EVENT: &str = "study_cell_v1";
+const ATTEMPT_EVENT: &str = "study_cell_attempt_v1";
 
 #[derive(Debug, thiserror::Error)]
 pub enum StudyError {
@@ -41,6 +42,8 @@ pub enum StudyError {
     InvalidDeclarationTimestamp,
     #[error("invalid or out-of-order outcome at registry event {0}")]
     InvalidCheckpoint(i64),
+    #[error("cell {0} exceeded the supported number of attempts")]
+    AttemptOverflow(String),
     #[error("cell {0} returned an empty failure reason")]
     EmptyReason(String),
 }
@@ -117,8 +120,41 @@ struct CellEvent {
     outcome: Outcome,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum AttemptState {
+    Started,
+    Aborted,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AttemptEvent {
+    kind: String,
+    study_id: String,
+    declaration_sha256: String,
+    cell_id: String,
+    attempt: u32,
+    state: AttemptState,
+}
+
+#[derive(Default)]
+struct Checkpoint {
+    outcomes: Vec<Outcome>,
+    attempt: Option<(u32, AttemptState)>,
+}
+
 /// Persist a fixed list and return its registry ID. The timestamp is caller supplied.
 pub fn declare_study(
+    registry: &Registry,
+    declared_at_ms: i64,
+    evaluator_sha256: &str,
+    cells: &[Cell],
+) -> Result<i64, StudyError> {
+    registry.with_writer_lock(|| declare_locked(registry, declared_at_ms, evaluator_sha256, cells))
+}
+
+fn declare_locked(
     registry: &Registry,
     declared_at_ms: i64,
     evaluator_sha256: &str,
@@ -158,22 +194,47 @@ pub fn run_new_study(
         }
     }
     let registry = Registry::open_rw(registry_path)?;
-    if !registry.records(Table::Runs)?.is_empty() {
-        return Err(StudyError::ExistingRegistry);
-    }
-    let id = declare_study(&registry, declared_at_ms, evaluator_sha256, cells)?;
-    run_study(&registry, id, evaluator_sha256, &catalog, files, evaluate)?;
-    Ok(registry
-        .records(Table::RunEvents)?
-        .into_iter()
-        .map(|record| record.payload_json)
-        .collect())
+    registry.with_writer_lock(|| {
+        if !registry.records(Table::Runs)?.is_empty() {
+            return Err(StudyError::ExistingRegistry);
+        }
+        let id = declare_locked(&registry, declared_at_ms, evaluator_sha256, cells)?;
+        run_locked(&registry, id, evaluator_sha256, &catalog, files, evaluate)?;
+        let mut outcomes = Vec::new();
+        for row in registry.records(Table::RunEvents)? {
+            let payload: Value = serde_json::from_str(&row.payload_json)?;
+            if payload.get("kind").and_then(Value::as_str) == Some(CELL_EVENT) {
+                outcomes.push(row.payload_json);
+            }
+        }
+        Ok(outcomes)
+    })
 }
 
 /// Run pending cells sequentially. The evaluator must be offline and deterministic,
 /// and use only the verified data and frozen configuration supplied to it.
 /// Outcomes are terminal for this declaration, including unavailable and untestable ones.
 pub fn run_study(
+    registry: &Registry,
+    study_id: i64,
+    evaluator_sha256: &str,
+    catalog: &DatasetCatalog,
+    files: &BTreeMap<String, DatasetFiles>,
+    evaluate: impl FnMut(CellInput<'_>) -> Outcome,
+) -> Result<(), StudyError> {
+    registry.with_writer_lock(|| {
+        run_locked(
+            registry,
+            study_id,
+            evaluator_sha256,
+            catalog,
+            files,
+            evaluate,
+        )
+    })
+}
+
+fn run_locked(
     registry: &Registry,
     study_id: i64,
     evaluator_sha256: &str,
@@ -190,12 +251,46 @@ pub fn run_study(
     }
     let events = registry.records(Table::RunEvents)?;
     let mut tail = events.last().map(|row| row.id);
-    let outcomes = read_outcomes(&run, &declaration, &events)?;
+    let mut checkpoint = read_checkpoint(&run, &declaration, &events)?;
     preflight_datasets(&declaration.cells, catalog, files)?;
-    let pending = declaration.cells.iter().skip(outcomes.len());
+    let pending = declaration.cells.iter().skip(checkpoint.outcomes.len());
     let study_id = study_id.to_string();
 
     for cell in pending {
+        let previous = checkpoint.attempt.take();
+        let attempt = match previous {
+            None => 1,
+            Some((attempt, _)) => attempt
+                .checked_add(1)
+                .ok_or_else(|| StudyError::AttemptOverflow(cell.id.clone()))?,
+        };
+        let attempt_event = |attempt, state| AttemptEvent {
+            kind: ATTEMPT_EVENT.into(),
+            study_id: study_id.clone(),
+            declaration_sha256: run.payload_sha256.clone(),
+            cell_id: cell.id.clone(),
+            attempt,
+            state,
+        };
+        let mut append = |event: Value| -> Result<(), StudyError> {
+            // Frozen timestamps keep canonical rows independent of runtime clocks.
+            tail =
+                Some(registry.append_after(Table::RunEvents, tail, run.created_at_ms, &event)?);
+            Ok(())
+        };
+        // This runner evaluates inline, so holding the registry lock proves
+        // that any previous inline attempt can no longer be active.
+        if let Some((number, AttemptState::Started)) = previous {
+            append(serde_json::to_value(attempt_event(
+                number,
+                AttemptState::Aborted,
+            ))?)?;
+        }
+        append(serde_json::to_value(attempt_event(
+            attempt,
+            AttemptState::Started,
+        ))?)?;
+
         let seed = seed(&run.payload_sha256, &cell.id);
         let outcome = match verified_data(cell, catalog, files) {
             Ok(data) => evaluate(CellInput {
@@ -217,13 +312,7 @@ pub fn run_study(
             live_execution_eligible: false,
             outcome,
         };
-        // Use the frozen declaration timestamp so retries do not introduce wall-clock data.
-        tail = Some(registry.append_after(
-            Table::RunEvents,
-            tail,
-            run.created_at_ms,
-            &serde_json::to_value(event)?,
-        )?);
+        append(serde_json::to_value(event)?)?;
     }
     Ok(())
 }
@@ -247,32 +336,66 @@ pub(crate) fn read_outcomes(
     declaration: &Declaration<Vec<Cell>>,
     events: &[Record],
 ) -> Result<Vec<Outcome>, StudyError> {
+    Ok(read_checkpoint(run, declaration, events)?.outcomes)
+}
+
+fn read_checkpoint(
+    run: &Record,
+    declaration: &Declaration<Vec<Cell>>,
+    events: &[Record],
+) -> Result<Checkpoint, StudyError> {
     let study_id = run.id.to_string();
-    let mut pending = declaration.cells.iter();
-    let mut outcomes = Vec::new();
+    let mut checkpoint = Checkpoint::default();
+    let mut tracked = false;
     for row in events {
         let payload: Value = serde_json::from_str(&row.payload_json)?;
-        if payload.get("kind").and_then(Value::as_str) != Some(CELL_EVENT)
+        let kind = payload.get("kind").and_then(Value::as_str);
+        if !matches!(kind, Some(CELL_EVENT | ATTEMPT_EVENT))
             || payload.get("study_id").and_then(Value::as_str) != Some(&study_id)
         {
             continue;
         }
-        let event: CellEvent = serde_json::from_value(payload)?;
-        let cell = pending
-            .next()
-            .ok_or(StudyError::InvalidCheckpoint(row.id))?;
-        if event.declaration_sha256 != run.payload_sha256
-            || event.cell_id != cell.id
-            || event.seed != seed(&run.payload_sha256, &cell.id)
-            || event.live_execution_eligible
-            || !event.outcome.valid()
-            || row.created_at_ms != run.created_at_ms
-        {
-            return Err(StudyError::InvalidCheckpoint(row.id));
+        let invalid = || StudyError::InvalidCheckpoint(row.id);
+        let cell = declaration
+            .cells
+            .get(checkpoint.outcomes.len())
+            .ok_or_else(invalid)?;
+        if row.created_at_ms != run.created_at_ms {
+            return Err(invalid());
         }
-        outcomes.push(event.outcome);
+        if kind == Some(ATTEMPT_EVENT) {
+            let event: AttemptEvent = serde_json::from_value(payload)?;
+            let expected = match checkpoint.attempt {
+                None => Some((1, AttemptState::Started)),
+                Some((attempt, AttemptState::Started)) => Some((attempt, AttemptState::Aborted)),
+                Some((attempt, AttemptState::Aborted)) => attempt
+                    .checked_add(1)
+                    .map(|next| (next, AttemptState::Started)),
+            };
+            if event.declaration_sha256 != run.payload_sha256
+                || event.cell_id != cell.id
+                || expected != Some((event.attempt, event.state))
+            {
+                return Err(invalid());
+            }
+            tracked = true;
+            checkpoint.attempt = Some((event.attempt, event.state));
+        } else {
+            let event: CellEvent = serde_json::from_value(payload)?;
+            if event.declaration_sha256 != run.payload_sha256
+                || event.cell_id != cell.id
+                || event.seed != seed(&run.payload_sha256, &cell.id)
+                || event.live_execution_eligible
+                || !event.outcome.valid()
+                || (tracked && !matches!(checkpoint.attempt, Some((_, AttemptState::Started))))
+            {
+                return Err(invalid());
+            }
+            checkpoint.outcomes.push(event.outcome);
+            checkpoint.attempt = None;
+        }
     }
-    Ok(outcomes)
+    Ok(checkpoint)
 }
 
 fn validate_cells(cells: &[Cell]) -> Result<(), StudyError> {
