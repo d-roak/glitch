@@ -279,6 +279,12 @@ UTC month or day. A current month request tries completed daily units.
 Publication varies by dataset and cadence. Prefer monthly units for funding.
 An unpublished unit reports a missing archive and can be retried later.
 
+In the dashboard, choose **Binance USD-M** in Add feed for trade-price
+candles. Select a symbol and interval, then acknowledge the dataset terms.
+Sync collects completed UTC days from Binance Vision. It reports unpublished
+archives as missing. In mock mode, Test endpoint returns a parsed synthetic
+kline and Sync uses synthetic Binance ZIPs and checksum responses.
+
 USD-M timestamps are in milliseconds. The spot-only January 2025 unit
 change does not apply. Both candle datasets enforce complete coverage,
 OHLC validation and the shared archive jump policy. Binance labels the

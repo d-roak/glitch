@@ -1,4 +1,4 @@
-use glitch_collect::binance::{SPOT_SYMBOL_PATTERN, valid_spot_symbol};
+use glitch_collect::binance::{SPOT_SYMBOL_PATTERN, USD_M_SYMBOLS, valid_spot_symbol};
 use rusqlite::{OptionalExtension, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -12,11 +12,13 @@ use crate::{
 pub(crate) const PREFIX: &str = "user-";
 pub(crate) const COINBASE: &str = "coinbase_candles";
 pub(crate) const BINANCE: &str = "binance_klines";
+const BINANCE_USD_M: &str = "binance_usd_m_klines";
 pub(crate) const UNISWAP: &str = "uniswap_v3";
 const REST: &str = "rest_candles";
 const PAIR_PATTERN: &str = r"^[A-Z0-9]{1,16}[\-\/][A-Z0-9]{1,16}$";
 const POOL_PATTERN: &str = "^0x[0-9a-f]{40}$";
 const BINANCE_TERMS: &str = "binance-vision-v1";
+const BINANCE_INTERVALS: &[i64] = &[1, 5, 15, 60, 240, 1440];
 const CAPACITY: i64 = 16;
 
 struct Connector {
@@ -95,7 +97,7 @@ const CONNECTORS: &[Connector] = &[
         endpoint: "https://data.binance.vision",
         custom: None,
         instrument: Instrument::BinanceSpot,
-        intervals: &[1, 5, 15, 60, 240, 1440],
+        intervals: BINANCE_INTERVALS,
         earliest: "2017-08-18",
         terms: Some(BINANCE_TERMS),
     },
@@ -120,6 +122,17 @@ const CONNECTORS: &[Connector] = &[
         intervals: &[60, 1440],
         earliest: "2009-01-03",
         terms: None,
+    },
+    Connector {
+        kind: BINANCE_USD_M,
+        fetcher: FetcherName::BinanceUsdMKlines,
+        label: "Binance USD-M",
+        endpoint: "https://data.binance.vision",
+        custom: None,
+        instrument: Instrument::Listed(USD_M_SYMBOLS),
+        intervals: BINANCE_INTERVALS,
+        earliest: "2019-09-08",
+        terms: Some(BINANCE_TERMS),
     },
 ];
 
@@ -180,8 +193,12 @@ impl Create {
                     &page.bytes,
                 )?)?)
             }
-            BINANCE => {
-                let feed = crate::binance::spot_feed(&self.instrument, self.interval_minutes)?;
+            BINANCE | BINANCE_USD_M => {
+                let (feed, _) = crate::binance::declaration(
+                    connector.fetcher,
+                    &self.instrument,
+                    self.interval_minutes,
+                )?;
                 Ok(glitch_collect::binance::Unit::new(feed, &self.start)?.mock_sample()?)
             }
             _ => Err("unknown connector".into()),
@@ -253,7 +270,7 @@ pub(crate) fn connectors(mock: bool) -> Value {
 pub(crate) fn migrate(db: &mut rusqlite::Connection) -> Result<()> {
     let tx = db.transaction()?;
     let version: i64 = tx.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    if version >= 3 {
+    if version >= 4 {
         tx.commit()?;
         return Ok(());
     }
@@ -282,6 +299,11 @@ pub(crate) fn migrate(db: &mut rusqlite::Connection) -> Result<()> {
                        AND interval_minutes IN (1,5,15,60,240,1440)
                        AND terms_acceptance IS 'binance-vision-v1')
                     OR
+                    (connector='binance_usd_m_klines' AND endpoint IS NULL
+                       AND instrument IN ('BTCUSDT','ETHUSDT','SOLUSDT')
+                       AND interval_minutes IN (1,5,15,60,240,1440)
+                       AND terms_acceptance IS 'binance-vision-v1')
+                    OR
                     (connector='uniswap_v3' AND substr(instrument, 1, 2)='0x' AND length(instrument)=42
                        AND substr(instrument, 3) NOT GLOB '*[^a-f0-9]*' AND interval_minutes=1440
                        AND terms_acceptance IS NULL AND endpoint IS NOT NULL)
@@ -306,7 +328,7 @@ pub(crate) fn migrate(db: &mut rusqlite::Connection) -> Result<()> {
          DROP TABLE user_feeds;
          ALTER TABLE user_feeds_next RENAME TO user_feeds;"
     ))?;
-    tx.pragma_update(None, "user_version", 3)?;
+    tx.pragma_update(None, "user_version", 4)?;
     tx.commit()?;
     Ok(())
 }

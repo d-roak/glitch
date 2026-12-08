@@ -666,7 +666,9 @@ impl Api {
             FetcherName::MockHyperliquid => crate::mock::capabilities(feed),
             FetcherName::Noop => Noop::capabilities(),
             FetcherName::CoinbaseCandles => coinbase::capabilities(feed),
-            FetcherName::BinanceKlines => crate::binance::capabilities(feed),
+            FetcherName::BinanceKlines | FetcherName::BinanceUsdMKlines => {
+                crate::binance::capabilities(feed)
+            }
             FetcherName::UniswapV3 | FetcherName::RestCandles => {
                 crate::custom_candles::capabilities(feed)
             }

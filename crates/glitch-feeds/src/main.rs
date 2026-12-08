@@ -414,7 +414,7 @@ impl Api {
                     fetch,
                 }
                 .run(work),
-                FetcherName::BinanceKlines => binance::Binance {
+                FetcherName::BinanceKlines | FetcherName::BinanceUsdMKlines => binance::Binance {
                     feed,
                     root: &self.root,
                     period,

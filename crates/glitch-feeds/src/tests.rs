@@ -1195,6 +1195,46 @@ fn rest_migration_keeps_v2_pool_endpoints_and_lifecycle_flags() -> Result<()> {
 }
 
 #[test]
+fn usd_m_migration_keeps_v3_rest_feed_and_can_create_futures_feed() -> Result<()> {
+    use serde_json::json;
+
+    let db = Connection::open_in_memory()?;
+    db.execute_batch(
+        "
+        PRAGMA user_version=3;
+        CREATE TABLE user_feeds (
+            id TEXT PRIMARY KEY NOT NULL, connector TEXT NOT NULL, instrument TEXT NOT NULL,
+            interval_minutes INTEGER NOT NULL, start TEXT NOT NULL, enabled INTEGER NOT NULL,
+            deleted INTEGER NOT NULL, terms_acceptance TEXT, endpoint TEXT
+        ) STRICT;
+        INSERT INTO user_feeds VALUES
+            ('user-rest','rest_candles','ETH-USD',60,'2024-01-01',0,0,NULL,
+             'https://candles.example/ohlcv');
+        ",
+    )?;
+    let queue = Queue::new(db)?;
+    let feeds = queue.user_feeds()?;
+    let rest = feeds.first().ok_or("missing migrated REST feed")?;
+    assert!(!rest.enabled);
+    assert_eq!(
+        rest.feed.endpoint.as_deref(),
+        Some("https://candles.example/ohlcv")
+    );
+    let futures: user_feeds::Create = serde_json::from_value(json!({
+        "id": "user-futures", "connector": "binance_usd_m_klines",
+        "instrument": "ETHUSDT", "interval_minutes": 60, "start": "2024-01-01",
+        "terms_acceptance": "binance-vision-v1"
+    }))?;
+    assert!(futures.valid(false));
+    assert!(matches!(
+        queue.create_user_feed(&futures)?,
+        user_feeds::Mutation::Applied
+    ));
+    assert_eq!(queue.user_feeds()?.len(), 2);
+    Ok(())
+}
+
+#[test]
 fn mock_feeds_use_provider_parsers_and_read_api_over_inclusive_ranges() -> Result<()> {
     use serde_json::json;
 
@@ -1365,6 +1405,12 @@ fn mock_connectors_parse_test_and_sync_through_the_dashboard_api() -> Result<()>
             .pointer("/connectors/3/params_schema/properties/endpoint/title"),
         Some(&json!("REST HTTPS endpoint"))
     );
+    assert_eq!(
+        connectors
+            .1
+            .pointer("/connectors/4/params_schema/properties/instrument/enum"),
+        Some(&json!(["BTCUSDT", "ETHUSDT", "SOLUSDT"]))
+    );
     let definitions = [
         json!({"id":"user-pool", "connector":"uniswap_v3",
             "instrument":"0x0000000000000000000000000000000000001234",
@@ -1377,6 +1423,8 @@ fn mock_connectors_parse_test_and_sync_through_the_dashboard_api() -> Result<()>
             "interval_minutes":1440, "start":"2024-02-28", "terms_acceptance":"binance-vision-v1"}),
         json!({"id":"user-btc", "connector":"coinbase_candles", "instrument":"BTC-USD",
             "interval_minutes":60, "start":"2024-02-28"}),
+        json!({"id":"user-usdm", "connector":"binance_usd_m_klines", "instrument":"SOLUSDT",
+            "interval_minutes":60, "start":"2024-02-28", "terms_acceptance":"binance-vision-v1"}),
     ];
     let mut invalid = definitions[0].clone();
     for endpoint in [
@@ -1395,6 +1443,14 @@ fn mock_connectors_parse_test_and_sync_through_the_dashboard_api() -> Result<()>
             .0,
             400
         );
+    }
+    for instrument in ["DOGEUSDT", "solusdt"] {
+        let invalid = json!({"id":"user-usdm", "connector":"binance_usd_m_klines",
+            "instrument":instrument, "interval_minutes":60, "start":"2024-02-28",
+            "terms_acceptance":"binance-vision-v1"});
+        let body = serde_json::to_vec(&invalid)?;
+        assert_eq!(request("POST", "/api/connectors/test", &body).0, 400);
+        assert_eq!(request("POST", "/api/feeds", &body).0, 400);
     }
     for definition in definitions {
         let id = definition
@@ -1439,12 +1495,24 @@ fn mock_connectors_parse_test_and_sync_through_the_dashboard_api() -> Result<()>
         assert_eq!(evidence.1.get("live_eligible"), Some(&json!(false)));
         assert_eq!(
             evidence.1.get("covered_count"),
-            Some(&json!(if matches!(id, "user-btc" | "user-rest") {
-                72
-            } else {
-                3
-            }))
+            Some(&json!(
+                if matches!(id, "user-btc" | "user-rest" | "user-usdm") {
+                    72
+                } else {
+                    3
+                }
+            ))
         );
+        if id == "user-usdm" {
+            assert_eq!(
+                evidence.1.pointer("/feed/source"),
+                Some(&json!("binance-usd-m"))
+            );
+            let directory = root.path().join("feeds/binance-usd-m").join(id);
+            let provenance = directory.join("usd-m-klines-SOLUSDT-1h-2024-02-28.provenance.json");
+            let metadata: serde_json::Value = serde_json::from_slice(&fs::read(provenance)?)?;
+            assert_eq!(metadata.get("market"), Some(&json!("futures/um")));
+        }
         assert_eq!(request("PATCH", &path, br#"{"enabled":false}"#).0, 200);
         assert_eq!(request("POST", &sync, period).0, 409);
         assert_eq!(request("DELETE", &path, b"").0, 200);
