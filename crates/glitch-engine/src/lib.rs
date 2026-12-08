@@ -10,4 +10,5 @@ pub mod hourly_paper;
 pub mod ibs;
 pub mod inventory;
 pub mod maker_competition;
+pub mod pit;
 pub mod solana_paper;

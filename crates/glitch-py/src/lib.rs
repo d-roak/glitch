@@ -1,6 +1,7 @@
 mod binary_scenarios;
 mod hourly_replay;
 mod lab;
+mod pit;
 mod study;
 
 use pyo3::prelude::*;
@@ -14,6 +15,7 @@ fn ping() -> &'static str {
 #[pymodule]
 fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(ping, module)?)?;
+    module.add_function(wrap_pyfunction!(pit::pit_indices, module)?)?;
     module.add_function(wrap_pyfunction!(lab::lab_main, module)?)?;
     module.add_function(wrap_pyfunction!(study::freeze_study, module)?)?;
     module.add_function(wrap_pyfunction!(study::plan_validation, module)?)?;

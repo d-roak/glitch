@@ -9,7 +9,7 @@ dev = [
 ]
 
 [tool.pytest.ini_options]
-testpaths = ["python/tests", "tools/boundary", "tools/tests"]
+testpaths = ["python/tests", "python/src", "tools/boundary", "tools/tests"]
 pythonpath = ["."]
 python_files = ["*_test.py"]
 addopts = "-ra --strict-markers"
