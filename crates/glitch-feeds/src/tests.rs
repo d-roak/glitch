@@ -902,6 +902,10 @@ fn user_feed_lifecycle_preserves_sync_evidence() -> Result<()> {
     );
     assert_eq!(request("DELETE", item, origin, b"").0, 200);
     assert_eq!(request("GET", detail, "", b"").0, 404);
+    assert_eq!(request("GET", item, "", b"").0, 404);
+    let archived = request("GET", "/api/datasets/user-fixture?period=2024-02", "", b"");
+    assert_eq!(archived.0, 200);
+    assert_eq!(archived.1.get("covered_count"), Some(&json!(24)));
     assert_eq!(request("POST", feeds, origin, body.as_bytes()).0, 409);
     assert!(
         temp.path()
@@ -1394,5 +1398,81 @@ fn mock_connectors_parse_test_and_sync_through_the_dashboard_api() -> Result<()>
         assert_eq!(request("DELETE", &path, b"").0, 200);
         assert_eq!(request("GET", &detail, b"").0, 404);
     }
+    Ok(())
+}
+
+#[test]
+fn live_and_archive_routes_keep_following_and_backfills_independent() -> Result<()> {
+    use serde_json::json;
+    let api = Api {
+        registry: Registry::parse(&scheduled_registry())?,
+        root: PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("fixtures"),
+        queue: Queue::new(Connection::open_in_memory()?)?,
+        min_free_bytes: 0,
+        mock: true,
+    };
+    let get = |path| api.respond(&format!("GET {path} HTTP/1.1\r\nHost: local"), b"", "local");
+    let write = |method, path, origin, body: &[u8]| {
+        api.respond(
+            &format!(
+                "{method} {path} HTTP/1.1\r\nHost: local\r\nOrigin: {origin}\r\nContent-Type: application/json\r\nContent-Length: {}",
+                body.len()
+            ),
+            body,
+            "local",
+        )
+    };
+    let follow = "/api/feeds/base/follow";
+    let pause = br#"{"following":false}"#;
+    assert_eq!(
+        get("/api/feeds").1.pointer("/feeds/0/feed/id"),
+        Some(&json!("base"))
+    );
+    assert_eq!(get("/api/feeds").1.pointer("/feeds/0/period"), None);
+    assert_eq!(get("/api/feeds/derived").0, 404);
+    assert_eq!(write("PATCH", follow, "http://other", pause).0, 403);
+    assert_eq!(write("PATCH", follow, "http://local", pause).0, 200);
+    assert_eq!(
+        get("/api/feeds/base").1.get("follow_state"),
+        Some(&json!("not following"))
+    );
+    assert_eq!(get("/api/health").1.get("feeds"), Some(&json!([])));
+
+    let close = (date("2024-02-01")? + 5) * 60_000;
+    api.run_scheduled(close + 2200, || Ok(true))?;
+    assert!(api.queue.list()?.is_empty());
+    let archive = get("/api/datasets/base?period=2024-02");
+    assert_eq!(archive.0, 200);
+    assert_eq!(archive.1.get("dataset_id"), Some(&json!("base")));
+    assert_eq!(archive.1.get("mock"), Some(&json!(true)));
+    let request = br#"{"dataset_id":"base","period":"2024-02"}"#;
+    assert_eq!(
+        write("POST", "/api/backfills", "http://other", request).0,
+        403
+    );
+    let queued = write("POST", "/api/backfills", "http://local", request);
+    assert_eq!(queued.0, 202);
+    assert_eq!(
+        get("/api/backfills").1.pointer("/jobs/0/id"),
+        queued.1.get("job_id")
+    );
+    assert!(api.run_next()?);
+
+    assert_eq!(
+        write("PATCH", follow, "http://local", br#"{"following":true}"#).0,
+        200
+    );
+    api.run_scheduled(close + 2200, || Ok(true))?;
+    assert_eq!(
+        get("/api/jobs")
+            .1
+            .pointer("/jobs/0/scheduled_bucket_end_ms"),
+        Some(&json!(close))
+    );
+    assert_eq!(
+        get("/api/backfills").1.pointer("/jobs/0/id"),
+        queued.1.get("job_id")
+    );
+    assert_eq!(get("/api/backfills").1.pointer("/jobs/1"), None);
     Ok(())
 }

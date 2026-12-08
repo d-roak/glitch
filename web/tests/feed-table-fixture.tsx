@@ -1,28 +1,36 @@
 import { renderToStaticMarkup } from "react-dom/server"
 import { TooltipProvider } from "../src/components/ui/tooltip"
-import { FeedTable } from "../src/feeds-page"
-import { createFeedsClient, type FeedSummary } from "../src/lib/feeds-api"
+import { FeedsPage } from "../src/feeds-page"
+import { ArchiveTable } from "../src/archive-page"
+import { createFeedsClient, type DatasetSummary } from "../src/lib/feeds-api"
 
 export async function renderFeedTableFixture() {
-  const cases: [FeedSummary["status"], FeedSummary["follow_state"]][] = [
+  const cases: [DatasetSummary["status"], DatasetSummary["follow_state"]][] = [
     ["complete", "live"], ["partial", "lagging"], ["syncing", "not following"],
     ["empty", "not following"], ["failed", "stalled"], ["no-fetcher", "n/a"],
     ["retention-limited", "n/a"],
   ]
-  const rows: FeedSummary[] = cases.map(([status, follow_state], index) => ({
+  const rows: DatasetSummary[] = cases.map(([status, follow_state], index) => ({
     feed: {
       id: `test-${index}`, source: "fixture", venue: index === 0 ? "<img src=x onerror=alert(1)>" : "coinbase",
       instrument: "BTC-USD", dataset: "candles", interval_minutes: 60, start: "2026-01-01",
       fetcher: "coinbase_candles", parent: null,
     },
-    period: "2026-12", status, follow_state, live_eligible: false,
+    dataset_id: `test-${index}`, period: "2026-12", status, follow_state, live_eligible: false,
     last_bucket_end: null, data_age_seconds: null, lag_intervals: null,
     ingest_latency_p50_ms: null, ingest_latency_p95_ms: null, source_rtt_ms: null,
-    clock_skew: false, fetcher_capabilities: null,
+    clock_skew: false,
   }))
-  const api = createFeedsClient(async () => Response.json({ feeds: rows }))
-  const { feeds } = await api.list("2026-12")
-  return renderToStaticMarkup(
-    <TooltipProvider><FeedTable feeds={feeds} jobs={[]} pending={null} open={() => {}} sync={() => {}} /></TooltipProvider>,
-  )
+  const api = createFeedsClient(async path => Response.json(
+    path === "/api/feeds" ? { feeds: rows } : { datasets: rows },
+  ))
+  const [{ feeds }, { datasets }] = await Promise.all([api.live(), api.list("2026-12")])
+  return {
+    live: renderToStaticMarkup(
+      <TooltipProvider><FeedsPage feeds={feeds} open={() => {}} addFeed={null} /></TooltipProvider>,
+    ),
+    archive: renderToStaticMarkup(
+      <TooltipProvider><ArchiveTable feeds={datasets} jobs={[]} pending={null} open={() => {}} sync={() => {}} /></TooltipProvider>,
+    ),
+  }
 }

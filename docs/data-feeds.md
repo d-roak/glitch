@@ -84,8 +84,13 @@ candle closed during the last completed UTC day.
 
 | Method and route | Behavior |
 | --- | --- |
-| `GET /api/feeds?period=2026-09` | Coverage summaries, optionally filtered with `&venue=hyperliquid`. |
-| `GET /api/feeds/hl-btc-1h?period=2026-09` | Coverage detail and feed job history. |
+| `GET /api/feeds` or `GET /api/feeds/{id}` | Follow and freshness metrics without a historical period. |
+| `PATCH /api/feeds/{id}/follow` | Send `{"following":false}` to pause a configured schedule or `true` to resume. A job already running can finish. |
+| `GET /api/datasets?period=2026-09` or `GET /api/datasets/{dataset_id}?period=2026-09` | Browse coverage and read gap ranges and recorded quarantine reasons. The dataset ID is the existing archive series ID. |
+| `GET /api/backfills` | Manual backfill job history. |
+| `POST /api/backfills` | Send `{"dataset_id":"hl-btc-1h","period":"2026-09"}` to queue a backfill for a series with a fetcher. A follow schedule is optional. Cancel with the jobs endpoint. Retry by submitting the same selection. |
+| `GET /api/feeds?period=2026-09` | Legacy coverage summaries, optionally filtered with `&venue=hyperliquid`. |
+| `GET /api/feeds/hl-btc-1h?period=2026-09` | Legacy coverage detail and feed job history. |
 | `GET /api/jobs` | Job history in descending ID order, declared keep-fresh schedules and `cancel_queued: true`. |
 | `POST /api/jobs/{id}/cancel` | Cancel a queued job with an empty body. Returns HTTP 200 and `{"cancelled":true}` (also on repeat), 409 if the job is running or finished, or 404 for an unknown job. Uses the same Origin requirement as Sync. |
 | `GET /api/health` | Only lagging and stalled feeds, with IDs, follow states and ages. |

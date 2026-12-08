@@ -15,6 +15,7 @@ export interface Job {
   buckets_total: number
   error: string | null
   cancel_requested?: boolean
+  scheduled_bucket_end_ms?: number | null
   created_at: number
   started_at: number | null
   finished_at: number | null
@@ -35,14 +36,7 @@ export interface FeedSummary {
   }
   builtin?: boolean
   enabled?: boolean
-  period: string
-  status: FeedStatus
-  live_eligible: false
-  sync_period_allowed?: boolean
-  covered_count?: number
-  expected_count?: number
-  covered_fraction?: Fraction | null
-  error?: string
+  following?: boolean
   follow_state: FollowState
   last_bucket_end: number | null
   data_age_seconds: number | null
@@ -51,10 +45,19 @@ export interface FeedSummary {
   ingest_latency_p95_ms: number | null
   source_rtt_ms: number | null
   clock_skew: boolean
-  fetcher_capabilities: {
-    live: "none" | "poll" | "stream"
-    poll_offset_ms: number | null
-  } | null
+
+}
+
+export interface DatasetSummary extends FeedSummary {
+  dataset_id: string
+  period: string
+  status: FeedStatus
+  live_eligible: false
+  sync_period_allowed?: boolean
+  covered_count?: number
+  expected_count?: number
+  covered_fraction?: Fraction | null
+  error?: string
 }
 
 interface HistoryPoint {
@@ -64,10 +67,13 @@ interface HistoryPoint {
 }
 
 export interface FeedDetail extends FeedSummary {
-  gapRanges?: { start: number; end: number }[]
-  buckets?: { expected: number[]; covered: number[]; gaps: number[] }
   jobs: Job[]
   history?: HistoryPoint[]
+}
+
+export interface DatasetDetail extends DatasetSummary, FeedDetail {
+  gapRanges?: { start: number; end: number }[]
+  buckets?: { expected: number[]; covered: number[]; gaps: number[] }
   quarantine_reasons?: string[]
 }
 
@@ -78,7 +84,7 @@ export interface HealthEntry {
 }
 
 export interface FeedList {
-  feeds: FeedSummary[]
+  datasets: DatasetSummary[]
   mock: boolean
   rangeStart: string | null
   rangeEnd: string | null
@@ -130,15 +136,20 @@ function record(value: unknown): value is Record<string, unknown> {
 
 function isFeed(value: unknown): value is FeedSummary {
   if (!record(value) || !record(value.feed)) return false
-  const { feed, period, status, follow_state, live_eligible } = value
+  const { feed, follow_state, live_eligible } = value
   return typeof feed.id === "string" && /^[a-z0-9-]{1,80}$/.test(feed.id)
     && [feed.venue, feed.instrument, feed.source, feed.dataset, feed.start].every((field) => typeof field === "string")
     && (feed.endpoint === undefined || typeof feed.endpoint === "string")
     && typeof feed.interval_minutes === "number" && feed.interval_minutes > 0
     && (feed.fetcher === null || typeof feed.fetcher === "string")
-    && typeof period === "string" && live_eligible === false
-    && ["complete", "partial", "syncing", "empty", "failed", "no-fetcher", "retention-limited", "stale"].includes(String(status))
+    && live_eligible === false
     && ["live", "lagging", "stalled", "not following", "n/a"].includes(String(follow_state))
+}
+
+function isDataset(value: unknown): value is DatasetSummary {
+  if (!record(value) || !isFeed(value)) return false
+  return value.dataset_id === value.feed.id && typeof value.period === "string"
+    && ["complete", "partial", "syncing", "empty", "failed", "no-fetcher", "retention-limited", "stale"].includes(String(value.status))
 }
 
 function isConnector(value: unknown): value is Connector {
@@ -204,7 +215,7 @@ async function body(response: Response): Promise<unknown> {
   })
 }
 
-function listOf<T>(value: unknown, key: "feeds" | "jobs" | "connectors", accepts: (entry: unknown) => entry is T): T[] {
+function listOf<T>(value: unknown, key: "feeds" | "datasets" | "jobs" | "connectors", accepts: (entry: unknown) => entry is T): T[] {
   if (!record(value) || !Array.isArray(value[key]) || !value[key].every(accepts)) {
     throw new Error(`Feed API returned an invalid ${key} list`)
   }
@@ -229,7 +240,7 @@ export function createFeedsClient(fetcher: typeof fetch = (...args) => fetch(...
   const request = (path: string, init?: RequestInit) =>
     fetcher(path, { redirect: "error", cache: "no-store", ...init })
 
-  async function write(path: string, method: "POST" | "PATCH" | "DELETE", input?: CreateFeed | { enabled: boolean } | { endpoint: string }) {
+  async function write(path: string, method: "POST" | "PATCH" | "DELETE", input?: CreateFeed | { enabled: boolean } | { endpoint: string } | { following: boolean }) {
     await body(await request(path, typeof input === "undefined" ? { method } : {
       method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(input),
     }))
@@ -250,13 +261,24 @@ export function createFeedsClient(fetcher: typeof fetch = (...args) => fetch(...
       return result.rows
     },
     setEndpoint: (id: string, endpoint: string) => write(feedPath(id), "PATCH", { endpoint }),
+    setFollowing: (id: string, following: boolean) => write(`${feedPath(id)}/follow`, "PATCH", { following }),
     setEnabled: (id: string, enabled: boolean) => write(feedPath(id), "PATCH", { enabled }),
     remove: (id: string) => write(feedPath(id), "DELETE"),
+    async live() {
+      const value = await body(await request("/api/feeds"))
+      return { feeds: listOf(value, "feeds", isFeed), mock: record(value) && value.mock === true }
+    },
+    async liveDetail(id: string): Promise<FeedDetail> {
+      const result = await body(await request(feedPath(id)))
+      if (!record(result) || !isFeed(result)) throw new Error("Feed API returned invalid feed detail")
+      const { history } = result
+      if (history !== undefined && !isHistory(history)) throw new Error("Feed API returned invalid feed history")
+      return { ...result, history, jobs: listOf(result, "jobs", isJob) }
+    },
     async list(period: string): Promise<FeedList> {
-      const value = await body(await request(`/api/feeds${periodQuery(period)}`))
-      const feeds = listOf(value, "feeds", isFeed)
+      const value = await body(await request(`/api/datasets${periodQuery(period)}`))
       return {
-        feeds,
+        datasets: listOf(value, "datasets", isDataset),
         mock: record(value) && value.mock === true,
         rangeStart: record(value) && typeof value.range_start === "string" ? value.range_start : null,
         rangeEnd: record(value) && typeof value.range_end === "string" ? value.range_end : null,
@@ -265,14 +287,13 @@ export function createFeedsClient(fetcher: typeof fetch = (...args) => fetch(...
           : [],
       }
     },
-    async detail(id: string, period: string): Promise<FeedDetail> {
-      const path = feedPath(id)
-      const query = periodQuery(period)
-      const result = await body(await request(path + query))
-      if (!isFeed(result)) {
+    async detail(id: string, period: string): Promise<DatasetDetail> {
+      feedPath(id)
+      const result = await body(await request(`/api/datasets/${id}${periodQuery(period)}`))
+      if (!isDataset(result)) {
         throw new Error("Feed API returned invalid feed detail")
       }
-      const { history, quarantine_reasons } = result as FeedSummary & { history?: unknown; quarantine_reasons?: unknown }
+      const { history, quarantine_reasons } = result as DatasetSummary & { history?: unknown; quarantine_reasons?: unknown }
       if (history !== undefined && !isHistory(history)) {
         throw new Error("Feed API returned invalid feed history")
       }
@@ -295,12 +316,12 @@ export function createFeedsClient(fetcher: typeof fetch = (...args) => fetch(...
       return { feeds: listOf(await body(await request("/api/health")), "feeds", isHealth) }
     },
     async sync(id: string, period: string): Promise<SyncResult> {
-      const path = feedPath(id)
+      feedPath(id)
       periodQuery(period)
-      const result = await body(await request(`${path}/sync`, {
+      const result = await body(await request("/api/backfills", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ period }),
+        body: JSON.stringify({ dataset_id: id, period }),
       }))
       if (!record(result) || typeof result.job_id !== "number" || !Number.isSafeInteger(result.job_id) || result.job_id < 1) {
         throw new Error("Feed API returned an invalid job ID")

@@ -282,12 +282,18 @@ pub(crate) struct UserFeed {
 
 impl Queue {
     pub fn user_feeds(&self) -> Result<Vec<UserFeed>> {
+        self.user_series(false)
+    }
+
+    pub fn user_series(&self, archive: bool) -> Result<Vec<UserFeed>> {
         let db = self.db()?;
         let mut query = db.prepare(
             "SELECT id, instrument, interval_minutes, start, enabled, connector, endpoint
-             FROM user_feeds WHERE deleted=0 ORDER BY id",
+             FROM user_feeds WHERE deleted=0 OR (?1 AND EXISTS (
+                 SELECT 1 FROM feed_jobs WHERE feed=user_feeds.id
+             )) ORDER BY id",
         )?;
-        let rows = query.query_map([], |row| {
+        let rows = query.query_map([archive], |row| {
             let kind: String = row.get(5)?;
             let connector = CONNECTORS
                 .iter()

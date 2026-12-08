@@ -11,7 +11,8 @@ import { DashboardTable } from "./dashboard-table"
 export function JobTable({ jobs, cancel }: { jobs: Job[]; cancel?: (job: Job) => React.ReactNode }) {
   const columns: ColumnDef<Job>[] = [
     { accessorKey: "id", header: "Job", cell: ({ row }) => `#${row.original.id}` },
-    { accessorKey: "feed", header: "Feed" },
+    { accessorKey: "feed", header: "Series" },
+    { id: "kind", header: "Type", cell: ({ row }) => row.original.scheduled_bucket_end_ms == null ? "Backfill" : "Live follow" },
     { id: "period", header: "Period", cell: ({ row }) => formatPeriod(row.original.period) },
     { id: "submitted", header: "Submitted", cell: ({ row }) => formatUtc(row.original.created_at * 1000) },
     { id: "status", header: "Status", cell: ({ row }) => <StatusBadge state={row.original.state} /> },
@@ -27,9 +28,10 @@ export function JobTable({ jobs, cancel }: { jobs: Job[]; cancel?: (job: Job) =>
   return <div className="overflow-hidden rounded-lg border"><DashboardTable data={jobs} columns={columns} empty="No jobs to show." /></div>
 }
 
-export function JobsPage({ jobs, cancel, cancelDisabledReason, cancelRunning, pending }: {
+export function JobsPage({ jobs, cancel, retry, cancelDisabledReason, cancelRunning, pending }: {
   jobs: Job[]
   cancel: (id: number) => void
+  retry: (job: Job) => void
   cancelDisabledReason: string | null
   cancelRunning: boolean
   pending: boolean
@@ -37,7 +39,7 @@ export function JobsPage({ jobs, cancel, cancelDisabledReason, cancelRunning, pe
   const active = jobs.filter(isActiveJob)
   return (
     <Card>
-      <CardHeader><CardTitle className="text-lg">Sync jobs</CardTitle></CardHeader>
+      <CardHeader><CardTitle className="text-lg">Data jobs</CardTitle></CardHeader>
       <CardContent>
         <Tabs defaultValue="active">
           <TabsList>
@@ -51,7 +53,10 @@ export function JobsPage({ jobs, cancel, cancelDisabledReason, cancelRunning, pe
                 disabled={pending || cancelDisabledReason !== null || job.cancel_requested || (job.state === "running" && !cancelRunning)} onClick={() => cancel(job.id)}>{job.cancel_requested ? "Cancelling…" : "Cancel"}</Button>
             )} />
           </TabsContent>
-          <TabsContent value="recent" className="mt-2"><JobTable jobs={jobs.filter(job => !isActiveJob(job))} /></TabsContent>
+          <TabsContent value="recent" className="mt-2"><JobTable jobs={jobs.filter(job => !isActiveJob(job))} cancel={job =>
+            job.scheduled_bucket_end_ms == null && (job.state === "failed" || job.state === "cancelled") &&
+              <Button size="sm" variant="outline" disabled={pending} onClick={() => retry(job)}>Retry</Button>
+          } /></TabsContent>
         </Tabs>
       </CardContent>
     </Card>
