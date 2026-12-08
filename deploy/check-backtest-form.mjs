@@ -108,8 +108,9 @@ try {
     return true
   }, 140_000, "The default backtest did not finish")
   await until(() => execute(`
-    const text = document.body.innerText.split("\\n");
-    return text.includes("done") && text.includes("MOCK") && text.includes("Equity");
+    const labels = Array.from(document.querySelectorAll("[data-slot=badge], figcaption"),
+      element => element.textContent.trim());
+    return labels.includes("done") && labels.includes("MOCK") && labels.includes("Equity");
   `), 20_000, "The dashboard did not render the completed mock result")
 } finally {
   try {
