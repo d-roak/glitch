@@ -23,9 +23,15 @@ records and confer no gate verdict or live eligibility.
 
 On first use the supervisor imports the retained jobs in backtest-ID order.
 The old tables have no reservation timestamp, so registry timestamps reflect
-import time. The original source and data hashes stay intact. The durable jobs
-row and a stable identity allow interrupted imports to be retried without
-adding trials. An HTTP 202 acknowledges the queued job. If the registry is
+import time. The original source and data hashes stay intact. Imports read the destination
+ledger once per batch. Acknowledgements survive ordinary restarts and are
+reconciled when the registry identity or acknowledged history changes.
+New jobs receive a random attempt nonce so allocating the same job ID after
+a restore creates a new trial. Legacy rows keep their original identity.
+The supervisor checks the registered inputs before claiming replay, and a
+restored copy of an already claimed or completed job cannot rerun it.
+If the process stops after committing a claim but before marking the job
+running locally, replay remains blocked pending operator reconciliation. An HTTP 202 acknowledges the queued job. If the registry is
 temporarily unavailable, the supervisor logs the pending import and retries
 before handing any work to the sandbox.
 

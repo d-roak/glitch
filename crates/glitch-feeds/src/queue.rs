@@ -52,7 +52,10 @@ pub(crate) enum Cancel {
     Missing,
 }
 
-pub(crate) struct Queue(Mutex<Connection>, Option<Mutex<glitch_store::Registry>>);
+pub(crate) struct Queue(
+    Mutex<Connection>,
+    Option<(String, Mutex<glitch_store::Registry>)>,
+);
 
 impl Queue {
     #[cfg(test)]
@@ -141,17 +144,27 @@ impl Queue {
         }
         crate::strategies::initialize(&mut db)?;
         crate::backtests::initialize(&db)?;
-        let queue = Self(Mutex::new(db), evidence.map(Mutex::new));
+        let evidence = if let Some(mut registry) = evidence {
+            let identity = crate::backtests::evidence::reconcile(&db, &mut registry)?;
+            Some((identity, Mutex::new(registry)))
+        } else {
+            None
+        };
+        let queue = Self(Mutex::new(db), evidence);
         queue.sync_evidence(&*queue.db()?)?;
         Ok(queue)
     }
 
     pub(crate) fn sync_evidence(&self, db: &Connection) -> Result<()> {
-        if let Some(evidence) = &self.1 {
+        self.sync_backtest(db, None)
+    }
+
+    pub(crate) fn sync_backtest(&self, db: &Connection, claim: Option<i64>) -> Result<()> {
+        if let Some((identity, evidence)) = &self.1 {
             let mut registry = evidence
                 .lock()
                 .map_err(|_| "evidence database lock poisoned")?;
-            crate::backtests::evidence::sync(db, &mut registry)?;
+            crate::backtests::evidence::sync(db, &mut registry, identity, claim)?;
         }
         Ok(())
     }
@@ -160,6 +173,7 @@ impl Queue {
         self.1
             .as_ref()
             .ok_or("evidence database unavailable")?
+            .1
             .lock()
             .map_err(|_| "evidence database lock poisoned".into())
     }

@@ -23,13 +23,17 @@ fn dashboard_trial_appears_in_runs_and_ledger() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("registry.sqlite3");
     let mut registry = Registry::open_rw(&path).unwrap();
-    dashboard::reserve(&mut registry, HASH, "breakout", 1, &json!({"mock": false})).unwrap();
-    dashboard::finish(
+    dashboard::import(
         &mut registry,
-        HASH,
-        "breakout",
-        2,
-        json!({"state": "cancelled"}),
+        1,
+        vec![dashboard::Attempt {
+            identity: HASH.into(),
+            strategy_id: "breakout".into(),
+            provenance: json!({"mock": false}),
+            outcome: Some(json!({"state": "cancelled"})),
+            start: false,
+            claim_owner: None,
+        }],
     )
     .unwrap();
     drop(registry);

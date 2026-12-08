@@ -6,6 +6,19 @@ use serde_json::json;
 use crate::{Result, http::now_ms};
 
 pub(super) fn initialize(db: &Connection) -> Result<()> {
+    for column in ["attempt_nonce", "claim_nonce"] {
+        let exists: bool = db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('backtests') WHERE name=?1)",
+            [column],
+            |row| row.get(0),
+        )?;
+        if !exists {
+            db.execute(
+                &format!("ALTER TABLE backtests ADD COLUMN {column} TEXT"),
+                [],
+            )?;
+        }
+    }
     db.execute_batch(
         "CREATE TABLE IF NOT EXISTS backtest_evidence_source (
             singleton INTEGER PRIMARY KEY CHECK(singleton=1),
@@ -17,78 +30,117 @@ pub(super) fn initialize(db: &Connection) -> Result<()> {
             state TEXT NOT NULL,
             trial_number INTEGER NOT NULL
          ) STRICT;
-         DELETE FROM backtest_evidence_sync;",
+         CREATE TABLE IF NOT EXISTS backtest_evidence_checkpoint (
+            singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+            registry_identity TEXT NOT NULL,
+            ledger_id INTEGER NOT NULL,
+            ledger_sha256 TEXT NOT NULL
+         ) STRICT;",
     )?;
     Ok(())
 }
 
+/// Keep acknowledgements for the same append-only history, including after relocation.
+/// Reconcile a replacement or restored older registry before starting the API.
+pub(crate) fn reconcile(db: &Connection, registry: &mut Registry) -> Result<String> {
+    use rusqlite::OptionalExtension;
+    let identity = registry.identity(now_ms()?)?;
+    let checkpoint = db
+        .query_row(
+            "SELECT registry_identity, ledger_id, ledger_sha256 FROM backtest_evidence_checkpoint WHERE singleton=1",
+            [],
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?, row.get::<_, String>(2)?)),
+        )
+        .optional()?;
+    if let Some((previous, id, digest)) = checkpoint
+        && previous == identity
+        && registry
+            .get(glitch_store::Table::LedgerEntries, id)?
+            .is_some_and(|row| row.payload_sha256 == digest)
+    {
+        return Ok(identity);
+    }
+    db.execute("DELETE FROM backtest_evidence_sync", [])?;
+    Ok(identity)
+}
+
 /// The jobs DB is the durable outbox. The registry commits first so a crash
 /// before the local acknowledgement merely repeats an idempotent append.
-pub(crate) fn sync(db: &Connection, registry: &mut Registry) -> Result<()> {
-    let namespace: String = db.query_row(
-        "SELECT namespace FROM backtest_evidence_source WHERE singleton=1",
-        [],
-        |row| row.get(0),
-    )?;
+pub(crate) fn sync(
+    db: &Connection,
+    registry: &mut Registry,
+    registry_identity: &str,
+    claim: Option<i64>,
+) -> Result<()> {
     let mut statement = db.prepare(
         "SELECT b.id, b.strategy_id, b.strategy_sha256, b.request, b.archive,
-                b.state, b.data_sha256, b.error, json_extract(b.result, '$.summary')
-         FROM backtests b LEFT JOIN backtest_evidence_sync s ON b.id=s.id
-         WHERE s.id IS NULL OR (b.state IN ('done','failed','cancelled') AND b.state != s.state)
+                b.state, b.data_sha256, b.error, json_extract(b.result, '$.summary'),
+                b.attempt_nonce, n.namespace, b.claim_nonce
+         FROM backtests b CROSS JOIN backtest_evidence_source n
+         LEFT JOIN backtest_evidence_sync s ON b.id=s.id
+         WHERE b.id=?1 OR s.id IS NULL
+            OR (b.state IN ('done','failed','cancelled') AND b.state != s.state)
          ORDER BY b.id",
     )?;
-    let pending = statement
-        .query_map([], |row| {
-            Ok((
-                row.get::<_, i64>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-                row.get::<_, String>(3)?,
-                row.get::<_, String>(4)?,
-                row.get::<_, String>(5)?,
-                row.get::<_, Option<String>>(6)?,
-                row.get::<_, Option<String>>(7)?,
-                row.get::<_, Option<String>>(8)?,
-            ))
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    for (id, strategy, version, request, archive, state, data_hash, error, summary) in pending {
-        let archive: super::Archive = serde_json::from_str(&archive)?;
-        let identity = crate::strategies::sha256(format!("dashboard:{namespace}:{id}").as_bytes());
-        let at_ms = now_ms()?;
-        let trial_number = dashboard::reserve(
-            registry,
-            &identity,
-            &strategy,
-            at_ms,
-            &json!({
+    let mut rows = statement.query([claim])?;
+    let mut attempts = Vec::new();
+    let mut acknowledgements = Vec::new();
+    while let Some(row) = rows.next()? {
+        let id: i64 = row.get(0)?;
+        let archive: super::Archive = serde_json::from_str(&row.get::<_, String>(4)?)?;
+        let state: String = row.get(5)?;
+        let nonce: Option<String> = row.get(9)?;
+        let namespace: String = row.get(10)?;
+        let key = nonce.map_or_else(
+            || format!("dashboard:{namespace}:{id}"),
+            |nonce| format!("dashboard:{namespace}:{id}:{nonce}"),
+        );
+        let terminal = matches!(state.as_str(), "done" | "failed" | "cancelled");
+        let outcome = if terminal {
+            Some(json!({
+                "state": state,
+                "data_sha256": row.get::<_, Option<String>>(6)?,
+                "error": row.get::<_, Option<String>>(7)?,
+                "summary_json": row.get::<_, Option<String>>(8)?,
+            }))
+        } else {
+            None
+        };
+        attempts.push(dashboard::Attempt {
+            identity: crate::strategies::sha256(key.as_bytes()),
+            strategy_id: row.get(1)?,
+            provenance: json!({
                 "backtest_id": id.to_string(),
-                "strategy_sha256": version,
-                "request_json": request,
+                "strategy_sha256": row.get::<_, String>(2)?,
+                "request_json": row.get::<_, String>(3)?,
                 "instrument": archive.instrument,
                 "mock": archive.mock,
             }),
-        )?;
-        let terminal = matches!(state.as_str(), "done" | "failed" | "cancelled");
-        if terminal {
-            dashboard::finish(
-                registry,
-                &identity,
-                &strategy,
-                at_ms,
-                json!({
-                    "state": state,
-                    "data_sha256": data_hash,
-                    "error": error,
-                    "summary_json": summary,
-                }),
-            )?;
-        }
-        db.execute(
+            outcome,
+            start: claim == Some(id),
+            claim_owner: row.get(11)?,
+        });
+        acknowledgements.push((id, state));
+    }
+    drop(rows);
+    if attempts.is_empty() {
+        return Ok(());
+    }
+    let (numbers, checkpoint) = dashboard::import(registry, now_ms()?, attempts)?;
+    let tx = db.unchecked_transaction()?;
+    for ((id, state), trial_number) in acknowledgements.into_iter().zip(numbers) {
+        tx.execute(
             "INSERT INTO backtest_evidence_sync VALUES (?1, ?2, ?3)
              ON CONFLICT(id) DO UPDATE SET state=excluded.state, trial_number=excluded.trial_number",
             params![id, state, trial_number],
         )?;
     }
+    tx.execute(
+        "INSERT INTO backtest_evidence_checkpoint VALUES (1, ?1, ?2, ?3)
+         ON CONFLICT(singleton) DO UPDATE SET registry_identity=excluded.registry_identity,
+            ledger_id=excluded.ledger_id, ledger_sha256=excluded.ledger_sha256",
+        params![registry_identity, checkpoint.id, checkpoint.payload_sha256],
+    )?;
+    tx.commit()?;
     Ok(())
 }

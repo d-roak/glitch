@@ -217,27 +217,56 @@ impl Registry {
         Ok(payload)
     }
 
-    /// Append related evidence records atomically, or skip a previously imported trial.
-    pub fn append_trial_run<T>(
+    /// Persist a registry identifier without altering any existing evidence rows.
+    pub fn identity(&mut self, at_ms: i64) -> Result<String, Error> {
+        let nonce: String = self
+            .db
+            .query_row("SELECT lower(hex(randomblob(16)))", [], |row| row.get(0))?;
+        let record = self.get_or_append(
+            Table::Artifacts,
+            at_ms,
+            "glitch.registry.identity.v1",
+            &serde_json::json!({"kind": "registry_identity", "nonce": nonce}),
+        )?;
+        let payload: Value = serde_json::from_str(&record.payload_json)?;
+        payload
+            .get("nonce")
+            .and_then(Value::as_str)
+            .filter(|nonce| nonce.len() == 32)
+            .map(str::to_owned)
+            .ok_or(Error::InvalidIdentity)
+    }
+
+    /// Prepare a batch against one write-locked snapshot and return its ledger checkpoint.
+    pub fn append_trial_runs<T>(
         &mut self,
         created_at_ms: i64,
-        prepare: impl FnOnce(Vec<Record>) -> Result<(T, Option<TrialAppend>), Error>,
-    ) -> Result<T, Error> {
+        prepare: impl FnOnce(Vec<Record>, Vec<Record>) -> Result<(T, Vec<TrialAppend>), Error>,
+    ) -> Result<(T, Record), Error> {
         if !self.writable {
             return Err(Error::ReadOnly);
         }
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let (result, records) = prepare(records(&tx, Table::LedgerEntries)?)?;
-        if let Some(TrialAppend { ledger, run }) = records {
-            append(&tx, Table::LedgerEntries, created_at_ms, &ledger)?;
+        let ledger = records(&tx, Table::LedgerEntries)?;
+        let previous = ledger.last().map(|row| row.id);
+        let (result, additions) = prepare(ledger, records(&tx, Table::Runs)?)?;
+        let mut tail = previous;
+        for TrialAppend { ledger, run } in additions {
+            tail = Some(append(&tx, Table::LedgerEntries, created_at_ms, &ledger)?);
             if let Some(run) = run {
                 append(&tx, Table::Runs, created_at_ms, &run)?;
             }
         }
+        let checkpoint = get(
+            &tx,
+            Table::LedgerEntries,
+            tail.ok_or(Error::InvalidIdentity)?,
+        )?
+        .ok_or(Error::InvalidIdentity)?;
         tx.commit()?;
-        Ok(result)
+        Ok((result, checkpoint))
     }
 
     pub fn records(&self, table: Table) -> Result<Vec<Record>, Error> {

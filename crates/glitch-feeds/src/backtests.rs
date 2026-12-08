@@ -202,9 +202,9 @@ pub fn enqueue(
         ));
     }
     let id: i64 = db.query_row(
-        "INSERT INTO backtests (strategy_id, strategy_sha256, trial_number, request, archive, mock, state)
+        "INSERT INTO backtests (strategy_id, strategy_sha256, trial_number, request, archive, mock, state, attempt_nonce)
          VALUES (?1, ?2, (SELECT coalesce(max(id),0)+1 FROM backtests),
-                 ?3, ?4, ?5, 'queued') RETURNING id",
+                 ?3, ?4, ?5, 'queued', lower(hex(randomblob(16)))) RETURNING id",
         params![strategy_id, request.version, serde_json::to_string(&request)?,
             serde_json::to_string(&archive)?, archive.mock],
         |row| row.get(0),
@@ -217,12 +217,27 @@ pub fn enqueue(
 
 pub fn work_one(queue: &Queue, root: &Path, runner: &impl Runner) -> Result<bool> {
     let db = queue.db()?;
-    queue.sync_evidence(&db)?;
+    let next = db
+        .query_row(
+            "SELECT id FROM backtests WHERE state='queued' ORDER BY id LIMIT 1",
+            [],
+            |row| row.get::<_, i64>(0),
+        )
+        .optional()?;
+    let Some(next) = next else {
+        queue.sync_evidence(&db)?;
+        return Ok(false);
+    };
+    db.execute(
+        "UPDATE backtests SET claim_nonce=coalesce(claim_nonce, lower(hex(randomblob(16)))) WHERE id=?1 AND state='queued'",
+        [next],
+    )?;
+    queue.sync_backtest(&db, Some(next))?;
     let claimed = db.query_row(
         "UPDATE backtests SET state='running'
-         WHERE id=(SELECT id FROM backtests WHERE state='queued' ORDER BY id LIMIT 1)
+         WHERE id=?1 AND state='queued'
          RETURNING id, request, archive, (SELECT source FROM strategy_sources WHERE sha256=strategy_sha256)",
-        [],
+        [next],
         |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?, row.get::<_, String>(3)?)),
     ).optional()?;
     drop(db);
@@ -918,7 +933,8 @@ mod tests {
         )?;
         // Simulate the schema before evidence synchronization was introduced.
         legacy.queue.db()?.execute_batch(
-            "DROP TABLE backtest_evidence_sync; DROP TABLE backtest_evidence_source;",
+            "DROP TABLE backtest_evidence_sync; DROP TABLE backtest_evidence_source;
+             DROP TABLE backtest_evidence_checkpoint; ALTER TABLE backtests DROP COLUMN attempt_nonce;",
         )?;
         drop(legacy);
 
@@ -969,7 +985,7 @@ mod tests {
         );
         assert_eq!(status, 200);
         assert_eq!(evidence["n_trials_to_date"], 7);
-        assert_eq!(evidence["ledger"].as_array().map(Vec::len), Some(6));
+        assert_eq!(evidence["ledger"].as_array().map(Vec::len), Some(7));
         let runs = evidence["runs"].as_array().ok_or("missing runs")?;
         assert_eq!(runs.len(), 3);
         assert_eq!(runs[0]["outcome"]["state"], "cancelled");
@@ -983,6 +999,126 @@ mod tests {
         assert_eq!(dashboard::total_trials(&registry)?, 7);
         assert_eq!(registry.get(Table::LedgerEntries, existing)?, frozen);
         registry.verify()?;
+        Ok(())
+    }
+
+    #[test]
+    fn large_legacy_import_keeps_acknowledgements_across_restarts() -> Result<()> {
+        use glitch_lab::evidence::dashboard::total_trials;
+        use glitch_store::Registry as EvidenceRegistry;
+
+        let dir = tempfile::tempdir()?;
+        let jobs = dir.path().join("jobs.sqlite3");
+        let research = dir.path().join("registry.sqlite3");
+        let legacy = api(Queue::new(Connection::open(&jobs)?)?, true)?;
+        let (_, template) = send(&legacy, "GET", "/api/strategies/breakout", None, true);
+        let id = queue_trial(&legacy, "breakout", &template["version"])?;
+        legacy.queue.db()?.execute(
+            "INSERT INTO backtests (id, strategy_id, strategy_sha256, trial_number, request, archive, mock, state)
+             SELECT n, strategy_id, strategy_sha256, n, request, archive, mock, 'cancelled'
+             FROM (WITH RECURSIVE seq(n) AS (VALUES(2) UNION ALL SELECT n+1 FROM seq WHERE n<2048)
+                   SELECT n FROM seq), backtests WHERE id=?1", [id],
+        )?;
+        drop(legacy);
+
+        let open = || {
+            Queue::open(
+                Connection::open(&jobs)?,
+                Some(EvidenceRegistry::open_rw(&research)?),
+            )
+        };
+        let imported = open()?;
+        assert_eq!(total_trials(&*imported.evidence()?)?, 2048);
+        imported.db()?.execute_batch(
+            "CREATE TRIGGER forbid_ack_delete BEFORE DELETE ON backtest_evidence_sync
+                BEGIN SELECT RAISE(ABORT, 'unexpected reimport'); END;
+             CREATE TRIGGER forbid_ack_insert BEFORE INSERT ON backtest_evidence_sync
+                BEGIN SELECT RAISE(ABORT, 'unexpected reimport'); END;",
+        )?;
+        drop(imported);
+
+        let restarted = open()?;
+        assert_eq!(total_trials(&*restarted.evidence()?)?, 2048);
+        restarted
+            .db()?
+            .execute_batch("DROP TRIGGER forbid_ack_delete; DROP TRIGGER forbid_ack_insert;")?;
+        drop(restarted);
+
+        let replacement = dir.path().join("replacement.sqlite3");
+        let recovered = Queue::open(
+            Connection::open(&jobs)?,
+            Some(EvidenceRegistry::open_rw(&replacement)?),
+        )?;
+        assert_eq!(total_trials(&*recovered.evidence()?)?, 2048);
+        Ok(())
+    }
+
+    #[test]
+    fn restored_jobs_allocate_new_trials_and_reject_mismatched_replays() -> Result<()> {
+        use glitch_lab::evidence::dashboard::total_trials;
+        use glitch_store::Registry as EvidenceRegistry;
+
+        let dir = tempfile::tempdir()?;
+        let jobs = dir.path().join("jobs.sqlite3");
+        let backup = dir.path().join("backup.sqlite3");
+        let research = dir.path().join("registry.sqlite3");
+        let open = |path| {
+            Queue::open(
+                Connection::open(path)?,
+                Some(EvidenceRegistry::open_rw(&research)?),
+            )
+        };
+        let original = api(open(&jobs)?, true)?;
+        let (_, template) = send(&original, "GET", "/api/strategies/breakout", None, true);
+        original
+            .queue
+            .db()?
+            .execute("VACUUM INTO ?1", [backup.to_string_lossy().as_ref()])?;
+        let prior = queue_trial(&original, "breakout", &template["version"])?;
+        let queued_backup = dir.path().join("queued-backup.sqlite3");
+        original
+            .queue
+            .db()?
+            .execute("VACUUM INTO ?1", [queued_backup.to_string_lossy().as_ref()])?;
+        assert_eq!(cancel_run(&original.queue, prior)?.0, 200);
+
+        let queued_clone = api(open(&queued_backup)?, true)?;
+        let failure = work_one(
+            &queued_clone.queue,
+            &queued_clone.root,
+            &crate::sandbox_runner::SandboxRunner(None),
+        )
+        .err()
+        .ok_or("already completed trial was claimed again")?;
+        assert!(matches!(
+            failure.downcast_ref(),
+            Some(glitch_store::Error::ConflictingTrial)
+        ));
+        assert_eq!(total_trials(&*queued_clone.queue.evidence()?)?, 1);
+
+        let restored = api(open(&backup)?, true)?;
+        let reused = queue_trial(&restored, "breakout", &template["version"])?;
+        assert_eq!(reused, prior);
+        assert_eq!(detail(&restored.queue, reused)?.1["trial_number"], 2);
+        assert_eq!(total_trials(&*restored.queue.evidence()?)?, 2);
+
+        restored.queue.db()?.execute(
+            "UPDATE backtests SET request=json_set(request, '$.fee_bps', 5) WHERE id=?1",
+            [reused],
+        )?;
+        let failure = work_one(
+            &restored.queue,
+            &restored.root,
+            &crate::sandbox_runner::SandboxRunner(None),
+        )
+        .err()
+        .ok_or("mismatched replay was not rejected")?;
+        assert!(matches!(
+            failure.downcast_ref(),
+            Some(glitch_store::Error::ConflictingTrial)
+        ));
+        assert_eq!(detail(&restored.queue, reused)?.1["state"], "queued");
+        assert_eq!(total_trials(&*restored.queue.evidence()?)?, 2);
         Ok(())
     }
 

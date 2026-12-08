@@ -7,82 +7,136 @@ use super::trials::{Entry, Event, all_entries, trial_count};
 
 pub(crate) const KIND: &str = "dashboard_backtest";
 
-pub fn reserve(
-    registry: &mut Registry,
-    identity: &str,
-    strategy_id: &str,
-    at_ms: i64,
-    provenance: &Value,
-) -> Result<u32, Error> {
-    registry.append_trial_run(at_ms, |records| {
-        let entries = all_entries(&records)?;
-        if let Some(number) = entries.iter().find_map(|entry| match entry.event {
-            Event::DashboardStarted { trial_number, .. }
-                if entry.declaration_sha256 == identity =>
-            {
-                Some(trial_number)
-            }
-            _ => None,
-        }) {
-            return Ok((number, None));
-        }
-        let trial_number = trial_count(&entries)?
-            .checked_add(1)
-            .ok_or(Error::InvalidIdentity)?;
-        let trial = serde_json::to_value(Entry {
-            declaration_sha256: identity.into(),
-            event: Event::DashboardStarted {
-                strategy_id: strategy_id.into(),
-                trial_number,
-            },
-        })?;
-        let run = json!({
-            "kind": KIND,
-            "identity": identity,
-            "strategy_id": strategy_id,
-            "trial_number": trial_number,
-            "provenance": provenance,
-            "live_eligible": false,
-        });
-        Ok((
-            trial_number,
-            Some(TrialAppend {
-                ledger: trial,
-                run: Some(run),
-            }),
-        ))
-    })
+pub struct Attempt {
+    pub identity: String,
+    pub strategy_id: String,
+    pub provenance: Value,
+    pub outcome: Option<Value>,
+    pub start: bool,
+    pub claim_owner: Option<String>,
 }
 
-pub fn finish(
+pub fn import(
     registry: &mut Registry,
-    identity: &str,
-    strategy_id: &str,
     at_ms: i64,
-    outcome: Value,
-) -> Result<(), Error> {
-    registry.append_trial_run(at_ms, |records| {
-        let entries = all_entries(&records)?;
-        if entries.iter().any(|entry| {
-            entry.declaration_sha256 == identity
-                && matches!(entry.event, Event::DashboardFinished { .. })
-        }) {
-            return Ok(((), None));
+    attempts: Vec<Attempt>,
+) -> Result<(Vec<u32>, glitch_store::Record), Error> {
+    registry.append_trial_runs(at_ms, |ledger, runs| {
+        let entries = all_entries(&ledger)?;
+        let mut count = trial_count(&entries)?;
+        let mut outcomes = terminal_outcomes(&entries)
+            .into_iter()
+            .map(|(id, outcome)| (id.to_owned(), outcome.clone()))
+            .collect::<std::collections::BTreeMap<_, _>>();
+        let mut claimed: std::collections::BTreeMap<_, _> = entries
+            .iter()
+            .filter_map(|entry| match &entry.event {
+                Event::DashboardClaimed { owner } => {
+                    Some((entry.declaration_sha256.clone(), owner.clone()))
+                }
+                _ => None,
+            })
+            .collect();
+        let mut existing = std::collections::BTreeMap::new();
+        for row in runs {
+            let payload: Value = serde_json::from_str(&row.payload_json)?;
+            if payload.get("kind").and_then(Value::as_str) == Some(KIND) {
+                let identity = payload
+                    .get("identity")
+                    .and_then(Value::as_str)
+                    .ok_or(Error::InvalidIdentity)?
+                    .to_owned();
+                if existing.insert(identity, payload).is_some() {
+                    return Err(Error::DuplicateIdentity);
+                }
+            }
         }
-        let terminal = serde_json::to_value(Entry {
-            declaration_sha256: identity.into(),
-            event: Event::DashboardFinished {
-                strategy_id: strategy_id.into(),
-                outcome,
-            },
-        })?;
-        Ok((
-            (),
-            Some(TrialAppend {
-                ledger: terminal,
-                run: None,
-            }),
-        ))
+        let mut additions = Vec::new();
+        let mut numbers = Vec::new();
+        for Attempt {
+            identity,
+            strategy_id,
+            provenance,
+            outcome,
+            start,
+            claim_owner,
+        } in attempts
+        {
+            if let Some(run) = existing.get(&identity) {
+                if run.get("strategy_id").and_then(Value::as_str) != Some(strategy_id.as_str())
+                    || run.get("provenance") != Some(&provenance)
+                {
+                    return Err(Error::ConflictingTrial);
+                }
+                let number = run
+                    .get("trial_number")
+                    .and_then(Value::as_u64)
+                    .and_then(|n| u32::try_from(n).ok())
+                    .ok_or(Error::InvalidIdentity)?;
+                numbers.push(number);
+            } else {
+                count = count.checked_add(1).ok_or(Error::InvalidIdentity)?;
+                let run = json!({
+                    "kind": KIND, "identity": identity, "strategy_id": strategy_id,
+                    "trial_number": count, "provenance": provenance, "live_eligible": false,
+                });
+                let ledger = serde_json::to_value(Entry {
+                    declaration_sha256: identity.clone(),
+                    event: Event::DashboardStarted {
+                        strategy_id: strategy_id.clone(),
+                        trial_number: count,
+                    },
+                })?;
+                existing.insert(identity.clone(), run.clone());
+                additions.push(TrialAppend {
+                    ledger,
+                    run: Some(run),
+                });
+                numbers.push(count);
+            }
+            if start {
+                let owner = claim_owner.as_ref().ok_or(Error::InvalidIdentity)?;
+                if outcome.is_some()
+                    || outcomes.contains_key(&identity)
+                    || claimed.contains_key(&identity)
+                {
+                    return Err(Error::ConflictingTrial);
+                }
+                claimed.insert(identity.clone(), owner.clone());
+                additions.push(TrialAppend {
+                    ledger: serde_json::to_value(Entry {
+                        declaration_sha256: identity.clone(),
+                        event: Event::DashboardClaimed {
+                            owner: owner.clone(),
+                        },
+                    })?,
+                    run: None,
+                });
+            }
+            if let Some(outcome) = outcome {
+                if let Some(owner) = claimed.get(&identity)
+                    && Some(owner) != claim_owner.as_ref()
+                {
+                    return Err(Error::ConflictingTrial);
+                }
+                if let Some(previous) = outcomes.get(identity.as_str()) {
+                    if previous != &outcome {
+                        return Err(Error::ConflictingTrial);
+                    }
+                } else {
+                    outcomes.insert(identity.clone(), outcome.clone());
+                    let ledger = serde_json::to_value(Entry {
+                        declaration_sha256: identity,
+                        event: Event::DashboardFinished {
+                            strategy_id,
+                            outcome,
+                        },
+                    })?;
+                    additions.push(TrialAppend { ledger, run: None });
+                }
+            }
+        }
+        Ok((numbers, additions))
     })
 }
 

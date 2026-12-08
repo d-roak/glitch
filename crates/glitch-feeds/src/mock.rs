@@ -75,7 +75,11 @@ pub(crate) fn is_mock_path(path: &Path) -> bool {
         .ok()
         .iter()
         .chain(parent.canonicalize().ok().iter())
-        .any(|path| path.ancestors().any(|parent| parent.join(MARKER).exists()))
+        .any(|path| {
+            path.ancestors().any(|parent| {
+                parent.join(MARKER).exists() || parent.join(".glitch-lab-mock").exists()
+            })
+        })
 }
 
 fn check_tree(path: &Path, root: bool) -> Result<()> {

@@ -56,6 +56,9 @@ pub(crate) enum Event {
         strategy_id: String,
         trial_number: u32,
     },
+    DashboardClaimed {
+        owner: String,
+    },
     DashboardFinished {
         strategy_id: String,
         outcome: serde_json::Value,
@@ -418,15 +421,21 @@ mod tests {
         assert_eq!(reserve_gate(&mut registry, "first", 1, 2).unwrap(), 3);
         for at_ms in [2, 3] {
             assert_eq!(
-                super::super::dashboard::reserve(
+                super::super::dashboard::import(
                     &mut registry,
-                    "dashboard",
-                    "strategy",
                     at_ms,
-                    &json!({})
+                    vec![super::super::dashboard::Attempt {
+                        identity: "dashboard".into(),
+                        strategy_id: "strategy".into(),
+                        provenance: json!({}),
+                        outcome: None,
+                        start: false,
+                        claim_owner: None,
+                    }]
                 )
-                .unwrap(),
-                4,
+                .unwrap()
+                .0,
+                vec![4],
             );
         }
         assert_eq!(reserve_gate(&mut registry, "next", 4, 0).unwrap(), 5);
