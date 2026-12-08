@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ctypes
 import errno
+import fcntl
 import json
 import os
 import resource
@@ -11,6 +12,7 @@ import sys
 from array import array
 from dataclasses import dataclass
 from decimal import Decimal
+from pathlib import Path
 from types import ModuleType
 
 
@@ -30,6 +32,60 @@ class Funding:
     rate: Decimal
 
 
+class _ArgCompare(ctypes.Structure):
+    _fields_ = [
+        ("arg", ctypes.c_uint),
+        ("op", ctypes.c_uint),
+        ("datum_a", ctypes.c_uint64),
+        ("datum_b", ctypes.c_uint64),
+    ]
+
+
+class _PathBeneath(ctypes.Structure):
+    _pack_ = 1  # Linux UAPI struct landlock_path_beneath_attr is packed.
+    _fields_ = [("allowed_access", ctypes.c_uint64), ("parent_fd", ctypes.c_int32)]
+
+
+def _restrict_filesystem(seccomp: ctypes.CDLL) -> None:
+    libc = ctypes.CDLL(None, use_errno=True)
+    libc.syscall.restype = ctypes.c_long
+
+    def syscall(name: bytes) -> int:
+        number = int(seccomp.seccomp_syscall_resolve_name(name))
+        if number < 0:
+            raise RuntimeError(f"Could not resolve {name.decode()}")
+        return number
+
+    create = syscall(b"landlock_create_ruleset")
+    add_rule = syscall(b"landlock_add_rule")
+    restrict_self = syscall(b"landlock_restrict_self")
+    if libc.syscall(create, None, 0, 1) < 3:  # LANDLOCK_CREATE_RULESET_VERSION
+        raise RuntimeError("Strategy worker requires Landlock ABI 3 or later")
+
+    # Handle every ABI 3 filesystem right and grant only file and directory
+    # reads. The worker's already-open stdio descriptors are its only I/O pipes.
+    read_access = (1 << 2) | (1 << 3)
+    handled = ctypes.c_uint64((1 << 15) - 1)
+    ruleset = libc.syscall(create, ctypes.byref(handled), ctypes.sizeof(handled), 0)
+    if ruleset < 0:
+        raise OSError(ctypes.get_errno(), "Could not create the strategy filesystem ruleset")
+    try:
+        # Resolve the system library directory aliases before installing the policy.
+        paths = {Path(path).resolve(strict=True) for path in ("/app", "/usr/local/lib", "/lib", "/usr/lib")}
+        for path in sorted(paths):
+            directory = os.open(path, os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW)
+            try:
+                rule = _PathBeneath(read_access, directory)
+                if libc.syscall(add_rule, ruleset, 1, ctypes.byref(rule), 0) != 0:  # LANDLOCK_RULE_PATH_BENEATH
+                    raise OSError(ctypes.get_errno(), "Could not authorize the strategy runtime files")
+            finally:
+                os.close(directory)
+        if libc.syscall(restrict_self, ruleset, 0) != 0:
+            raise OSError(ctypes.get_errno(), "Could not enforce the strategy filesystem ruleset")
+    finally:
+        os.close(ruleset)
+
+
 def _restrict() -> None:
     for kind, limit in (
         (resource.RLIMIT_CPU, 2),
@@ -41,11 +97,21 @@ def _restrict() -> None:
     ):
         resource.setrlimit(kind, (limit, limit))
 
-    seccomp = ctypes.CDLL("/lib/x86_64-linux-gnu/libseccomp.so.2")
+    seccomp = ctypes.CDLL("libseccomp.so.2")
     seccomp.seccomp_init.argtypes = [ctypes.c_uint32]
     seccomp.seccomp_init.restype = ctypes.c_void_p
     seccomp.seccomp_rule_add.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_int, ctypes.c_uint]
+    seccomp.seccomp_rule_add_array.argtypes = [
+        ctypes.c_void_p,
+        ctypes.c_uint32,
+        ctypes.c_int,
+        ctypes.c_uint,
+        ctypes.POINTER(_ArgCompare),
+    ]
+    seccomp.seccomp_rule_add_array.restype = ctypes.c_int
     seccomp.seccomp_syscall_resolve_name.argtypes = [ctypes.c_char_p]
+    seccomp.seccomp_syscall_resolve_name.restype = ctypes.c_int
+    _restrict_filesystem(seccomp)
     seccomp.seccomp_load.argtypes = [ctypes.c_void_p]
     seccomp.seccomp_release.argtypes = [ctypes.c_void_p]
     seccomp.seccomp_release.restype = None
@@ -54,23 +120,31 @@ def _restrict() -> None:
         raise RuntimeError("Could not initialize sandbox syscall filter")
     try:
         allow = 0x7FFF0000  # SCMP_ACT_ALLOW
-        # CPython, read-only module imports, and ordinary files on private tmpfs.
-        # IPC objects, executable launches, process creation and sockets are denied.
+        # CPython, read-only module imports, and stdio pipes.
+        # File mutation, IPC objects, process creation and sockets are denied.
         for name in b"""
             read write readv writev close lseek pread64 pwrite64
             fstat newfstatat statx stat lstat getdents64 openat access faccessat faccessat2
             readlink readlinkat getcwd chdir fchdir
-            mkdir mkdirat unlink unlinkat rmdir rename renameat renameat2
-            truncate ftruncate fsync fdatasync umask fcntl dup dup2 dup3
+            dup dup2 dup3
             mmap munmap mprotect mremap madvise brk
             clock_gettime clock_getres clock_nanosleep nanosleep gettimeofday
             futex rt_sigaction rt_sigprocmask rt_sigreturn sigaltstack restart_syscall
             getrandom getpid gettid getppid getuid geteuid getgid getegid uname
             exit exit_group
         """.split():
-            number = seccomp.seccomp_syscall_resolve_name(name)
+            number = int(seccomp.seccomp_syscall_resolve_name(name))
             if number < 0 or seccomp.seccomp_rule_add(context, allow, number, 0):
                 raise RuntimeError("Could not configure sandbox syscall filter")
+        # Descriptor queries are enough for the worker. Mutating commands can
+        # register async signals for the parent via the shared pipe.
+        number = seccomp.seccomp_syscall_resolve_name(b"fcntl")
+        if number < 0:
+            raise RuntimeError("Could not resolve fcntl for the sandbox syscall filter")
+        for command in (fcntl.F_GETFD, fcntl.F_GETFL):
+            condition = _ArgCompare(1, 4, command, 0)  # SCMP_CMP_EQ
+            if seccomp.seccomp_rule_add_array(context, allow, number, 1, ctypes.byref(condition)):
+                raise RuntimeError("Could not configure sandbox fcntl restrictions")
         if seccomp.seccomp_load(context):
             raise RuntimeError("Could not load sandbox syscall filter")
     finally:

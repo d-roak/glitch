@@ -19,6 +19,8 @@ trap cleanup EXIT
 openssl rand -hex 32 > "$GLITCH_FEEDS_PROXY_TOKEN_FILE"
 openssl rand -hex 32 > "$GLITCH_LAB_PROXY_TOKEN_FILE"
 chmod 0444 "$GLITCH_FEEDS_PROXY_TOKEN_FILE" "$GLITCH_LAB_PROXY_TOKEN_FILE"
+export GLITCH_SMOKE_HOST_PATH="$token_directory/host-only"
+touch "$GLITCH_SMOKE_HOST_PATH"
 
 docker compose up --build --wait --wait-timeout 180
 docker compose exec -T feeds sh -eu -c '
@@ -38,11 +40,51 @@ docker compose exec -T lab sh -eu -c '
     test ! -S /var/run/docker.sock
     test ! -w /
     test ! -w /var/lib/glitch-lab
+    test ! -e /run/glitch-runner
     test ! -e /run/secrets/feeds-proxy-token
 '
 docker inspect "$(docker compose ps -q lab)" \
     --format '{{.HostConfig.ReadonlyRootfs}} {{.HostConfig.NanoCpus}} {{.HostConfig.Memory}} {{.HostConfig.PidsLimit}}' |
     grep -Fx 'true 1000000000 536870912 64'
+
+docker compose run --rm --no-deps -T --entrypoint sh strategy-runner -eu -c '
+    test "$(id -u)" = 10001
+    grep -Eq "^CapEff:[[:space:]]+0+$" /proc/self/status
+    grep -Eq "^NoNewPrivs:[[:space:]]+1$" /proc/self/status
+    test "$(ls /sys/class/net)" = lo
+    test "$(cat /sys/fs/cgroup/memory.max)" = 134217728
+    test "$(cat /sys/fs/cgroup/memory.swap.max)" = 0
+    test "$(cat /sys/fs/cgroup/pids.max)" = 16
+    test "$(cat /sys/fs/cgroup/cpu.max)" = "100000 100000"
+    test ! -w /
+    test ! -w /run/glitch-runner
+    test ! -w /tmp
+    test ! -e /var/lib/glitch
+    test ! -e /run/secrets
+    test ! -S /var/run/docker.sock
+    test ! -S /run/docker.sock
+'
+
+docker compose run --rm --no-deps -T --entrypoint python3 strategy-runner -I -S -B - \
+    < deploy/check-runner-cgroups.py
+
+cat > "$token_directory/test.compose.yaml" <<'YAML'
+services:
+  feeds:
+    image: ${COMPOSE_PROJECT_NAME}-feeds-test
+    build:
+      target: feeds-test
+  strategy-runner:
+    tmpfs:
+      - /landlock-probe:rw,noexec,nosuid,nodev,size=4k,mode=0777
+YAML
+docker compose -f compose.yaml -f "$token_directory/test.compose.yaml" run --no-deps --rm -T \
+    --entrypoint python3 strategy-runner -I -S -B - < deploy/check-runner-filesystem.py
+docker compose -f compose.yaml -f "$token_directory/test.compose.yaml" run --build --no-deps --rm -T \
+    --entrypoint /usr/local/bin/glitch-feeds-tests -e GLITCH_BACKTEST_PYTHON=/usr/local/bin/python3 \
+    feeds breakout_trial_runs_in_sandbox --ignored
+
+docker compose exec -T feeds python3 -I -B - < deploy/check-runner-accounting.py
 
 python3 - <<'PY'
 import datetime
@@ -63,8 +105,10 @@ def request(path, status, payload=None, *, host="glitch.test", origin="https://g
     ]
     if method != "GET":
         command += ["-X", method]
+    if payload is not None or method != "GET":
+        command += ["-H", f"Origin: {origin}"]
     if payload is not None:
-        command += ["-H", f"Origin: {origin}", "--json", json.dumps(payload)]
+        command += ["--json", json.dumps(payload)]
     header = ""
     if credential is not None:
         command += ["-H", "@-"]
@@ -89,18 +133,255 @@ request("/api/strategies", 403, draft, credential="0" * 64)
 request("/api/strategies", 403, draft, origin="https://unexpected.test")
 draft = json.loads(request("/api/strategies", 201, draft))
 start = int(datetime.datetime(2026, 2, 27, tzinfo=datetime.timezone.utc).timestamp()) * 1_000
-trial = json.loads(request(f"/api/strategies/{draft['id']}/backtests", 202, {
-    "version": draft["version"], "feed_id": "hl-btc-1h", "start": start,
-    "end": start + 48 * 3_600_000, "fee_bps": 4.5, "params": None,
-}))
-path = f"/api/backtests/{trial['backtest_id']}"
-for _ in range(40):
-    result = json.loads(request(path, 200))
-    if result["state"] not in {"queued", "running"}:
+def enqueue(draft, params=None):
+    trial = json.loads(request(f"/api/strategies/{draft['id']}/backtests", 202, {
+        "version": draft["version"], "feed_id": "hl-btc-1h", "start": start,
+        "end": start + 48 * 3_600_000, "fee_bps": 4.5, "params": params,
+    }))
+    return f"/api/backtests/{trial['backtest_id']}"
+
+
+def await_trial(path):
+    deadline = time.monotonic() + 140
+    while time.monotonic() < deadline:
+        result = json.loads(request(path, 200))
+        if result["state"] not in {"queued", "running"}:
+            return result
+        time.sleep(0.25)
+    raise AssertionError(f"Trial still pending: {result}")
+
+
+def make_draft(name, body):
+    source = "from array import array\nclass Test:\n def signal(self, batch, params):\n"
+    source += "\n".join("  " + line for line in body.strip().splitlines())
+    return json.loads(request("/api/strategies", 201, {"name": name, "source": source}))
+
+
+def run_trial(draft, params=None):
+    return await_trial(enqueue(draft, params))
+
+
+def run_source(name, body, params=None):
+    return run_trial(make_draft(name, body), params)
+
+
+def restart_count():
+    container = subprocess.check_output(
+        ["docker", "compose", "ps", "--all", "-q", "strategy-runner"], text=True
+    ).strip()
+    return int(subprocess.check_output(
+        ["docker", "inspect", "-f", "{{.RestartCount}}", container], text=True
+    ))
+
+
+def wait_for_restart(previous, count=1):
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline:
+        current = restart_count()
+        if current >= previous + count:
+            return current
+        time.sleep(0.25)
+    raise AssertionError("runner did not exit and restart after its job")
+
+
+before = restart_count()
+result = run_trial(draft)
+assert result["state"] == "done", result
+assert result["summary"]["trades"] == 1, result
+assert result["mock"] is True and result["live_eligible"] is False, result
+assert len(result["data_sha256"]) == 64 and len(result["equity"]) == 49, result
+assert restart_count() >= before + 4, "full run and prefixes shared a container lifetime"
+
+before = wait_for_restart(before, 5)
+result = run_source("Isolation and limits", """
+import errno, os, socket, ctypes
+assert not os.environ
+assert not os.path.exists(HOST_CANARY)
+assert not os.path.exists('/var/lib/glitch-lab')
+assert not os.path.exists('/var/lib/glitch/mock/jobs.sqlite3')
+assert not os.path.exists('/var/lib/glitch')
+assert not os.path.exists('/run/secrets')
+assert not os.path.exists('/var/run/docker.sock')
+for attempt in (socket.socket, lambda: socket.socket(socket.AF_UNIX), os.fork):
+ try:
+  attempt()
+ except PermissionError:
+  pass
+ else:
+  raise AssertionError('socket or process creation allowed')
+libc = ctypes.CDLL('libc.so.6', use_errno=True)
+for name, arguments in (
+ ('shmget', (0, 0, 0)), ('msgget', (0, 0)), ('semget', (0, -1, 0)),
+ ('mq_open', (b'/invalid/name', 0)), ('memfd_create', (b'probe', 0)),
+):
+ assert getattr(libc, name)(*arguments) == -1 and ctypes.get_errno() == errno.EPERM
+assert os.getppid() == 1
+for action in (lambda: os.listdir('/proc/1/fd'), lambda: open('/proc/1/mem', 'r+b')):
+ try:
+  action()
+ except PermissionError:
+  pass
+ else:
+  raise AssertionError('PID 1 is accessible')
+for fd in range(3, 64):
+ try:
+  os.fstat(fd)
+ except OSError as error:
+  assert error.errno == errno.EBADF
+ else:
+  raise AssertionError('worker inherited a descriptor')
+try:
+ open('/app/worker.py', 'wb')
+except OSError as error:
+ assert error.errno in (errno.EROFS, errno.EACCES)
+else:
+ raise AssertionError('worker file is writable')
+import fcntl, signal
+flags = fcntl.fcntl(1, fcntl.F_GETFL)
+for command, argument in (
+ (fcntl.F_SETOWN, 1), (getattr(fcntl, 'F_SETOWN_EX', 15), 0),
+ (fcntl.F_SETSIG, signal.SIGSTOP), (fcntl.F_SETLEASE, fcntl.F_WRLCK),
+ (fcntl.F_NOTIFY, 1), (fcntl.F_SETFL, flags | os.O_ASYNC),
+):
+ try:
+  fcntl.fcntl(1, command, argument)
+ except PermissionError as error:
+  assert error.errno == errno.EPERM
+ else:
+  raise AssertionError('signal-capable fcntl command allowed')
+try:
+ bytearray(256 * 1024 * 1024)
+except MemoryError:
+ pass
+else:
+ raise AssertionError('address space limit did not apply')
+return array('b', [0] * len(batch.candles))
+""".replace("HOST_CANARY", repr(os.environ["GLITCH_SMOKE_HOST_PATH"])))
+assert result["state"] == "done", result
+before = wait_for_restart(before, 5)
+result = run_source("Prefix filesystem and resource isolation", """
+import errno, os
+stat = os.stat('/tmp')
+baseline = (stat.st_ino, stat.st_mtime_ns, stat.st_ctime_ns)
+paths = [
+ '/tmp', '/', '/app', '/dev', '/dev/mqueue', '/dev/shm', '/dev/pts',
+ '/run', '/run/glitch-runner', '/var/tmp', '/proc', '/sys', '/home',
+]
+if len(batch.candles) == 48:
+ pressure = bytearray(b'x') * (8 * 1024 * 1024)
+ assert sum(range(1_000_000)) > len(pressure)
+ for directory in paths:
+  if not os.path.isdir(directory):
+   continue
+  for index in range(3):
+   marker = os.path.join(directory, 'glitch-prefix-marker-' + str(index))
+   try:
+    with open(marker, 'x') as stream:
+     stream.write('full-run state')
+   except OSError as error:
+    assert error.errno in (errno.EACCES, errno.EROFS, errno.EPERM, errno.ENOENT)
+   else:
+    raise AssertionError('full pass allocated an inode: ' + marker)
+ try:
+  os.utime('/tmp', (1, 1))
+ except PermissionError:
+  pass
+ else:
+  raise AssertionError('full pass changed scratch timestamps')
+for action in (
+ lambda: os.listdir('/proc'), lambda: os.listdir('/sys'), lambda: os.listdir('/etc'),
+ lambda: open('/proc/self/status'), lambda: open('/etc/passwd'),
+ lambda: open('/sys/fs/cgroup/cpu.stat'), lambda: open('/sys/fs/cgroup/memory.current'),
+ lambda: open('/sys/fs/cgroup/memory.peak'), lambda: open('/sys/fs/cgroup/memory.events'),
+):
+ try:
+  action()
+ except PermissionError:
+  pass
+ else:
+  raise AssertionError('worker read an out-of-policy path')
+stat = os.stat('/tmp')
+assert (stat.st_ino, stat.st_mtime_ns, stat.st_ctime_ns) == baseline
+for directory in paths:
+ for index in range(3):
+  assert not os.path.exists(os.path.join(directory, 'glitch-prefix-marker-' + str(index)))
+return array('b', [0] * len(batch.candles))
+""")
+assert result["state"] == "done", result
+
+# Use a biased full-window signal and attempt to communicate it with a
+# metadata-only lookup in each kernel filesystem. The gate must reject it.
+result = run_source("Kernel metadata cannot carry a lookahead signal", """
+import os, time
+pairs = [
+ ('/proc/1/mountstats', '/proc/1/numa_maps'),
+ ('/proc/sys/fs/pipe-max-size', '/proc/sys/fs/pipe-user-pages-soft'),
+ ('/sys/class/net/lo/ifalias', '/sys/class/net/lo/addr_assign_type'),
+]
+if len(batch.candles) == 48:
+ for chosen, unused in pairs:
+  os.stat(chosen)
+ time.sleep(1.2)
+ signal = 1
+else:
+ samples = [(os.stat(chosen).st_ctime_ns, os.stat(unused).st_ctime_ns) for chosen, unused in pairs]
+ now = time.time_ns()
+ signal = int(any(older < now - 800_000_000 <= recent for older, recent in samples))
+return array('b', [signal] * len(batch.candles))
+""")
+assert result["state"] == "failed" and "Lookahead check failed" in result["error"], result
+assert result["summary"] is None, result
+result = run_source("Causal funding cutoffs", """
+assert all(event.time_ms < batch.candles[-1].end_ms for event in batch.funding)
+return array('b', [0] * len(batch.candles))
+""")
+assert result["state"] == "done", result
+
+before = wait_for_restart(before)
+path = enqueue(make_draft("Cancel running strategy", "import time\ntime.sleep(30)"))
+container = subprocess.check_output(
+    ["docker", "compose", "ps", "--all", "-q", "strategy-runner"], text=True
+).strip()
+deadline = time.monotonic() + 14
+while time.monotonic() < deadline:
+    top = subprocess.run(["docker", "top", container, "-eo", "pid,args"], capture_output=True, text=True)
+    if "/app/worker.py" in top.stdout:
         break
-    time.sleep(0.25)
-assert result["state"] == "failed", result
-assert result["error"].startswith("sandbox supervisor unavailable:"), result
+    time.sleep(0.1)
+else:
+    raise AssertionError(("strategy worker did not start", top.stderr, request(path, 200)))
+before = restart_count()
+request(f"{path}/cancel", 202, method="POST")
+result = await_trial(path)
+assert result["state"] == "cancelled" and result["summary"] is None, result
+deadline = time.monotonic() + 4
+while time.monotonic() < deadline:
+    top = subprocess.run(["docker", "top", container, "-eo", "pid,args"], capture_output=True, text=True)
+    if top.returncode == 0 and "/app/worker.py" not in top.stdout:
+        break
+    time.sleep(0.1)
+else:
+    raise AssertionError("cancelled worker survived the closed job socket")
+wait_for_restart(before)
+
+for name, source, error in (
+    ("Hangs", "import time\ntime.sleep(30)", "wall-clock budget"),
+    ("CPU bound", "while True: pass", "before returning valid signals"),
+    ("Invalid signals", "return array('b', [2] * len(batch.candles))", "before returning valid signals"),
+    ("Wrong return type", "return [0] * len(batch.candles)", "before returning valid signals"),
+    ("Future funding", "return array('b', [int(len(batch.funding) > 12)] * len(batch.candles))",
+     "Lookahead check failed"),
+    ("Oversized result", "return array('b', [0] * 100000)", "before returning valid signals"),
+    ("Future data", "return array('b', [int(len(batch.candles) == 48)] * len(batch.candles))",
+     "Lookahead check failed"),
+):
+    result = run_source(name, source)
+    assert result["state"] == "failed" and error in result["error"], result
+    assert result["summary"] is None, result
+
+subprocess.run(["docker", "compose", "stop", "strategy-runner"], check=True)
+result = run_trial(draft)
+assert result["state"] == "failed" and "no container connected" in result["error"], result
 assert result["summary"] is None, result
 
 lab_token = Path(os.environ["GLITCH_LAB_PROXY_TOKEN_FILE"]).read_text().strip()
@@ -112,7 +393,7 @@ request(studies, 403, **(lab | {"credential": None}))
 request(studies, 403, **(lab | {"credential": token}))
 request(studies, 403, **(lab | {"host": "unexpected.test"}))
 request(studies, 403, **lab, extra_header=f"X-Glitch-Proxy-Token: {lab_token}\n")
-request(studies, 405, **lab, method="POST")
+request(studies, 405, **lab, method="POST", origin="https://lab.test")
 
 connectors = json.loads(request("/api/connectors", 200))["connectors"]
 binance = next(connector for connector in connectors if connector["kind"] == "binance_klines")

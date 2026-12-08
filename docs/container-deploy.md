@@ -1,9 +1,7 @@
 # Glitch dashboards in Compose
 
-This deployment covers the feeds dashboard and the optional Lab viewer.
-Container inventory, its socket proxy, and the isolated strategy runner still
-need container deployments. The dashboard can accept drafts and queue
-trials. Its worker records a failed trial when no strategy runner is available.
+This project runs the feeds dashboard, its [isolated strategy runner](strategy-sandbox.md),
+and the optional Lab viewer. Container inventory and its socket proxy remain separate work.
 
 ## Deploy through a private HTTPS proxy
 
@@ -46,12 +44,11 @@ automatically import or migrate host state.
 The image runs as UID/GID 10001 with a read-only root filesystem, all Linux
 capabilities dropped, no-new-privileges, and CPU, memory and process limits.
 The feeds service uses a bridge network with outbound access for public feeds.
-The only writable application mount is its named data volume. Compose injects
-the mode and expected proxy host as environment variables and mounts the
-proxy token as a file secret. No Docker socket or host evidence directory is
-mounted. The runtime includes system Python for mock Binance ZIP generation
-and unzip for archive validation. It carries no installed Glitch Python strategy package,
-and the entrypoint clears the legacy interpreter setting.
+Feeds writes to its named data volume, its private temporary filesystem and
+the named volume that carries the one-job runner socket. Compose injects the
+mode and expected proxy host and mounts the proxy token as a file secret.
+The runner's only shared mount is the socket volume, mounted read-only.
+Neither service mounts the Docker socket. Only feeds joins the proxy network.
 
 A feeds compromise could expose the upstream token, modify the data volume, and
 reach network peers. The token traverses the private upstream bridge in cleartext.
@@ -59,17 +56,15 @@ Keep workloads that can capture bridge traffic off that network. The stack
 assumes a trusted proxy, Docker daemon and host kernel. A kernel-level escape
 could reach host files, devices, credentials, the Docker daemon and other
 workloads as permitted by the escaped context. A dedicated host or VM limits
-what a host compromise can reach. The deployment supplies no boundary for
-running untrusted strategies.
+what a host compromise can reach. See the strategy runner's threat model for the backtest boundary.
 
-To roll back, run `docker compose stop feeds` with the same project and overlay,
+To roll back, run `docker compose stop feeds strategy-runner` with the same project and overlay,
 then start the previous reviewed image or deployment. Preserve the named volume.
 Use a settled backup if the earlier deployment needs the prior volume contents.
 
-CI builds the image and checks the mock dashboard, proxy-token and Host/Origin
-enforcement, runtime restrictions, mock Binance sync, and draft-to-failed-trial
-behavior. Successful strategy execution and runner isolation are outside this
-deployment.
+CI builds both images and checks the mock dashboard, proxy-token and Host/Origin
+enforcement, runtime restrictions, mock Binance sync, and successful and rejected
+strategy trials.
 
 ## Enable the Lab viewer
 

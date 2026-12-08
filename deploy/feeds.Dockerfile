@@ -1,3 +1,5 @@
+FROM docker.io/library/python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64 AS python-runtime
+
 FROM docker.io/library/rust:1.100.1-bookworm@sha256:e8e9a26557403bec5a37ba8b0c3f57ec0992f984ade7dee820071ab418a86b85 AS rust-source
 WORKDIR /src
 COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
@@ -5,6 +7,11 @@ COPY crates ./crates
 COPY python/src/glitch/techniques/breakout.py python/src/glitch/techniques/funding.py ./python/src/glitch/techniques/
 FROM rust-source AS feeds-build
 RUN cargo build --locked --release -p glitch-feeds
+
+COPY --from=python-runtime /usr/local /usr/local
+COPY python ./python
+RUN python3 -m pip install --no-cache-dir maturin==1.16.0 \
+    && cd python && maturin build --locked --release --interpreter /usr/local/bin/python3 --out /wheel
 
 FROM rust-source AS lab-build
 RUN cargo build --locked --release -p glitch-lab --bin glitch-lab \
@@ -33,15 +40,29 @@ COPY --chmod=0555 deploy/lab-entrypoint.sh /usr/local/bin/lab-entrypoint
 USER 10001:10001
 ENTRYPOINT ["/usr/local/bin/lab-entrypoint"]
 
-FROM runtime AS feeds
+FROM python-runtime AS feeds
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends procps python3 unzip \
+    && apt-get install -y --no-install-recommends ca-certificates curl procps unzip \
     && rm -rf /var/lib/apt/lists/* \
     && install -d -o 10001 -g 10001 -m 0750 /var/lib/glitch \
-    && touch /var/lib/glitch/.volume-init
+    && touch /var/lib/glitch/.volume-init \
+    && install -d -o 10001 -g 10001 -m 0700 /run/glitch-runner \
+    && touch /run/glitch-runner/.volume-init
+RUN --mount=type=bind,from=feeds-build,source=/wheel,target=/wheel \
+    python3 -m pip install --no-cache-dir --no-deps /wheel/*.whl
 COPY --from=feeds-build /src/target/release/glitch-feeds /usr/local/bin/
 COPY --from=web-build /src/dist /opt/glitch/web
 COPY config/data-feeds.toml /opt/glitch/data-feeds.toml
 COPY --chmod=0555 deploy/feeds-entrypoint.sh /usr/local/bin/feeds-entrypoint
 USER 10001:10001
 ENTRYPOINT ["/usr/local/bin/feeds-entrypoint"]
+
+FROM feeds-build AS feeds-test-build
+COPY config/data-feeds.toml ./config/data-feeds.toml
+RUN cargo test --locked --release -p glitch-feeds --no-run --message-format=json-render-diagnostics > /tmp/feeds-tests.json \
+    && python3 -c 'import json,shutil; artifacts = map(json.loads, open("/tmp/feeds-tests.json")); binary = next(a["executable"] for a in artifacts if a.get("executable") and a["target"]["name"] == "glitch-feeds" and a["profile"]["test"]); shutil.copy2(binary, "/tmp/glitch-feeds-tests")'
+
+FROM feeds AS feeds-test
+COPY --from=feeds-test-build /tmp/glitch-feeds-tests /usr/local/bin/glitch-feeds-tests
+
+FROM feeds AS default

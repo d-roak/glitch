@@ -19,6 +19,9 @@ services:
     pids_limit: 128
     volumes:
       - feeds-data:/var/lib/glitch
+      - strategy-socket:/run/glitch-runner
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=16m,mode=1777
     healthcheck:
       test:
         - CMD-SHELL
@@ -68,7 +71,32 @@ services:
       start_period: 30s
     restart: unless-stopped
 
+  strategy-runner:
+    build:
+      context: .
+      dockerfile: deploy/strategy-runner.Dockerfile
+    network_mode: none
+    ipc: none
+    cgroup: private
+    init: false
+    read_only: true
+    user: "10001:10001"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    cpus: 1
+    mem_limit: 128m
+    memswap_limit: 128m
+    pids_limit: 16
+    tmpfs:
+      - /dev/mqueue:ro,noexec,nosuid,nodev,size=4k,mode=0555
+    volumes:
+      - strategy-socket:/run/glitch-runner:ro
+    logging:
+      driver: none
+    restart: unless-stopped
+
 volumes:
+  strategy-socket:
   feeds-data:
   lab-data:
 

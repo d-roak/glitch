@@ -23,56 +23,19 @@ jobs:
           GLITCH_FEEDS_HOST: glitch.test
           GLITCH_FEEDS_PROXY_TOKEN_FILE: /dev/null
         run: docker compose -f compose.yaml -f deploy/proxy.compose.yaml config --quiet
-      - name: Build and check the feeds and Lab containers
+      - name: Build and check the feeds, Lab and strategy runner containers
         run: bash deploy/check-feeds-container.sh
 
-  strategy-sandbox:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    env:
-      GLITCH_REQUIRE_SANDBOX_TESTS: "1"
-    steps:
-      # Provision the disposable GitHub runner before checkout. Keep AppArmor enabled.
-      - name: Provision Bubblewrap and the user manager
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y bubblewrap libseccomp2 apparmor-profiles
-          if [[ "$(cat /sys/module/apparmor/parameters/enabled)" == Y ]]; then
-            sudo apparmor_parser -r /usr/share/apparmor/extra-profiles/bwrap-userns-restrict
-          fi
-          sudo systemctl start "user@$(id -u).service"
-          echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4 # v10.1.0
-        with:
-          version: "0.10.9"
-          python-version: "3.12"
-          enable-cache: true
-      - name: Set up Rust
-        run: rustup toolchain install --no-self-update
-      - name: Run real strategy sandbox tests with the built wheel
-        run: |
-          uv sync --locked
-          uv build --package glitch --wheel --out-dir "$RUNNER_TEMP/glitch-wheel"
-          uv pip install --reinstall --no-deps "$RUNNER_TEMP"/glitch-wheel/glitch-*-cp312-abi3-*.whl
-          uv run --no-sync pytest python/tests/strategy_sandbox_test.py
-          export GLITCH_BACKTEST_PYTHON="$PWD/.venv/bin/python"
-          cargo test --locked -p glitch-feeds sandbox_runner::tests
-          cargo test --locked -p glitch-feeds breakout_trial_runs_in_sandbox -- --ignored
-
   verify:
-    needs: [strategy-sandbox, feeds-container]
+    needs: [feeds-container]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
-      - name: Require sandbox and feeds container checks
+      - name: Require feeds, Lab and strategy runner checks
         env:
-          SANDBOX_RESULT: ${{ needs.strategy-sandbox.result }}
           FEEDS_RESULT: ${{ needs.feeds-container.result }}
-        run: test "$SANDBOX_RESULT" = success && test "$FEEDS_RESULT" = success
+        run: test "$FEEDS_RESULT" = success
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false

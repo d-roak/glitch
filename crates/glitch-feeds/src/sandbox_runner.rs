@@ -80,7 +80,10 @@ impl SandboxRunner {
         supervise(
             &mut command,
             work.check_cancel,
-            Duration::from_secs(20),
+            // Full run plus at most four prefixes. Each has 13 seconds to
+            // connect to a fresh container and 12 seconds to get its result.
+            // Leave time for the supervisor's archive read and native replay.
+            Duration::from_secs(130),
             Duration::from_secs(2),
             (MAX_RESULT_BYTES + 32 * 1024) as u64,
         )
