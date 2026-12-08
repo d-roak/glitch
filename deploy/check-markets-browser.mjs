@@ -4,9 +4,11 @@ export async function checkMarketBrowser({ base, execute, visit, until, assert }
     10000, "Market catalog did not render the mock feeds API")
   await visit(`${base}/data/markets/ETH-USDC`)
   await until(() => execute(`const table = document.querySelector('[aria-label="Ranked venue quotes"]');
-    return Boolean(table?.textContent.includes("MOCK pool input fee")) && table.textContent.includes("Not supported")
+    return Boolean(table?.textContent.includes("MOCK pool input fee")) && table.textContent.includes("MOCK pAMM quote")
+      && [...table.querySelectorAll("tbody tr")].filter(row => row.textContent.includes("MOCK pAMM quote")).length === 2
+      && table.textContent.includes("Tightest")
       && [...document.querySelectorAll("figure figcaption")].some(label => label.textContent.includes("Cumulative depth in ETH"))`),
-    10000, "ETH/USDC pool quotes, depth, and pAMM availability did not render")
+    10000, "ETH/USDC matched-size pool quotes and depth did not render")
   await visit(`${base}/data/markets/ETH-USDC/mock-amm`)
   await until(() => execute(`return Boolean(document.querySelector('[aria-label="Pool quote ladder"]'))
     && document.body.innerText.includes("MOCK pool input fee") && document.body.innerText.includes("Pool depth")`),

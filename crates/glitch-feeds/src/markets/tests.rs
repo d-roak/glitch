@@ -289,11 +289,8 @@ fn eth_market_exposes_pool_history_and_marginal_depth() -> Result<()> {
         quotes["venues"][0]["points"][4]["ask"],
         book["quotes"][1]["ask"]
     );
-    assert_eq!(
-        quotes["venues"][1]["points"][0]["ask"]["status"],
-        "not_supported"
-    );
-    assert_eq!(quotes["ranking"].as_array().map(Vec::len), Some(1));
+    assert_eq!(quotes["venues"][1]["points"][0]["ask"]["status"], "ok");
+    assert_eq!(quotes["ranking"].as_array().map(Vec::len), Some(3));
     assert_eq!(depth["venues"][0]["source_time_ms"], book["source_time_ms"]);
     assert_eq!(depth["venues"][0]["bids"][4]["cumulative_size"], "100");
     assert!(
@@ -314,5 +311,54 @@ fn eth_market_exposes_pool_history_and_marginal_depth() -> Result<()> {
         assert_eq!(code, 200);
         assert_eq!(response["status"], "not_supported");
     }
+    Ok(())
+}
+
+#[test]
+fn pamm_quote_history_preserves_exact_sizes_and_synthetic_source_times() -> Result<()> {
+    let market = mock()?;
+    let path = "/api/markets/ETH-USDC/quotes";
+    let query = "size=0.100&window=24h";
+    let (_, quotes) = market.route(path, query, NOW)?;
+    let latest = NOW / MINUTE * MINUTE;
+    assert_eq!(quotes, market.route(path, query, NOW + 1000)?.1);
+    let series = &quotes["venues"][1];
+    let points = series["points"].as_array().ok_or("missing pAMM points")?;
+    assert_eq!(series["venue"], "mock-pamm-a");
+    assert_eq!(points.len(), 1440);
+    assert_eq!(points[0]["source_time_ms"], latest - 1439 * MINUTE);
+    let point = &points[1439];
+    assert_eq!(point["source_time_ms"], latest);
+    assert_eq!(point["sample_time_ms"], latest);
+    assert_eq!(point["time_basis"], "synthetic_quote");
+    let shift = (latest / MINUTE).rem_euclid(61) * 10;
+    let cents = Dec::parse("100")?;
+    for (side, price_cents) in [("bid", 249_700), ("ask", 250_300)] {
+        let expected =
+            Dec::parse(&(price_cents + shift).to_string())?.div_round(&cents, -2, ROUND)?;
+        assert_eq!(
+            point[side],
+            json!({"status": "ok", "price": text(expected)})
+        );
+    }
+    let (_, other_size) = market.route(path, "size=0.10000001&window=5m", NOW)?;
+    for venue in [1, 2] {
+        let points = other_size["venues"][venue]["points"]
+            .as_array()
+            .ok_or("missing points")?;
+        assert_eq!(points.len(), 5);
+        for point in points {
+            assert_eq!(point["bid"], json!({"status":"not_supported"}));
+            assert_eq!(point["ask"], json!({"status":"not_supported"}));
+            assert!(point.get("source_time_ms").is_none());
+        }
+    }
+    let (_, large) = market.route(path, "size=100&window=5m", NOW)?;
+    assert_eq!(large["venues"][1]["points"][4]["bid"]["status"], "ok");
+    assert_eq!(
+        large["venues"][2]["points"][4]["bid"]["status"],
+        "not_supported"
+    );
+    assert_eq!(large["ranking"].as_array().map(Vec::len), Some(2));
     Ok(())
 }

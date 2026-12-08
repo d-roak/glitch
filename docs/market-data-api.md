@@ -35,7 +35,7 @@ to override the demo values. These are configurable assumptions for mock data.
 The ranking includes only venues with two current, complete quotes at the
 requested size. Each row gives the source time, fee-adjusted bid and ask, their
 signed offsets from the reference, and `spread_bps`, sorted narrowest first.
-The reference for quotes and depth is the Coinbase top-of-book midpoint, with
+The BTC-USD reference for quotes and depth is the Coinbase top-of-book midpoint, with
 its venue, price, timestamp, time basis and status. Depth offsets are signed as
 `10,000 × (level price − reference) / reference`. Cumulative size starts at each
 venue's best price.
@@ -78,11 +78,25 @@ formed from transaction hash and log index. This single-block observation is
 available as a stale sample once its timestamp ages. `mock-pamm-b` has no
 configured swap source and its trades endpoint returns `not_supported`.
 
-These venues have no public depth curve or candle, stats or time-series quote
-data in the mock sampler. A single observed block supplies neither complete
-candle intervals nor a rolling volume measure, and directional exact-input
-quotes do not establish a matched-size history. Their unavailable data is
-marked `not_supported`.
+pAMMs have no public depth curve. Candles and market stats remain
+`not_supported` because the block fixture supplies neither complete candle
+intervals nor a rolling volume measure.
+
+### ETH-USDC exact-base quote history
+
+The comparison endpoint uses a separate synthetic pAMM quote fixture with a
+bid and ask for the same base quantity. Venue A samples 0.01, 0.1, 1, 10 and
+100 ETH. Venue B samples the first four sizes. Other sizes return
+`not_supported` for the relevant venue, without prices or source timestamps.
+Exact-size matching uses decimal equality. No quotes are interpolated.
+
+Each supported size has a deterministic minute series bounded by the same
+24-hour window as the CLOB mocks. Its time basis is `synthetic_quote`.
+Reported prices include a synthetic pool fee in the fixture amounts. The
+fee breakdown, pre-fee price and gas cost are unavailable. The venue book
+and trades endpoints continue to show their separate block-pinned fixtures.
+Current quotes with both sides enter the spread ranking against the AMM
+reserve midpoint.
 
 ## Mock public AMM
 
@@ -91,8 +105,8 @@ backend parses timestamped reserve snapshots with 1,000 ETH and a deterministic
 USDC reserve. `time_basis: "synthetic_snapshot"` identifies their minute-aligned
 source times. Its `book` response includes both reserves and a two-sided
 exact-base quote ladder. The `quotes` endpoint samples the same curve once per
-minute in the requested rolling window. Only the AMM contributes to the
-ranking. pAMM history and depth rows report `not_supported`.
+minute in the requested rolling window. pAMM depth rows report
+`not_supported`.
 
 The fixture assumes a 30 bps input fee. With base reserve `x`, quote reserve
 `y`, requested base size `q` and fee multiplier `m = 0.997`, the net average

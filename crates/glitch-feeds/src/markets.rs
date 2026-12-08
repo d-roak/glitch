@@ -10,6 +10,7 @@ use crate::{
 };
 
 mod amm;
+mod pamm;
 mod wire;
 
 const MINUTE: i64 = 60_000;

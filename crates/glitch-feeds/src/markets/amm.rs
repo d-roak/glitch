@@ -2,7 +2,7 @@ use serde::Deserialize;
 
 use super::{
     Dec, MINUTE, Quote, ROUND, Result, Value, decimal, evm_quotes, fee_multiplier, freshness, json,
-    offset_bps, positive, ranking_row, sample_times, text, unsupported,
+    offset_bps, pamm, positive, ranking_row, sample_times, text,
 };
 
 pub(super) const ID: &str = "mock-amm";
@@ -165,7 +165,7 @@ pub(super) fn quotes(now: i64, latest: i64, size: Dec, window: i64) -> Result<Va
         if time == latest
             && let (Quote::Priced { net: bid, .. }, Quote::Priced { net: ask, .. }) = (&bid, &ask)
         {
-            ranking.push(ranking_row(ID, snapshot.source, *bid, *ask, mid)?.1);
+            ranking.push(ranking_row(ID, snapshot.source, *bid, *ask, mid)?);
         }
         points.push(json!({
             "sample_time_ms": time, "source_time_ms": snapshot.source, "time_basis": TIME_BASIS,
@@ -173,12 +173,13 @@ pub(super) fn quotes(now: i64, latest: i64, size: Dec, window: i64) -> Result<Va
         }));
     }
     let mut venues = vec![json!({"venue": ID, "fee": pool.fee(), "points": points})];
-    venues.extend(evm_quotes::market_venue_ids().map(|venue| {
-        json!({
-            "venue": venue, "fee": {"label": "Exact-base quote history unavailable"},
-            "points": [{"sample_time_ms": latest, "bid": unsupported(), "ask": unsupported()}],
-        })
-    }));
+    for venue in evm_quotes::market_venue_ids() {
+        let (series, row) = pamm::quote_history(venue, now, latest, size, window, mid)?;
+        venues.push(series);
+        ranking.extend(row);
+    }
+    ranking.sort_by(|(left, _), (right, _)| left.compare(right));
+    let ranking: Vec<_> = ranking.into_iter().map(|(_, row)| row).collect();
     Ok(json!({
         "pair": evm_quotes::MOCK_PAIR, "size": text(size), "window_ms": window,
         "reference_mid": pool.reference(now, mid), "venues": venues, "ranking": ranking,
