@@ -24,7 +24,7 @@ fn normalizes_both_archive_timestamp_units() {
     ] {
         let unit = Unit::new(Feed::new("BTCUSDT", "1h").unwrap(), date).unwrap();
         let dir = tempfile::tempdir().unwrap();
-        let (candles, _) = parse_zip(&unit, zip, checksum, dir.path()).unwrap();
+        let (candles, _) = parse_zip(&unit, zip, checksum, dir.path(), parse_csv).unwrap();
         assert_eq!(candles.len(), 24);
         assert_eq!(candles[0].open_utc_ms, start);
         assert_eq!(candles[23].available_utc_ms, start + DAY_MS);
@@ -45,7 +45,8 @@ fn checksum_and_missing_bar_quarantine_the_unit() {
             &unit,
             include_bytes!("../tests/fixtures/binance/corrupt.zip"),
             include_bytes!("../tests/fixtures/binance/BTCUSDT-1h-2024-12-31.zip.CHECKSUM"),
-            dir.path()
+            dir.path(),
+            parse_csv,
         ),
         Err(Failure::Checksum)
     ));
@@ -55,6 +56,7 @@ fn checksum_and_missing_bar_quarantine_the_unit() {
         include_bytes!("../tests/fixtures/binance/BTCUSDT-1h-2025-01-02.zip"),
         include_bytes!("../tests/fixtures/binance/BTCUSDT-1h-2025-01-02.zip.CHECKSUM"),
         dir.path(),
+        parse_csv,
     )
     .unwrap();
     assert!(
@@ -168,6 +170,7 @@ fn quarantine_reasons_cover_malformed_row_and_unexplained_jump() {
         include_bytes!("../tests/fixtures/binance/BTCUSDT-1h-2025-01-01.zip"),
         include_bytes!("../tests/fixtures/binance/BTCUSDT-1h-2025-01-01.zip.CHECKSUM"),
         dir.path(),
+        parse_csv,
     )
     .unwrap();
     candles[22].close = "105".into();
@@ -254,4 +257,160 @@ fn terminal_responses_are_logged_without_fallback() {
         assert!(entry["sha256"].is_null());
         assert!(!dir.path().join(format!("{}.json", unit.name())).exists());
     }
+}
+
+#[test]
+fn usd_m_archives_share_verification_and_cache_with_separate_identity() {
+    let dir = tempfile::tempdir().unwrap();
+    let cases = [
+        (
+            UsdM::Klines,
+            "BTCUSDT",
+            "1d",
+            include_bytes!("../tests/fixtures/binance/BTCUSDT-1d-2025-01-01.zip").as_slice(),
+            include_bytes!("../tests/fixtures/binance/BTCUSDT-1d-2025-01-01.zip.CHECKSUM")
+                .as_slice(),
+        ),
+        (
+            UsdM::MarkPriceKlines,
+            "ETHUSDT",
+            "1d",
+            include_bytes!("../tests/fixtures/binance/ETHUSDT-1d-2025-01-01.zip").as_slice(),
+            include_bytes!("../tests/fixtures/binance/ETHUSDT-1d-2025-01-01.zip.CHECKSUM")
+                .as_slice(),
+        ),
+        (
+            UsdM::FundingRate,
+            "SOLUSDT",
+            "",
+            include_bytes!("../tests/fixtures/binance/SOLUSDT-fundingRate-2025-01-01.zip")
+                .as_slice(),
+            include_bytes!("../tests/fixtures/binance/SOLUSDT-fundingRate-2025-01-01.zip.CHECKSUM")
+                .as_slice(),
+        ),
+    ];
+    for (dataset, symbol, interval, zip, checksum) in cases {
+        let unit = Unit::new(
+            Feed::usd_m(dataset, symbol, interval).unwrap(),
+            "2025-01-01",
+        )
+        .unwrap();
+        let url = unit.archive_url();
+        assert!(url.contains(&format!("/futures/um/daily/{}/{symbol}/", dataset.path())));
+        let mut calls = 0;
+        let result = collect(&unit, dir.path(), true, &mut |requested, weight| {
+            assert_eq!(weight, 1);
+            calls += 1;
+            if calls == 1 {
+                assert_eq!(requested, url);
+                Ok(response(200, zip))
+            } else {
+                assert_eq!(requested, format!("{url}.CHECKSUM"));
+                Ok(response(200, checksum))
+            }
+        })
+        .unwrap();
+        assert_eq!(calls, 2);
+        let path = dir.path().join(format!("{}.json", unit.stem()));
+        if dataset == UsdM::FundingRate {
+            assert!(matches!(result, Outcome::Archived(3)));
+            let events = unit.load_funding(dir.path()).unwrap();
+            assert_eq!(events[0].time_ms, START + 1);
+            assert_eq!(
+                events[0].rate.compare(&Dec::parse("-0.0001").unwrap()),
+                std::cmp::Ordering::Equal
+            );
+        } else {
+            assert!(matches!(result, Outcome::Archived(1)));
+            assert!(ValidatedArchive::from_json(&fs::read(path).unwrap()).is_ok());
+        }
+        assert!(matches!(
+            collect(&unit, dir.path(), true, &mut |_, _| panic!(
+                "network on resume"
+            )),
+            Ok(Outcome::CachedArchive)
+        ));
+    }
+}
+
+#[test]
+fn funding_quarantines_missing_or_repeated_settlements() {
+    let unit = Unit::new(
+        Feed::usd_m(UsdM::FundingRate, "BTCUSDT", "").unwrap(),
+        "2025-01-01",
+    )
+    .unwrap();
+    for (rows, reason) in [
+        (
+            format!("{START},8,0\n{},8,0\n", START + 16 * HOUR_MS),
+            Reason::Gap,
+        ),
+        (
+            format!("{START},8,0\n{START},8,0\n"),
+            Reason::TimestampOrder,
+        ),
+        (format!("{START},8,NaN\n"), Reason::InvalidEvent),
+    ] {
+        assert!(
+            matches!(parse_funding(rows.as_bytes(), &unit, "hash"), Err(Failure::Quarantine(q)) if q.reason == reason)
+        );
+    }
+}
+
+#[test]
+fn usd_m_does_not_fall_back_to_spot_rest() {
+    let dir = tempfile::tempdir().unwrap();
+    let unit = Unit::new(
+        Feed::usd_m(UsdM::Klines, "BTCUSDT", "1h").unwrap(),
+        "2025-01-01",
+    )
+    .unwrap();
+    let mut calls = 0;
+    for status in [404, 429, 451] {
+        let error = collect(&unit, dir.path(), true, &mut |url, _| {
+            assert!(url.contains("/futures/um/"));
+            calls += 1;
+            Ok(response(status, b""))
+        })
+        .unwrap_err();
+        assert_eq!(error.stops_run(), status != 404);
+    }
+    assert_eq!(calls, 3);
+}
+
+#[test]
+fn monthly_archive_urls_and_cache_keys_keep_identical_symbols_apart() {
+    let spot = Unit::new(Feed::new("BTCUSDT", "1h").unwrap(), "2025-01").unwrap();
+    let trade = Unit::new(
+        Feed::usd_m(UsdM::Klines, "BTCUSDT", "1h").unwrap(),
+        "2025-01",
+    )
+    .unwrap();
+    let mark = Unit::new(
+        Feed::usd_m(UsdM::MarkPriceKlines, "BTCUSDT", "1h").unwrap(),
+        "2025-01",
+    )
+    .unwrap();
+    let funding = Unit::new(
+        Feed::usd_m(UsdM::FundingRate, "BTCUSDT", "").unwrap(),
+        "2025-01",
+    )
+    .unwrap();
+    assert_eq!(
+        trade.archive_url(),
+        "https://data.binance.vision/data/futures/um/monthly/klines/BTCUSDT/1h/BTCUSDT-1h-2025-01.zip"
+    );
+    assert_eq!(
+        mark.archive_url(),
+        "https://data.binance.vision/data/futures/um/monthly/markPriceKlines/BTCUSDT/1h/BTCUSDT-1h-2025-01.zip"
+    );
+    assert_eq!(
+        funding.archive_url(),
+        "https://data.binance.vision/data/futures/um/monthly/fundingRate/BTCUSDT/BTCUSDT-fundingRate-2025-01.zip"
+    );
+    let keys = [spot.stem(), trade.stem(), mark.stem(), funding.stem()];
+    assert_eq!(
+        keys.iter().collect::<std::collections::BTreeSet<_>>().len(),
+        keys.len()
+    );
 }

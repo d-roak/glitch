@@ -133,3 +133,53 @@ outside this service.
   statuses. The ledger currently supports freshness metrics.
 - Capped recurring keep-fresh jobs and schedule metadata. The dashboard and
   public venue fetchers are tracked separately.
+
+## Binance USD-M futures archives
+
+Reviewed 2026-12-08. The USD-M bulk archive on `data.binance.vision` is
+subject to the [Binance Vision Dataset Terms](https://github.com/binance/binance-public-data/blob/master/TERMS_AND_CONDITIONS.md)
+and [Binance Terms of Use](https://www.binance.com/en/about-legal/terms).
+The dataset license is CC BY-NC-SA 4.0 unless otherwise specified. Local
+noncommercial backtests are within the stated permitted uses. Redistribution
+of derivatives requires attribution and the same license. Commercial use
+requires a separate written license. Access or attempted access constitutes
+assent to the terms.
+
+The [archive documentation](https://github.com/binance/binance-public-data)
+describes the publication cadence and SHA-256 sidecars. It does not publish an
+archive-specific request allowance. Glitch uses its shared Binance pacing
+limit of 240 weighted requests per rolling minute and at least 100 ms between
+requests. The ZIP and checksum each reserve one unit against the CLI's
+155-attempt budget. The first HTTP 429 or access denial ends the run.
+USD-M collection uses the bulk archive only. Live eligibility is false.
+
+```sh
+cargo run --locked -p glitch-collect --bin backfill-binance -- --usd-m klines BTCUSDT 1h 2025-01 /tmp/glitch-binance
+cargo run --locked -p glitch-collect --bin backfill-binance -- --usd-m markPriceKlines ETHUSDT 1h 2025-01-01 /tmp/glitch-binance
+cargo run --locked -p glitch-collect --bin backfill-binance -- --usd-m fundingRate SOLUSDT 2025-01 /tmp/glitch-binance
+```
+
+All three datasets accept BTCUSDT, ETHUSDT and SOLUSDT. Specify a complete
+UTC month or day. A current month request tries completed daily units.
+Publication varies by dataset and cadence. Prefer monthly units for funding.
+An unpublished unit reports a missing archive and can be retried later.
+
+USD-M timestamps are in milliseconds. The spot-only January 2025 unit
+change does not apply. Both candle datasets enforce complete coverage,
+OHLC validation and the shared archive jump policy. Binance labels the
+non-price fields in [mark-price bars](https://developers.binance.com/docs/derivatives/usds-margined-futures/market-data/rest-api/Mark-Price-Kline-Candlestick-Data)
+as ignored. Glitch uses a zero placeholder for the research archive's
+required volume field. A mark-price bar provides no traded volume evidence.
+
+The `usd-m-<dataset>-` filename prefix separates futures from Spot and from
+the other futures datasets. Accepted units have a provenance sidecar with
+the original URLs, checksums and request timing. A repeat run verifies the
+saved payload hash before reusing it. Funding payloads keep signed decimal
+rates, the reported cadence and the exact calculation timestamp. Validation
+checks the requested UTC window, chronological settlement hours and missing
+slots against the reported cadence. A cadence change can match either
+adjacent record's interval. `Unit::load_funding` checks the saved hash and
+returns typed carry funding inputs without filling gaps or resampling rates.
+Research consumers must account at the actual settlement cadence. The
+existing hourly Hyperliquid carry replay still requires hourly funding and
+cannot directly replay an eight-hour Binance funding series.

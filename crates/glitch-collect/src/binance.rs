@@ -1,4 +1,4 @@
-//! Public Binance Spot kline collection for offline research.
+//! Public Binance Spot and USD-M archive collection for offline research.
 
 use std::{
     fs::{self, File, OpenOptions},
@@ -16,10 +16,16 @@ use serde_json::{Value, json};
 
 use crate::{BudgetScope, Error, PublicClient, client::RawResponse};
 
-const DAY_MS: u64 = 86_400_000;
+mod funding;
+
+use funding::{FundingRow, parse_funding};
+
+const HOUR_MS: u64 = 3_600_000;
+const DAY_MS: u64 = 24 * HOUR_MS;
 const POLL_OFFSET_MS: u64 = 5_000;
 const MICROSECOND_CUTOVER_MS: u64 = 1_735_689_600_000;
-const SYMBOLS: &[&str] = &["BTCUSDT"];
+const SPOT_SYMBOLS: &[&str] = &["BTCUSDT"];
+const USD_M_SYMBOLS: &[&str] = &["BTCUSDT", "ETHUSDT", "SOLUSDT"];
 const INTERVALS: &[(&str, u64)] = &[
     ("1m", 60_000),
     ("5m", 300_000),
@@ -67,17 +73,36 @@ impl Failure {
 #[derive(Clone, Copy, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LiveCapability {
+    None,
     Poll,
 }
 
 #[derive(Clone, Copy, Serialize)]
 pub struct Freshness {
     pub live: LiveCapability,
-    pub poll_offset_ms: u64,
+    pub poll_offset_ms: Option<u64>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum UsdM {
+    Klines,
+    MarkPriceKlines,
+    FundingRate,
+}
+
+impl UsdM {
+    pub fn path(self) -> &'static str {
+        match self {
+            Self::Klines => "klines",
+            Self::MarkPriceKlines => "markPriceKlines",
+            Self::FundingRate => "fundingRate",
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
 pub struct Feed {
+    usd_m: Option<UsdM>,
     symbol: &'static str,
     interval: &'static str,
     step_ms: u64,
@@ -85,27 +110,53 @@ pub struct Feed {
 
 impl Feed {
     pub fn new(symbol: &str, interval: &str) -> Result<Self, Failure> {
-        let symbol = SYMBOLS
+        Self::declare(None, SPOT_SYMBOLS, symbol, interval)
+    }
+
+    /// Funding archives have no candle interval. Pass an empty interval for them.
+    pub fn usd_m(dataset: UsdM, symbol: &str, interval: &str) -> Result<Self, Failure> {
+        Self::declare(Some(dataset), USD_M_SYMBOLS, symbol, interval)
+    }
+
+    fn declare(
+        usd_m: Option<UsdM>,
+        symbols: &[&'static str],
+        symbol: &str,
+        interval: &str,
+    ) -> Result<Self, Failure> {
+        let symbol = symbols
             .iter()
             .copied()
             .find(|candidate| *candidate == symbol);
-        let interval = INTERVALS
-            .iter()
-            .copied()
-            .find(|candidate| candidate.0 == interval);
+        let interval = if usd_m == Some(UsdM::FundingRate) {
+            (interval.is_empty()).then_some(("", HOUR_MS))
+        } else {
+            INTERVALS
+                .iter()
+                .copied()
+                .find(|candidate| candidate.0 == interval)
+        };
         let (Some(symbol), Some((interval, step_ms))) = (symbol, interval) else {
             return Err(Failure::Declaration);
         };
         Ok(Self {
+            usd_m,
             symbol,
             interval,
             step_ms,
         })
     }
     pub fn freshness(self) -> Freshness {
-        Freshness {
-            live: LiveCapability::Poll,
-            poll_offset_ms: POLL_OFFSET_MS,
+        if self.usd_m.is_some() {
+            Freshness {
+                live: LiveCapability::None,
+                poll_offset_ms: None,
+            }
+        } else {
+            Freshness {
+                live: LiveCapability::Poll,
+                poll_offset_ms: Some(POLL_OFFSET_MS),
+            }
         }
     }
 }
@@ -193,10 +244,19 @@ impl Unit {
     }
 
     fn name(&self) -> String {
-        format!(
-            "{}-{}-{}",
-            self.feed.symbol, self.feed.interval, self.period
-        )
+        let interval = if self.feed.usd_m == Some(UsdM::FundingRate) {
+            UsdM::FundingRate.path()
+        } else {
+            self.feed.interval
+        };
+        format!("{}-{interval}-{}", self.feed.symbol, self.period)
+    }
+
+    fn stem(&self) -> String {
+        match self.feed.usd_m {
+            Some(dataset) => format!("usd-m-{}-{}", dataset.path(), self.name()),
+            None => self.name(),
+        }
     }
 
     fn archive_url(&self) -> String {
@@ -205,10 +265,18 @@ impl Unit {
         } else {
             "monthly"
         };
+        let (market, dataset) = match self.feed.usd_m {
+            Some(dataset) => ("futures/um", dataset.path()),
+            None => ("spot", "klines"),
+        };
+        let interval = if self.feed.usd_m == Some(UsdM::FundingRate) {
+            String::new()
+        } else {
+            format!("{}/", self.feed.interval)
+        };
         format!(
-            "https://data.binance.vision/data/spot/{cadence}/klines/{}/{}/{}.zip",
+            "https://data.binance.vision/data/{market}/{cadence}/{dataset}/{}/{interval}{}.zip",
             self.feed.symbol,
-            self.feed.interval,
             self.name()
         )
     }
@@ -243,8 +311,10 @@ impl Unit {
         let end_ms = open_utc_ms
             .checked_add(feed.step_ms)
             .ok_or(Failure::Declaration)?;
-        let due = end_ms
-            .checked_add(feed.freshness().poll_offset_ms)
+        let due = feed
+            .freshness()
+            .poll_offset_ms
+            .and_then(|offset| end_ms.checked_add(offset))
             .ok_or(Failure::Declaration)?;
         if !open_utc_ms.is_multiple_of(feed.step_ms) || now_utc_ms < due {
             return Err(Failure::Declaration);
@@ -280,7 +350,23 @@ struct Candle {
     volume: String,
 }
 
-fn candle(fields: &[&str], unit: u64, step: u64) -> Result<Candle, Reason> {
+fn decimal(text: &str) -> Option<Dec> {
+    let (whole, fraction) = text.split_once('.').unwrap_or((text, ""));
+    if whole.is_empty()
+        || whole.len() > 24
+        || fraction.len() > 24
+        || text.ends_with('.')
+        || !whole
+            .bytes()
+            .chain(fraction.bytes())
+            .all(|byte| byte.is_ascii_digit())
+    {
+        return None;
+    }
+    Dec::parse(text).ok()
+}
+
+fn candle(fields: &[&str], unit: u64, step: u64, mark: bool) -> Result<Candle, Reason> {
     let [
         open_time,
         open,
@@ -314,21 +400,6 @@ fn candle(fields: &[&str], unit: u64, step: u64) -> Result<Candle, Reason> {
         .filter(|close| *close == close_exclusive - 1)
         .and_then(|close| close.checked_mul(1000 / unit))
         .ok_or(Reason::InvalidTimestamp)?;
-    let decimal = |text: &str| {
-        let (whole, fraction) = text.split_once('.').unwrap_or((text, ""));
-        if whole.is_empty()
-            || whole.len() > 24
-            || fraction.len() > 24
-            || text.ends_with('.')
-            || !whole
-                .bytes()
-                .chain(fraction.bytes())
-                .all(|byte| byte.is_ascii_digit())
-        {
-            return None;
-        }
-        Dec::parse(text).ok()
-    };
     let (Some(o), Some(h), Some(l), Some(c)) =
         (decimal(open), decimal(high), decimal(low), decimal(close))
     else {
@@ -342,19 +413,21 @@ fn candle(fields: &[&str], unit: u64, step: u64) -> Result<Candle, Reason> {
     {
         return Err(Reason::InvalidPrice);
     }
-    let (Some(v), Some(q), Some(t), Some(tq)) = (
-        decimal(volume),
-        decimal(quote),
-        decimal(taker),
-        decimal(taker_quote),
-    ) else {
-        return Err(Reason::InvalidVolume);
-    };
-    if t.compare(&v).is_gt() || tq.compare(&q).is_gt() {
-        return Err(Reason::InvalidVolume);
-    }
-    if integer(trades).is_none() || decimal(ignore).is_none() {
-        return Err(Reason::MalformedArchive);
+    if !mark {
+        let (Some(v), Some(q), Some(t), Some(tq)) = (
+            decimal(volume),
+            decimal(quote),
+            decimal(taker),
+            decimal(taker_quote),
+        ) else {
+            return Err(Reason::InvalidVolume);
+        };
+        if t.compare(&v).is_gt() || tq.compare(&q).is_gt() {
+            return Err(Reason::InvalidVolume);
+        }
+        if integer(trades).is_none() || decimal(ignore).is_none() {
+            return Err(Reason::MalformedArchive);
+        }
     }
     Ok(Candle {
         open_utc_ms: open_raw / unit,
@@ -364,19 +437,43 @@ fn candle(fields: &[&str], unit: u64, step: u64) -> Result<Candle, Reason> {
         high: (*high).into(),
         low: (*low).into(),
         close: (*close).into(),
-        volume: (*volume).into(),
+        volume: if mark { "0" } else { volume }.to_string(),
     })
 }
 
 fn parse_csv(reader: impl Read, unit: &Unit, hash: &str) -> Result<Vec<Candle>, Failure> {
-    let scale = if unit.start_ms >= MICROSECOND_CUTOVER_MS {
+    let scale = if unit.feed.usd_m.is_none() && unit.start_ms >= MICROSECOND_CUTOVER_MS {
         1000
     } else {
         1
     };
+    read_rows(reader, unit, hash, |fields| {
+        candle(
+            fields,
+            scale,
+            unit.feed.step_ms,
+            unit.feed.usd_m == Some(UsdM::MarkPriceKlines),
+        )
+    })
+}
+
+fn read_rows<T>(
+    reader: impl Read,
+    unit: &Unit,
+    hash: &str,
+    mut parse: impl FnMut(&[&str]) -> Result<T, Reason>,
+) -> Result<Vec<T>, Failure> {
     let mut reader = BufReader::new(reader);
-    let mut candles = Vec::new();
+    let mut rows = Vec::new();
     let mut line = String::new();
+    let header = match unit.feed.usd_m {
+        Some(UsdM::FundingRate) => "calc_time,funding_interval_hours,last_funding_rate",
+        Some(_) => {
+            "open_time,open,high,low,close,volume,close_time,quote_volume,count,taker_buy_volume,taker_buy_quote_volume,ignore"
+        }
+        None => "",
+    };
+    let mut first = true;
     loop {
         line.clear();
         // Limit even a single malformed line in a compressed response.
@@ -384,17 +481,23 @@ fn parse_csv(reader: impl Read, unit: &Unit, hash: &str) -> Result<Vec<Candle>, 
             .by_ref()
             .take(513)
             .read_line(&mut line)
-            .map_err(|_| unit.quarantine(Reason::MalformedArchive, Some(candles.len()), hash))?;
+            .map_err(|_| unit.quarantine(Reason::MalformedArchive, Some(rows.len()), hash))?;
         if read == 0 {
-            return Ok(candles);
+            return Ok(rows);
         }
-        if read > 512 || candles.len() as u64 >= (unit.end_ms - unit.start_ms) / unit.feed.step_ms {
-            return Err(unit.quarantine(Reason::MalformedArchive, Some(candles.len()), hash));
+        let text = line.trim_end_matches(['\r', '\n']);
+        if first && !header.is_empty() && text == header {
+            first = false;
+            continue;
         }
-        let fields: Vec<_> = line.trim_end_matches(['\r', '\n']).split(',').collect();
-        let candle = candle(&fields, scale, unit.feed.step_ms)
-            .map_err(|reason| unit.quarantine(reason, Some(candles.len()), hash))?;
-        candles.push(candle);
+        first = false;
+        if read > 512 || rows.len() as u64 >= (unit.end_ms - unit.start_ms) / unit.feed.step_ms {
+            return Err(unit.quarantine(Reason::MalformedArchive, Some(rows.len()), hash));
+        }
+        let fields: Vec<_> = text.split(',').collect();
+        rows.push(
+            parse(&fields).map_err(|reason| unit.quarantine(reason, Some(rows.len()), hash))?,
+        );
     }
 }
 
@@ -406,12 +509,13 @@ impl Drop for Scratch {
     }
 }
 
-fn parse_zip(
+fn parse_zip<T>(
     unit: &Unit,
     zip: &[u8],
     checksum: &[u8],
     scratch: &Path,
-) -> Result<(Vec<Candle>, String), Failure> {
+    parse: impl FnOnce(std::process::ChildStdout, &Unit, &str) -> Result<Vec<T>, Failure>,
+) -> Result<(Vec<T>, String), Failure> {
     let hash = sha256_hex(zip);
     let checksum = std::str::from_utf8(checksum).map_err(|_| Failure::Checksum)?;
     let name = unit.name();
@@ -422,7 +526,9 @@ fn parse_zip(
     {
         return Err(Failure::Checksum);
     }
-    let path = scratch.canonicalize()?.join(format!(".{name}.zip.tmp"));
+    let path = scratch
+        .canonicalize()?
+        .join(format!(".{}.zip.tmp", unit.stem()));
     let mut file = OpenOptions::new()
         .write(true)
         .create(true)
@@ -445,13 +551,13 @@ fn parse_zip(
         .stdout(Stdio::piped())
         .spawn()?;
     let stdout = child.stdout.take().ok_or(Failure::Zip)?;
-    let candles = parse_csv(stdout, unit, &hash);
+    let rows = parse(stdout, unit, &hash);
     let status = child.wait()?;
-    let candles = candles?;
+    let rows = rows?;
     if !status.success() {
         return Err(Failure::Zip);
     }
-    Ok((candles, hash))
+    Ok((rows, hash))
 }
 
 fn validate(
@@ -604,8 +710,10 @@ fn rest(
                 .collect();
             let fields = fields.ok_or_else(|| failure(Reason::MalformedArchive, at))?;
             let fields: Vec<_> = fields.iter().map(String::as_str).collect();
-            candles
-                .push(candle(&fields, 1, unit.feed.step_ms).map_err(|reason| failure(reason, at))?);
+            candles.push(
+                candle(&fields, 1, unit.feed.step_ms, false)
+                    .map_err(|reason| failure(reason, at))?,
+            );
         }
         cursor = end;
         sources.push(source);
@@ -658,7 +766,7 @@ fn collect(
     fetch: &mut Fetch<'_>,
 ) -> Result<Outcome, Failure> {
     fs::create_dir_all(directory)?;
-    let stem = unit.name();
+    let stem = unit.stem();
     let lock = OpenOptions::new()
         .create(true)
         .truncate(false)
@@ -674,13 +782,7 @@ fn collect(
         _ => Err(Failure::Declaration),
     };
     if metadata_path.try_exists()? {
-        let metadata: Value = serde_json::from_reader(File::open(&metadata_path)?)?;
-        let bytes = fs::read(&archive_path)?;
-        if metadata.get("archive_sha256").and_then(Value::as_str)
-            != Some(sha256_hex(&bytes).as_str())
-        {
-            return Err(Failure::Checksum);
-        }
+        let (_, metadata) = read_cached(&archive_path, &metadata_path)?;
         return cached(
             metadata
                 .get("source_kind")
@@ -693,20 +795,20 @@ fn collect(
         .create(true)
         .custom_flags(libc::O_NOFOLLOW)
         .open(directory.join(format!("{stem}.fetch.jsonl")))?;
-    let (candles, sources, source_kind, gap_events) = if unit.kind == UnitKind::Poll {
+    let (rows, sources, source_kind, gap_events) = if unit.kind == UnitKind::Poll {
         let (candles, sources) = rest(unit, &mut ledger, fetch)?;
-        (candles, sources, "rest", json!([]))
+        (Rows::Candles(candles), sources, "rest", json!([]))
     } else {
         let url = unit.archive_url();
         let (zip, zip_source) =
             fetch_window(&mut ledger, fetch, url, 1, unit.start_ms, unit.end_ms)?;
         if zip_source.status == 404 {
-            if unit.kind != UnitKind::Day || !allow_rest_tail {
+            if unit.feed.usd_m.is_some() || unit.kind != UnitKind::Day || !allow_rest_tail {
                 return Err(Failure::MissingArchive);
             }
             let (candles, sources) = rest(unit, &mut ledger, fetch)?;
             (
-                candles,
+                Rows::Candles(candles),
                 sources,
                 "rest",
                 json!([{"reason": "archive_not_published", "source": zip_source}]),
@@ -724,9 +826,15 @@ fn collect(
             if checksum_source.status == 404 {
                 return Err(Failure::Checksum);
             }
-            let (candles, _) = parse_zip(unit, &zip.bytes, &checksum.bytes, directory)?;
+            let rows = if unit.feed.usd_m == Some(UsdM::FundingRate) {
+                Rows::Funding(
+                    parse_zip(unit, &zip.bytes, &checksum.bytes, directory, parse_funding)?.0,
+                )
+            } else {
+                Rows::Candles(parse_zip(unit, &zip.bytes, &checksum.bytes, directory, parse_csv)?.0)
+            };
             (
-                candles,
+                rows,
                 vec![zip_source, checksum_source],
                 "archive",
                 json!([]),
@@ -739,9 +847,25 @@ fn collect(
     } else {
         sha256_hex(&serde_json::to_vec(&sources)?)
     };
-    let archive = validate(unit, &candles, &response_hash, &first_source.url)?;
-    let bytes = serde_json::to_vec(&archive)?;
-    let metadata = json!({
+    let (bytes, count, candles) = match rows {
+        Rows::Candles(candles) => {
+            let archive = validate(unit, &candles, &response_hash, &first_source.url)?;
+            (serde_json::to_vec(&archive)?, candles.len(), Some(candles))
+        }
+        Rows::Funding(funding) => {
+            let count = funding.len();
+            let archive = funding::FundingArchive {
+                schema_version: 1,
+                live_eligible: false,
+                symbol: unit.feed.symbol.into(),
+                start_utc_ms: unit.start_ms,
+                end_utc_ms: unit.end_ms,
+                funding,
+            };
+            (serde_json::to_vec(&archive)?, count, None)
+        }
+    };
+    let mut metadata = json!({
         "schema_version": 1,
         "live_eligible": false,
         "freshness": unit.feed.freshness(),
@@ -753,16 +877,40 @@ fn collect(
         "sources": sources,
         "validation_source_sha256": response_hash,
         "gap_events": gap_events,
-        "candles": candles,
         "archive_sha256": sha256_hex(&bytes),
     });
+    let fields = metadata.as_object_mut().ok_or(Failure::Declaration)?;
+    if let Some(dataset) = unit.feed.usd_m {
+        fields.insert("market".into(), json!("futures/um"));
+        fields.insert("dataset".into(), json!(dataset.path()));
+        if dataset == UsdM::FundingRate {
+            fields.insert("interval".into(), Value::Null);
+        }
+    }
+    if let Some(candles) = candles {
+        fields.insert("candles".into(), json!(candles));
+    }
     atomic_write(&archive_path, &bytes)?;
     atomic_write(&metadata_path, &serde_json::to_vec(&metadata)?)?;
     Ok(if source_kind == "archive" {
-        Outcome::Archived(candles.len())
+        Outcome::Archived(count)
     } else {
-        Outcome::Rest(candles.len())
+        Outcome::Rest(count)
     })
+}
+
+enum Rows {
+    Candles(Vec<Candle>),
+    Funding(Vec<FundingRow>),
+}
+
+fn read_cached(archive_path: &Path, metadata_path: &Path) -> Result<(Vec<u8>, Value), Failure> {
+    let metadata: Value = serde_json::from_reader(File::open(metadata_path)?)?;
+    let bytes = fs::read(archive_path)?;
+    if metadata.get("archive_sha256").and_then(Value::as_str) != Some(sha256_hex(&bytes).as_str()) {
+        return Err(Failure::Checksum);
+    }
+    Ok((bytes, metadata))
 }
 
 fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), Failure> {
