@@ -242,8 +242,10 @@ export default function App() {
                 sync={id => void mutate(id, async () => { const result = await api.sync(id, period); return `Backfill accepted as job #${result.job_id}.` })} />
             ) : (
               <FeedsPage feeds={snapshot.feeds} open={id => navigate(`/feeds/${encodeURIComponent(id)}`)}
-                addFeed={<AddFeed connectors={api.connectors} testEndpoint={snapshot.mock ? api.testEndpoint : undefined} create={async input => {
-                  await api.create(input)
+                addFeed={<AddFeed connectors={api.connectors} testEndpoint={snapshot.mock ? api.testEndpoint : undefined} create={async feeds => {
+                  const [first, ...rest] = feeds
+                  if (first && !rest.length) await api.create(first)
+                  else await api.createBatch(feeds)
                   refresh(value => value + 1)
                 }} />} />
             ))}

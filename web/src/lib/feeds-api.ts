@@ -243,7 +243,7 @@ export function createFeedsClient(fetcher: typeof fetch = (...args) => fetch(...
   const request = (path: string, init?: RequestInit) =>
     fetcher(path, { redirect: "error", cache: "no-store", ...init })
 
-  async function write(path: string, method: "POST" | "PATCH" | "DELETE", input?: CreateFeed | { enabled: boolean } | { endpoint: string } | { following: boolean }) {
+  async function write(path: string, method: "POST" | "PATCH" | "DELETE", input?: CreateFeed | { feeds: CreateFeed[] } | { enabled: boolean } | { endpoint: string } | { following: boolean }) {
     await body(await request(path, typeof input === "undefined" ? { method } : {
       method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(input),
     }))
@@ -254,6 +254,7 @@ export function createFeedsClient(fetcher: typeof fetch = (...args) => fetch(...
       return listOf(await body(await request("/api/connectors")), "connectors", isConnector)
     },
     create: (input: CreateFeed) => write("/api/feeds", "POST", input),
+    createBatch: (feeds: CreateFeed[]) => write("/api/feeds", "POST", { feeds }),
     async testEndpoint(input: CreateFeed): Promise<Record<string, unknown>[]> {
       const result = await body(await request("/api/connectors/test", {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input),

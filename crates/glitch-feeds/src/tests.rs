@@ -1260,8 +1260,8 @@ fn assert_hyperliquid_migration(version: i64) -> Result<()> {
     }))?;
     assert!(futures.valid(false));
     assert!(matches!(
-        queue.create_user_feed(&futures)?,
-        user_feeds::Mutation::Applied
+        queue.create_user_feeds(&[futures], false)?,
+        Some(user_feeds::Mutation::Applied)
     ));
     let deleted: (bool, String) = queue.db()?.query_row(
         "SELECT deleted, terms_acceptance FROM user_feeds WHERE id='user-removed'",
@@ -1749,5 +1749,73 @@ fn live_and_archive_routes_keep_following_and_backfills_independent() -> Result<
         queued.1.get("job_id")
     );
     assert_eq!(get("/api/backfills").1.pointer("/jobs/1"), None);
+    Ok(())
+}
+
+#[test]
+fn create_feed_batch_rolls_back_invalid_conflicting_and_over_capacity_requests() -> Result<()> {
+    use serde_json::json;
+
+    let temp = tempfile::tempdir()?;
+    let api = Api {
+        registry: Registry::parse(REGISTRY)?,
+        root: temp.path().into(),
+        queue: Queue::new(Connection::open(temp.path().join("jobs.sqlite3"))?)?,
+        min_free_bytes: 0,
+        mock: false,
+    };
+    let create = |body: serde_json::Value| -> Result<u16> {
+        let bytes = serde_json::to_vec(&body)?;
+        Ok(api.respond(
+            &format!("POST /api/feeds HTTP/1.1\r\nHost: localhost\r\nOrigin: http://localhost\r\nContent-Type: application/json\r\nContent-Length: {}", bytes.len()),
+            &bytes,
+            "localhost",
+        ).0)
+    };
+    let feed = |id: &str, instrument: &str, interval| {
+        json!({
+            "id": id, "connector": "coinbase_candles", "instrument": instrument,
+            "interval_minutes": interval, "start": "2024-01-01"
+        })
+    };
+    let btc = feed("user-btc", "BTC-USD", 1);
+    let eth = feed("user-eth", "ETH-USD", 60);
+    assert_eq!(create(json!({"feeds": []}))?, 400);
+    assert_eq!(
+        create(json!({"feeds": [btc, feed("user-bad", "ETH-USD", 5)]}))?,
+        400
+    );
+    assert_eq!(create(json!({"feeds": [btc, btc]}))?, 409);
+    assert!(api.queue.user_feeds()?.is_empty());
+    assert_eq!(create(json!({"feeds": [btc, eth]}))?, 201);
+    assert_eq!(
+        create(json!({"feeds": [feed("user-new", "BTC-USD", 60), eth]}))?,
+        409
+    );
+
+    let more = (0..15)
+        .map(|i| feed(&format!("user-extra-{i}"), "ETH-USD", 1))
+        .collect::<Vec<_>>();
+    assert_eq!(create(json!({"feeds": more}))?, 409);
+    let saved = api.queue.user_feeds()?;
+    let series = saved
+        .iter()
+        .map(|user| {
+            (
+                user.feed.id.as_str(),
+                user.feed.instrument.as_str(),
+                user.feed.interval_minutes,
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        series,
+        [("user-btc", "BTC-USD", 1), ("user-eth", "ETH-USD", 60)]
+    );
+    // The full-size request is larger than the original 1 KiB request limit.
+    let within_capacity = more.get(..14).ok_or("missing feed definitions")?;
+    assert!(serde_json::to_vec(&json!({"feeds": within_capacity}))?.len() > 1024);
+    assert_eq!(create(json!({"feeds": within_capacity}))?, 201);
+    assert_eq!(api.queue.user_feeds()?.len(), 16);
     Ok(())
 }

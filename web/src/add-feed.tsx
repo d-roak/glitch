@@ -8,14 +8,15 @@ import type { Connector, CreateFeed } from "@/lib/feeds-api"
 
 export function AddFeed({ connectors, create, testEndpoint }: {
   connectors: () => Promise<Connector[]>
-  create: (input: CreateFeed) => Promise<void>
+  create: (input: CreateFeed[]) => Promise<void>
   testEndpoint?: (input: CreateFeed) => Promise<Record<string, unknown>[]>
 }) {
   const [open, setOpen] = useState(false)
   const [choices, setChoices] = useState<Connector[]>([])
   const [kind, setKind] = useState("")
   const [instrument, setInstrument] = useState("")
-  const [interval, setInterval] = useState("")
+  const [listedInstruments, setListedInstruments] = useState<string[]>([])
+  const [intervals, setIntervals] = useState<number[]>([])
   const [acceptedTerms, setAcceptedTerms] = useState(false)
   const [pending, setPending] = useState<"test" | "create" | null>(null)
   const [sample, setSample] = useState<Record<string, unknown>[] | null>(null)
@@ -23,7 +24,17 @@ export function AddFeed({ connectors, create, testEndpoint }: {
   const connector = choices.find(choice => choice.kind === kind)
   const instrumentSchema = connector?.params_schema.properties.instrument
   const terms = connector?.terms_notice
-  const canCreate = connector && instrument && interval && (!terms || acceptedTerms) && !pending
+  const instruments = instrumentSchema && "enum" in instrumentSchema
+    ? instrumentSchema.enum.filter(value => listedInstruments.includes(value))
+    : instrument.trim() ? instrument.split(",").map(value => value.trim()) : []
+  const orderedIntervals = [...intervals].sort((a, b) => a - b)
+  const count = instruments.length * orderedIntervals.length
+  const canCreate = connector && count > 0 && count <= 16 && (!terms || acceptedTerms) && !pending
+
+  function toggle<T>(values: T[], value: T, checked: boolean | "indeterminate") {
+    setSample(null)
+    return checked === true ? [...values, value] : values.filter(existing => existing !== value)
+  }
 
   useEffect(() => {
     if (!open) return
@@ -48,16 +59,31 @@ export function AddFeed({ connectors, create, testEndpoint }: {
     setSample(null)
     setError("")
     try {
-      const input: CreateFeed = {
-        id: String(fields.get("id")), connector: connector.kind, instrument,
-        interval_minutes: Number(interval), start: String(fields.get("start")),
+      if (new Set(instruments).size !== instruments.length) {
+        throw new Error("Enter each pair or pool once.")
+      }
+      if (instrumentSchema && "pattern" in instrumentSchema) {
+        const pattern = new RegExp(instrumentSchema.pattern)
+        if (!instruments.every(value => pattern.test(value))) {
+          throw new Error("Check the format of each pair or pool.")
+        }
+      }
+      const id = String(fields.get("id"))
+      if (count > 1 && id.length + String(count).length + 1 > 80) {
+        throw new Error("Shorten the feed ID to leave room for the numbered suffixes.")
+      }
+      const inputs = instruments.flatMap(instrument => orderedIntervals.map(interval_minutes => ({
+        connector: connector.kind, instrument, interval_minutes, start: String(fields.get("start")),
         ...(terms && { terms_acceptance: terms.version }),
         ...(connector.params_schema.properties.endpoint && { endpoint: String(fields.get("endpoint")) }),
-      }
+      }))).map((input, index): CreateFeed => ({
+        ...input, id: count === 1 ? id : `${id}-${index + 1}`,
+      }))
       if (action === "test" && testEndpoint) {
-        setSample(await testEndpoint(input))
+        const [first] = inputs
+        if (first) setSample(await testEndpoint(first))
       } else {
-        await create(input)
+        await create(inputs)
         setOpen(false)
       }
     } catch (failure) {
@@ -76,7 +102,8 @@ export function AddFeed({ connectors, create, testEndpoint }: {
         setSample(null)
         setKind("")
         setInstrument("")
-        setInterval("")
+        setListedInstruments([])
+        setIntervals([])
         setError("")
       }
       setOpen(next)
@@ -85,7 +112,7 @@ export function AddFeed({ connectors, create, testEndpoint }: {
       <DialogContent className="max-h-[90dvh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>Add feed</DialogTitle>
-          <DialogDescription>Create a candle feed for manual sync.</DialogDescription>
+          <DialogDescription>Create one feed for each selected pair and interval combination.</DialogDescription>
         </DialogHeader>
         <form className="grid gap-4" onChange={() => setSample(null)} onSubmit={event => void submit(event)}>
           <div className="grid gap-1.5">
@@ -95,7 +122,8 @@ export function AddFeed({ connectors, create, testEndpoint }: {
               setSample(null)
               setKind(value)
               setInstrument("")
-              setInterval("")
+              setListedInstruments([])
+              setIntervals([])
             }}>
               <SelectTrigger id="feed-connector"><SelectValue placeholder="Choose a connector" /></SelectTrigger>
               <SelectContent>{choices.map(choice => <SelectItem key={choice.kind} value={choice.kind}>{choice.label}</SelectItem>)}</SelectContent>
@@ -114,31 +142,41 @@ export function AddFeed({ connectors, create, testEndpoint }: {
                 <span className="text-xs text-muted-foreground">Start with user- and use lowercase letters, digits, or hyphens.</span>
               </label>
               <div className="grid grid-cols-2 gap-3">
-                <div className="grid gap-1.5">
-                  <label htmlFor="feed-instrument">{instrumentSchema?.title ?? "Pair"}</label>
+                <fieldset className="grid content-start gap-1.5">
+                  <legend>{instrumentSchema?.title === "Pool address" ? "Pool addresses" : "Pairs"}</legend>
                   {instrumentSchema && "enum" in instrumentSchema ? (
-                    <Select value={instrument} onValueChange={value => { setInstrument(value); setSample(null) }} disabled={pending !== null}>
-                      <SelectTrigger id="feed-instrument"><SelectValue placeholder="Choose pair" /></SelectTrigger>
-                      <SelectContent>{instrumentSchema.enum.map(value => <SelectItem key={value} value={value}>{value}</SelectItem>)}</SelectContent>
-                    </Select>
+                    instrumentSchema.enum.map(value => (
+                      <label key={value} className="flex items-center gap-2">
+                        <Checkbox checked={listedInstruments.includes(value)} disabled={pending !== null}
+                          onCheckedChange={checked => setListedInstruments(toggle(listedInstruments, value, checked))} />
+                        {value}
+                      </label>
+                    ))
                   ) : instrumentSchema && (
-                    <Input id="feed-instrument" placeholder={instrumentSchema.placeholder} value={instrument} required
-                      autoCapitalize="off" spellCheck={false} pattern={instrumentSchema.pattern}
-                      onChange={event => setInstrument(instrumentSchema.title ? event.target.value.toLowerCase() : event.target.value.toUpperCase())} disabled={pending !== null}
-                      aria-describedby={terms ? "feed-pair-hint" : undefined} />
+                    <>
+                      <Input aria-label={instrumentSchema.title === "Pool address" ? "Pool addresses" : "Pairs"}
+                        aria-describedby="feed-pair-hint" placeholder={instrumentSchema.placeholder} value={instrument} required
+                        autoCapitalize="off" spellCheck={false}
+                        onChange={event => setInstrument(instrumentSchema.title ? event.target.value.toLowerCase() : event.target.value.toUpperCase())} disabled={pending !== null} />
+                      <span id="feed-pair-hint" className="text-xs text-muted-foreground">
+                        Separate entries with commas.{terms && " Use Binance symbols without separators."}
+                      </span>
+                    </>
                   )}
-                  {terms && instrumentSchema && "pattern" in instrumentSchema && (
-                    <span id="feed-pair-hint" className="text-xs text-muted-foreground">Use the Binance symbol without a separator.</span>
-                  )}
-                </div>
-                <div className="grid gap-1.5">
-                  <label htmlFor="feed-interval">Interval</label>
-                  <Select value={interval} onValueChange={value => { setInterval(value); setSample(null) }} disabled={pending !== null}>
-                    <SelectTrigger id="feed-interval"><SelectValue placeholder="Choose interval" /></SelectTrigger>
-                    <SelectContent>{connector.params_schema.properties.interval_minutes.enum.map(value => <SelectItem key={value} value={String(value)}>{value}m</SelectItem>)}</SelectContent>
-                  </Select>
-                </div>
+                </fieldset>
+                <fieldset className="grid content-start gap-1.5">
+                  <legend>Intervals</legend>
+                  {connector.params_schema.properties.interval_minutes.enum.map(value => (
+                    <label key={value} className="flex items-center gap-2">
+                      <Checkbox checked={intervals.includes(value)} disabled={pending !== null}
+                        onCheckedChange={checked => setIntervals(toggle(intervals, value, checked))} />
+                      {value}m
+                    </label>
+                  ))}
+                </fieldset>
               </div>
+              {count > 16 ? <p role="status" className="text-sm">Select up to 16 combinations.</p>
+                : count > 1 && <p role="status" className="text-sm">{count} feeds will use ID suffixes -1 through -{count}.</p>}
               <label className="grid gap-1.5">Start date (UTC)
                 <Input type="date" name="start" min={connector.params_schema.properties.start.minimum_date} required disabled={pending !== null} />
               </label>
@@ -150,7 +188,7 @@ export function AddFeed({ connectors, create, testEndpoint }: {
                   </div>
                   <label className="flex items-center gap-2">
                     <Checkbox checked={acceptedTerms} onCheckedChange={checked => { setAcceptedTerms(checked === true); setSample(null) }} disabled={pending !== null} />
-                    I accept the terms for this feed.
+                    I accept the terms for these feeds.
                   </label>
                 </div>
               )}
@@ -162,8 +200,8 @@ export function AddFeed({ connectors, create, testEndpoint }: {
             <pre className="max-h-32 overflow-auto rounded-md border p-2 text-xs">{JSON.stringify(sample, null, 2)}</pre>
           </section>}
           <DialogFooter>
-            <Button type="submit" disabled={!canCreate}>{pending === "create" ? "Creating…" : "Create feed"}</Button>
-            {testEndpoint && <Button type="submit" value="test" variant="outline" disabled={!canCreate}>{pending === "test" ? "Testing…" : "Test endpoint"}</Button>}
+            <Button type="submit" disabled={!canCreate}>{pending === "create" ? "Creating…" : count > 1 ? `Create ${count} feeds` : "Create feed"}</Button>
+            {testEndpoint && <Button type="submit" value="test" variant="outline" disabled={!canCreate}>{pending === "test" ? "Testing…" : count > 1 ? "Test first feed" : "Test endpoint"}</Button>}
           </DialogFooter>
         </form>
       </DialogContent>

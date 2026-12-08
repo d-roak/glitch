@@ -22,7 +22,7 @@ const PAIR_PATTERN: &str = r"^[A-Z0-9]{1,16}[\-\/][A-Z0-9]{1,16}$";
 const POOL_PATTERN: &str = "^0x[0-9a-f]{40}$";
 const BINANCE_TERMS: &str = "binance-vision-v1";
 const BINANCE_INTERVALS: &[i64] = &[1, 5, 15, 60, 240, 1440];
-const CAPACITY: i64 = 16;
+const CAPACITY: usize = 16;
 
 struct Connector {
     kind: &'static str,
@@ -179,6 +179,28 @@ pub(crate) struct Create {
     start: String,
     terms_acceptance: Option<String>,
     endpoint: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Batch {
+    feeds: Vec<Create>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+pub(crate) enum CreateRequest {
+    Single(Create),
+    Batch(Batch),
+}
+
+impl CreateRequest {
+    pub fn into_feeds(self) -> Vec<Create> {
+        match self {
+            Self::Single(feed) => vec![feed],
+            Self::Batch(batch) => batch.feeds,
+        }
+    }
 }
 
 impl Create {
@@ -422,28 +444,46 @@ impl Queue {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    pub fn create_user_feed(&self, input: &Create) -> Result<Mutation> {
-        let inserted = self.db()?.execute(
-            "INSERT INTO user_feeds (id, connector, instrument, interval_minutes, start, terms_acceptance, endpoint)
-             SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7 WHERE
-                 (SELECT count(*) FROM user_feeds WHERE deleted=0) < ?8
-             ON CONFLICT(id) DO NOTHING",
-            params![
-                input.id,
-                input.connector,
-                input.instrument,
-                input.interval_minutes,
-                input.start,
-                input.terms_acceptance,
-                input.endpoint,
-                CAPACITY
-            ],
+    pub fn create_user_feeds(&self, inputs: &[Create], mock: bool) -> Result<Option<Mutation>> {
+        if inputs.is_empty()
+            || inputs.len() > CAPACITY
+            || inputs.iter().any(|input| !input.valid(mock))
+        {
+            return Ok(None);
+        }
+
+        let mut db = self.db()?;
+        let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let existing: i64 = tx.query_row(
+            "SELECT count(*) FROM user_feeds WHERE deleted=0",
+            [],
+            |row| row.get(0),
         )?;
-        Ok(if inserted == 1 {
-            Mutation::Applied
-        } else {
-            Mutation::Conflict
-        })
+        if usize::try_from(existing)? > CAPACITY - inputs.len() {
+            return Ok(Some(Mutation::Conflict));
+        }
+        {
+            let mut insert = tx.prepare(
+                "INSERT INTO user_feeds (id, connector, instrument, interval_minutes, start, terms_acceptance, endpoint)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) ON CONFLICT(id) DO NOTHING",
+            )?;
+            for input in inputs {
+                let inserted = insert.execute(params![
+                    input.id,
+                    input.connector,
+                    input.instrument,
+                    input.interval_minutes,
+                    input.start,
+                    input.terms_acceptance,
+                    input.endpoint,
+                ])?;
+                if inserted == 0 {
+                    return Ok(Some(Mutation::Conflict));
+                }
+            }
+        }
+        tx.commit()?;
+        Ok(Some(Mutation::Applied))
     }
 
     pub fn edit_mock_endpoint(&self, id: &str, endpoint: &str) -> Result<Mutation> {
