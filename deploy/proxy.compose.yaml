@@ -1,0 +1,12 @@
+services:
+  feeds:
+    networks:
+      default: {}
+      reverse-proxy:
+        aliases:
+          - glitch-feeds
+
+networks:
+  reverse-proxy:
+    external: true
+    name: ${GLITCH_PROXY_NETWORK:?set GLITCH_PROXY_NETWORK to the existing trusted proxy network}
