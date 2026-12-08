@@ -1891,5 +1891,9 @@ fn evm_quote_fixture_requires_mock_mode_and_authorized_origin() -> Result<()> {
     assert_eq!(code, 200);
     assert_eq!(response.get("mock"), Some(&serde_json::json!(true)));
     assert_eq!(response.get("label"), Some(&serde_json::json!("MOCK DATA")));
+    assert_eq!(
+        response.get("live_eligible"),
+        Some(&serde_json::json!(false))
+    );
     Ok(())
 }

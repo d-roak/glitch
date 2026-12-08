@@ -255,6 +255,7 @@ pub(crate) fn mock_quotes() -> crate::http::Response {
         Ok(Value::Object(mut body)) => {
             body.extend([
                 ("label".into(), json!("MOCK DATA")),
+                ("live_eligible".into(), json!(false)),
                 ("pair".into(), json!("ETH/USDC")),
                 ("token_decimals".into(), json!({ (ETH): 18, (USDC): 6 })),
             ]);
