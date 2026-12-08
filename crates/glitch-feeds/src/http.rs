@@ -27,6 +27,7 @@ pub(crate) struct Api {
     pub root: PathBuf,
     pub queue: Queue,
     pub min_free_bytes: u64,
+    pub mock: bool,
 }
 
 type Response = (u16, Value);
@@ -156,6 +157,16 @@ impl Api {
     }
 
     fn route(&self, header: &Header<'_>, body: &[u8]) -> Response {
+        let (code, mut response) = self.route_inner(header, body);
+        if self.mock
+            && let Some(fields) = response.as_object_mut()
+        {
+            drop(fields.insert("mock".into(), json!(true)));
+        }
+        (code, response)
+    }
+
+    fn route_inner(&self, header: &Header<'_>, body: &[u8]) -> Response {
         if body.len() != header.length {
             return error(400, "invalid body length");
         }
@@ -404,10 +415,12 @@ impl Api {
         let period_label = period.to_string();
         let latest = jobs
             .iter()
-            .find(|job| job.period == period_label)
+            .find(|job| {
+                job.period == period_label && (!self.mock || job.scheduled_bucket_end_ms.is_none())
+            })
             .map(|job| job.state.as_str());
         let windows = self.queue.windows(id)?;
-        let coverage = if feed.uses_daily_sync() {
+        let coverage = if feed.uses_ledger_coverage() {
             ledger_coverage(feed, period, now, &windows)
         } else {
             self.registry
@@ -440,6 +453,7 @@ impl Api {
             value.extend(metrics);
         }
         let capabilities = feed.fetcher.map(|fetcher| match fetcher {
+            FetcherName::MockHyperliquid => crate::mock::capabilities(feed),
             FetcherName::Noop => Noop::capabilities(),
             FetcherName::CoinbaseCandles => coinbase::capabilities(feed),
             FetcherName::BinanceKlines => crate::binance::capabilities(feed),
@@ -496,7 +510,11 @@ fn ledger_coverage(
     let step = usize::try_from(feed.interval_minutes)?;
     let evidence: std::collections::BTreeSet<_> = windows
         .iter()
-        .filter(|window| window.last_candle_end_ms.is_some())
+        .filter(|window| {
+            window.last_candle_end_ms.is_some_and(|end| {
+                end > 0 || !matches!(feed.fetcher, Some(FetcherName::MockHyperliquid))
+            })
+        })
         .flat_map(|window| (window.start.max(start)..window.end.min(end)).step_by(step))
         .collect();
     let (covered, gaps) = expected
@@ -765,6 +783,7 @@ mod serving_tests {
             root: PathBuf::new(),
             queue: Queue::new(rusqlite::Connection::open_in_memory()?)?,
             min_free_bytes: 0,
+            mock: false,
         };
         let access = Access::new("127.0.0.1:8080".parse()?, &["glitch.droak.sh".into()]);
         let body = br#"{"period":"2024-02"}"#;
@@ -802,6 +821,7 @@ mod serving_tests {
             root: root.path().into(),
             queue: Queue::new(rusqlite::Connection::open_in_memory()?)?,
             min_free_bytes: 0,
+            mock: false,
         };
         let access = Access::new("127.0.0.1:8080".parse()?, &["glitch.droak.sh".into()]);
         let request = |target, host| -> Result<String> {

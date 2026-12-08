@@ -2,6 +2,7 @@
 
 mod archive;
 mod decode;
+pub mod mock;
 
 pub use archive::{Capture, CaptureError};
 pub use decode::Page;

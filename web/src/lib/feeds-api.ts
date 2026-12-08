@@ -77,12 +77,14 @@ export interface HealthEntry {
 }
 
 interface FeedList {
+  mock?: boolean
   feeds: FeedSummary[]
   banner: string | null
   rangeStart: string | null
 }
 
 interface JobList {
+  mock?: boolean
   jobs: Job[]
   cancelDisabledReason: string | null
 }
@@ -239,7 +241,11 @@ export function createFeedsClient(fetcher: typeof fetch = (...args) => fetch(...
         const query = periodQuery(period)
         const response = await request(`/api/feeds${query}`)
         if (response.status !== 404) {
-          return { feeds: listOf(await body(response), "feeds", isFeed), banner: null, rangeStart: null }
+          const result = await body(response)
+          return {
+            feeds: listOf(result, "feeds", isFeed), banner: null, rangeStart: null,
+            ...(record(result) && result.mock === true ? { mock: true } : {}),
+          }
         }
         demo = createDemoFeeds(period, now)
       }
@@ -268,6 +274,7 @@ export function createFeedsClient(fetcher: typeof fetch = (...args) => fetch(...
       const result = await body(await request("/api/jobs"))
       return {
         jobs: listOf(result, "jobs", isJob),
+        ...(record(result) && result.mock === true ? { mock: true } : {}),
         cancelDisabledReason: record(result) && result.cancel_queued === true ? null : noCancel,
       }
     },

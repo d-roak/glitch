@@ -196,3 +196,12 @@ test("cancels a queued job through the same-origin API and surfaces conflicts", 
   await assert.rejects(client.cancel(-1), /Invalid job ID/)
   assert.equal(calls.length, 3)
 })
+
+test("uses the backend mock flag for feed and job pages", async () => {
+  const request = (async (path: string) => Response.json(
+    path === "/api/jobs" ? { jobs: [], mock: true } : { feeds: [], mock: true },
+  )) as typeof fetch
+  const client = createFeedsClient(request)
+  assert.equal((await client.list("2026-09")).mock, true)
+  assert.equal((await client.jobs()).mock, true)
+})

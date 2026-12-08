@@ -92,6 +92,7 @@ fn requests_reject_cross_origin_and_unknown_fields() -> Result<()> {
         root: PathBuf::new(),
         queue,
         min_free_bytes: 0,
+        mock: false,
     };
     let request = |origin: &str, body: &str| {
         let header = format!(
@@ -160,6 +161,7 @@ fn api_reads_archive_and_noop_cannot_create_coverage() -> Result<()> {
         root,
         queue,
         min_free_bytes: 0,
+        mock: false,
     };
     let get = |path| {
         api.respond(
@@ -236,6 +238,7 @@ fn fetched_window_metrics_are_durable_and_report_measured_values() -> Result<()>
         root: PathBuf::new(),
         queue,
         min_free_bytes: 0,
+        mock: false,
     };
     let (code, body) = api.respond(
         "GET /api/feeds/base?period=2024-02 HTTP/1.1\r\nHost: 127.0.0.1:8080",
@@ -288,6 +291,7 @@ fn feed_detail_exposes_measured_history_independent_of_coverage_period() -> Resu
         root: PathBuf::new(),
         queue,
         min_free_bytes: 0,
+        mock: false,
     };
     let get = |path| {
         api.respond(
@@ -390,6 +394,7 @@ fn coinbase_runner_resumes_and_counts_empty_windows_without_inventing_candles() 
         root: root.path().into(),
         queue: Queue::new(Connection::open_in_memory()?)?,
         min_free_bytes: 0,
+        mock: false,
     };
     let period = Period::parse("2024-02")?;
     let empty = include_bytes!("../../glitch-collect/tests/fixtures/coinbase/empty.json");
@@ -479,6 +484,7 @@ fn coinbase_runner_rejects_bad_rows_and_enforces_storage_limits() -> Result<()> 
             root: root.path().into(),
             queue: Queue::new(Connection::open_in_memory()?)?,
             min_free_bytes: floor,
+            mock: false,
         };
         let period = Period::parse("2024-02")?;
         api.queue.enqueue("cb-test", period, 1440)?;
@@ -576,6 +582,7 @@ fn scheduled_jobs_respect_offset_disk_and_session_and_list_metadata() -> Result<
         root: PathBuf::new(),
         queue: Queue::new(Connection::open_in_memory()?)?,
         min_free_bytes: 0,
+        mock: false,
     };
     let close = (date("2024-02-01")? + 5) * 60_000;
     api.run_scheduled(close + 1999, || Ok(true))?;
@@ -733,6 +740,7 @@ fn user_feed_lifecycle_preserves_sync_evidence() -> Result<()> {
         root: temp.path().into(),
         queue: Queue::new(Connection::open(&database)?)?,
         min_free_bytes: 0,
+        mock: false,
     };
     let request = |method: &str, path: &str, origin: &str, body: &[u8]| {
         api.respond(
@@ -915,6 +923,7 @@ fn binance_registry_migrates_and_preserves_sync_evidence() -> Result<()> {
         root: temp.path().to_path_buf(),
         queue: Queue::new(db)?,
         min_free_bytes: 0,
+        mock: false,
     };
     let legacy = api.queue.user_feeds()?;
     assert_eq!(legacy.len(), 1);
@@ -1024,6 +1033,7 @@ fn cancel_api_only_cancels_queued_jobs() -> Result<()> {
         root: PathBuf::new(),
         queue: Queue::new(Connection::open_in_memory()?)?,
         min_free_bytes: 0,
+        mock: false,
     };
     let period = Period::parse("2024-02")?;
     let running = api.queue.enqueue("base", period, 2)?;

@@ -148,6 +148,7 @@ pub(crate) enum FetcherName {
     Noop,
     CoinbaseCandles,
     BinanceKlines,
+    MockHyperliquid,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -233,7 +234,10 @@ impl Feed {
 
     pub fn expected_at(&self, period: Period, now_ms: i64) -> Result<Vec<i64>> {
         let mut buckets = self.expected(period)?;
-        if self.uses_daily_sync() {
+        if matches!(self.fetcher, Some(FetcherName::MockHyperliquid)) {
+            let complete = now_ms / MINUTE_MS / self.interval_minutes * self.interval_minutes;
+            buckets.truncate(buckets.partition_point(|minute| *minute < complete));
+        } else if self.uses_daily_sync() {
             let today = now_ms / MINUTE_MS / DAY * DAY;
             buckets.truncate(buckets.partition_point(|minute| *minute < today));
         }
@@ -245,6 +249,26 @@ impl Feed {
             self.fetcher,
             Some(FetcherName::CoinbaseCandles | FetcherName::BinanceKlines)
         )
+    }
+
+    pub fn uses_ledger_coverage(&self) -> bool {
+        self.uses_daily_sync() || matches!(self.fetcher, Some(FetcherName::MockHyperliquid))
+    }
+
+    pub fn enable_mock(&mut self) {
+        if self.fetcher.is_none()
+            && self.venue == "hyperliquid"
+            && self.dataset == Dataset::Candles
+            && matches!(self.format, Some(Format::HyperliquidCandles))
+        {
+            self.fetcher = Some(FetcherName::MockHyperliquid);
+            if matches!(self.id.as_str(), "hl-btc-5m" | "hl-eth-5m" | "hl-sol-5m") {
+                self.keep_fresh = Some(Schedule {
+                    interval_minutes: self.interval_minutes,
+                    poll_offset_ms: 5_000,
+                });
+            }
+        }
     }
 
     pub fn is_coinbase(&self) -> bool {
@@ -436,6 +460,12 @@ impl Registry {
                 })
             {
                 return Err(format!("invalid feed: {}", feed.id).into());
+            }
+            if matches!(feed.fetcher, Some(FetcherName::MockHyperliquid)) {
+                return Err(
+                    "mock Hyperliquid requires the --mock flag and a built-in archive declaration"
+                        .into(),
+                );
             }
             if matches!(feed.fetcher, Some(FetcherName::BinanceKlines)) {
                 return Err("Binance sync requires a managed feed with terms acceptance".into());

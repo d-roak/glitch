@@ -44,6 +44,7 @@ function feedId(path: string) {
 }
 
 interface Snapshot {
+  mock?: boolean
   feeds: FeedSummary[]
   banner: string | null
   rangeStart: string | null
@@ -93,6 +94,7 @@ export default function App() {
         if (health.status === "rejected") errors.push(`Health: ${message(health.reason)}`)
         setSnapshot({
           ...list, errors,
+          mock: list.mock || (jobs.status === "fulfilled" && jobs.value.mock),
           jobs: jobs.status === "fulfilled" ? jobs.value.jobs : [],
           cancelDisabledReason: jobs.status === "fulfilled" ? jobs.value.cancelDisabledReason : "Jobs API unavailable.",
           health: health.status === "fulfilled" ? health.value.feeds : [],
@@ -100,7 +102,7 @@ export default function App() {
         if (id) setDetail({ id, period, data: detail.status === "fulfilled" ? detail.value : null,
           error: detail.status === "rejected" ? message(detail.reason) : null })
         setLoadError(null)
-        shouldPoll = jobs.status === "rejected" || jobs.value.jobs.some(isActiveJob) || list.feeds.some(feed => feed.status === "syncing")
+        shouldPoll = list.mock === true || jobs.status === "rejected" || jobs.value.jobs.some(isActiveJob) || list.feeds.some(feed => feed.status === "syncing")
         if (shouldPoll) {
           timer = setTimeout(load, 3000)
         }
@@ -180,6 +182,7 @@ export default function App() {
           <section className="grid min-w-0 gap-4 p-3 sm:p-5" aria-labelledby="page-title">
             <h1 id="page-title" className="text-2xl font-semibold tracking-tight">{research ? title : jobsPage ? "Jobs" : "Data feeds"}</h1>
             {research ? <Suspense fallback={<Skeleton className="h-64 w-full" />}><LabPage key={research} path={research} /></Suspense> : <>
+            {snapshot?.mock && <Alert><AlertTitle>MOCK DATA</AlertTitle><AlertDescription>Provider responses are generated offline.</AlertDescription></Alert>}
             {snapshot?.banner && <Alert><AlertTitle>DEMO DATA</AlertTitle><AlertDescription>{snapshot.banner}</AlertDescription></Alert>}
             {stalled.length > 0 && <Alert variant="destructive">
               <CircleAlert aria-hidden="true" /><AlertTitle>Stalled feeds</AlertTitle>

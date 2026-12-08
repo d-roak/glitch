@@ -64,3 +64,22 @@ The [first recording](docs/experiments/ticks-001.md) saved 328,156 records acros
 Python techniques produce research signals for the Rust replay engine.
 Read the [architecture](docs/architecture.md), [research documentation](docs/README.md)
 and [operator rules](AGENTS.md). Historical study results confer no live execution eligibility.
+
+### Offline feed dashboard
+
+Start the feed dashboard against a fresh or previously marked mock directory.
+The jobs database must be named `jobs.sqlite3` inside that directory.
+
+```sh
+cargo run --locked -p glitch-feeds -- serve config/data-feeds.toml state/feed-mock state/feed-mock/jobs.sqlite3 --mock --web-dir web/dist
+```
+
+Build the dashboard with `pnpm --dir web build` first. The mock server uses
+local JSON and ZIP/CSV responses, seeds current-month syncs on an empty
+jobs database, and follows three Hyperliquid 5-minute feeds. The BTC feed
+gets closed buckets, the ETH feed stops receiving new buckets during its
+scheduled polls, and the SOL feed's scheduled requests time out. Historical
+Hyperliquid syncs omit the 4th, 11th and 18th UTC days when present. Source
+RTT values model mock transport delays, and the dashboard calculates ingest
+latency and freshness from the recorded timestamps. Binance ZIP generation
+requires Python 3 and uses the same `unzip` reader as live archive collection.
