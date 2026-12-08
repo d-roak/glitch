@@ -1,6 +1,7 @@
 import json
 import os
 import subprocess
+from decimal import Decimal
 from pathlib import Path
 from threading import Event, Timer
 from time import monotonic
@@ -79,7 +80,7 @@ def test_native_replay(bubblewrap: None) -> None:
     assert result["live_eligible"] is False
     assert result["statistics"]
     assert result["fills"][0]["time_ms"] == HOUR_MS
-    assert result["fills"][0]["fee"] == "0.024"
+    assert Decimal(result["fills"][0]["fee"]) == Decimal("0.024")
 
 
 def test_lookahead_and_funding_cutoff(bubblewrap: None) -> None:
@@ -132,9 +133,17 @@ def test_process_and_memory_limits(bubblewrap: None) -> None:
         "return array('b', [0] * len(batch.candles))"
     )
     assert _run(source, BARS, [], None, Event(), monotonic() + 5) == [0] * len(BARS)
-    source = strategy("return bytearray(256 * 1024 * 1024)")
-    with pytest.raises(SandboxError, match="failed before returning"):
-        _run(source, BARS, [], None, Event(), monotonic() + 5)
+    source = strategy(
+        "import errno\n"
+        "try:\n bytearray(256 * 1024 * 1024)\n"
+        "except MemoryError:\n pass\n"
+        "else:\n raise AssertionError('allocation exceeded address-space ceiling')\n"
+        "try:\n open('/tmp/size', 'wb').write(b'x' * (2 * 1024 * 1024))\n"
+        "except OSError as error:\n assert error.errno == errno.EFBIG\n"
+        "else:\n raise AssertionError('write exceeded file-size ceiling')\n"
+        "return array('b', [0] * len(batch.candles))"
+    )
+    assert _run(source, BARS, [], None, Event(), monotonic() + 5) == [0] * len(BARS)
 
 
 @pytest.mark.parametrize(

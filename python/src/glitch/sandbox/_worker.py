@@ -5,6 +5,7 @@ from __future__ import annotations
 import ctypes
 import errno
 import json
+import os
 import resource
 import sys
 from array import array
@@ -79,6 +80,8 @@ def _restrict() -> None:
 
 def _main() -> None:
     _restrict()
+    # CPython may initialize LC_CTYPE even with an empty inherited environment.
+    os.environ.clear()
     sys.path.insert(0, "/app")
     from glitch.techniques._inputs import Batch
 
