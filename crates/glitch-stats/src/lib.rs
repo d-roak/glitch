@@ -1,5 +1,6 @@
 //! Research metrics and statistical diagnostics.
 
+pub mod adaptive_replay;
 pub mod calibration;
 pub mod hour_drift;
 pub mod integrated_ofi;
