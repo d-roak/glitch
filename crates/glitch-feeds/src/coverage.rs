@@ -183,6 +183,33 @@ const fn default_stall() -> i64 {
 }
 
 impl Feed {
+    pub fn user_coinbase(
+        id: String,
+        instrument: String,
+        interval_minutes: i64,
+        start: String,
+    ) -> Self {
+        Self {
+            id,
+            source: "coinbase-exchange".into(),
+            venue: "coinbase".into(),
+            instrument,
+            interval_minutes,
+            start,
+            dataset: Dataset::Candles,
+            max_lag_intervals: default_lag(),
+            stall_intervals: default_stall(),
+            timezone: "UTC".into(),
+            session: Vec::new(),
+            archive: None,
+            format: None,
+            fetcher: Some(FetcherName::CoinbaseCandles),
+            byte_budget: Some(2 * 1024 * 1024 * 1024),
+            keep_fresh: None,
+            parent: None,
+        }
+    }
+
     pub fn policy(&self) -> Policy {
         Policy {
             interval: self.interval_minutes,
@@ -371,6 +398,7 @@ impl Registry {
         for feed in feeds {
             date(&feed.start)?;
             if !valid_id(&feed.id)
+                || feed.id.starts_with(crate::user_feeds::PREFIX)
                 || feed.source.is_empty()
                 || !valid_id(&feed.venue)
                 || feed.instrument.is_empty()

@@ -63,8 +63,8 @@ export function FeedTable({ feeds, jobs, pending, open, sync }: {
         <div className="text-xs text-muted-foreground">p50 / p95</div>
       </>
     ) },
-    { id: "sync", header: "Action", cell: ({ row: { original: { feed, status } } }) => {
-      const reason = !feed.fetcher ? "No fetcher configured" : status === "syncing" ? "Sync already in progress" : null
+    { id: "sync", header: "Action", cell: ({ row: { original: { feed, status, enabled } } }) => {
+      const reason = enabled === false ? "Feed is disabled" : !feed.fetcher ? "No fetcher configured" : status === "syncing" ? "Sync already in progress" : null
       const button = (
         <Button type="button" size="sm" variant="outline" aria-label={`Sync ${feed.id}`}
           disabled={reason !== null || pending !== null} onClick={() => sync(feed.id)}>
@@ -89,10 +89,11 @@ const filters = [
   { label: "Status", values: (feed: FeedSummary) => feed.follow_state === "stalled" ? [feed.status, "stale"] : [feed.status] },
 ]
 
-export function FeedsPage({ period, rangeStart, setPeriod, ...table }: React.ComponentProps<typeof FeedTable> & {
+export function FeedsPage({ period, rangeStart, setPeriod, addFeed, ...table }: React.ComponentProps<typeof FeedTable> & {
   period: string
   rangeStart: string | null
   setPeriod: (period: string) => void
+  addFeed?: React.ReactNode
 }) {
   const [selected, setSelected] = useState<Record<string, string>>({})
   const filtered = table.feeds.filter(feed => filters.every(({ label, values }) => !selected[label] || values(feed).includes(selected[label])))
@@ -101,7 +102,7 @@ export function FeedsPage({ period, rangeStart, setPeriod, ...table }: React.Com
       <CardHeader>
         <div className="flex items-center justify-between gap-3">
           <CardTitle className="text-lg">Feed coverage</CardTitle>
-          <span className="text-xs text-muted-foreground">{filtered.length} of {table.feeds.length} feeds</span>
+          <div className="flex items-center gap-3"><span className="text-xs text-muted-foreground">{filtered.length} of {table.feeds.length} feeds</span>{addFeed}</div>
         </div>
         <FeedPeriodPicker period={period} rangeStart={rangeStart} setPeriod={setPeriod} />
         <div className="mt-3 flex flex-wrap items-end gap-3">

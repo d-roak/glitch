@@ -13,6 +13,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { createFeedsClient, type FeedDetail as Detail, type FeedSummary, type HealthEntry, type Job } from "@/lib/feeds-api"
 import { formatAge, isActiveJob } from "@/lib/feed-format"
+import { AddFeed } from "./add-feed"
 import { FeedsPage } from "./feeds-page"
 import { JobsPage } from "./jobs-page"
 
@@ -189,12 +190,24 @@ export default function App() {
                 cancel={jobId => void mutate(String(jobId), async () => { await api.cancel(jobId); return `Cancelled job #${jobId}.` })} />
             ) : (
               <FeedsPage period={period} rangeStart={snapshot.rangeStart} setPeriod={value => { if (value !== period) { setPeriod(value); setSnapshot(null) } }} feeds={snapshot.feeds} jobs={snapshot.jobs} pending={pending}
+                addFeed={!snapshot.banner && <AddFeed connectors={api.connectors} create={async input => {
+                  await api.create(input)
+                  refresh(value => value + 1)
+                }} />}
                 open={id => navigate(`/feeds/${encodeURIComponent(id)}`)}
                 sync={id => void mutate(id, async () => { const result = await api.sync(id, period); return `Sync accepted as job #${result.job_id}.` })} />
             ))}
           </section>
           {id && <Suspense fallback={<p role="status" className="p-4 text-sm">Opening feed detail…</p>}><FeedDetail id={id} detail={currentDetail?.data ?? null} loading={!currentDetail && !loadError}
-            error={currentDetail?.error ?? loadError} close={() => navigate("/feeds")} /></Suspense>}
+            error={currentDetail?.error ?? loadError} close={() => navigate("/feeds")}
+            setEnabled={async enabled => {
+              await api.setEnabled(id, enabled)
+              refresh(value => value + 1)
+            }} remove={async () => {
+              await api.remove(id)
+              navigate("/feeds")
+              refresh(value => value + 1)
+            }} /></Suspense>}
         </SidebarInset>
       </SidebarProvider>
     </TooltipProvider>

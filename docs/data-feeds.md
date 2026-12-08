@@ -285,3 +285,24 @@ returns typed carry funding inputs without filling gaps or resampling rates.
 Research consumers must account at the actual settlement cadence. The
 existing hourly Hyperliquid carry replay still requires hourly funding and
 cannot directly replay an eight-hour Binance funding series.
+
+## Dashboard-managed Coinbase feeds
+
+On the feed service dashboard, choose **Add feed**, then select Coinbase
+Exchange, BTC-USD or ETH-USD, a 1m or 60m interval, and a UTC start date
+on or after 2020-01-01. Use a unique ID starting with `user-`. Select a
+month and press **Sync** to collect its completed UTC days. The service
+uses the existing Coinbase public HTTPS endpoint and the same request
+pacing, archive budget, and evidence calculations as built-in Coinbase
+feeds. An HTTP 429 marks a managed feed stalled and cancels its queued
+jobs. A new manual Sync can retry after the source recovers.
+
+Use the feed detail to disable, enable, or remove a managed feed. Disable
+and remove cancel queued syncs and wait for any running sync to finish
+before the operator can retry the operation. Removing a feed hides it from
+the registry while retaining its ID, archive and job evidence. The active
+registry allows 16 managed feeds. Built-in declarations remain read-only.
+
+The feed service initializes the `user_feeds` table in its jobs SQLite
+database. `GET /api/connectors` describes the accepted Coinbase creation
+parameters. Writes require the same Host and Origin authorization as Sync.

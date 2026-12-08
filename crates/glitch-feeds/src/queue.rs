@@ -45,6 +45,15 @@ pub(crate) struct Queue(Mutex<Connection>);
 impl Queue {
     pub fn new(db: Connection) -> Result<Self> {
         db.execute_batch("
+            CREATE TABLE IF NOT EXISTS user_feeds (
+                id TEXT PRIMARY KEY NOT NULL,
+                connector TEXT NOT NULL CHECK(connector='coinbase_candles'),
+                instrument TEXT NOT NULL CHECK(instrument IN ('BTC-USD', 'ETH-USD')),
+                interval_minutes INTEGER NOT NULL CHECK(interval_minutes IN (1, 60)),
+                start TEXT NOT NULL,
+                enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0, 1)),
+                deleted INTEGER NOT NULL DEFAULT 0 CHECK(deleted IN (0, 1))
+            ) STRICT;
             CREATE TABLE IF NOT EXISTS feed_jobs (
                 id INTEGER PRIMARY KEY,
                 feed TEXT NOT NULL,
@@ -94,24 +103,39 @@ impl Queue {
         Ok(Self(Mutex::new(db)))
     }
 
-    fn db(&self) -> Result<MutexGuard<'_, Connection>> {
+    pub(crate) fn db(&self) -> Result<MutexGuard<'_, Connection>> {
         self.0
             .lock()
             .map_err(|_| "job database lock poisoned".into())
     }
 
+    #[cfg(test)]
     pub fn enqueue(&self, feed: &str, period: Period, total: usize) -> Result<i64> {
+        self.enqueue_enabled(feed, period, total)?
+            .ok_or_else(|| "feed is disabled or removed".into())
+    }
+
+    pub fn enqueue_enabled(&self, feed: &str, period: Period, total: usize) -> Result<Option<i64>> {
         let period = period.to_string();
         let db = self.db()?;
+        if feed.starts_with(crate::user_feeds::PREFIX)
+            && !db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM user_feeds WHERE id=?1 AND enabled=1 AND deleted=0)",
+                [feed],
+                |row| row.get::<_, bool>(0),
+            )?
+        {
+            return Ok(None);
+        }
         db.execute(
             "INSERT INTO feed_jobs (feed, period, state, buckets_total) VALUES (?1, ?2, 'queued', ?3)
              ON CONFLICT(feed, period) WHERE state IN ('queued','running') DO NOTHING",
             params![feed, period, i64::try_from(total)?],
         )?;
-        Ok(db.query_row(
+        Ok(Some(db.query_row(
             "SELECT id FROM feed_jobs WHERE feed=?1 AND period=?2 AND state IN ('queued','running')",
             params![feed, period], |row| row.get(0),
-        )?)
+        )?))
     }
 
     pub fn claim(&self) -> Result<Option<Job>> {
@@ -205,6 +229,23 @@ impl Queue {
              AND (?2 IS NOT NULL OR buckets_done=buckets_total)",
             params![id, error],
         )?)
+    }
+
+    pub fn stop_rate_limited(&self, job: &Job) -> Result<()> {
+        let mut db = self.db()?;
+        let tx = db.transaction()?;
+        transition(tx.execute(
+            "UPDATE feed_jobs SET state='failed', error=?2, finished_at=unixepoch()
+             WHERE id=?1 AND state='running'",
+            params![job.id, glitch_collect::Error::RateLimited.to_string()],
+        )?)?;
+        tx.execute(
+            "UPDATE feed_jobs SET state='cancelled', error='feed rate limited',
+             finished_at=unixepoch() WHERE feed=?1 AND state='queued'",
+            [&job.feed],
+        )?;
+        tx.commit()?;
+        Ok(())
     }
 
     pub fn cancel_unavailable(&self, id: i64) -> Result<()> {
