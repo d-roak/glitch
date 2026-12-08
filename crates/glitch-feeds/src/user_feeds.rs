@@ -16,7 +16,7 @@ pub(crate) const BINANCE: &str = "binance_klines";
 const BINANCE_USD_M: &str = "binance_usd_m_klines";
 pub(crate) const UNISWAP: &str = "uniswap_v3";
 const HYPERLIQUID: &str = "hyperliquid_candles";
-const HYPERLIQUID_FUNDING: &str = "hyperliquid_funding";
+const HL_FUNDING: &str = "hyperliquid_funding";
 const REST: &str = "rest_candles";
 const PAIR_PATTERN: &str = r"^[A-Z0-9]{1,16}[\-\/][A-Z0-9]{1,16}$";
 const POOL_PATTERN: &str = "^0x[0-9a-f]{40}$";
@@ -156,7 +156,7 @@ const CONNECTORS: &[Connector] = &[
         terms: None,
     },
     Connector {
-        kind: HYPERLIQUID_FUNDING,
+        kind: HL_FUNDING,
         fetcher: FetcherName::MockHyperliquidFunding,
         label: "Hyperliquid perpetual funding",
         endpoint: "https://api.hyperliquid.xyz/info",
@@ -216,7 +216,7 @@ impl Create {
             HYPERLIQUID => {
                 crate::mock::hyperliquid_sample(&self.instrument, self.interval_minutes, start)
             }
-            HYPERLIQUID_FUNDING => crate::mock::hyperliquid_funding_sample(&self.instrument, start),
+            HL_FUNDING => crate::mock::hyperliquid_funding_sample(&self.instrument, start),
             COINBASE => {
                 use glitch_collect::coinbase::{Backfill, normalize};
                 let product = self.instrument.parse()?;
