@@ -752,10 +752,16 @@ fn user_feed_lifecycle_preserves_sync_evidence() -> Result<()> {
     let mut definition = json!({
         "id": "user-fixture", "connector": "coinbase_candles", "instrument": "ETH-USD",
         "interval_minutes": 60, "start": "2024-02-29"
-    });
+    })
+    .as_object()
+    .cloned()
+    .ok_or("expected definition object")?;
     let descriptor = request("GET", "/api/connectors", "", b"");
     assert_eq!(descriptor.0, 200);
-    assert_eq!(descriptor.1["connectors"][0]["kind"], "coinbase_candles");
+    assert_eq!(
+        descriptor.1.pointer("/connectors/0/kind"),
+        Some(&json!("coinbase_candles"))
+    );
     for (field, invalid) in [
         ("connector", json!("generic_rest_candles")),
         ("id", json!("base")),
@@ -765,16 +771,25 @@ fn user_feed_lifecycle_preserves_sync_evidence() -> Result<()> {
         ("endpoint", json!("https://localhost")),
     ] {
         let mut bad = definition.clone();
-        bad[field] = invalid;
+        drop(bad.insert(field.into(), invalid));
         assert_eq!(
-            request("POST", feeds, origin, bad.to_string().as_bytes()).0,
+            request(
+                "POST",
+                feeds,
+                origin,
+                serde_json::to_string(&bad)?.as_bytes()
+            )
+            .0,
             400
         );
     }
-    let body = definition.to_string();
+    let body = serde_json::to_string(&definition)?;
     assert_eq!(request("POST", feeds, "", body.as_bytes()).0, 403);
     assert_eq!(request("POST", feeds, origin, body.as_bytes()).0, 201);
-    assert_eq!(request("GET", detail, "", b"").1["builtin"], false);
+    assert_eq!(
+        request("GET", detail, "", b"").1.get("builtin"),
+        Some(&json!(false))
+    );
     assert_eq!(request("PATCH", item, "", disable).0, 403);
     assert_eq!(
         request("DELETE", item, "\r\nOrigin: https://other.example", b"").0,
@@ -788,9 +803,15 @@ fn user_feed_lifecycle_preserves_sync_evidence() -> Result<()> {
     api.queue.finish(running.id, Some("fixture failure"))?;
     assert_eq!(request("POST", sync, origin, period).0, 202);
     assert_eq!(request("PATCH", item, origin, disable).0, 200);
-    assert_eq!(api.queue.list()?[0].state, "cancelled");
+    assert_eq!(
+        api.queue.list()?.first().map(|job| job.state.as_str()),
+        Some("cancelled")
+    );
     assert_eq!(request("POST", sync, origin, period).0, 409);
-    assert_eq!(request("GET", detail, "", b"").1["enabled"], false);
+    assert_eq!(
+        request("GET", detail, "", b"").1.get("enabled"),
+        Some(&json!(false))
+    );
     assert_eq!(request("PATCH", item, origin, enable).0, 200);
     assert_eq!(request("POST", sync, origin, period).0, 202);
 
@@ -803,11 +824,16 @@ fn user_feed_lifecycle_preserves_sync_evidence() -> Result<()> {
         })
     })?);
     let completed = request("GET", detail, "", b"").1;
-    assert_eq!(completed["covered_count"], 24);
-    assert_eq!(completed["source_rtt_ms"], 11);
+    assert_eq!(completed.get("covered_count"), Some(&json!(24)));
+    assert_eq!(completed.get("source_rtt_ms"), Some(&json!(11)));
     assert_eq!(request("POST", sync, origin, period).0, 202);
     // The existing archive is replayed without a network read.
-    assert!(api.run_next_with(|_| panic!("expected the archived page"))?);
+    let mut replay_requests = 0;
+    assert!(api.run_next_with(|_| {
+        replay_requests += 1;
+        Err(CollectError::InvalidCoinbaseRequest)
+    })?);
+    assert_eq!(replay_requests, 0);
     for month in ["2024-03", "2024-04"] {
         assert_eq!(
             request(
@@ -826,8 +852,14 @@ fn user_feed_lifecycle_preserves_sync_evidence() -> Result<()> {
         Err(CollectError::RateLimited)
     })?);
     assert_eq!(attempts, 1);
-    assert_eq!(api.queue.list()?[0].state, "cancelled");
-    assert_eq!(request("GET", detail, "", b"").1["follow_state"], "stalled");
+    assert_eq!(
+        api.queue.list()?.first().map(|job| job.state.as_str()),
+        Some("cancelled")
+    );
+    assert_eq!(
+        request("GET", detail, "", b"").1.get("follow_state"),
+        Some(&json!("stalled"))
+    );
     assert_eq!(request("DELETE", item, origin, b"").0, 200);
     assert_eq!(request("GET", detail, "", b"").0, 404);
     assert_eq!(request("POST", feeds, origin, body.as_bytes()).0, 409);
@@ -839,14 +871,26 @@ fn user_feed_lifecycle_preserves_sync_evidence() -> Result<()> {
             .is_some()
     );
 
-    definition["id"] = json!("user-retained");
+    drop(definition.insert("id".into(), json!("user-retained")));
     assert_eq!(
-        request("POST", feeds, origin, definition.to_string().as_bytes()).0,
+        request(
+            "POST",
+            feeds,
+            origin,
+            serde_json::to_string(&definition)?.as_bytes()
+        )
+        .0,
         201
     );
     drop(api);
     let reopened = Queue::new(Connection::open(database)?)?;
-    assert_eq!(reopened.user_feeds()?[0].feed.id, "user-retained");
+    assert_eq!(
+        reopened
+            .user_feeds()?
+            .first()
+            .map(|user| user.feed.id.as_str()),
+        Some("user-retained")
+    );
     assert_eq!(reopened.list()?.len(), 6);
     assert_eq!(reopened.windows("user-fixture")?.len(), 1);
     Ok(())
