@@ -124,6 +124,11 @@ pub(crate) fn hyperliquid(
         return Err("mock Hyperliquid source timed out".into());
     }
     let step = feed.interval_minutes;
+    let available_through = if feed.id == "hl-eth-5m" {
+        (now / MINUTE_MS / step - 4) * step
+    } else {
+        i64::MAX
+    };
     let interval = Interval::ALL
         .into_iter()
         .find(|interval| interval.step_ms() as i64 == step * MINUTE_MS)
@@ -149,19 +154,19 @@ pub(crate) fn hyperliquid(
             .iter()
             .enumerate()
             .take_while(|(index, minute)| {
-                **minute / DAY == start / DAY && **minute == start + (*index as i64 + 1) * step
+                **minute / DAY == start / DAY
+                    && (**minute < available_through) == (start < available_through)
+                    && **minute == start + (*index as i64 + 1) * step
             })
             .count();
         let count = adjacent + 1;
         let end = start + i64::try_from(count)? * step;
         let path = directory.join(start.to_string());
-        let empty = if scheduled {
-            feed.id == "hl-eth-5m"
-        } else {
-            // Leave a few source gaps while retaining the last available day.
-            let (month_start, _) = period.bounds();
-            [3, 10, 17].contains(&((start - month_start) / DAY))
-        };
+        // The lagging source withholds recent observations even during a
+        // manual sync. Historical scenarios also have whole days without data.
+        let (month_start, _) = period.bounds();
+        let empty = start >= available_through
+            || (!scheduled && [3, 10, 17].contains(&((start - month_start) / DAY)));
         let result = mock::capture(
             &feed.instrument,
             Some(interval),
@@ -261,6 +266,11 @@ mod tests {
         );
         assert!(detail["source_rtt_ms"].as_i64().unwrap() > 0);
         assert!(detail["ingest_latency_p95_ms"].as_i64().unwrap() > 0);
+        let now = now_ms()?;
+        let current = Period::containing(now / MINUTE_MS)?;
+        let expected = api.registry.0["hl-eth-5m"].expected_at(current, now)?;
+        api.queue.enqueue("hl-eth-5m", current, expected.len())?;
+        assert!(api.run_next()?);
         api.run_scheduled(now_ms()?, || Ok(true))?;
         let (_, jobs) = get("/api/jobs");
         assert_eq!(jobs["mock"], true);

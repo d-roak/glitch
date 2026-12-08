@@ -77,8 +77,8 @@ cargo run --locked -p glitch-feeds -- serve config/data-feeds.toml state/feed-mo
 Build the dashboard with `pnpm --dir web build` first. The mock server uses
 local JSON and ZIP/CSV responses, seeds current-month syncs on an empty
 jobs database, and follows three Hyperliquid 5-minute feeds. The BTC feed
-gets closed buckets, the ETH feed stops receiving new buckets during its
-scheduled polls, and the SOL feed's scheduled requests time out. Historical
+gets closed buckets, the ETH feed withholds its four newest closed buckets,
+and the SOL feed's scheduled requests time out. Historical
 Hyperliquid syncs omit the 4th, 11th and 18th UTC days when present. Source
 RTT values model mock transport delays, and the dashboard calculates ingest
 latency and freshness from the recorded timestamps. Binance ZIP generation
