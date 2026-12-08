@@ -399,3 +399,151 @@ fn archive_control_event_invalidates_quotes_at_the_same_millisecond() {
     .unwrap();
     assert!(result.rows[0].pair.is_none());
 }
+
+fn paired_archive(root: &Path, fault: &str, late_price: &str) {
+    let quote = |coin, time, price| {
+        json!({"channel":"bbo","data":{
+            "coin":coin,"time":time,"bbo":[{"px":price,"sz":"1","n":1},
+                                          {"px":"110","sz":"2","n":1}]}
+        })
+    };
+    let records = [
+        (1000, "connected", json!({})),
+        (1010, "message", quote("BTC", 1005, "100")),
+        (1020, "message", quote("ETH", 1015, "101")),
+        (
+            1500,
+            if fault == "disconnect" {
+                "disconnect"
+            } else {
+                "message"
+            },
+            if fault == "disconnect" {
+                json!({"reason":"gap"})
+            } else {
+                json!({"channel":"pong"})
+            },
+        ),
+        (
+            1810,
+            "message",
+            quote(
+                "BTC",
+                if fault == "source" { 1004 } else { 1805 },
+                "102.125",
+            ),
+        ),
+        (1820, "message", quote("ETH", 1815, "103")),
+        (2001, "message", quote("BTC", 2000, late_price)),
+    ]
+    .map(|(received_ms, kind, payload)| {
+        json!({
+            "kind":kind,"received_ms":received_ms,
+            "monotonic_ns":received_ms * if fault == "clock" { 1000 } else { 1_000_000 },
+            "connection":1,"payload":payload
+        })
+        .to_string()
+            + "\n"
+    })
+    .concat();
+    write_archive(root, &records, 7);
+}
+
+fn pair_request() -> glitch_collect::ticks::lead_lag::PairRequest {
+    serde_json::from_value(json!({
+        "follower":"ETH","start_ms":1000,"end_ms":2000,
+        "max_quote_gap_ms":900,"max_source_age_ms":250,"max_clock_divergence_ms":10
+    }))
+    .unwrap()
+}
+
+#[test]
+fn paired_bbo_preserves_async_clocks_and_exact_midpoints() {
+    use glitch_collect::ticks::lead_lag::read_pair;
+    for late_price in ["104", "109"] {
+        let dir = tempfile::tempdir().unwrap();
+        paired_archive(dir.path(), "", late_price);
+        let batch = read_pair(dir.path(), pair_request()).unwrap();
+        let quotes = batch.quotes.unwrap();
+        assert_eq!(quotes.btc.len(), 2);
+        assert_eq!(quotes.follower.len(), 2);
+        assert_eq!(quotes.btc[1].receipt_ms, 1810);
+        assert_eq!(quotes.btc[1].source_ms, 1805);
+        assert_eq!(quotes.btc[1].midpoint, "106.0625");
+        assert_eq!(quotes.follower[1].receipt_ms, 1820);
+        assert_eq!(quotes.max_receipt_age_ms, 5);
+    }
+}
+
+#[test]
+fn paired_bbo_rejects_bad_requests_and_withholds_discontinuous_windows() {
+    use glitch_collect::ticks::lead_lag::{Follower, PairRequest, read_pair};
+    let dir = tempfile::tempdir().unwrap();
+    paired_archive(dir.path(), "disconnect", "104");
+    let request = pair_request();
+    let mut invalid = serde_json::to_value(request).unwrap();
+    invalid["unexpected"] = json!(1);
+    assert!(serde_json::from_value::<PairRequest>(invalid).is_err());
+    assert!(
+        read_pair(
+            dir.path(),
+            PairRequest {
+                start_ms: 2000,
+                ..request
+            }
+        )
+        .is_err()
+    );
+    assert!(
+        read_pair(
+            dir.path(),
+            PairRequest {
+                end_ms: 5001,
+                ..request
+            }
+        )
+        .is_err()
+    );
+    assert!(
+        read_pair(
+            dir.path(),
+            PairRequest {
+                follower: Follower::Sol,
+                ..request
+            }
+        )
+        .is_err()
+    );
+    assert!(read_pair(dir.path(), request).unwrap().quotes.is_none());
+}
+
+#[test]
+fn paired_bbo_checks_clock_and_quote_coverage_on_both_streams() {
+    use glitch_collect::ticks::lead_lag::read_pair;
+    for fault in ["clock", "source"] {
+        let dir = tempfile::tempdir().unwrap();
+        paired_archive(dir.path(), fault, "104");
+        assert!(
+            read_pair(dir.path(), pair_request())
+                .unwrap()
+                .quotes
+                .is_none(),
+            "{fault}"
+        );
+    }
+    let dir = tempfile::tempdir().unwrap();
+    paired_archive(dir.path(), "", "104");
+    let request = pair_request();
+    for limits in [
+        glitch_collect::ticks::lead_lag::PairRequest {
+            max_quote_gap_ms: 799,
+            ..request
+        },
+        glitch_collect::ticks::lead_lag::PairRequest {
+            max_source_age_ms: 194,
+            ..request
+        },
+    ] {
+        assert!(read_pair(dir.path(), limits).unwrap().quotes.is_none());
+    }
+}

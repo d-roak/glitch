@@ -355,7 +355,7 @@ pub fn verify_archive(capture: &Path) -> Result<VerifiedArchive, ArchiveError> {
 
 pub(super) fn scan_archive(
     capture: &Path,
-    scope: Option<(&str, u64)>,
+    scope: Option<(&[&str], u64)>,
     visit: &mut Visitor<'_>,
 ) -> Result<VerifiedArchive, ArchiveError> {
     let capture = std::path::absolute(capture)?;
@@ -374,7 +374,11 @@ pub(super) fn scan_archive(
     )?;
     validate_declaration(&declaration, &summary)?;
     require(
-        scope.is_none_or(|(coin, _)| declaration.coins.iter().any(|declared| declared == coin)),
+        scope.is_none_or(|(coins, _)| {
+            coins
+                .iter()
+                .all(|coin| declaration.coins.iter().any(|declared| declared == coin))
+        }),
         "requested market was not declared in the archive",
     )?;
     require(

@@ -204,7 +204,8 @@ pub fn sample_archive(capture: &Path, plan: &SamplingPlan) -> Result<SampledArch
     };
     // A zero cutoff: sampling only needs the coin declared. Endpoints past the
     // capture end stay visible as missing pairs.
-    let archive = scan_archive(capture, Some((&plan.coin, 0)), &mut |event| {
+    let coins = [plan.coin.as_str()];
+    let archive = scan_archive(capture, Some((&coins, 0)), &mut |event| {
         sampler.observe(event)
     })?;
     let rows = plan

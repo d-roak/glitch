@@ -222,7 +222,7 @@ fn level(row: &Value) -> Result<Level, ArchiveError> {
     })
 }
 
-fn decode_book<const N: usize>(data: &Value) -> Result<Option<Book<N>>, ArchiveError> {
+pub(super) fn decode_book<const N: usize>(data: &Value) -> Result<Option<Book<N>>, ArchiveError> {
     let (bids, asks) = if N == 1 {
         let pair = data
             .get("bbo")
@@ -287,7 +287,8 @@ pub fn replay_order_flow<const N: usize>(
     let start = cutoff - request.width_ms;
     let mut segment: Option<Segment<N>> = None;
     let mut past_cutoff = false;
-    let archive = scan_archive(capture, Some((request.coin, cutoff)), &mut |mut event| {
+    let coins = [request.coin];
+    let archive = scan_archive(capture, Some((&coins, cutoff)), &mut |mut event| {
         past_cutoff |= event.received_ms > cutoff;
         if past_cutoff {
             return Ok(());
