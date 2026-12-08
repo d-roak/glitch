@@ -198,3 +198,65 @@ fn rejects_changed_evaluator_and_concurrent_append_without_overwriting() {
     ));
     assert_eq!(registry.records(Table::RunEvents).unwrap().len(), 3);
 }
+
+#[test]
+#[allow(clippy::indexing_slicing)]
+fn persists_versioned_engine_metrics_and_period_returns() {
+    use glitch_engine::contract::EngineResult;
+    use glitch_stats::metrics::{MetricContext, MetricRegistry};
+
+    let dir = tempfile::tempdir().unwrap();
+    let (catalog, paths, mut cells) = fixture(dir.path());
+    cells.truncate(1);
+    let providers = MetricRegistry::baseline();
+    let specs = providers.specs();
+    cells.first_mut().unwrap().config = json!({"providers": specs, "equity_unit": "USDC"});
+    let registry = Registry::open_rw(&dir.path().join("registry")).unwrap();
+    let study = declare_study(&registry, 30, HASH, &cells).unwrap();
+    let result = EngineResult::from_json(
+        br#"{
+        "spec":{"engine":"candle_perp_v1","costs":{"fee_bps_taker":"10","slippage_bps":"0",
+            "funding_policy":"credit_and_debit","taker_delay_ms":0,"regime_tag":null},
+            "terminal_policy":"last_covered_open_after_boundary_funding_no_new_entry",
+            "reconciliation_tolerance":"0","seed":null},
+        "ledger":{"equity":[{"effective_ms":10,"equity":"100"},{"effective_ms":20,"equity":"100"}],
+            "events":[],"censored_positions":[]},
+        "reconciliation":{"tolerance":"0","equity_change":"0","ledger_change":"0"}
+    }"#,
+    )
+    .unwrap();
+    run_study(
+        &registry,
+        study,
+        HASH,
+        &catalog,
+        &[("btc".into(), paths)].into(),
+        |input| {
+            let specs =
+                serde_json::from_value::<Vec<_>>(input.cell.config["providers"].clone()).unwrap();
+            let context = MetricContext {
+                equity_unit: input.cell.config["equity_unit"].as_str().unwrap(),
+            };
+            Outcome::from_engine_result(&providers, &specs, &result, &context).unwrap()
+        },
+    )
+    .unwrap();
+    let events = export(&registry);
+    let event = events.first().unwrap();
+    assert_eq!(event["live_execution_eligible"], false);
+    let metrics = &event["outcome"]["metrics"]["engine_metrics_v1"];
+    assert_eq!(
+        metrics["period_returns_provider"],
+        json!({"name":"period_returns","version":1})
+    );
+    assert_eq!(
+        metrics["period_returns"],
+        json!([{"start_ms":10,"end_ms":20,"value":"0"}])
+    );
+    let rows = metrics["metrics"].as_array().unwrap();
+    assert!(rows.iter().any(
+        |row| row["provider"] == json!({"name":"pnl_net","version":1})
+            && row["metric"]["name"] == "pnl_net"
+            && row["metric"]["value"] == "0"
+    ));
+}

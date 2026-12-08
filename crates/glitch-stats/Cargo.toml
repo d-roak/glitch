@@ -10,6 +10,8 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+glitch-engine = { path = "../glitch-engine", version = "=0.1.0" }
+glitch-num = { path = "../glitch-num", version = "=0.1.0" }
 rand_chacha = { version = "0.9", default-features = false }
 serde = { version = "1.0", features = ["derive"] }
 thiserror = "2"

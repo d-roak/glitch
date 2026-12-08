@@ -229,6 +229,8 @@ dependencies = [
 name = "glitch-stats"
 version = "0.1.0"
 dependencies = [
+ "glitch-engine",
+ "glitch-num",
  "rand_chacha",
  "serde",
  "thiserror",
