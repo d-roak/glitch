@@ -46,11 +46,33 @@ limit stops subsequent reads, including logs when it occurred during quoting.
 This is one-block fixture coverage. The logs do not establish execution costs
 or confirm the simulated quotes.
 
-The next steps are a bounded HTTPS transport with public-address validation,
-operator configuration and registry integration, live swap-log collection,
-gas-cost accounting, and shared market API/dashboard wiring. Public AMM
-work needs exact tick traversal and reference tests for concentrated
-liquidity before v2 constant-product support. Hooks and other curves have no
-implementation here. Solana would need its own read transport, slot and
-commitment semantics, program-specific account and simulation decoders, and
-separate fee accounting.
+## Concentrated-liquidity replay
+
+The same mock route includes a `concentrated_pool` object for a synthetic
+ETH/USDC pool. It carries the comparison block and source timestamp. The
+fixture supplies predecoded active liquidity, the current Q96 square-root
+price and two ordered boundaries in each direction. The replay uses the
+directional rounding of [Uniswap v3 swap steps](https://github.com/Uniswap/v3-core/blob/v1.0.0/contracts/libraries/SwapMath.sol)
+and applies signed liquidity changes when it crosses a boundary. The amount
+and fee tests include [published Uniswap vectors](https://github.com/Uniswap/v3-core/blob/v1.0.0/test/SwapMath.spec.ts).
+
+Each side reports finite exact-input samples and cumulative depth at the
+supplied boundaries. Depth and quote amounts are decimal strings in atomic
+units of the stated tokens. Input includes the pool fee, and the fee total is
+also reported in input-token units. Square-root prices are Q96 values in
+token1/token0 order (WETH/USDC in raw units). A sample that needs price data
+outside the fixture window returns `tick_window_exhausted`. Gas is
+unavailable.
+
+A live v3 adapter still needs pool identity checks and block-pinned
+`slot0`, `liquidity`, `tickBitmap` and `ticks` reads, plus TickMath.
+Its path must supply every swap-loop target in range, including
+uninitialized bitmap-word boundaries, because skipping a step can change
+integer rounding. This fixture has no on-chain state coverage.
+
+Further work includes exact on-chain v2 reserves and pricing, bounded HTTPS
+transport, operator configuration, live swap logs, gas costs and shared
+market API and dashboard integration. Hooks and other curves are outside
+this scope. Solana would need its own read transport, slot and commitment
+semantics, program-specific account and simulation decoders, and separate
+fee accounting.

@@ -2,6 +2,7 @@
 //! The HTTP route uses only the offline transport.
 
 mod swaps;
+mod v3;
 
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -309,10 +310,11 @@ const MOCK_DIRECTIONS: [(&str, &str, &[u128]); 2] = [
 ];
 
 pub(crate) fn mock_quotes() -> crate::http::Response {
-    match mock_batch().map(|batch| json!(batch)) {
-        Ok(Value::Object(mut body)) => {
+    match mock_batch().and_then(|batch| Ok((json!(batch), v3::mock_view(&batch)?))) {
+        Ok((Value::Object(mut body), v3)) => {
             body.extend([
                 ("label".into(), json!("MOCK DATA")),
+                ("concentrated_pool".into(), v3),
                 ("live_eligible".into(), json!(false)),
                 ("pair".into(), json!("ETH/USDC")),
                 ("token_decimals".into(), json!({ (ETH): 18, (USDC): 6 })),
