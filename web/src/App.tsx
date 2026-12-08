@@ -15,15 +15,20 @@ import { createFeedsClient, type FeedDetail as Detail, type FeedSummary, type He
 import { formatAge, isActiveJob } from "@/lib/feed-format"
 import { AddFeed } from "./add-feed"
 import { FeedsPage } from "./feeds-page"
+import { labPath, labTitles } from "@/lib/lab-api"
 import { JobsPage } from "./jobs-page"
 
+const LabPage = lazy(() => import("./lab-page").then(module => ({ default: module.LabPage })))
 const FeedDetail = lazy(() => import("./feed-detail").then(module => ({ default: module.FeedDetail })))
 const api = createFeedsClient()
 const nav = [
   { title: "Feeds", icon: Database, href: "/feeds", spa: true },
-  { title: "Studies", icon: FlaskConical, href: "/studies/" },
-  { title: "Runs", icon: Terminal, href: "/studies/runs" },
-  { title: "Ledger", icon: ScrollText, href: "/studies/ledger" },
+  { title: "Studies", icon: FlaskConical, href: "/studies", spa: true },
+  { title: "Runs", icon: Terminal, href: "/runs", spa: true },
+  { title: "Ledger", icon: ScrollText, href: "/ledger", spa: true },
+  { title: "Compare", icon: ListChecks, href: "/compare", spa: true },
+  { title: "Series quality", icon: Activity, href: "/series-quality", spa: true },
+  { title: "Maker competition", icon: Activity, href: "/maker-competition", spa: true },
   { title: "Jobs", icon: ListChecks, href: "/jobs", spa: true },
 ]
 
@@ -60,7 +65,8 @@ export default function App() {
   const id = feedId(path)
   const currentDetail = detailResult?.id === id && detailResult?.period === period ? detailResult : null
   const jobsPage = path === "/jobs" || path === "/jobs/"
-  const title = jobsPage ? "Jobs" : "Feeds"
+  const research = labPath(path)
+  const title = research ? labTitles[research] : jobsPage ? "Jobs" : "Feeds"
 
   useEffect(() => {
     const onPop = () => setPath(window.location.pathname)
@@ -69,6 +75,7 @@ export default function App() {
   }, [])
 
   useEffect(() => {
+    if (research) return
     let closed = false
     let timer: ReturnType<typeof setTimeout> | undefined
     let shouldPoll = false
@@ -105,7 +112,7 @@ export default function App() {
     }
     void load()
     return () => { closed = true; clearTimeout(timer) }
-  }, [period, id, revision])
+  }, [period, id, revision, research])
 
   function navigate(href: string) {
     window.history.pushState(null, "", href)
@@ -130,7 +137,7 @@ export default function App() {
 
   return (
     <TooltipProvider>
-      <SidebarProvider style={{ "--sidebar-width": "11rem" } as CSSProperties}>
+      <SidebarProvider style={{ "--sidebar-width": "13rem" } as CSSProperties}>
         <Sidebar>
           <SidebarHeader className="flex-row items-center gap-2 px-4 py-4 font-semibold">
             <Activity className="size-4" aria-hidden="true" /> Glitch
@@ -165,12 +172,13 @@ export default function App() {
             <Breadcrumb><BreadcrumbList><BreadcrumbItem><BreadcrumbPage>{title}</BreadcrumbPage></BreadcrumbItem></BreadcrumbList></Breadcrumb>
             <div className="ml-auto flex flex-wrap items-center gap-2">
               <span data-dashboard-host className="hidden text-xs text-muted-foreground sm:inline">{window.location.host}</span>
-              <Badge variant="outline">{loadError || snapshot?.errors.length ? "API error" : stalled.length ? "Stalled feeds" : snapshot ? "Research only" : "Loading"}</Badge>
+              <Badge variant="outline">{research ? "Research only" : loadError || snapshot?.errors.length ? "API error" : stalled.length ? "Stalled feeds" : snapshot ? "Research only" : "Loading"}</Badge>
               <Badge variant="outline">Live eligibility: false</Badge>
             </div>
           </header>
           <section className="grid min-w-0 gap-4 p-3 sm:p-5" aria-labelledby="page-title">
-            <h1 id="page-title" className="text-2xl font-semibold tracking-tight">{jobsPage ? "Jobs" : "Data feeds"}</h1>
+            <h1 id="page-title" className="text-2xl font-semibold tracking-tight">{research ? title : jobsPage ? "Jobs" : "Data feeds"}</h1>
+            {research ? <Suspense fallback={<Skeleton className="h-64 w-full" />}><LabPage key={research} path={research} /></Suspense> : <>
             {snapshot?.banner && <Alert><AlertTitle>DEMO DATA</AlertTitle><AlertDescription>{snapshot.banner}</AlertDescription></Alert>}
             {stalled.length > 0 && <Alert variant="destructive">
               <CircleAlert aria-hidden="true" /><AlertTitle>Stalled feeds</AlertTitle>
@@ -197,6 +205,7 @@ export default function App() {
                 open={id => navigate(`/feeds/${encodeURIComponent(id)}`)}
                 sync={id => void mutate(id, async () => { const result = await api.sync(id, period); return `Sync accepted as job #${result.job_id}.` })} />
             ))}
+            </>}
           </section>
           {id && <Suspense fallback={<p role="status" className="p-4 text-sm">Opening feed detail…</p>}><FeedDetail id={id} detail={currentDetail?.data ?? null} loading={!currentDetail && !loadError}
             error={currentDetail?.error ?? loadError} close={() => navigate("/feeds")}

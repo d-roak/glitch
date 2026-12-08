@@ -30,3 +30,13 @@ If you are developing a production application, we recommend enabling type-aware
 ```
 
 See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
+
+### Lab reports
+
+Start `glitch-lab serve` with `--web-dir web/dist` to open Studies, Runs,
+Ledger, Compare, Series quality and Maker competition in the dashboard.
+The matching read-only `/api/lab/` endpoints serve the same registry
+snapshot and optional reports. Run links and the hypothesis funnel still
+open the legacy views. Starting Lab without a web bundle keeps the legacy
+HTML available. The standalone SPA shows labelled synthetic examples when the
+Lab API is absent and shows an unavailable state for unconfigured reports.
