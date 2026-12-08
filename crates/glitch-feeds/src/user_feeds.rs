@@ -1,4 +1,5 @@
 use glitch_collect::binance::{SPOT_SYMBOL_PATTERN, USD_M_SYMBOLS, valid_spot_symbol};
+use glitch_collect::hyperliquid_history::MARKETS;
 use rusqlite::{OptionalExtension, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -14,6 +15,7 @@ pub(crate) const COINBASE: &str = "coinbase_candles";
 pub(crate) const BINANCE: &str = "binance_klines";
 const BINANCE_USD_M: &str = "binance_usd_m_klines";
 pub(crate) const UNISWAP: &str = "uniswap_v3";
+const HYPERLIQUID: &str = "hyperliquid_candles";
 const REST: &str = "rest_candles";
 const PAIR_PATTERN: &str = r"^[A-Z0-9]{1,16}[\-\/][A-Z0-9]{1,16}$";
 const POOL_PATTERN: &str = "^0x[0-9a-f]{40}$";
@@ -25,6 +27,7 @@ struct Connector {
     kind: &'static str,
     label: &'static str,
     endpoint: &'static str,
+    mock_only: bool,
     custom: Option<(&'static str, WireFormat)>,
     fetcher: FetcherName,
     instrument: Instrument,
@@ -84,6 +87,7 @@ const CONNECTORS: &[Connector] = &[
         fetcher: FetcherName::CoinbaseCandles,
         label: "Coinbase Exchange",
         endpoint: "https://api.exchange.coinbase.com",
+        mock_only: false,
         custom: None,
         instrument: Instrument::Listed(&["BTC-USD", "ETH-USD"]),
         intervals: &[1, 60],
@@ -95,6 +99,7 @@ const CONNECTORS: &[Connector] = &[
         fetcher: FetcherName::BinanceKlines,
         label: "Binance Spot",
         endpoint: "https://data.binance.vision",
+        mock_only: false,
         custom: None,
         instrument: Instrument::BinanceSpot,
         intervals: BINANCE_INTERVALS,
@@ -106,6 +111,7 @@ const CONNECTORS: &[Connector] = &[
         fetcher: FetcherName::UniswapV3,
         label: "Uniswap v3",
         endpoint: "",
+        mock_only: true,
         custom: Some(("Subgraph HTTPS endpoint", WireFormat::Uniswap)),
         instrument: Instrument::Pool,
         intervals: &[1440],
@@ -117,6 +123,7 @@ const CONNECTORS: &[Connector] = &[
         fetcher: FetcherName::RestCandles,
         label: "Generic REST candles",
         endpoint: "",
+        mock_only: true,
         custom: Some(("REST HTTPS endpoint", WireFormat::Rest)),
         instrument: Instrument::Pair,
         intervals: &[60, 1440],
@@ -128,11 +135,24 @@ const CONNECTORS: &[Connector] = &[
         fetcher: FetcherName::BinanceUsdMKlines,
         label: "Binance USD-M",
         endpoint: "https://data.binance.vision",
+        mock_only: false,
         custom: None,
         instrument: Instrument::Listed(USD_M_SYMBOLS),
         intervals: BINANCE_INTERVALS,
         earliest: "2019-09-08",
         terms: Some(BINANCE_TERMS),
+    },
+    Connector {
+        kind: HYPERLIQUID,
+        fetcher: FetcherName::MockHyperliquid,
+        label: "Hyperliquid perpetual candles",
+        endpoint: "https://api.hyperliquid.xyz/info",
+        mock_only: true,
+        custom: None,
+        instrument: Instrument::Listed(MARKETS),
+        intervals: &[1, 5, 15, 60, 240, 1440],
+        earliest: "2023-01-01",
+        terms: None,
     },
 ];
 
@@ -152,8 +172,9 @@ impl Create {
     pub fn valid(&self, mock: bool) -> bool {
         CONNECTORS.iter().any(|connector| {
             self.connector == connector.kind
+                && (mock || !connector.mock_only)
                 && if connector.custom.is_some() {
-                    mock && self.endpoint.as_deref().is_some_and(valid_endpoint)
+                    self.endpoint.as_deref().is_some_and(valid_endpoint)
                 } else {
                     self.endpoint.is_none()
                 }
@@ -179,6 +200,9 @@ impl Create {
             return format.sample(&self.instrument, self.interval_minutes, start);
         }
         match self.connector.as_str() {
+            HYPERLIQUID => {
+                crate::mock::hyperliquid_sample(&self.instrument, self.interval_minutes, start)
+            }
             COINBASE => {
                 use glitch_collect::coinbase::{Backfill, normalize};
                 let product = self.instrument.parse()?;
@@ -228,7 +252,7 @@ pub(crate) struct Edit {
 }
 
 pub(crate) fn connectors(mock: bool) -> Value {
-    let connectors: Vec<_> = CONNECTORS.iter().filter(|connector| mock || connector.custom.is_none()).map(|connector| {
+    let connectors: Vec<_> = CONNECTORS.iter().filter(|connector| mock || !connector.mock_only).map(|connector| {
         let terms_notice = connector.terms.map(|version| json!({
             "version": version,
             "text": "Binance Vision data is for specified noncommercial uses. Review the dataset license and Binance Terms of Use before collecting data.",
@@ -270,7 +294,7 @@ pub(crate) fn connectors(mock: bool) -> Value {
 pub(crate) fn migrate(db: &mut rusqlite::Connection) -> Result<()> {
     let tx = db.transaction()?;
     let version: i64 = tx.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    if version >= 4 {
+    if version >= 5 {
         tx.commit()?;
         return Ok(());
     }
@@ -304,6 +328,10 @@ pub(crate) fn migrate(db: &mut rusqlite::Connection) -> Result<()> {
                        AND interval_minutes IN (1,5,15,60,240,1440)
                        AND terms_acceptance IS 'binance-vision-v1')
                     OR
+                    (connector='hyperliquid_candles' AND endpoint IS NULL
+                       AND instrument IN ('BTC','ETH','SOL','HYPE','xyz:GOLD','xyz:CL','xyz:XYZ100','xyz:NVDA')
+                       AND interval_minutes IN (1,5,15,60,240,1440) AND terms_acceptance IS NULL)
+                    OR
                     (connector='uniswap_v3' AND substr(instrument, 1, 2)='0x' AND length(instrument)=42
                        AND substr(instrument, 3) NOT GLOB '*[^a-f0-9]*' AND interval_minutes=1440
                        AND terms_acceptance IS NULL AND endpoint IS NOT NULL)
@@ -328,7 +356,7 @@ pub(crate) fn migrate(db: &mut rusqlite::Connection) -> Result<()> {
          DROP TABLE user_feeds;
          ALTER TABLE user_feeds_next RENAME TO user_feeds;"
     ))?;
-    tx.pragma_update(None, "user_version", 4)?;
+    tx.pragma_update(None, "user_version", 5)?;
     tx.commit()?;
     Ok(())
 }

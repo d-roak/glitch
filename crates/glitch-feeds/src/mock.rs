@@ -10,6 +10,7 @@ use crate::{
     coverage::{DAY, Feed},
     freshness::{FetchedWindow, MINUTE_MS},
     queue::{Capabilities, LiveCapability, Work},
+    user_feeds::PREFIX,
 };
 
 const MARKER: &str = ".glitch-mock";
@@ -102,14 +103,49 @@ fn check_tree(path: &Path, root: bool) -> Result<()> {
 }
 
 pub(crate) fn capabilities(feed: &Feed) -> Capabilities {
+    let managed = feed.id.starts_with(PREFIX);
     Capabilities {
-        live: LiveCapability::Poll,
+        live: if managed {
+            LiveCapability::None
+        } else {
+            LiveCapability::Poll
+        },
         poll_offset_ms: feed.keep_fresh.map(|_| 5_000),
         history_start: Some(feed.start.clone()),
         page_size: None,
         request_budget: None,
-        empty_windows: true,
+        empty_windows: !managed,
     }
+}
+
+fn hyperliquid_interval(minutes: i64) -> Result<Interval> {
+    let step = u64::try_from(minutes)? * MINUTE_MS as u64;
+    Interval::ALL
+        .into_iter()
+        .find(|interval| interval.step_ms() == step)
+        .ok_or_else(|| "unsupported Hyperliquid interval".into())
+}
+
+pub(crate) fn hyperliquid_sample(
+    market: &str,
+    minutes: i64,
+    start: i64,
+) -> Result<serde_json::Value> {
+    let interval = hyperliquid_interval(minutes)?;
+    let page = mock::candle_sample(market, interval, u64::try_from(start * MINUTE_MS)?)?;
+    let rows: Vec<_> = page
+        .candles()
+        .iter()
+        .map(|row| {
+            serde_json::json!({
+                "start_ms": row.start_ms, "end_ms": row.end_ms,
+                "open": row.open.to_canonical_string(), "high": row.high.to_canonical_string(),
+                "low": row.low.to_canonical_string(), "close": row.close.to_canonical_string(),
+                "volume": row.volume.to_canonical_string(), "trades": row.trades,
+            })
+        })
+        .collect();
+    Ok(serde_json::json!(rows))
 }
 
 pub(crate) fn hyperliquid(
@@ -129,15 +165,22 @@ pub(crate) fn hyperliquid(
     } else {
         i64::MAX
     };
-    let interval = Interval::ALL
-        .into_iter()
-        .find(|interval| interval.step_ms() as i64 == step * MINUTE_MS)
-        .ok_or("unsupported Hyperliquid interval")?;
-    let directory = root
-        .join("feeds/hyperliquid")
-        .join(&feed.id)
-        .join(work.job.id.to_string());
+    let interval = hyperliquid_interval(step)?;
+    let managed = feed.id.starts_with(PREFIX);
+    let feed_directory = root.join("feeds/hyperliquid").join(&feed.id);
+    let directory = feed_directory.join(work.job.id.to_string());
     fs::create_dir_all(&directory)?;
+    let mut remaining_bytes = if managed {
+        let used = archive_size(&feed_directory)?;
+        Some(
+            feed.byte_budget
+                .ok_or("missing Hyperliquid archive budget")?
+                .checked_sub(used)
+                .ok_or("Hyperliquid archive exceeds the feed byte budget")?,
+        )
+    } else {
+        None
+    };
     let buckets = match work.job.scheduled_bucket_end_ms {
         Some(close) => vec![close / MINUTE_MS - step],
         None => feed
@@ -167,7 +210,15 @@ pub(crate) fn hyperliquid(
         // manual sync. Historical scenarios also have whole days without data.
         let (month_start, _) = period.bounds();
         let empty = start >= available_through
-            || (!scheduled && [3, 10, 17].contains(&((start - month_start) / DAY)));
+            || (!managed && !scheduled && [3, 10, 17].contains(&((start - month_start) / DAY)));
+        let staging = if managed {
+            Some(tempfile::tempdir_in(&directory)?)
+        } else {
+            None
+        };
+        let capture_path = staging
+            .as_ref()
+            .map_or_else(|| path.clone(), |temp| temp.path().join("page"));
         let result = mock::capture(
             &feed.instrument,
             Some(interval),
@@ -176,12 +227,19 @@ pub(crate) fn hyperliquid(
                 u64::try_from(end * MINUTE_MS)?,
             )?,
             u64::try_from(now)?,
-            &path,
+            &capture_path,
             empty,
         );
         match result {
             Err(CaptureError::History(HistoryError::Coverage)) if empty => {}
             other => other?,
+        }
+        if let Some(budget) = &mut remaining_bytes {
+            *budget = budget
+                .checked_sub(crate::coinbase::archive_bytes(&capture_path)?)
+                .ok_or("Hyperliquid archive exceeds the feed byte budget")?;
+            fs::rename(capture_path, &path)?;
+            File::open(&directory)?.sync_all()?;
         }
         let (retrieved, rtt) = mock::receipt(&path)?;
         (work.record_window)(FetchedWindow {
@@ -196,6 +254,20 @@ pub(crate) fn hyperliquid(
         remaining = remaining.get(count..).ok_or("invalid mock page length")?;
     }
     Ok(())
+}
+
+fn archive_size(path: &Path) -> Result<u64> {
+    fs::read_dir(path)?.try_fold(0_u64, |total, entry| {
+        let entry = entry?;
+        let size = match entry.file_type()? {
+            kind if kind.is_dir() => archive_size(&entry.path())?,
+            kind if kind.is_file() => entry.metadata()?.len(),
+            _ => return Err("unexpected entry in Hyperliquid archive".into()),
+        };
+        total
+            .checked_add(size)
+            .ok_or_else(|| "archive byte count overflow".into())
+    })
 }
 
 pub(crate) fn backtest_path(id: &str) -> std::path::PathBuf {

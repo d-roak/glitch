@@ -254,7 +254,8 @@ impl Feed {
             FetcherName::CoinbaseCandles => ("coinbase-exchange", "coinbase"),
             FetcherName::UniswapV3 => ("uniswap-v3", "uniswap"),
             FetcherName::RestCandles => ("rest-candles", "rest"),
-            FetcherName::Noop | FetcherName::MockHyperliquid => {
+            FetcherName::MockHyperliquid => ("hyperliquid-info", "hyperliquid"),
+            FetcherName::Noop => {
                 unreachable!("not a managed connector")
             }
         };
