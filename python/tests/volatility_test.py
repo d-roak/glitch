@@ -1,9 +1,10 @@
 from dataclasses import replace
 from decimal import Decimal, localcontext
-from math import log, sqrt
+from math import erfc, log, sqrt
 
 import pytest
 from glitch.models.volatility import (
+    MINUTE_MS,
     Asset,
     MinuteClose,
     Source,
@@ -92,3 +93,64 @@ def test_forecast_does_not_depend_on_callers_decimal_context() -> None:
     expected = forecasts(observations)
     with localcontext(prec=1):
         assert forecasts(observations) == expected
+
+
+def test_paired_loss_comparison_preserves_minute_spacing() -> None:
+    prices = [100] * 61
+    # The isolated jump leaves the trailing window after 60 minutes, creating
+    # a gap in the common sample before the later varying-price segment.
+    prices.extend([103] * 65)
+    prices.extend(103 + (index % 7) for index in range(50))
+    tape = tuple(MinuteClose(index * MINUTE_MS, Decimal(price)) for index, price in enumerate(prices))
+    report = benchmark(Asset.BTC, Source.SYNTHETIC, tape)
+    assert report.paired is not None
+    trailing, ewma = report.trials
+    assert ewma.qlike is not None and trailing.qlike is not None
+    assert ewma.mse is not None and trailing.mse is not None
+    assert report.paired.scored == trailing.scored == ewma.scored == 108
+    assert report.paired.qlike.mean_difference == pytest.approx(ewma.qlike - trailing.qlike)
+    assert report.paired.mse.mean_difference == pytest.approx(ewma.mse - trailing.mse)
+    differences: dict[int, float] = {}
+    for minute, (control, candidate) in enumerate(forecasts(tape)[:-1], start=60):
+        if control.variance and candidate.variance:
+            target = (prices[minute + 1] - prices[minute]) ** 2
+            differences[minute] = (target - candidate.variance) ** 2 - (target - control.variance) ** 2
+
+    # Bartlett's weighted covariance sum equals the sum of squared six-minute
+    # rolling sums divided by six, including the zero-padded boundaries.
+    average = sum(differences.values()) / len(differences)
+    centered = {minute: loss - average for minute, loss in differences.items()}
+    variance_sum = (
+        sum(
+            sum(centered.get(minute + offset, 0) for offset in range(6)) ** 2
+            for minute in range(min(centered) - 5, max(centered) + 1)
+        )
+        / 6
+    )
+    standard_error = sqrt(variance_sum) / len(centered)
+    statistic = average / standard_error
+    assert report.paired.mse.dm_statistic == pytest.approx(statistic)
+    assert report.paired.mse.p_value == pytest.approx(erfc(abs(statistic) / sqrt(2)))
+    assert report.paired.mse.interval_95 == pytest.approx(
+        (average - 1.959964 * standard_error, average + 1.959964 * standard_error)
+    )
+
+    for result in (report.paired.qlike, report.paired.mse):
+        assert result.interval_95 is not None
+        assert result.dm_statistic is not None
+        low, high = result.interval_95
+        assert low < result.mean_difference < high
+
+
+def test_paired_interval_is_unavailable_for_short_or_degenerate_samples() -> None:
+    short = benchmark(Asset.BTC, Source.SYNTHETIC, closes())
+    assert short.paired is not None
+    assert short.paired.qlike.interval_95 is None
+    assert short.paired.qlike.dm_statistic is None
+    constant = benchmark(Asset.ETH, Source.SYNTHETIC, closes(100))
+    assert constant.paired is not None
+    assert constant.paired.mse.mean_difference == 0
+    assert constant.paired.mse.interval_95 is None
+    assert constant.paired.mse.dm_statistic is None
+    flat = tuple(MinuteClose(index * MINUTE_MS, Decimal(100)) for index in range(100))
+    assert benchmark(Asset.SOL, Source.SYNTHETIC, flat).paired is None
