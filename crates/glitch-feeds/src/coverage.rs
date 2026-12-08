@@ -6,10 +6,12 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use crate::Result;
+use crate::{
+    Result,
+    freshness::{MINUTE_MS, Policy},
+};
 
 const DAY: i64 = 1440;
-const MINUTE_MS: i64 = 60_000;
 
 #[derive(Clone, Copy)]
 pub(crate) struct Period {
@@ -110,7 +112,11 @@ pub(crate) struct Feed {
     pub venue: String,
     instrument: String,
     dataset: Dataset,
-    interval_minutes: i64,
+    pub interval_minutes: i64,
+    #[serde(default = "default_lag")]
+    max_lag_intervals: i64,
+    #[serde(default = "default_stall")]
+    stall_intervals: i64,
     timezone: String,
     start: String,
     #[serde(default)]
@@ -121,23 +127,42 @@ pub(crate) struct Feed {
     parent: Option<String>,
 }
 
+const fn default_lag() -> i64 {
+    2
+}
+const fn default_stall() -> i64 {
+    5
+}
+
 impl Feed {
+    pub fn policy(&self) -> Policy {
+        Policy {
+            interval: self.interval_minutes,
+            static_archive: self.fetcher.is_none(),
+            follows: false,
+            max_lag_intervals: self.max_lag_intervals,
+            stall_intervals: self.stall_intervals,
+        }
+    }
+
     pub fn expected(&self, period: Period) -> Result<Vec<i64>> {
         let (start, end) = period.bounds();
         let lower = start.max(date(&self.start)?);
         Ok((lower..end)
             .step_by(usize::try_from(self.interval_minutes)?)
-            .filter(|minute| {
-                let time = minute % DAY;
-                let weekday = (minute / DAY + 3) % 7 + 1;
-                self.session.is_empty()
-                    || self.session.iter().any(|session| {
-                        session.weekdays.contains(&weekday)
-                            && time >= session.open_minute
-                            && time + self.interval_minutes <= session.close_minute
-                    })
-            })
+            .filter(|minute| self.in_session(*minute))
             .collect())
+    }
+
+    fn in_session(&self, minute: i64) -> bool {
+        let time = minute % DAY;
+        let weekday = (minute / DAY + 3) % 7 + 1;
+        self.session.is_empty()
+            || self.session.iter().any(|session| {
+                session.weekdays.contains(&weekday)
+                    && time >= session.open_minute
+                    && time + self.interval_minutes <= session.close_minute
+            })
     }
 
     pub fn read(&self, root: &std::path::Path) -> Result<BTreeSet<i64>> {
@@ -245,6 +270,8 @@ impl Registry {
                 || !valid_id(&feed.venue)
                 || feed.instrument.is_empty()
                 || feed.timezone != "UTC"
+                || !(1..=1440).contains(&feed.max_lag_intervals)
+                || !(feed.max_lag_intervals..=1440).contains(&feed.stall_intervals)
                 || !(1..=DAY).contains(&feed.interval_minutes)
                 || DAY % feed.interval_minutes != 0
                 || feed.session.iter().any(|s| {
@@ -293,12 +320,13 @@ impl Registry {
         Ok(Self(registry))
     }
 
-    pub fn covered(
+    pub fn coverage(
         &self,
         id: &str,
         period: Period,
+        now_ms: i64,
         read: impl FnOnce(&Feed) -> Result<BTreeSet<i64>>,
-    ) -> Result<Buckets> {
+    ) -> Result<ArchiveCoverage> {
         let feed = self.0.get(id).ok_or("unknown feed")?;
         let expected = feed.expected(period)?;
         let mut archive = feed;
@@ -307,15 +335,48 @@ impl Registry {
         }
         let evidence = read(archive)?;
         let step = usize::try_from(archive.interval_minutes)?;
-        let (covered, gaps) = expected.iter().copied().partition(|minute| {
-            (*minute..*minute + feed.interval_minutes)
+        let complete = |minute| {
+            (minute..minute + feed.interval_minutes)
                 .step_by(step)
                 .all(|part| evidence.contains(&part))
-        });
-        Ok(Buckets {
-            expected,
-            covered,
-            gaps,
+        };
+        let (covered, gaps) = expected
+            .iter()
+            .copied()
+            .partition(|minute| complete(*minute));
+        let since = date(&feed.start)?;
+        let mut clock_skew = false;
+        let mut latest = None;
+        let mut previous = None;
+        for minute in evidence.iter().rev() {
+            let start = minute - minute % feed.interval_minutes;
+            if start < since {
+                break;
+            }
+            if previous == Some(start) || !feed.in_session(start) {
+                continue;
+            }
+            previous = Some(start);
+            let close = (start + feed.interval_minutes).checked_mul(MINUTE_MS);
+            match close {
+                Some(close) if close <= now_ms && complete(start) => {
+                    latest = Some(close);
+                    break;
+                }
+                Some(close) if close <= now_ms => {}
+                _ if minute.saturating_mul(MINUTE_MS) <= now_ms
+                    && feed.dataset != Dataset::Candles => {}
+                _ => clock_skew = true,
+            }
+        }
+        Ok(ArchiveCoverage {
+            buckets: Buckets {
+                expected,
+                covered,
+                gaps,
+            },
+            latest,
+            clock_skew,
         })
     }
 }
@@ -325,4 +386,10 @@ pub(crate) struct Buckets {
     pub expected: Vec<i64>,
     pub covered: Vec<i64>,
     pub gaps: Vec<i64>,
+}
+
+pub(crate) struct ArchiveCoverage {
+    pub buckets: Buckets,
+    pub latest: Option<i64>,
+    pub clock_skew: bool,
 }

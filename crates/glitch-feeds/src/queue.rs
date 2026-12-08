@@ -1,9 +1,9 @@
 use std::sync::{Mutex, MutexGuard};
 
 use rusqlite::{Connection, OptionalExtension, params};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
-use crate::{Period, Result};
+use crate::{Period, Result, freshness::FetchedWindow};
 
 const COLUMNS: &str = "id, feed, period, state, buckets_done, buckets_total, error, created_at, started_at, finished_at";
 
@@ -55,6 +55,15 @@ impl Queue {
             ) STRICT;
             CREATE UNIQUE INDEX IF NOT EXISTS active_feed_jobs ON feed_jobs(feed, period)
                 WHERE state IN ('queued', 'running');
+            CREATE TABLE IF NOT EXISTS fetched_windows (
+                id INTEGER PRIMARY KEY,
+                job_id INTEGER NOT NULL REFERENCES feed_jobs(id),
+                start_minute INTEGER NOT NULL CHECK(start_minute >= 0),
+                end_minute INTEGER NOT NULL CHECK(end_minute > start_minute),
+                retrieved_at_ms INTEGER NOT NULL CHECK(retrieved_at_ms >= 0),
+                source_rtt_ms INTEGER NOT NULL CHECK(source_rtt_ms >= 0)
+            ) STRICT;
+            CREATE INDEX IF NOT EXISTS fetched_windows_job ON fetched_windows(job_id);
             UPDATE feed_jobs SET state='failed', error='worker interrupted', finished_at=unixepoch()
                 WHERE state='running';
         ")?;
@@ -121,6 +130,46 @@ impl Queue {
         )?)
     }
 
+    pub fn record_window(&self, job: &Job, interval: i64, window: FetchedWindow) -> Result<()> {
+        let (start, end) = Period::parse(&job.period)?.bounds();
+        if interval <= 0
+            || window.start < start
+            || window.end > end
+            || window.start >= window.end
+            || window.start % interval != 0
+            || window.end % interval != 0
+            || window.retrieved_at_ms < 0
+            || window.source_rtt_ms < 0
+        {
+            return Err("invalid fetched window".into());
+        }
+        // Keep the original timestamps even under clock skew. Readers flag skew instead of correcting it.
+        transition(self.db()?.execute(
+            "INSERT INTO fetched_windows (job_id, start_minute, end_minute, retrieved_at_ms, source_rtt_ms)
+             SELECT id, ?2, ?3, ?4, ?5 FROM feed_jobs WHERE id=?1 AND state='running'",
+            params![job.id, window.start, window.end, window.retrieved_at_ms, window.source_rtt_ms],
+        )?)
+    }
+
+    pub fn windows(&self, feed: &str) -> Result<Vec<FetchedWindow>> {
+        let db = self.db()?;
+        let mut query = db.prepare(
+            "SELECT w.start_minute, w.end_minute, w.retrieved_at_ms, w.source_rtt_ms
+             FROM fetched_windows w JOIN feed_jobs j ON j.id=w.job_id
+             WHERE j.feed=?1 ORDER BY w.id",
+        )?;
+        Ok(query
+            .query_map([feed], |row| {
+                Ok(FetchedWindow {
+                    start: row.get(0)?,
+                    end: row.get(1)?,
+                    retrieved_at_ms: row.get(2)?,
+                    source_rtt_ms: row.get(3)?,
+                })
+            })?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+
     pub fn list(&self) -> Result<Vec<Job>> {
         let db = self.db()?;
         let mut query = db.prepare(&format!("SELECT {COLUMNS} FROM feed_jobs ORDER BY id DESC"))?;
@@ -136,14 +185,48 @@ fn transition(changed: usize) -> Result<()> {
     }
 }
 
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum LiveCapability {
+    None,
+    Poll,
+    Stream,
+}
+
+#[derive(Serialize)]
+pub(crate) struct Capabilities {
+    pub live: LiveCapability,
+    pub poll_offset_ms: Option<u64>,
+}
+
+pub(crate) struct Work<'a> {
+    pub job: &'a Job,
+    pub progress: &'a dyn Fn(i64) -> Result<()>,
+    pub record_window: &'a dyn Fn(FetchedWindow) -> Result<()>,
+}
+
 pub(crate) trait Fetcher {
-    fn run(&self, job: &Job, progress: &dyn Fn(i64) -> Result<()>) -> Result<()>;
+    fn capabilities(&self) -> Capabilities;
+    fn run(&self, work: Work<'_>) -> Result<()>;
 }
 
 pub(crate) struct Noop;
 
 impl Fetcher for Noop {
-    fn run(&self, job: &Job, progress: &dyn Fn(i64) -> Result<()>) -> Result<()> {
+    fn capabilities(&self) -> Capabilities {
+        Capabilities {
+            live: LiveCapability::None,
+            poll_offset_ms: None,
+        }
+    }
+
+    fn run(&self, work: Work<'_>) -> Result<()> {
+        // A no-op cannot truthfully supply any successful fetch observations.
+        let Work {
+            job,
+            progress,
+            record_window: _record_window,
+        } = work;
         progress(job.buckets_total)
     }
 }

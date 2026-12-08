@@ -3,13 +3,18 @@ use std::{
     io::{self, Read, Write},
     net::{TcpListener, TcpStream},
     path::PathBuf,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::{Period, Queue, Registry, Result, coverage::valid_id, queue::Job};
+use crate::{
+    Period, Queue, Registry, Result,
+    coverage::{ArchiveCoverage, Feed, valid_id},
+    freshness::{Freshness, calculate},
+    queue::{Fetcher, Job, Noop},
+};
 
 const HEADER_LIMIT: usize = 8192;
 const BODY_LIMIT: usize = 1024;
@@ -136,6 +141,9 @@ impl Api {
                     .map(|job_id| (202, json!({"job_id": job_id})))
             }
             "GET" if body.is_empty() => {
+                if header.target == "/api/health" {
+                    return internal(self.health().map(|health| (200, health)));
+                }
                 if header.target == "/api/jobs" {
                     return internal(self.queue.list().map(|jobs| (200, json!({"jobs": jobs}))));
                 }
@@ -161,20 +169,68 @@ impl Api {
             return Ok(error(404, "unknown feed"));
         }
         let jobs = self.queue.list()?;
+        let now = now_ms()?;
         if let Some(id) = id {
-            return self.feed(id, period, &jobs, true).map(|feed| (200, feed));
+            return self
+                .feed(id, period, &jobs, true, now)
+                .map(|feed| (200, feed));
         }
         let feeds = self
             .registry
             .0
             .values()
             .filter(|feed| venue.is_none_or(|venue| feed.venue == venue))
-            .map(|feed| self.feed(&feed.id, period, &jobs, false))
+            .map(|feed| self.feed(&feed.id, period, &jobs, false, now))
             .collect::<Result<Vec<_>>>()?;
         Ok((200, json!({"feeds": feeds})))
     }
 
-    fn feed(&self, id: &str, period: Period, history: &[Job], detail: bool) -> Result<Value> {
+    fn health(&self) -> Result<Value> {
+        let now = now_ms()?;
+        let period = Period::parse("1970-01")?;
+        let mut feeds = Vec::new();
+        for feed in self
+            .registry
+            .0
+            .values()
+            .filter(|feed| feed.policy().follows)
+        {
+            let archive = self
+                .registry
+                .coverage(&feed.id, period, now, |archive| archive.read(&self.root))
+                .ok();
+            let freshness = self.freshness(feed, now, archive.as_ref())?;
+            feeds.extend(health_entry(&feed.id, &freshness));
+        }
+        Ok(json!({"feeds": feeds}))
+    }
+
+    fn freshness(
+        &self,
+        feed: &Feed,
+        now: i64,
+        archive: Option<&ArchiveCoverage>,
+    ) -> Result<Freshness> {
+        let windows = self.queue.windows(&feed.id)?;
+        let mut freshness = calculate(
+            feed.policy(),
+            now,
+            archive.and_then(|data| data.latest),
+            None,
+            &windows,
+        );
+        freshness.clock_skew |= archive.is_some_and(|data| data.clock_skew);
+        Ok(freshness)
+    }
+
+    fn feed(
+        &self,
+        id: &str,
+        period: Period,
+        history: &[Job],
+        detail: bool,
+        now: i64,
+    ) -> Result<Value> {
         let feed = self.registry.0.get(id).ok_or("unknown feed")?;
         let jobs: Vec<_> = history.iter().filter(|job| job.feed == id).collect();
         let period_label = period.to_string();
@@ -185,8 +241,8 @@ impl Api {
         // Coverage always comes from the current archive, including after a no-op job.
         let coverage = self
             .registry
-            .covered(id, period, |archive| archive.read(&self.root));
-        let state = match (latest, &coverage) {
+            .coverage(id, period, now, |archive| archive.read(&self.root));
+        let state = match (latest, coverage.as_ref().map(|data| &data.buckets)) {
             (Some("queued" | "running"), _) => "syncing",
             (Some("failed"), _) | (_, Err(_)) => "failed",
             (_, Ok(buckets)) if !buckets.expected.is_empty() && buckets.gaps.is_empty() => {
@@ -202,8 +258,14 @@ impl Api {
             ("status".into(), json!(state)),
             ("live_eligible".into(), json!(false)),
         ]);
+        let freshness = self.freshness(feed, now, coverage.as_ref().ok())?;
+        if let Value::Object(metrics) = serde_json::to_value(freshness)? {
+            value.extend(metrics);
+        }
+        let capabilities = feed.fetcher.map(|_| Noop.capabilities());
+        drop(value.insert("fetcher_capabilities".into(), json!(capabilities)));
         match coverage {
-            Ok(buckets) => {
+            Ok(ArchiveCoverage { buckets, .. }) => {
                 let covered = buckets.covered.len();
                 let expected = buckets.expected.len();
                 let fraction = if expected == 0 {
@@ -230,6 +292,18 @@ impl Api {
         }
         Ok(Value::Object(value))
     }
+}
+
+fn now_ms() -> Result<i64> {
+    Ok(i64::try_from(
+        SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis(),
+    )?)
+}
+
+fn health_entry(id: &str, freshness: &Freshness) -> Option<Value> {
+    matches!(freshness.follow_state, "lagging" | "stalled").then(|| json!({
+        "id": id, "follow_state": freshness.follow_state, "data_age_seconds": freshness.data_age_seconds,
+    }))
 }
 
 fn query_parameters(query: &str, allow_venue: bool) -> Option<(Period, Option<&str>)> {
@@ -354,4 +428,37 @@ fn reply(stream: &mut TcpStream, (code, body): Response) -> io::Result<()> {
         X-Content-Type-Options: nosniff\r\n\r\n{body}",
         body.len()
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::freshness::Policy;
+
+    #[test]
+    fn health_includes_only_affected_feeds_and_age() {
+        let policy = Policy {
+            interval: 1,
+            static_archive: false,
+            follows: true,
+            max_lag_intervals: 2,
+            stall_intervals: 5,
+        };
+        let latest = 60_000;
+        let now = 300_000;
+        let lagging = calculate(policy, now, Some(latest), Some(now - 2000), &[]);
+        let stalled = calculate(policy, now, Some(latest), None, &[]);
+        let live = calculate(policy, now, Some(now), Some(now), &[]);
+        let entries: Vec<_> = [("a", &lagging), ("b", &stalled), ("c", &live)]
+            .into_iter()
+            .filter_map(|(id, sample)| health_entry(id, sample))
+            .collect();
+        assert_eq!(
+            json!({"feeds": entries}),
+            json!({"feeds": [
+                {"id": "a", "follow_state": "lagging", "data_age_seconds": 240},
+                {"id": "b", "follow_state": "stalled", "data_age_seconds": 240}
+            ]})
+        );
+    }
 }

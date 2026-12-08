@@ -82,6 +82,39 @@ rejects unknown body fields and query keys, and caps headers and body size.
 The API serves operator-owned archives to local clients. Start it only on a
 trusted host.
 
+## Freshness and latency
+
+Both feeds routes report freshness across the full archive and fetch history,
+independent of the requested coverage month. `last_bucket_end` is a Unix
+millisecond close time. `data_age_seconds` and `lag_intervals` are integer
+elapsed seconds and full intervals. A feed with no fetcher is `n/a`; a feed
+with an unscheduled fetcher is `not following`. The classifier supports
+`live`, `lagging`, and `stalled` for feeds with a keep-fresh schedule. The
+registry's optional `max_lag_intervals` and `stall_intervals` default to 2
+and 5, respectively. A scheduled feed is stalled after the stall threshold
+without a successful keep-fresh fetch, or when it has no successful
+keep-fresh fetch yet. Otherwise it is live within the lag threshold and
+lagging beyond it. This release has no scheduler, so
+`GET /api/health` currently returns `{"feeds":[]}`. When following is active,
+it lists only lagging and stalled feed IDs, follow states and ages.
+
+A fetcher declares a live capability (`none`, `poll` or `stream`) and a
+poll offset in milliseconds for polling. The API exposes these under
+`fetcher_capabilities`. The no-op declares `none` with a null offset. Future
+pollers should retrieve after the bucket close plus the declared offset.
+
+The worker context records each successfully retrieved window, including
+the original wall-clock retrieval timestamp and measured monotonic source
+round-trip duration in milliseconds. Failed requests cannot create a
+successful-window record. These measurements are kept in SQLite, keyed to
+the job. `ingest_latency_p50_ms` and `ingest_latency_p95_ms` use the
+nearest-rank percentile across the 100 most recent distinct fetched bucket
+closes. For a repeatedly retrieved bucket, the first measured retrieval
+determines ingest latency. `source_rtt_ms` reflects the most recent valid
+retrieval. Missing evidence yields null. Future closes and impossible
+retrieval timestamps set `clock_skew` and are excluded from the freshness
+metrics. Coverage still describes archive timestamp presence.
+
 ## Rules for future fetchers
 
 Collection is read-only public market data. Before adding a fetcher, document
@@ -95,8 +128,8 @@ outside this service.
 
 - Census and adapters for other operator archives, including native tick and
   snapshot formats, plus venue timezone, holiday and DST calendars.
-- Declared fetcher capabilities and a durable successful-window ledger for
-  sparse sources, including empty results, with retention-limited and stale
-  statuses. A no-op job only tests queue plumbing.
+- History depth, page size and rate-budget declarations, and sparse coverage
+  from successfully fetched empty windows. Add retention-limited and stale
+  statuses. The ledger currently supports freshness metrics.
 - Capped recurring keep-fresh jobs and schedule metadata. The dashboard and
   public venue fetchers are tracked separately.

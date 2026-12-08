@@ -34,15 +34,19 @@ fn month_edges_sessions_and_derived_gaps() -> Result<()> {
     let registry = Registry::parse(REGISTRY)?;
     let period = Period::parse("2024-02")?;
     let (start, end) = period.bounds();
-    let buckets = registry.covered("base", period, |_| {
-        Ok([start - 5, start, start + 5, start + 10, end].into())
-    })?;
+    let buckets = registry
+        .coverage("base", period, i64::MAX, |_| {
+            Ok([start - 5, start, start + 5, start + 10, end].into())
+        })?
+        .buckets;
     assert_eq!(buckets.expected.len(), 20);
     assert_eq!(buckets.covered, [start, start + 5, start + 10]);
     assert_eq!(buckets.gaps.first(), Some(&(start + 15)));
-    let derived = registry.covered("derived", period, |_| {
-        Ok([start, start + 5, start + 10].into())
-    })?;
+    let derived = registry
+        .coverage("derived", period, i64::MAX, |_| {
+            Ok([start, start + 5, start + 10].into())
+        })?
+        .buckets;
     assert_eq!(derived.expected.len(), 10);
     assert_eq!(derived.covered, [start]);
     assert_eq!(derived.gaps.first(), Some(&(start + 10)));
@@ -173,7 +177,20 @@ fn api_reads_archive_and_noop_cannot_create_coverage() -> Result<()> {
         (first.id, first.state.as_str(), first.buckets_done),
         (id, "done", 20)
     );
-    assert_eq!(get(detail).1, before);
+    let after = get(detail).1;
+    assert_eq!(after.get("buckets"), before.get("buckets"));
+    assert_eq!(after.get("last_bucket_end"), before.get("last_bucket_end"));
+    let (code, health) = get("/api/health");
+    assert_eq!((code, health), (200, serde_json::json!({"feeds": []})));
+    assert_eq!(before.get("follow_state"), Some(&serde_json::json!("n/a")));
+    assert_eq!(
+        before.get("last_bucket_end"),
+        Some(&serde_json::json!(1706746200000i64))
+    );
+    assert_eq!(
+        before.get("ingest_latency_p95_ms"),
+        Some(&serde_json::Value::Null)
+    );
     Ok(())
 }
 
@@ -181,5 +198,53 @@ fn api_reads_archive_and_noop_cannot_create_coverage() -> Result<()> {
 fn committed_registry_parses() -> Result<()> {
     let registry = Registry::parse(include_str!("../../../config/data-feeds.toml"))?;
     assert!(registry.0.contains_key("hl-btc-1h"));
+    Ok(())
+}
+
+#[test]
+fn fetched_window_metrics_are_durable_and_report_measured_values() -> Result<()> {
+    use crate::freshness::FetchedWindow;
+
+    let registry = Registry::parse(REGISTRY)?;
+    let queue = Queue::new(Connection::open_in_memory()?)?;
+    let period = Period::parse("2024-02")?;
+    let (start, _) = period.bounds();
+    queue.enqueue("base", period, 20)?;
+    let job = queue.claim()?.ok_or("missing job")?;
+    let end = start + 5;
+    let window = FetchedWindow {
+        start,
+        end,
+        retrieved_at_ms: end * 60_000 + 2200,
+        source_rtt_ms: 77,
+    };
+    queue.record_window(&job, 5, window)?;
+    queue.progress(job.id, 20)?;
+    queue.finish(job.id, None)?;
+    assert!(queue.record_window(&job, 5, window).is_err());
+    let api = Api {
+        registry,
+        root: PathBuf::new(),
+        queue,
+    };
+    let (code, body) = api.respond(
+        "GET /api/feeds/base?period=2024-02 HTTP/1.1\r\nHost: 127.0.0.1:8080",
+        b"",
+        "127.0.0.1:8080",
+    );
+    assert_eq!(code, 200);
+    assert_eq!(
+        body.get("follow_state"),
+        Some(&serde_json::json!("not following"))
+    );
+    assert_eq!(
+        body.get("last_bucket_end"),
+        Some(&serde_json::json!(end * 60_000))
+    );
+    assert_eq!(
+        body.get("ingest_latency_p50_ms"),
+        Some(&serde_json::json!(2200))
+    );
+    assert_eq!(body.get("source_rtt_ms"), Some(&serde_json::json!(77)));
     Ok(())
 }

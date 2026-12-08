@@ -1,0 +1,192 @@
+use serde::Serialize;
+
+pub(crate) const MINUTE_MS: i64 = 60_000;
+pub(crate) const LATENCY_SAMPLES: usize = 100;
+
+#[derive(Clone, Copy)]
+pub(crate) struct FetchedWindow {
+    pub start: i64,
+    pub end: i64,
+    pub retrieved_at_ms: i64,
+    pub source_rtt_ms: i64,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Policy {
+    pub interval: i64,
+    pub static_archive: bool,
+    pub follows: bool,
+    pub max_lag_intervals: i64,
+    pub stall_intervals: i64,
+}
+
+#[derive(Serialize)]
+pub(crate) struct Freshness {
+    pub follow_state: &'static str,
+    pub last_bucket_end: Option<i64>,
+    pub data_age_seconds: Option<i64>,
+    pub lag_intervals: Option<i64>,
+    pub ingest_latency_p50_ms: Option<i64>,
+    pub ingest_latency_p95_ms: Option<i64>,
+    pub source_rtt_ms: Option<i64>,
+    pub clock_skew: bool,
+}
+
+pub(crate) fn calculate(
+    policy: Policy,
+    now: i64,
+    archived_end: Option<i64>,
+    last_follow_success: Option<i64>,
+    windows: &[FetchedWindow],
+) -> Freshness {
+    let step = policy.interval * MINUTE_MS;
+    let mut clock_skew = archived_end.is_some_and(|end| end > now)
+        || last_follow_success.is_some_and(|timestamp| timestamp > now);
+    let mut end = archived_end.filter(|end| *end <= now);
+    let mut valid = Vec::new();
+    for window in windows {
+        let close = window.end * MINUTE_MS;
+        if window.retrieved_at_ms > now || window.retrieved_at_ms < close {
+            clock_skew = true;
+            continue;
+        }
+        end = end.max(Some(close));
+        valid.push(window);
+    }
+    let age = end.map(|end| now - end);
+    let follow_state = if policy.static_archive {
+        "n/a"
+    } else if !policy.follows {
+        "not following"
+    } else if last_follow_success
+        .is_none_or(|last| last > now || now - last > policy.stall_intervals * step)
+    {
+        "stalled"
+    } else if age.is_some_and(|age| age <= policy.max_lag_intervals * step) {
+        "live"
+    } else {
+        "lagging"
+    };
+    let latest = valid.iter().max_by_key(|sample| sample.retrieved_at_ms);
+    // Keep at most N distinct close times, with the earliest measured retrieval per close.
+    let mut observations = std::collections::BTreeMap::new();
+    for window in valid.iter() {
+        let lower = (window.start + policy.interval)
+            .max(window.end - (LATENCY_SAMPLES as i64 - 1) * policy.interval);
+        let mut close = window.end;
+        while close >= lower {
+            if observations.len() == LATENCY_SAMPLES
+                && observations
+                    .first_key_value()
+                    .is_some_and(|(oldest, _)| close < *oldest)
+            {
+                break;
+            }
+            let latency = window.retrieved_at_ms - close * MINUTE_MS;
+            observations
+                .entry(close)
+                .and_modify(|first: &mut i64| *first = (*first).min(latency))
+                .or_insert(latency);
+            if observations.len() > LATENCY_SAMPLES {
+                let _oldest = observations.pop_first();
+            }
+            close -= policy.interval;
+        }
+    }
+    let mut latency: Vec<_> = observations.into_values().collect();
+    latency.sort_unstable();
+    Freshness {
+        follow_state,
+        last_bucket_end: end,
+        data_age_seconds: age.map(|age| age / 1000),
+        lag_intervals: age.map(|age| age / step),
+        ingest_latency_p50_ms: percentile(&latency, 50),
+        ingest_latency_p95_ms: percentile(&latency, 95),
+        source_rtt_ms: latest.map(|sample| sample.source_rtt_ms),
+        clock_skew,
+    }
+}
+
+fn percentile(samples: &[i64], percent: usize) -> Option<i64> {
+    samples
+        .len()
+        .checked_mul(percent)?
+        .div_ceil(100)
+        .checked_sub(1)
+        .and_then(|index| samples.get(index).copied())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn following_transitions_and_recovery() {
+        let policy = Policy {
+            interval: 1,
+            static_archive: false,
+            follows: true,
+            max_lag_intervals: 2,
+            stall_intervals: 5,
+        };
+        let bucket = 100 * MINUTE_MS;
+        let success = Some(bucket + 2000);
+        let sample = |minutes| {
+            calculate(
+                policy,
+                bucket + minutes * MINUTE_MS,
+                Some(bucket),
+                success,
+                &[],
+            )
+        };
+        assert_eq!(sample(1).follow_state, "live");
+        assert_eq!(sample(3).follow_state, "lagging");
+        assert_eq!(sample(6).follow_state, "stalled");
+        let recovered = calculate(
+            policy,
+            bucket + 6 * MINUTE_MS,
+            Some(bucket + 5 * MINUTE_MS),
+            Some(bucket + 5 * MINUTE_MS + 2000),
+            &[],
+        );
+        assert_eq!(recovered.follow_state, "live");
+    }
+
+    #[test]
+    fn measures_first_retrieval_per_bucket_and_rejects_future_evidence() {
+        let policy = Policy {
+            interval: 1,
+            static_archive: true,
+            follows: false,
+            max_lag_intervals: 2,
+            stall_intervals: 5,
+        };
+        let windows = [
+            FetchedWindow {
+                start: 5,
+                end: 7,
+                retrieved_at_ms: 420_100,
+                source_rtt_ms: 17,
+            },
+            FetchedWindow {
+                start: 6,
+                end: 7,
+                retrieved_at_ms: 420_200,
+                source_rtt_ms: 22,
+            },
+            FetchedWindow {
+                start: 7,
+                end: 8,
+                retrieved_at_ms: 510_000,
+                source_rtt_ms: 999,
+            },
+        ];
+        let result = calculate(policy, 490_000, Some(500_000), None, &windows);
+        assert!(result.clock_skew);
+        assert_eq!(result.last_bucket_end, Some(420_000));
+        assert_eq!(result.ingest_latency_p50_ms, Some(100));
+        assert_eq!(result.ingest_latency_p95_ms, Some(60_100));
+        assert_eq!(result.source_rtt_ms, Some(22));
+    }
+}

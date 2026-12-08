@@ -1,4 +1,5 @@
 mod coverage;
+mod freshness;
 mod http;
 mod queue;
 
@@ -13,7 +14,7 @@ use std::{
 
 use coverage::{FetcherName, Period, Registry};
 use http::Api;
-use queue::{Fetcher, Noop, Queue};
+use queue::{Fetcher, Noop, Queue, Work};
 use rusqlite::Connection;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
@@ -73,24 +74,25 @@ impl Api {
             return Ok(false);
         };
         let period = Period::parse(&job.period)?;
-        let fetcher = self
-            .registry
-            .0
-            .get(&job.feed)
-            .filter(|feed| {
-                feed.expected(period)
-                    .is_ok_and(|buckets| i64::try_from(buckets.len()) == Ok(job.buckets_total))
-            })
-            .and_then(|feed| feed.fetcher);
-        match fetcher {
-            Some(FetcherName::Noop) => {
-                let error = Noop
-                    .run(&job, &|done| self.queue.progress(job.id, done))
-                    .err()
-                    .map(|error| error.to_string());
-                self.queue.finish(job.id, error.as_deref())?;
-            }
-            None => self.queue.cancel_unavailable(job.id)?,
+        let feed = self.registry.0.get(&job.feed).filter(|feed| {
+            feed.expected(period)
+                .is_ok_and(|buckets| i64::try_from(buckets.len()) == Ok(job.buckets_total))
+        });
+        if let Some((feed, FetcherName::Noop)) = feed.and_then(|feed| Some((feed, feed.fetcher?))) {
+            let error = Noop
+                .run(Work {
+                    job: &job,
+                    progress: &|done| self.queue.progress(job.id, done),
+                    record_window: &|window| {
+                        self.queue
+                            .record_window(&job, feed.interval_minutes, window)
+                    },
+                })
+                .err()
+                .map(|error| error.to_string());
+            self.queue.finish(job.id, error.as_deref())?;
+        } else {
+            self.queue.cancel_unavailable(job.id)?;
         }
         Ok(true)
     }
