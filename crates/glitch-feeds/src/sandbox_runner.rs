@@ -105,7 +105,11 @@ impl SandboxRunner {
         };
         drop(lease);
         if status.is_err() {
-            let _ = child.kill();
+            if let Err(error) = child.kill()
+                && child.try_wait()?.is_none()
+            {
+                return Err(error.into());
+            }
             child.wait()?;
         }
         let status = status?;
