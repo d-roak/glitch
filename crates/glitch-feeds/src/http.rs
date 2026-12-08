@@ -686,7 +686,9 @@ impl Api {
             value.extend(metrics);
         }
         let capabilities = feed.fetcher.map(|fetcher| match fetcher {
-            FetcherName::MockHyperliquid => crate::mock::capabilities(feed),
+            FetcherName::MockHyperliquid | FetcherName::MockHyperliquidFunding => {
+                crate::mock::capabilities(feed)
+            }
             FetcherName::Noop => Noop::capabilities(),
             FetcherName::CoinbaseCandles => coinbase::capabilities(feed),
             FetcherName::BinanceKlines | FetcherName::BinanceUsdMKlines => {
@@ -787,7 +789,7 @@ fn ledger_coverage(
         .iter()
         .filter(|window| {
             window.last_candle_end_ms.is_some_and(|end| {
-                end > 0 || !matches!(feed.fetcher, Some(FetcherName::MockHyperliquid))
+                end > 0 || !feed.fetcher.is_some_and(FetcherName::is_mock_hyperliquid)
             })
         })
         .map(|window| (window.start, window.end))

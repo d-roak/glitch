@@ -27,7 +27,7 @@ export interface FeedSummary {
     source: string
     venue: string
     instrument: string
-    dataset: "candles" | "ticks" | "snapshots"
+    dataset: "candles" | "funding" | "ticks" | "snapshots"
     interval_minutes: number
     start: string
     fetcher: string | null

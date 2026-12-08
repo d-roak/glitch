@@ -148,6 +148,16 @@ pub(crate) fn hyperliquid_sample(
     Ok(serde_json::json!(rows))
 }
 
+pub(crate) fn hyperliquid_funding_sample(market: &str, start: i64) -> Result<serde_json::Value> {
+    let page = mock::funding_sample(market, u64::try_from(start * MINUTE_MS)?)?;
+    let rows: Vec<_> = page
+        .funding()
+        .iter()
+        .map(|row| serde_json::json!({"time_ms": row.time_ms, "rate": row.rate.to_canonical_string()}))
+        .collect();
+    Ok(serde_json::json!(rows))
+}
+
 pub(crate) fn hyperliquid(
     feed: &Feed,
     root: &Path,
@@ -165,7 +175,14 @@ pub(crate) fn hyperliquid(
     } else {
         i64::MAX
     };
-    let interval = hyperliquid_interval(step)?;
+    let interval = if matches!(
+        feed.fetcher,
+        Some(crate::coverage::FetcherName::MockHyperliquidFunding)
+    ) {
+        None
+    } else {
+        Some(hyperliquid_interval(step)?)
+    };
     let managed = feed.id.starts_with(PREFIX);
     let feed_directory = root.join("feeds/hyperliquid").join(&feed.id);
     let directory = feed_directory.join(work.job.id.to_string());
@@ -221,7 +238,7 @@ pub(crate) fn hyperliquid(
             .map_or_else(|| path.clone(), |temp| temp.path().join("page"));
         let result = mock::capture(
             &feed.instrument,
-            Some(interval),
+            interval,
             Window::new(
                 u64::try_from(start * MINUTE_MS)?,
                 u64::try_from(end * MINUTE_MS)?,
@@ -247,6 +264,7 @@ pub(crate) fn hyperliquid(
             end,
             retrieved_at_ms: i64::try_from(retrieved)?,
             source_rtt_ms: i64::try_from(rtt)?,
+            // The ledger tracks the end of the validated bucket for either dataset.
             last_candle_end_ms: Some(if empty { 0 } else { end * MINUTE_MS }),
         })?;
         done += i64::try_from(count)?;

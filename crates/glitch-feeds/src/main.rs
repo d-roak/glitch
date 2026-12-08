@@ -395,7 +395,7 @@ impl Api {
                         i64::try_from(buckets.len()).is_ok_and(|total| {
                             job.buckets_total == total
                                 || (self.mock
-                                    && matches!(feed.fetcher, Some(FetcherName::MockHyperliquid))
+                                    && feed.fetcher.is_some_and(FetcherName::is_mock_hyperliquid)
                                     && job.buckets_total < total)
                                 || (feed.uses_daily_sync()
                                     && job.buckets_total < total
@@ -414,11 +414,13 @@ impl Api {
                 },
             };
             let result = match fetcher {
-                FetcherName::MockHyperliquid if self.mock => {
+                FetcherName::MockHyperliquid | FetcherName::MockHyperliquidFunding if self.mock => {
                     coinbase::disk_guard(&self.root, self.min_free_bytes)
                         .and_then(|()| mock::hyperliquid(feed, &self.root, period, now, work))
                 }
-                FetcherName::MockHyperliquid => Err("mock Hyperliquid requires mock mode".into()),
+                FetcherName::MockHyperliquid | FetcherName::MockHyperliquidFunding => {
+                    Err("mock Hyperliquid requires mock mode".into())
+                }
                 FetcherName::UniswapV3 | FetcherName::RestCandles if self.mock => {
                     let format = match fetcher {
                         FetcherName::UniswapV3 => custom_candles::WireFormat::Uniswap,
