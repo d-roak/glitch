@@ -1,17 +1,28 @@
+import { demoFunnel, demoNativeRun, type FunnelReport, type RunDetail } from "./lab-evidence.ts"
+
 export const labTitles = {
   "/studies": "Studies",
   "/runs": "Runs",
   "/ledger": "Ledger",
+  "/funnel": "Hypothesis funnel",
   "/compare": "Compare",
   "/series-quality": "Series quality",
   "/maker-competition": "Maker competition",
 } as const
 
-export type LabPath = keyof typeof labTitles
+export type LabPath = keyof typeof labTitles | `/run/${string}`
+
+function isRunPath(path: string): path is `/run/${string}` {
+  return /^\/run\/[1-9]\d{0,18}$/.test(path)
+}
+
+export function labTitle(path: LabPath) {
+  return isRunPath(path) ? `Run ${path.slice("/run/".length)}` : labTitles[path]
+}
 
 export function labPath(path: string): LabPath | null {
   const clean = path.replace(/\/$/, "")
-  return Object.hasOwn(labTitles, clean) ? clean as LabPath : null
+  return isRunPath(clean) || Object.hasOwn(labTitles, clean) ? clean as LabPath : null
 }
 
 export interface RunSummary {
@@ -50,6 +61,8 @@ export interface MakerReport {
 }
 
 export interface LabReports {
+  [path: `/run/${string}`]: RunDetail
+  "/funnel": FunnelReport
   "/studies": { runs: RunSummary[]; series_quality: boolean; maker_competition: boolean }
   "/runs": { runs: RunSummary[] }
   "/ledger": { trials: LedgerEntry[]; inspections: LedgerEntry[] }
@@ -60,10 +73,12 @@ export interface LabReports {
 
 const exampleRuns: RunSummary[] = [
   { id: "1", study: "Example archived study", evidence: "STALE", recorded_trials: null, declared_cells: null, inherited_trials: "unknown" },
-  { id: "2", study: null, evidence: "EXPLORATORY", recorded_trials: 2, declared_cells: 3, inherited_trials: "unknown" },
+  { id: "2", study: null, evidence: "EXPLORATORY", recorded_trials: 1, declared_cells: 1, inherited_trials: "unknown" },
 ]
 
-const demo: LabReports = {
+const demo: Partial<LabReports> = {
+  "/funnel": demoFunnel,
+  "/run/2": demoNativeRun,
   "/studies": { runs: exampleRuns, series_quality: true, maker_competition: true },
   "/runs": { runs: [...exampleRuns].reverse() },
   "/ledger": { trials: [{ id: "1", created_at_ms: "1780000000000", payload_json: '{"example":true,"status":"unavailable"}' }], inspections: [] },
@@ -91,10 +106,12 @@ const demo: LabReports = {
 }
 
 export async function readLab<P extends LabPath>(path: P, signal: AbortSignal) {
-  const response = await fetch(`/api/lab${path}`, { signal })
+  const endpoint = isRunPath(path) ? `/runs/${path.slice("/run/".length)}` : path
+  const response = await fetch(`/api/lab${endpoint}`, { signal })
   const json = response.headers.get("content-type")?.includes("application/json")
   if (!json && (response.ok || response.status === 404)) {
-    return { data: demo[path], demo: true, raw: JSON.stringify(demo[path], null, 2) }
+    const data = demo[path] ?? null
+    return { data, demo: true, raw: JSON.stringify(data, null, 2) }
   }
   if (response.status === 404 && json) return { data: null, demo: false, raw: "" }
   if (!response.ok || !json) throw new Error(`Lab API returned HTTP ${response.status}.`)

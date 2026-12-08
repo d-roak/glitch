@@ -5,7 +5,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use super::{HOST_MARKER, Viewer, html_text};
+use super::Viewer;
 
 const LIMIT: usize = 8192;
 const TIMEOUT: Duration = Duration::from_secs(2);
@@ -117,26 +117,20 @@ impl Viewer {
         let (route, _) = path.split_once('?').unwrap_or((path, ""));
         if let Some(endpoint) = route.strip_prefix("/api/lab/") {
             return match self.api.get(endpoint) {
-                Some(body) => write_reply(output, "200 OK", "", "application/json", body),
-                None => write_reply(
-                    output,
-                    "404 Not Found",
-                    "",
-                    "application/json",
-                    r#"{"error":"Lab report unavailable"}"#,
-                ),
+                Some(body) => json_reply(output, "200 OK", "", body),
+                None => reply(output, "404 Not Found", "", "Lab report unavailable"),
             };
         }
+        if let Some(location) = study_redirect(route) {
+            return reply(
+                output,
+                "308 Permanent Redirect",
+                &format!("Location: {location}\r\n"),
+                "",
+            );
+        }
         if let Some(web) = &self.web {
-            if let Some(location) = study_redirect(route) {
-                return reply(
-                    output,
-                    "308 Permanent Redirect",
-                    &format!("Location: {location}\r\n"),
-                    "",
-                );
-            }
-            let file = if lab_page(route) {
+            let file = if lab_page(route) || route.strip_prefix("/run/").is_some_and(run_id) {
                 web.get("/")
             } else {
                 web.get(route)
@@ -144,22 +138,26 @@ impl Viewer {
             if let Some(file) = file {
                 return file.write_response(output);
             }
-            return match self.get(route).filter(|_| route.starts_with("/studies/")) {
-                Some(body) => html_reply(output, expected_host, body),
-                None => reply(output, "404 Not Found", "", "Page not found"),
-            };
         }
-        match self.get(path) {
-            Some(body) => html_reply(output, expected_host, body),
-            None => reply(output, "404 Not Found", "", "Page not found"),
-        }
+        reply(output, "404 Not Found", "", "Page not found")
     }
+}
+
+fn run_id(id: &str) -> bool {
+    id.parse::<i64>()
+        .is_ok_and(|value| value > 0 && value.to_string() == id)
 }
 
 fn lab_page(path: &str) -> bool {
     matches!(
         path,
-        "/studies" | "/runs" | "/ledger" | "/compare" | "/series-quality" | "/maker-competition"
+        "/studies"
+            | "/runs"
+            | "/funnel"
+            | "/ledger"
+            | "/compare"
+            | "/series-quality"
+            | "/maker-competition"
     )
 }
 
@@ -173,34 +171,25 @@ fn study_redirect(path: &str) -> Option<String> {
     {
         return Some(route.into());
     }
-    if path == "/funnel" {
-        return Some("/studies/funnel".into());
-    }
-    let id: i64 = path.strip_prefix("/run/")?.parse().ok()?;
-    Some(format!("/studies/run/{id}"))
+    let id = path.strip_prefix("/studies/run/").filter(|id| run_id(id))?;
+    Some(format!("/run/{id}"))
 }
 
-fn html_reply(output: impl Write, host: &str, body: &str) -> io::Result<()> {
-    let host = format!("<span class=\"host\">{}</span>", html_text(host));
-    reply(output, "200 OK", "", &body.replacen(HOST_MARKER, &host, 1))
+fn reply(output: impl Write, status: &str, headers: &str, message: &str) -> io::Result<()> {
+    let body = if message.is_empty() {
+        String::new()
+    } else {
+        serde_json::json!({"error": message}).to_string()
+    };
+    json_reply(output, status, headers, &body)
 }
 
-fn reply(output: impl Write, status: &str, headers: &str, body: &str) -> io::Result<()> {
-    write_reply(output, status, headers, "text/html; charset=utf-8", body)
-}
-
-fn write_reply(
-    mut output: impl Write,
-    status: &str,
-    headers: &str,
-    content_type: &str,
-    body: &str,
-) -> io::Result<()> {
+fn json_reply(mut output: impl Write, status: &str, headers: &str, body: &str) -> io::Result<()> {
     write!(
         output,
-        "HTTP/1.1 {status}\r\n{headers}Content-Type: {content_type}\r\n\
+        "HTTP/1.1 {status}\r\n{headers}Content-Type: application/json\r\n\
          Content-Length: {}\r\nConnection: close\r\nCache-Control: no-store\r\n\
-         Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'\r\n\
+         Content-Security-Policy: default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'\r\n\
          X-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\n\r\n{body}",
         body.len()
     )

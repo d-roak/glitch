@@ -114,26 +114,29 @@ fn routes_use_archive_and_never_mutate_registry() {
     assert!(
         response(&viewer, "GET", "/api/lab/studies", "other.example").starts_with("HTTP/1.1 403")
     );
-    let detail = response(&viewer, "GET", &format!("/run/{id}"), HOST);
-    for marker in [
-        "200 OK",
-        "EXPLORATORY",
-        "Trials",
-        "Inherited trials",
-        "Live eligible: false",
-        "&lt;script&gt;",
-        "unavailable",
-        "0.001",
-    ] {
-        assert!(detail.contains(marker), "missing {marker}");
-    }
-    assert!(response(&viewer, "GET", "/", HOST).contains("EXPLORATORY"));
-    let ledger = response(&viewer, "GET", "/ledger", HOST);
-    assert!(ledger.contains("Inspection ledger"));
-    assert!(ledger.contains("holdout"));
-    assert!(!detail.contains("PROSPECTIVE"));
-    let expected = tearsheet::html(&Comparison::from_json(COMPARISON).unwrap());
-    assert!(response(&viewer, "GET", "/compare", HOST).ends_with(&expected));
+    let detail = api_json(&viewer, &format!("runs/{id}"));
+    assert_eq!(
+        detail.pointer("/summary").unwrap(),
+        studies.pointer("/runs/0").unwrap()
+    );
+    assert_eq!(detail.pointer("/live_eligible"), Some(&json!(false)));
+    assert_eq!(detail.pointer("/cells/0/id"), Some(&json!("<script>")));
+    assert!(
+        detail
+            .pointer("/cells/0/outcome_json")
+            .unwrap()
+            .as_str()
+            .unwrap()
+            .contains("unavailable")
+    );
+    assert!(
+        detail
+            .pointer("/cells/0/inputs_json")
+            .unwrap()
+            .as_str()
+            .unwrap()
+            .contains("0.001")
+    );
     for method in ["POST", "PUT", "DELETE", "HEAD"] {
         assert!(response(&viewer, method, "/", HOST).starts_with("HTTP/1.1 405"));
     }
@@ -147,7 +150,10 @@ fn routes_use_archive_and_never_mutate_registry() {
         assert!(response(&viewer, "GET", path, HOST).starts_with("HTTP/1.1 404"));
     }
     let unknown_code = Viewer::open(&path, None, None).unwrap();
-    assert!(response(&unknown_code, "GET", "/", HOST).contains("STALE"));
+    assert_eq!(
+        api_json(&unknown_code, &format!("runs/{id}")).pointer("/summary/evidence"),
+        Some(&json!("STALE"))
+    );
     assert_eq!(std::fs::read(&path).unwrap(), before);
     assert!(Viewer::open(&dir.path().join("missing.db"), None, None).is_err());
     std::fs::write(dir.path().join("registry.db-wal"), b"unsettled").unwrap();
@@ -212,35 +218,48 @@ fn committed_ibs_study_matches_the_static_tear_sheet() {
     let comparison = dir.path().join("comparison.json");
     std::fs::write(&comparison, &bytes).unwrap();
     let viewer = Viewer::open(&db, None, Some(&comparison)).unwrap();
-    let legacy = response(&viewer, "GET", &format!("/run/{id}"), HOST);
-    for marker in [
-        "ibs-001",
-        "STALE",
-        "Trials",
-        "freeze_manifest_sha256",
-        "Live eligible: false",
-    ] {
-        assert!(legacy.contains(marker), "missing {marker}");
-    }
-    assert!(legacy.contains("Archived case comparison"));
-    assert!(legacy.contains("Net return (%)"));
-    let index = response(&viewer, "GET", "/", HOST);
-    assert!(index.contains("<h1>Studies</h1>"));
-    assert!(index.contains("polymarket-scenarios-001"));
-    if let Some(output) = std::env::var_os("GLITCH_LAB_VIEWER_SHELL_EXPORT") {
-        for (name, html) in [("studies", index.as_str()), ("study-run", legacy.as_str())] {
-            let path = Path::new(&output).join(format!("{name}.html"));
-            fs::write(path, html.split_once("\r\n\r\n").unwrap().1).unwrap();
-        }
-    }
+    let legacy = api_json(&viewer, &format!("runs/{id}"));
+    assert_eq!(legacy["summary"]["study"], "ibs-001");
+    assert_eq!(legacy["summary"]["evidence"], "STALE");
+    assert_eq!(legacy["live_eligible"], false);
+    assert!(
+        legacy["archive_json"]
+            .as_str()
+            .unwrap()
+            .contains("freeze_manifest_sha256")
+    );
+    let results = legacy["reports"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["source"] == "docs/experiments/ibs-001-results.json")
+        .unwrap();
+    assert_eq!(results["report"]["kind"], "cases");
+    assert_eq!(
+        results["report"]["groups"][0]["rows"][0],
+        json!([
+            "Base",
+            archived["base"]["statistics"]["return_pct"],
+            archived["base"]["statistics"]["drawdown_pct"]
+        ])
+    );
     let polymarket = imports
         .iter()
         .find(|row| row["run"]["study_id"] == "polymarket-scenarios-001")
         .unwrap();
     let pm_id = polymarket["id"].as_i64().unwrap();
-    let pm = response(&viewer, "GET", &format!("/run/{pm_id}"), HOST);
-    assert!(pm.contains("<caption>Archived scenarios</caption>"));
-    assert!(pm.contains("Cost 5.074940; payout floor 5; rejected"));
+    let pm = api_json(&viewer, &format!("runs/{pm_id}"));
+    assert!(
+        pm["reports"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| entry["report"]["kind"] == "scenarios")
+    );
+    assert!(
+        pm.to_string()
+            .contains("Cost 5.074940; payout floor 5; rejected")
+    );
     let digest = ibs["run"]["artifacts"]
         .as_array()
         .unwrap()
@@ -256,21 +275,30 @@ fn committed_ibs_study_matches_the_static_tear_sheet() {
     )
     .unwrap();
     let corrupt = Viewer::open(&db, None, None).unwrap();
-    let body = response(&corrupt, "GET", &format!("/run/{id}"), HOST);
-    assert!(body.contains("Archived report unavailable or failed integrity check"));
-    assert!(!body.contains("Archived case comparison"));
-    let served = response(&viewer, "GET", "/compare", HOST);
-    let (_, body) = served.split_once("\r\n\r\n").unwrap();
-    assert_eq!(
-        body,
-        tearsheet::html(&Comparison::from_json(&bytes).unwrap())
+    let body = api_json(&corrupt, &format!("runs/{id}"));
+    assert!(
+        body.to_string()
+            .contains("Archived report unavailable or failed integrity check")
     );
-    assert_eq!(body.matches("198<svg").count(), 3);
-    assert!(body.contains("Study rejected. Previously inspected history."));
+    let served = api_json(&viewer, "compare");
+    assert_eq!(
+        served["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|row| row["n"] == 198)
+            .count(),
+        3
+    );
+    assert!(
+        served
+            .to_string()
+            .contains("Study rejected. Previously inspected history.")
+    );
 }
 
 #[test]
-fn archived_paper_fields_render_chart_and_escaped_decisions() {
+fn paper_diagnostics_preserve_order_markers_and_exact_drawdowns() {
     let report = json!({
         "equity_usdc": [{"time_ms": 10, "value": "100"}, {"time_ms": 30, "value": "75"}],
         "decisions": [
@@ -285,47 +313,39 @@ fn archived_paper_fields_render_chart_and_escaped_decisions() {
         ]},
         "null_baseline": {"metric": "Net (%)", "strategy": "-25", "baseline": "0"}
     });
-    let rendered = super::paper::render(&report).unwrap();
+    let data = super::paper::report(&report);
     assert_eq!(
-        rendered
-            .split_once("<figcaption>Equity (USDC)</figcaption>")
-            .unwrap()
-            .1
-            .split_once("</svg>")
-            .unwrap()
-            .0,
-        concat!(
-            "<svg role=\"img\" aria-label=\"Equity (USDC)\" viewBox=\"0 0 640 160\">",
-            "<polyline points=\"12,12 628,148\"/>",
-            "</svg>"
-        )
-        .trim_end_matches("</svg>")
+        data.pointer("/charts/0/points/0/time_ms"),
+        Some(&json!("10"))
     );
-    for fragment in [
-        "Drawdown (%)",
-        "-25.00",
-        "Show filtered",
-        "<tbody class=\"filtered\">",
-        "<td>&lt;mint&gt;</td><td>Filtered</td><td>&lt;thin&gt;</td>",
-        "Rejection reasons",
-        "Price impact (bps)",
-        "Fill slippage (bps)",
-        "<figcaption>&lt;mint&gt;</figcaption>",
-        "<title>Entry</title>",
-        "<title>Exit</title>",
-        "<th scope=\"row\">Null baseline</th><td>0</td>",
-    ] {
-        assert!(rendered.contains(fragment), "missing {fragment}");
-    }
-    assert!(!rendered.contains("<mint>"));
-    assert!(
-        super::paper::render(&json!({
-            "equity_usdc": [{"time_ms": 30, "value": "2"}, {"time_ms": 20, "value": "1"}],
-            "fill_slippage_bps": ["invalid"]
-        }))
-        .unwrap()
-        .contains("No supported")
+    assert_eq!(
+        data.pointer("/charts/1/points/1/value"),
+        Some(&json!("-25.00"))
     );
+    assert_eq!(data.pointer("/decisions/1/token"), Some(&json!("<mint>")));
+    assert_eq!(
+        data.pointer("/histograms/0/bins/0"),
+        Some(&json!(["<thin>", 1]))
+    );
+    assert_eq!(
+        data.pointer("/histograms/1/bins/4"),
+        Some(&json!(["> 10", 1]))
+    );
+    assert_eq!(
+        data.pointer("/histograms/2/bins/0"),
+        Some(&json!(["< -10", 1]))
+    );
+    assert_eq!(
+        data.pointer("/token_prices/0/points/1/marker"),
+        Some(&json!("exit"))
+    );
+    assert_eq!(data.pointer("/baseline/strategy"), Some(&json!("-25")));
+    let invalid = super::paper::report(&json!({
+        "equity_usdc": [{"time_ms": 30, "value": "2"}, {"time_ms": 20, "value": "1"}],
+        "fill_slippage_bps": ["invalid"]
+    }));
+    assert_eq!(invalid.pointer("/charts"), Some(&json!([])));
+    assert_eq!(invalid.pointer("/histograms"), Some(&json!([])));
 }
 
 #[test]
@@ -367,17 +387,20 @@ fn completed_registry_outcome_renders_without_the_dataset_files() {
     drop(registry);
     fs::remove_file(source).unwrap();
 
-    let body = response(
+    let body = api_json(
         &Viewer::open(&db, Some(HASH), None).unwrap(),
-        "GET",
-        &format!("/run/{id}"),
-        HOST,
+        &format!("runs/{id}"),
     );
-    assert!(body.contains("EXPLORATORY"));
-    assert!(body.contains("Trials: 1 recorded / 1 declared cells"));
-    assert!(body.contains("<figcaption>Equity (USDC)</figcaption>"));
-    assert!(body.contains("<summary>Raw outcome</summary>"));
-    assert!(!body.contains("PROSPECTIVE"));
+    assert_eq!(
+        body.pointer("/summary/evidence"),
+        Some(&json!("EXPLORATORY"))
+    );
+    assert_eq!(body.pointer("/summary/recorded_trials"), Some(&json!(1)));
+    assert_eq!(
+        body.pointer("/cells/0/diagnostics/charts/0/title"),
+        Some(&json!("Equity (USDC)"))
+    );
+    assert!(body.pointer("/cells/0/outcome_json").unwrap().is_string());
 }
 
 #[test]
@@ -390,10 +413,6 @@ fn series_quality_view_shows_quarantine_without_mutating_the_archive() {
     fs::write(&archive, bytes).unwrap();
 
     let viewer = Viewer::open_with_archive(&db, None, None, Some(&archive), None).unwrap();
-    assert!(response(&viewer, "GET", "/", HOST).contains("Series quality"));
-    let report = response(&viewer, "GET", "/series-quality", HOST);
-    assert!(report.starts_with("HTTP/1.1 200"));
-    assert!(report.contains("malformed_archive"));
     let data = api_json(&viewer, "series-quality");
     assert_eq!(data.pointer("/status").unwrap(), "quarantined");
     assert_eq!(
@@ -407,8 +426,8 @@ fn series_quality_view_shows_quarantine_without_mutating_the_archive() {
             .as_bool(),
         Some(true)
     );
-    assert!(report.contains("quarantined"));
-    assert!(report.contains(&glitch_canon::sha256_hex(bytes)));
+    assert!(data.to_string().contains("malformed_archive"));
+    assert!(data.to_string().contains(&glitch_canon::sha256_hex(bytes)));
     assert_eq!(fs::read(archive).unwrap(), bytes);
 }
 
@@ -421,8 +440,6 @@ fn maker_competition_route_renders_the_same_sensitivity_as_static_export() {
     let fixture = include_str!("../../../glitch-engine/tests/fixtures/maker-competition-v1.json");
     fs::write(&path, fixture.replace("thin-queue", "<script>")).unwrap();
     let viewer = Viewer::open_with_archive(&db, None, None, None, Some(&path)).unwrap();
-    assert!(response(&viewer, "GET", "/", HOST).contains("href=\"/studies/maker-competition\""));
-    let html = response(&viewer, "GET", "/maker-competition", HOST);
     let data = api_json(&viewer, "maker-competition");
     assert_eq!(
         data.pointer("/live_eligible").unwrap().as_bool(),
@@ -447,12 +464,7 @@ fn maker_competition_route_renders_the_same_sensitivity_as_static_export() {
             .as_bool(),
         Some(true)
     );
-    let hosted_export = maker_competition_html(&path).unwrap().replacen(
-        HOST_MARKER,
-        &format!("<span class=\"host\">{HOST}</span>"),
-        1,
-    );
-    assert!(html.ends_with(&hosted_export));
+    let html = maker_competition_html(&path).unwrap();
     for marker in [
         "&lt;script&gt;",
         "0.5x",
@@ -467,26 +479,22 @@ fn maker_competition_route_renders_the_same_sensitivity_as_static_export() {
 }
 
 #[test]
-fn dashboard_shell_preserves_study_routes_and_shows_unconfigured_feeds() {
+fn without_bundle_serves_no_html() {
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("registry.db");
     drop(Registry::open_rw(&db).unwrap());
     let viewer = Viewer::open(&db, None, None).unwrap();
-    for (path, title) in [
-        ("/studies", "Studies"),
-        ("/runs", "Runs"),
-        ("/feeds", "Data feeds"),
-        ("/jobs", "Jobs"),
+    for path in [
+        "/", "/studies", "/runs", "/run/1", "/funnel", "/feeds", "/jobs",
     ] {
-        let html = response(&viewer, "GET", path, HOST);
-        assert!(html.starts_with("HTTP/1.1 200"));
-        assert!(html.contains(&format!("<h1>{title}</h1>")));
-        assert!(html.contains("Live eligible: false"));
-        assert!(html.contains(HOST));
+        let reply = response(&viewer, "GET", path, HOST);
+        assert!(reply.starts_with("HTTP/1.1 404"));
+        assert!(reply.contains("Content-Type: application/json"));
     }
-    let html = response(&viewer, "GET", "/feeds", HOST);
-    assert!(html.contains("Feed coverage is not configured"));
-    assert!(!html.contains("<script>"));
+    assert_eq!(
+        api_json(&viewer, "funnel").pointer("/runs"),
+        Some(&json!([]))
+    );
 }
 
 #[test]
@@ -537,7 +545,10 @@ fn web_bundle_serves_spa_assets_and_canonical_study_routes() {
         "/assets/private.json",
         "/api/feeds",
         "/api/jobs",
-        "/studies/run/999",
+        "/run/00",
+        "/run/1/extra",
+        "/run/+1",
+        "/api/lab/runs/999",
         "/feeds/..",
         "/assets/../index.html",
         "/assets/%2e%2e/index.html",
@@ -555,6 +566,8 @@ fn web_bundle_serves_spa_assets_and_canonical_study_routes() {
     for (old, canonical) in [
         ("/studies/", "/studies"),
         ("/studies/runs", "/runs"),
+        ("/studies/funnel", "/funnel"),
+        ("/studies/run/999", "/run/999"),
         ("/studies/ledger", "/ledger"),
         ("/studies/compare", "/compare"),
         ("/studies/series-quality", "/series-quality"),
@@ -568,9 +581,6 @@ fn web_bundle_serves_spa_assets_and_canonical_study_routes() {
         assert!(rendered.ends_with("<main>Dashboard app</main>"));
     }
     assert!(
-        response(&viewer, "GET", "/studies/funnel", HOST).contains("<h1>Hypothesis funnel</h1>")
-    );
-    assert!(
         response(&viewer, "POST", "/assets/index-Ab1-_XyZ.js", HOST).starts_with("HTTP/1.1 405")
     );
     assert!(response(&viewer, "GET", "/feeds", "other.example").starts_with("HTTP/1.1 403"));
@@ -582,4 +592,47 @@ fn api_json(viewer: &Viewer, endpoint: &str) -> serde_json::Value {
     assert!(output.contains("Content-Type: application/json\r\n"));
     assert!(output.contains("Cache-Control: no-store"));
     serde_json::from_str(output.split_once("\r\n\r\n").unwrap().1).unwrap()
+}
+
+#[test]
+fn funnel_api_keeps_nested_failure_and_trial_counts() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("registry.db");
+    let registry = Registry::open_rw(&db).unwrap();
+    for event in [
+        json!({"event": "idea_written", "idea": {"id": "test", "run": "night",
+            "hypothesis":"hypothesis", "rationale":"rationale", "failure_mode":"failure"},
+            "inputs":{"seed":1}, "n_trials_to_date":4}),
+        json!({"event":"gate_started", "n_trials_to_date":5, "ladder_trials":null}),
+        json!({"event":"gated", "verdict":{"status":"CONTAMINATED", "gates":{
+            "sample_size":{"value":20,"status":"PASS"}, "costs":{"status":"PASS"},
+            "look_ahead":{"status":"FAIL","shifted_gates":{
+                "unseen_data":{"status":"CONTAMINATED","reason":"Prior inspection"}
+            }}
+        }}}),
+    ] {
+        registry
+            .append(
+                Table::LedgerEntries,
+                1,
+                &json!({"declaration_sha256":HASH,"event":event}),
+            )
+            .unwrap();
+    }
+    drop(registry);
+    let viewer = Viewer::open(&db, None, None).unwrap();
+    let funnel = api_json(&viewer, "funnel");
+    assert_eq!(funnel.pointer("/live_eligible"), Some(&json!(false)));
+    assert_eq!(funnel.pointer("/runs/0/stages/2/count"), Some(&json!(1)));
+    assert_eq!(funnel.pointer("/runs/0/stages/3/count"), Some(&json!(0)));
+    assert_eq!(
+        funnel.pointer("/runs/0/ideas/0/status"),
+        Some(&json!("CONTAMINATED · exploratory only"))
+    );
+    assert_eq!(funnel.pointer("/runs/0/ideas/0/written_n"), Some(&json!(4)));
+    assert_eq!(funnel.pointer("/runs/0/ideas/0/started_n"), Some(&json!(5)));
+    assert_eq!(
+        funnel.pointer("/runs/0/ideas/0/verdict/gates/look_ahead/shifted_gates/unseen_data/reason"),
+        Some(&json!("Prior inspection"))
+    );
 }

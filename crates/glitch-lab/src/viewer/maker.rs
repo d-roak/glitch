@@ -1,14 +1,15 @@
 use std::{fmt::Write as _, path::Path};
 
-use super::{ViewerError, html_text, page};
+use super::{ViewerError, standalone_report};
 use crate::maker_report::{Input, MakerReport};
+use crate::tearsheet::html_text;
 
 pub fn maker_competition_html(path: &Path) -> Result<String, ViewerError> {
     let input = Input::read(path)?;
     render(&input.report()?)
 }
 
-pub(super) fn render(report: &MakerReport<'_>) -> Result<String, ViewerError> {
+fn render(report: &MakerReport<'_>) -> Result<String, ViewerError> {
     let sensitivity = &report.sensitivity;
     let model = &sensitivity.model;
     let mut body = format!(
@@ -49,5 +50,5 @@ pub(super) fn render(report: &MakerReport<'_>) -> Result<String, ViewerError> {
         }
         body.push_str("</tbody></table></section>");
     }
-    Ok(page("Maker competition", &body))
+    Ok(standalone_report("Maker competition", &body))
 }

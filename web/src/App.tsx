@@ -15,7 +15,7 @@ import { createFeedsClient, type FeedDetail as Detail, type FeedSummary, type He
 import { formatAge, isActiveJob } from "@/lib/feed-format"
 import { AddFeed } from "./add-feed"
 import { FeedsPage } from "./feeds-page"
-import { labPath, labTitles } from "@/lib/lab-api"
+import { labPath, labTitle } from "@/lib/lab-api"
 import { JobsPage } from "./jobs-page"
 
 const LabPage = lazy(() => import("./lab-page").then(module => ({ default: module.LabPage })))
@@ -26,6 +26,7 @@ const nav = [
   { title: "Studies", icon: FlaskConical, href: "/studies", spa: true },
   { title: "Runs", icon: Terminal, href: "/runs", spa: true },
   { title: "Ledger", icon: ScrollText, href: "/ledger", spa: true },
+  { title: "Hypothesis funnel", icon: FlaskConical, href: "/funnel", spa: true },
   { title: "Compare", icon: ListChecks, href: "/compare", spa: true },
   { title: "Series quality", icon: Activity, href: "/series-quality", spa: true },
   { title: "Maker competition", icon: Activity, href: "/maker-competition", spa: true },
@@ -66,7 +67,7 @@ export default function App() {
   const currentDetail = detailResult?.id === id && detailResult?.period === period ? detailResult : null
   const jobsPage = path === "/jobs" || path === "/jobs/"
   const research = labPath(path)
-  const title = research ? labTitles[research] : jobsPage ? "Jobs" : "Feeds"
+  const title = research ? labTitle(research) : jobsPage ? "Jobs" : "Feeds"
 
   useEffect(() => {
     const onPop = () => setPath(window.location.pathname)
@@ -148,7 +149,7 @@ export default function App() {
                 <SidebarMenu>
                   {nav.map(item => (
                     <SidebarMenuItem key={item.title}>
-                      <SidebarMenuButton asChild isActive={title === item.title}>
+                      <SidebarMenuButton asChild isActive={title === item.title || (research?.startsWith("/run/") && item.href === "/runs")}>
                         <a href={item.href} aria-current={title === item.title ? "page" : undefined} onClick={event => {
                           if (item.spa && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey && event.button === 0) {
                             event.preventDefault()

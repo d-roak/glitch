@@ -1,9 +1,14 @@
 use std::{collections::BTreeMap, fmt::Write};
 
-use glitch_store::Record;
+use glitch_store::{Record, Registry, Table};
+use serde::Serialize;
+use serde_json::{Value, json};
 
 use crate::{
-    evidence::trials::{Event, all_entries},
+    evidence::{
+        Idea,
+        trials::{Entry, Event, all_entries},
+    },
     tearsheet::html_text,
 };
 
@@ -27,12 +32,28 @@ const GATES: [(&str, &str); 8] = [
     ("beats-ladder", "Beats baseline ladder"),
 ];
 
-pub(super) fn render(records: &[Record]) -> Result<String, super::ViewerError> {
-    let entries = all_entries(records)?;
+#[derive(Serialize)]
+struct JournalIdea<'a> {
+    idea: &'a Idea,
+    declaration_sha256: &'a str,
+    inputs_json: String,
+    written_n: u32,
+    started_n: Option<u32>,
+    status: &'static str,
+    verdict: Option<&'a Value>,
+}
+
+struct Group<'a> {
+    run: &'a str,
+    counts: [usize; STAGES.len()],
+    ideas: Vec<JournalIdea<'a>>,
+}
+
+fn groups(entries: &[Entry]) -> Result<Vec<Group<'_>>, serde_json::Error> {
     let mut runs = BTreeMap::<_, Vec<_>>::new();
     let mut started = BTreeMap::new();
     let mut verdicts = BTreeMap::new();
-    for entry in &entries {
+    for entry in entries {
         let digest = &entry.declaration_sha256;
         match &entry.event {
             Event::IdeaWritten {
@@ -55,13 +76,10 @@ pub(super) fn render(records: &[Record]) -> Result<String, super::ViewerError> {
             _ => {}
         }
     }
-    let mut html = String::from("<p>Paper research · Live eligible: false.</p>");
-    if runs.is_empty() {
-        html.push_str("<p>No hypotheses journaled in this snapshot.</p>");
-    }
+    let mut groups = Vec::new();
     for (run, ideas) in runs {
         let mut counts = [0_usize; STAGES.len()];
-        let mut rows = String::new();
+        let mut journal = Vec::new();
         for (idea, digest, inputs, written_n) in ideas {
             let verdict = verdicts.get(digest).copied();
             let gates = verdict.map(|verdict| &verdict["gates"]);
@@ -83,7 +101,7 @@ pub(super) fn render(records: &[Record]) -> Result<String, super::ViewerError> {
             {
                 *count += usize::from(reached);
             }
-            let n = started.get(digest).copied();
+            let n = started.get(digest).map(|n| **n);
             let status = match (verdict, n, survivor) {
                 (Some(verdict), _, _) if verdict["status"] == "CONTAMINATED" => {
                     "CONTAMINATED · exploratory only"
@@ -93,6 +111,58 @@ pub(super) fn render(records: &[Record]) -> Result<String, super::ViewerError> {
                 (None, Some(_), false) => "Started · verdict missing",
                 (None, None, false) => "Written · pending",
             };
+            journal.push(JournalIdea {
+                idea,
+                declaration_sha256: digest,
+                inputs_json: serde_json::to_string_pretty(inputs)?,
+                written_n: *written_n,
+                started_n: n,
+                status,
+                verdict,
+            });
+        }
+        groups.push(Group {
+            run,
+            counts,
+            ideas: journal,
+        });
+    }
+    Ok(groups)
+}
+
+pub(super) fn report(records: &[Record]) -> Result<Value, super::ViewerError> {
+    let entries = all_entries(records)?;
+    let runs = groups(&entries)?.into_iter().map(|group| {
+        let total = group.counts.first().copied().unwrap_or_default();
+        let stages = STAGES.into_iter().zip(group.counts).map(|(label, count)| {
+            json!({"label": label, "count": count, "percent": format!("{:.2}", log_width(count, total))})
+        }).collect::<Vec<_>>();
+        json!({"run": group.run, "stages": stages, "ideas": group.ideas})
+    }).collect::<Vec<_>>();
+    Ok(json!({"runs": runs, "gate_labels": GATES, "live_eligible": false}))
+}
+
+pub fn funnel_html(path: &std::path::Path) -> Result<String, super::ViewerError> {
+    let records = Registry::open_ro(path)?.records(Table::LedgerEntries)?;
+    let entries = all_entries(&records)?;
+    let mut html = String::from("<p>Paper research · Live eligible: false.</p>");
+    let runs = groups(&entries)?;
+    if runs.is_empty() {
+        html.push_str("<p>No hypotheses journaled in this snapshot.</p>");
+    }
+    for Group { run, counts, ideas } in runs {
+        let mut rows = String::new();
+        for row in ideas {
+            let JournalIdea {
+                idea,
+                declaration_sha256: digest,
+                inputs_json,
+                written_n,
+                started_n: n,
+                status,
+                verdict,
+            } = row;
+            let gates = verdict.map(|verdict| &verdict["gates"]);
             write!(
                 rows,
                 "<details><summary>{} · {status}</summary><p>{}</p><p><strong>Rationale</strong> {}</p>\
@@ -118,7 +188,7 @@ pub(super) fn render(records: &[Record]) -> Result<String, super::ViewerError> {
             if let Some(gates) = gates {
                 rows.push_str("<ul>");
                 for (key, label) in GATES {
-                    if let Some(gate) = gates.get(key).filter(|_| !passed(key)) {
+                    if let Some(gate) = gates.get(key).filter(|gate| gate["status"] != "PASS") {
                         let reason = gate["reason"].as_str().unwrap_or("Threshold missed");
                         let flag = contamination_flag(gate);
                         write!(rows, "<li>{label} · {flag}{}</li>", html_text(reason))?;
@@ -151,7 +221,7 @@ pub(super) fn render(records: &[Record]) -> Result<String, super::ViewerError> {
             write!(
                 rows,
                 "<p><strong>Frozen inputs</strong></p><pre>{}</pre></details>",
-                html_text(&serde_json::to_string_pretty(inputs)?)
+                html_text(&inputs_json)
             )?;
         }
         write!(
@@ -171,7 +241,12 @@ pub(super) fn render(records: &[Record]) -> Result<String, super::ViewerError> {
             "</ol><h3>Journal and rejection reasons</h3>{rows}</section>"
         )?;
     }
-    Ok(html)
+    Ok(super::standalone_report(
+        "Hypothesis funnel",
+        &format!(
+            "<style>.funnel i{{display:block;height:.5em;background:currentColor}}</style>{html}"
+        ),
+    ))
 }
 
 fn contamination_flag(gate: &serde_json::Value) -> &'static str {
