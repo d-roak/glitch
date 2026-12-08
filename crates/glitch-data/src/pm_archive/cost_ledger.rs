@@ -54,6 +54,16 @@ pub struct CostLedger {
     rows: Vec<LedgerRow>,
 }
 
+impl CostLedger {
+    pub fn engine_id(&self) -> &str {
+        &self.engine_id
+    }
+
+    pub fn regime(&self) -> &str {
+        &self.regime
+    }
+}
+
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct LedgerRow {
