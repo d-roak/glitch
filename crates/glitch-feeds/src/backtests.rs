@@ -1091,6 +1091,17 @@ mod tests {
         assert_eq!(dashboard::total_trials(&registry)?, 7);
         assert_eq!(registry.get(Table::LedgerEntries, existing)?, frozen);
         registry.verify()?;
+
+        let published = dir.path().join("published");
+        std::fs::create_dir(&published)?;
+        let snapshot = published.join("registry.sqlite3");
+        EvidenceRegistry::export_snapshot(&research, &snapshot)?;
+        glitch_lab::viewer::Viewer::open(&snapshot, None, None)?;
+        let viewer_registry = EvidenceRegistry::open_ro(&snapshot)?;
+        assert_eq!(dashboard::total_trials(&viewer_registry)?, 7);
+        for table in [Table::Runs, Table::RunEvents, Table::LedgerEntries] {
+            assert_eq!(viewer_registry.records(table)?, registry.records(table)?);
+        }
         Ok(())
     }
 

@@ -1,8 +1,10 @@
-use std::fs::{self, OpenOptions, TryLockError};
+use std::fs::{self, File, OpenOptions, TryLockError};
 use std::path::Path;
 
+use rusqlite::backup::{Backup, StepResult};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
 use serde_json::Value;
+use tempfile::NamedTempFile;
 
 use crate::{Error, sha256};
 
@@ -104,6 +106,47 @@ impl Registry {
         // the lock even if that child's copy of the descriptor has yet to close.
         file.unlock().map_err(Error::from)?;
         result
+    }
+
+    /// Publish a verified, point-in-time SQLite backup to a new file.
+    /// The source uses SQLite locking even when it happens to be settled.
+    pub fn export_snapshot(source: &Path, destination: &Path) -> Result<(), Error> {
+        let source = fs::canonicalize(source)?;
+        let name = destination.file_name().ok_or(Error::InvalidPath)?;
+        let parent = destination.parent().ok_or(Error::InvalidPath)?;
+        let parent = fs::canonicalize(if parent.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            parent
+        })?;
+        if source.parent() == Some(parent.as_path()) {
+            return Err(Error::SnapshotDirectory);
+        }
+        let destination = parent.join(name);
+        let source = Connection::open_with_flags(source, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        version(&source, false)?;
+
+        let staged = NamedTempFile::new_in(&parent)?;
+        let mut copy =
+            Connection::open_with_flags(staged.path(), OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        // One step holds a single SQLite read snapshot and avoids an unbounded
+        // retry loop if the writer is busy.
+        if Backup::new(&source, &mut copy)?.step(-1)? != StepResult::Done {
+            return Err(Error::SnapshotBusy);
+        }
+        let journal_mode: String =
+            copy.query_row("PRAGMA journal_mode=DELETE", [], |row| row.get(0))?;
+        if !journal_mode.eq_ignore_ascii_case("delete") {
+            return Err(Error::UnsettledSnapshot);
+        }
+        drop(copy);
+        Self::open_ro(staged.path())?.verify()?;
+        staged.as_file().sync_all()?;
+        staged
+            .persist_noclobber(destination)
+            .map_err(|error| error.error)?;
+        File::open(parent)?.sync_all()?;
+        Ok(())
     }
 
     /// Open a settled snapshot. The caller must keep the file unchanged for

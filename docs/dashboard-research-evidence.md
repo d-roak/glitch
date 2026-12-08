@@ -10,8 +10,19 @@ registry as local Lab gates. Without this option, feeds uses `registry.sqlite3`
 beside the jobs database. Mock feeds use a separate `mock-research.sqlite3` and
 reject the override. Keep the jobs database and registry together when backing
 up a feeds installation. The existing Compose services retain their mounts.
-Point the read-only Lab viewer at a settled snapshot of the chosen registry
-and restart the viewer to refresh it.
+Export a settled snapshot with the native Rust Lab CLI while feeds is running:
+
+```sh
+glitch-lab export-snapshot /path/to/active/registry.sqlite3 /path/to/staging/registry.sqlite3
+```
+
+Use a separate, existing staging directory and a fresh destination filename.
+SQLite takes a consistent backup of committed evidence, and the CLI verifies
+stored payloads and hashes before publishing the file. Retry if the source is
+busy. Each export is frozen at the backup point and includes the shared trial
+count and strategy links. Exporting copies only the registry database. Keep any
+referenced content-addressed artifacts available to the viewer.
+Point the read-only Lab viewer at the snapshot and restart it to refresh.
 
 Every reservation writes a run and a ledger entry in a single registry
 transaction. The trial number is based on the same ledger calculation that

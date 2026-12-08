@@ -90,7 +90,11 @@ Lab mock mode serves a synthetic snapshot seeded during the image build.
 The feeds archive and jobs database are never mounted into Lab. For
 `GLITCH_LAB_MODE=real`, provision the project's `lab-data` volume with a settled,
 checkpointed `registry.sqlite3` and its sibling `artifacts/` directory, readable
-by UID 10001. Stop the viewer before replacing the snapshot. The viewer mounts
+by UID 10001. Use the native Lab CLI's
+[`export-snapshot` command](dashboard-research-evidence.md) on the canonical
+registry where both feeds and Lab gate commands write. Run the export from
+an operator environment with access to that registry and a separate staging
+directory. Install the verified export in `lab-data` after stopping the viewer. The viewer mounts
 the volume read-only, loads it at startup and requires a restart to show updates.
 A missing or invalid real snapshot fails startup. There is no automatic
 snapshot import or mock fallback. The host CLI still binds only to loopback
