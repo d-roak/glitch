@@ -64,6 +64,17 @@ fn archive(n: usize, mut seed: u32, strategy: Strategy) -> Vec<u8> {
 }
 
 fn run(root: &Path, seed: u32, strategy: Strategy, repeat: bool, corrupt: bool) -> Value {
+    run_with_cutoff(root, seed, strategy, repeat, corrupt, 1038)
+}
+
+fn run_with_cutoff(
+    root: &Path,
+    seed: u32,
+    strategy: Strategy,
+    repeat: bool,
+    corrupt: bool,
+    cutoff: u64,
+) -> Value {
     let development = archive(280, seed, strategy);
     let holdout = archive(120, seed + 1, strategy);
     let registry = root.join("registry.sqlite3");
@@ -98,6 +109,8 @@ t_statistic = "3.0"
 deflated_sharpe = "0.95"
 [gate]
 author = "test"
+proposer_model = "synthetic-proposer"
+knowledge_cutoff = {cutoff}
 source = "synthetic"
 first_open_ms = 1000
 bar_ms = 1
@@ -116,7 +129,20 @@ holdout_sha256 = "{}"
         hypothesis: "An edge <persists>".into(),
         rationale: "Signals may be serially correlated".into(),
         failure_mode: "The edge may vanish after costs".into(),
+        proposer_model: Some("synthetic-proposer".into()),
+        knowledge_cutoff: Some(cutoff),
     };
+    let mismatched = Idea {
+        knowledge_cutoff: Some(cutoff + 1),
+        ..idea.clone()
+    };
+    assert!(mismatched.write(&study, &mut registry_writer, 0).is_err());
+    let missing = Idea {
+        proposer_model: None,
+        knowledge_cutoff: None,
+        ..idea.clone()
+    };
+    assert!(missing.write(&study, &mut registry_writer, 0).is_err());
     idea.write(&study, &mut registry_writer, 0).unwrap();
     let duplicate = Idea {
         id: "another".into(),
@@ -230,4 +256,79 @@ fn hypothesis_funnel_golden() {
     let viewer = Viewer::open(&path, None, None).unwrap();
     let html = viewer.funnel_html();
     assert_eq!(html, include_str!("fixtures/hypothesis-funnel.html"));
+}
+
+#[test]
+fn holdout_before_cutoff_is_exploratory_even_when_profitable() {
+    let root = tempfile::tempdir().unwrap();
+    let result = run_with_cutoff(
+        root.path(),
+        42,
+        Strategy::PersistentEdge,
+        false,
+        false,
+        1281,
+    );
+    assert_eq!(result["status"], "CONTAMINATED");
+    assert_eq!(result["gates"]["unseen_data"]["status"], "CONTAMINATED");
+    assert!(result["gates"]["unseen_data"]["value"].as_f64().unwrap() >= 0.5);
+    assert_eq!(
+        result["gates"]["look_ahead"]["shifted_gates"]["unseen_data"]["status"],
+        "CONTAMINATED"
+    );
+    assert_eq!(result["live_eligible"], false);
+}
+
+#[test]
+fn overlapping_walk_forward_window_blocks_a_clean_holdout_from_passing_overall() {
+    let root = tempfile::tempdir().unwrap();
+    let result = run_with_cutoff(
+        root.path(),
+        42,
+        Strategy::PersistentEdge,
+        false,
+        false,
+        1039,
+    );
+    assert_eq!(result["status"], "CONTAMINATED");
+    assert_eq!(result["gates"]["unseen_data"]["status"], "PASS");
+    let walk = &result["gates"]["walk_forward"];
+    assert_eq!(walk["status"], "CONTAMINATED");
+    assert_eq!(walk["start_ms_by_window"][0], 1038);
+    assert_eq!(
+        walk["contaminated_by_window"],
+        json!([true, false, false, false, false, false])
+    );
+    let viewer = Viewer::open(&root.path().join("registry.sqlite3"), None, None).unwrap();
+    assert!(viewer.funnel_html().contains("first · CONTAMINATED"));
+    assert!(viewer.funnel_html().contains("Walk-forward · CONTAMINATED"));
+}
+
+#[test]
+fn legacy_journal_records_still_render() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("registry.sqlite3");
+    let registry = Registry::open_rw(&path).unwrap();
+    registry
+        .append(
+            Table::LedgerEntries,
+            0,
+            &json!({
+                "declaration_sha256": "a".repeat(64),
+                "event": {
+                    "event": "idea_written",
+                    "idea": {"id": "legacy", "run": "synthetic", "hypothesis": "h",
+                        "rationale": "r", "failure_mode": "f"},
+                    "inputs": {},
+                    "n_trials_to_date": 0
+                }
+            }),
+        )
+        .unwrap();
+    let viewer = Viewer::open(&path, None, None).unwrap();
+    assert!(
+        viewer
+            .funnel_html()
+            .contains("Proposer knowledge cutoff unavailable in legacy journal record.")
+    );
 }

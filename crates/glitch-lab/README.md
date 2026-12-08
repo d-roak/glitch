@@ -166,7 +166,7 @@ glitch-lab gate study.toml registry.sqlite3 artifacts/ development.json holdout.
 ```
 
 The command prints a verdict after appending it to `ledger_entries`.
-A verdict of `FAIL` is a successfully recorded run. Invocation, declaration
+Verdicts of `FAIL` and `CONTAMINATED` are successfully recorded runs. Invocation, declaration
 and persistence errors use a nonzero exit status. Missing, mismatched and
 malformed archives produce failed verdicts. The verdict commits to the two
 expected archive digests and the exact frozen declaration. Each recorded
@@ -198,6 +198,8 @@ max_label_horizon_ms = 180000
 
 [gate]
 author = "researcher"
+proposer_model = "provider/model-version"
+knowledge_cutoff = 1759276800000 # UTC Unix milliseconds
 source = "stable-source-identity"
 first_open_ms = 1764547200000
 bar_ms = 60000
@@ -228,7 +230,15 @@ and must satisfy all six other gates.
 
 Sample count, stressed profit, walk-forward, t and DSR use development data.
 The purged splits score the fixed strategy across six sequential test blocks
-with expanding training coverage. There is no refitting. Statistical returns
+with expanding training coverage. There is no refitting. The holdout starts at
+its first archived bar. Each walk-forward evaluation window starts at the
+earliest label input timestamp in its test block, including delayed-replay
+lookback. A start strictly before the frozen proposer cutoff marks that gate
+and the overall verdict `CONTAMINATED`. The report retains the metrics and the
+affected windows as exploratory evidence. A start at the cutoff is eligible
+for the normal checks. Owner-authorized reads still consume the holdout.
+Prospective paper-forward data collected under frozen rules is clean for this
+cutoff check. Statistical returns
 include flat periods and Sharpe is per bar. The t-statistic uses an IID
 reference. DSR uses the shared deflation benchmark with the unadjusted ledger
 count and the IID null Sharpe variance of `1 / (observations - 1)`.
@@ -241,8 +251,12 @@ keep `live_eligible` false.
 ### Hypothesis journal and funnel
 
 Write an idea before running its candidate gate. Supply a JSON object with
-`id`, `run`, `hypothesis`, `rationale`, and `failure_mode`, all nonempty
-strings. Use the same `run` label for every idea in a run or nightly cohort.
+`id`, `run`, `hypothesis`, `rationale`, `failure_mode`, and `proposer_model`
+as nonempty strings, and `knowledge_cutoff` as a positive UTC Unix millisecond
+integer. The proposer model identifier and cutoff must match `[gate]` exactly.
+Use the known cutoff for the exact proposing model and leave the attempt
+blocked if the cutoff is unknown. Legacy journal records remain readable
+with their original verdicts and display unavailable cutoff metadata. Use the same `run` label for every idea in a run or nightly cohort.
 The journal uses the frozen gate declaration for inputs and its canonical
 SHA-256 for deduplication, regardless of the idea's display ID or cohort.
 
