@@ -2,12 +2,12 @@ use std::{collections::BTreeMap, fs, io, path::Path};
 
 /// Load the trusted build output once at startup. Request paths only select keys
 /// from this snapshot and are never interpreted as filesystem paths.
-pub(super) struct WebBundle {
+pub struct WebBundle {
     index: File,
     files: BTreeMap<String, File>,
 }
 
-pub(super) struct File {
+pub struct File {
     pub body: Vec<u8>,
     pub content_type: &'static str,
     pub cache_control: &'static str,
@@ -80,6 +80,20 @@ fn load_assets(
 }
 
 impl File {
+    pub fn write_response(&self, mut output: impl io::Write) -> io::Result<()> {
+        write!(
+            output,
+            "HTTP/1.1 200 OK\r\nContent-Type: {}\r\nContent-Length: {}\r\n\
+         Connection: close\r\nCache-Control: {}\r\n\
+         Content-Security-Policy: {DASHBOARD_CSP}\r\n\
+         X-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\n\r\n",
+            self.content_type,
+            self.body.len(),
+            self.cache_control,
+        )?;
+        output.write_all(&self.body)
+    }
+
     fn load(path: &Path, content_type: &'static str, immutable: bool) -> io::Result<Self> {
         Ok(Self {
             body: fs::read(path)?,
@@ -117,4 +131,37 @@ fn content_type(name: &str) -> Option<&'static str> {
         "ico" => "image/x-icon",
         _ => return None,
     })
+}
+
+pub const DASHBOARD_CSP: &str = "default-src 'none'; script-src 'self'; connect-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
+
+pub fn parse_bind(value: &str) -> io::Result<std::net::SocketAddr> {
+    let addr: std::net::SocketAddr = value
+        .parse()
+        .map_err(|_| io::Error::other("bind must be a numeric IP address and port"))?;
+    if !allowed_ip(addr.ip()) {
+        return Err(io::Error::other(
+            "bind must be loopback or a chosen Tailscale IP",
+        ));
+    }
+    Ok(addr)
+}
+
+pub fn allowed_ip(address: std::net::IpAddr) -> bool {
+    use std::net::IpAddr;
+    address.is_loopback()
+        || match address {
+            IpAddr::V4(ip) => matches!(ip.octets(), [100, 64..=127, _, _]),
+            IpAddr::V6(ip) => u128::from(ip) >> 80 == 0xfd7a_115c_a1e0,
+        }
+}
+
+/// Return the authority browsers send for a plain HTTP listener.
+pub fn http_authority(addr: std::net::SocketAddr) -> String {
+    let authority = addr.to_string();
+    authority
+        .strip_suffix(":80")
+        .filter(|_| addr.port() == 80)
+        .unwrap_or(&authority)
+        .to_owned()
 }

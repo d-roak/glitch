@@ -1,7 +1,7 @@
 use super::*;
 use crate::coverage::date;
 
-const REGISTRY: &str = r#"
+pub(crate) const REGISTRY: &str = r#"
 [[feeds]]
 id = "base"
 source = "fixture"
@@ -247,4 +247,41 @@ fn fetched_window_metrics_are_durable_and_report_measured_values() -> Result<()>
     );
     assert_eq!(body.get("source_rtt_ms"), Some(&serde_json::json!(77)));
     Ok(())
+}
+
+#[test]
+fn serve_options_require_numeric_loopback_or_tailnet() {
+    use crate::ServeOptions;
+    for bind in [
+        "127.0.0.1:8080",
+        "[::1]:8080",
+        "100.64.0.1:8080",
+        "100.127.255.255:8080",
+        "[fd7a:115c:a1e0::1]:8080",
+    ] {
+        assert!(ServeOptions::parse([bind.into()]).is_ok(), "{bind}");
+    }
+    for bind in [
+        "localhost:8080",
+        "100.63.255.255:8080",
+        "100.128.0.0:8080",
+        "[fd7a:115c:a1e1::1]:8080",
+        "192.168.1.1:8080",
+        "0.0.0.0:8080",
+        "[::]:8080",
+    ] {
+        assert!(ServeOptions::parse([bind.into()]).is_err(), "{bind}");
+    }
+    assert!(
+        ServeOptions::parse([
+            "0.0.0.0:8080".into(),
+            "--allow-wildcard".into(),
+            "--allowed-host".into(),
+            "glitch.droak.sh".into()
+        ])
+        .is_ok()
+    );
+    assert!(
+        ServeOptions::parse(["--allowed-host".into(), "https://glitch.droak.sh".into()]).is_err()
+    );
 }

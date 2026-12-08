@@ -11,9 +11,12 @@ mkdir -p state
 nice -n 10 target/debug/glitch-feeds serve config/data-feeds.toml . state/feeds.sqlite3 127.0.0.1:8080
 ```
 
-The service binds a numeric loopback address. Open the numeric URL printed by
-the listener. The optional last argument sets the worker count (1–16, default
-2). Workers inherit the service's niceness. Use a dedicated SQLite path for
+The service defaults to `127.0.0.1:8080`. Use a numeric loopback or Tailscale
+socket address. Tailscale ranges are `100.64.0.0/10` and `fd7a:115c:a1e0::/48`.
+The optional positional worker count is 1–16 (default 2). The explicit
+`--allow-wildcard` switch permits `0.0.0.0` with at least one
+`--allowed-host`. Use it only with network isolation that limits ingress to
+the tailnet. Host and Origin checks do not authenticate clients. Workers inherit the service's niceness. Use a dedicated SQLite path for
 this service. One process owns the database at a time. On restart queued jobs
 remain available and interrupted running jobs become failed. Job times are Unix
 seconds. Queued and running jobs share a unique feed/period key. A repeat sync
@@ -76,11 +79,69 @@ feed).
 | `GET /api/jobs` | Job history in descending ID order. |
 | `POST /api/feeds/{id}/sync` | Enqueue for a declared feed with a fetcher. Send `Content-Type: application/json` and `{"period":"2026-09"}`. Returns HTTP 202 and the job ID, or 409 when the feed has no fetcher. |
 
-The server requires the listener's numeric authority as `Host`, and the exact
-`http://` origin for sync. It uses no CORS, accepts no client URLs or paths,
-rejects unknown body fields and query keys, and caps headers and body size.
-The API serves operator-owned archives to local clients. Start it only on a
-trusted host.
+Requests must use the listener's HTTP authority or a DNS name configured with
+the repeatable `--allowed-host HOST` for a TLS-terminating reverse proxy on
+standard HTTPS port 443. Preserve the client Host at the proxy. The server
+ignores forwarded host and protocol headers. An Origin, if present, must
+match the same Host and its expected scheme exactly. Sync always requires
+that Origin. The service sends no CORS headers, rejects unknown body fields
+and query keys, and caps headers and body size.
+
+## Tailnet dashboard
+
+Pass `--web-dir /absolute/path/to/web/dist` after building the dashboard.
+Point it at the build output only. The process loads a snapshot of the
+bundle at startup. Restart it after replacing a build. The dashboard routes
+`/`, `/feeds`, `/feeds/{id}` and `/jobs` serve the SPA even on direct
+navigation. Missing assets and unknown API routes return 404. Use relative
+`/api/…` URLs in the dashboard so reads and sync share the page's origin.
+
+Example systemd user unit (`~/.config/systemd/user/glitch-feeds.service`).
+Replace the checkout and tailnet address with the operator's values. Create
+the state directory before starting the unit.
+
+```ini
+[Unit]
+Description=Glitch research data feeds
+
+[Service]
+Type=simple
+WorkingDirectory=%h/glitch
+ExecStart=%h/glitch/target/release/glitch-feeds serve config/data-feeds.toml . state/feeds.sqlite3 100.64.0.10:8080 2 --allowed-host glitch.droak.sh --web-dir web/dist
+Nice=10
+Restart=on-failure
+RestartSec=5s
+
+[Install]
+WantedBy=default.target
+```
+
+Example Caddy site. Use the actual host's Tailscale address in `bind` and
+the upstreams. The Caddy container must share the network namespace that has
+the Tailscale address (for example via host networking), or use an equivalent
+tailnet-only ingress setup. Use private DNS for the site and the operator's
+existing TLS configuration. Keep Caddy and both upstream ports reachable
+only over the tailnet, with access limited to trusted clients.
+
+Run the existing lab viewer separately on the same Tailscale address at
+port 8081 without a dashboard bundle. Route the study namespace and its
+legacy aliases to it. Its Host check still expects its own numeric
+authority. All other paths go to feeds and retain the original Host.
+
+```caddyfile
+glitch.droak.sh {
+    bind 100.64.0.10
+    @studies path /studies /studies/* /runs /run/* /funnel /ledger /compare /series-quality /maker-competition
+    handle @studies {
+        reverse_proxy 100.64.0.10:8081 {
+            header_up Host 100.64.0.10:8081
+        }
+    }
+    handle {
+        reverse_proxy 100.64.0.10:8080
+    }
+}
+```
 
 ## Freshness and latency
 

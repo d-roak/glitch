@@ -7,11 +7,11 @@ mod maker;
 mod paper;
 #[cfg(test)]
 mod tests;
-mod web;
 
 use std::{collections::BTreeMap, fmt::Write as _, fs, io, net::SocketAddr, path::Path};
 
 use glitch_store::{ArtifactStore, Registry, Table};
+use glitch_web::WebBundle;
 
 use crate::{
     compare::{Comparison, ComparisonError},
@@ -97,7 +97,7 @@ pub enum ViewerError {
 }
 
 pub struct Viewer {
-    web: Option<web::WebBundle>,
+    web: Option<WebBundle>,
     index: String,
     run_index: String,
     feeds_placeholder: String,
@@ -338,7 +338,7 @@ impl Viewer {
     }
 
     fn enable_web(&mut self, path: &Path) -> io::Result<()> {
-        self.web = Some(web::WebBundle::load(path)?);
+        self.web = Some(WebBundle::load(path)?);
         Ok(())
     }
 

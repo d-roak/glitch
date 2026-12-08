@@ -419,7 +419,10 @@ fn web_bundle_serves_spa_assets_and_canonical_study_routes() {
         assert!(html.starts_with("HTTP/1.1 200"));
         assert!(html.ends_with("<main>Dashboard app</main>"));
         assert!(html.contains("Cache-Control: no-store"));
-        assert!(html.contains("Content-Security-Policy: default-src 'self'; connect-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-ancestors 'none'"));
+        assert!(html.contains(&format!(
+            "Content-Security-Policy: {}",
+            glitch_web::DASHBOARD_CSP
+        )));
         assert!(html.contains("Referrer-Policy: no-referrer"));
         assert!(html.contains("X-Content-Type-Options: nosniff"));
     }
