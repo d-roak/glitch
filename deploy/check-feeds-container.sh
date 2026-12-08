@@ -152,6 +152,13 @@ catalog = json.loads(request(markets_path, 200))
 assert catalog["mock"] and catalog["label"] == "MOCK DATA"
 assert len(catalog["markets"][0]["venues"]) == 3
 market_path = f'{markets_path}/{catalog["markets"][0]["pair"]}'
+pamm_pair = next(pair for pair in catalog["markets"] if pair["pair"] == "ETH-USDC")
+assert {venue["kind"] for venue in pamm_pair["venues"]} == {"pamm"}
+pamm_book = json.loads(request(f"{markets_path}/ETH-USDC/venues/mock-pamm-b/book", 200, **proxy))
+assert pamm_book["mock"] and pamm_book["quotes"] and len(pamm_book["failures"]) == 2
+assert pamm_book["time_basis"] == "block"
+pamm_depth = json.loads(request(f"{markets_path}/ETH-USDC/depth", 200, **proxy))
+assert pamm_depth["status"] == "not_supported"
 book = json.loads(request(f"{market_path}/venues/hyperliquid/book", 200))
 assert book["status"] == "ok" and book["bids"] and book["asks"]
 candles = json.loads(request(f"{market_path}/venues/coinbase/candles?interval=15m", 200))

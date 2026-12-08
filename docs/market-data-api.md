@@ -1,7 +1,7 @@
 # Market data API
 
 The feeds server exposes read-only JSON under `/api/markets` with its existing
-Host, Origin and proxy-token checks. Compose mock mode serves one synthetic
+Host, Origin and proxy-token checks. Compose mock mode serves a synthetic
 `BTC-USD` comparison across Hyperliquid BTC perpetual, Binance BTCUSDC spot and
 Coinbase BTC-USD spot. The comparison uses a fixed synthetic USDC/USD ratio of 1.
 The catalog retains each native symbol, quote currency and instrument type.
@@ -53,6 +53,22 @@ parameters return 400.
 The wire fixtures use [Hyperliquid WebSocket subscriptions](https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/api/websocket/subscriptions),
 [Binance Spot WebSocket streams](https://developers.binance.com/en/docs/catalog/core-trading-spot-trading/api/ws-streams/~)
 and [Coinbase Exchange WebSocket channels](https://docs.cdp.coinbase.com/exchange/websocket-feed/channels).
-Venue kinds in the shared contract are `clob`, `amm` and `pamm`. This implementation
-publishes `clob` venues. Connector and dashboard integration are tracked in #607
-and #608.
+Venue kinds in the shared contract are `clob`, `amm` and `pamm`.
+AMM connector work is tracked in #607 and dashboard work in #608.
+
+## Mock pAMM venues
+
+The catalog also lists `ETH-USDC` with `mock-pamm-a` and `mock-pamm-b`.
+Their `book` endpoints expose a ladder of observed two-token swaps from
+the same mock RPC sampler as `/api/connectors/evm/mock-quotes`. Each row shows
+one observed side, with the actual base quantity and average USDC per ETH.
+A buy uses ETH received as its base quantity. The opposite side is missing
+at that observation, and prices are never interpolated between observations.
+The response retains the block timestamp even as it ages, and labels the
+historical fixture stale when appropriate. The mock output amounts represent
+pool-fee-inclusive quotes. Quoter gas units are separate and do not estimate
+a USDC cost. Reverts appear in `failures` with their original input token and
+atomic input amount.
+
+These venues have no public depth curve or candle, trade, stats or time-series
+quote data in the mock sampler. Those routes return `not_supported`.

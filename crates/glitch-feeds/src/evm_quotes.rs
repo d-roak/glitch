@@ -142,19 +142,40 @@ fn reply_quote(result: &Value) -> RpcResult<Quote> {
     })
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
 enum Sample {
     Quoted { quote: Quote },
     Unavailable { reason: Failure },
 }
 
-fn sample(
+#[derive(Debug, Serialize)]
+struct QuoteBatch<'a> {
+    chain_id: u64,
+    block: Value,
+    source_time_ms: u64,
+    samples: Vec<QuoteRow<'a>>,
+}
+
+#[derive(Debug, Serialize)]
+struct QuoteRow<'a> {
+    venue: &'a str,
+    kind: &'static str,
+    token_in: &'a str,
+    token_out: &'a str,
+    amount_in: String,
+    source_time_ms: u64,
+    block: Value,
+    configured_fee_pips: u32,
+    sample: Sample,
+}
+
+fn sample<'a>(
     rpc: &mut impl FnMut(Value) -> RpcResult<Value>,
     chain_id: u64,
-    venues: &[Venue<'_>],
-    directions: [(&str, &str, &[u128]); 2],
-) -> RpcResult<Value> {
+    venues: &[Venue<'a>],
+    directions: [(&'a str, &'a str, &[u128]); 2],
+) -> RpcResult<QuoteBatch<'a>> {
     if venues.is_empty() || venues.len() > 8 {
         return Err(Failure::InvalidConfiguration);
     }
@@ -211,17 +232,26 @@ fn sample(
                     Ok(quote) => Sample::Quoted { quote },
                     Err(reason) => Sample::Unavailable { reason },
                 };
-                rows.push(json!({
-                    "venue": venue.id, "kind": "pamm", "token_in": input, "token_out": output,
-                    "amount_in": size.to_string(), "source_time_ms": source_time_ms,
-                    "block": block, "configured_fee_pips": fee_pips, "sample": sample,
-                }));
+                rows.push(QuoteRow {
+                    venue: venue.id,
+                    kind: "pamm",
+                    token_in: input,
+                    token_out: output,
+                    amount_in: size.to_string(),
+                    source_time_ms,
+                    block: block.clone(),
+                    configured_fee_pips: fee_pips,
+                    sample,
+                });
             }
         }
     }
-    Ok(
-        json!({"chain_id": chain_id, "block": block, "source_time_ms": source_time_ms, "samples": rows}),
-    )
+    Ok(QuoteBatch {
+        chain_id,
+        block,
+        source_time_ms,
+        samples: rows,
+    })
 }
 
 const MOCK_VENUES: [Venue<'static>; 2] = [
@@ -251,7 +281,7 @@ const MOCK_DIRECTIONS: [(&str, &str, &[u128]); 2] = [
 ];
 
 pub(crate) fn mock_quotes() -> crate::http::Response {
-    match sample(&mut mock_rpc, 1, &MOCK_VENUES, MOCK_DIRECTIONS) {
+    match mock_batch().map(|batch| json!(batch)) {
         Ok(Value::Object(mut body)) => {
             body.extend([
                 ("label".into(), json!("MOCK DATA")),
@@ -263,6 +293,85 @@ pub(crate) fn mock_quotes() -> crate::http::Response {
         }
         Ok(_) | Err(_) => crate::http::error(500, "invalid EVM mock quote fixture"),
     }
+}
+
+fn mock_batch() -> RpcResult<QuoteBatch<'static>> {
+    sample(&mut mock_rpc, 1, &MOCK_VENUES, MOCK_DIRECTIONS)
+}
+
+pub(crate) const MOCK_PAIR: &str = "ETH-USDC";
+
+pub(crate) fn market_venues() -> [Value; MOCK_VENUES.len()] {
+    MOCK_VENUES.map(|venue| {
+        json!({
+            "id": venue.id, "kind": "pamm", "symbol": MOCK_PAIR,
+            "instrument": "spot", "native_quote_currency": "USDC",
+        })
+    })
+}
+
+pub(crate) fn has_market_venue(id: &str) -> bool {
+    MOCK_VENUES.iter().any(|venue| venue.id == id)
+}
+
+pub(crate) fn market_ladder(id: &str, now: i64) -> crate::Result<Value> {
+    use glitch_num::{Dec, RoundingMode};
+
+    let batch = mock_batch().map_err(|_| "invalid EVM mock quote fixture")?;
+    let source = i64::try_from(batch.source_time_ms)?;
+    let mut quotes = Vec::new();
+    let mut failures = Vec::new();
+    for row in batch.samples.into_iter().filter(|row| row.venue == id) {
+        let amount_in = Dec::parse(&row.amount_in)?;
+        match row.sample {
+            Sample::Quoted { quote } => {
+                let digits = quote
+                    .amount_out
+                    .strip_prefix("0x")
+                    .ok_or("invalid output")?;
+                let amount_out = Dec::parse(&u128::from_str_radix(digits, 16)?.to_string())?;
+                let sell = row.token_in == ETH;
+                let (base, counter) = if sell {
+                    (amount_in, amount_out)
+                } else {
+                    (amount_out, amount_in)
+                };
+                let size = base.div_round(&Dec::parse("1e18")?, -18, RoundingMode::HalfEven)?;
+                let counter = counter.div_round(&Dec::parse("1e6")?, -6, RoundingMode::HalfEven)?;
+                let price = counter.div_round(&size, -8, RoundingMode::HalfEven)?;
+                let observed = json!({"status": "ok", "price": price.to_canonical_string()});
+                let missing = json!({"status": "missing"});
+                let (bid, ask) = if sell {
+                    (observed, missing)
+                } else {
+                    (missing, observed)
+                };
+                quotes.push((
+                    size,
+                    json!({
+                        "size": size.to_canonical_string(), "source_time_ms": source,
+                        "bid": bid, "ask": ask, "quoter_gas_units": quote.quoter_gas_units,
+                    }),
+                ));
+            }
+            Sample::Unavailable { reason } => failures.push(json!({
+                "token_in": row.token_in, "amount_in_atomic": row.amount_in,
+                "source_time_ms": source, "reason": reason,
+            })),
+        }
+    }
+    quotes.sort_by(|(left, _), (right, _)| left.compare(right));
+    let quotes: Vec<_> = quotes.into_iter().map(|(_, row)| row).collect();
+    let venue = MOCK_VENUES
+        .iter()
+        .find(|venue| venue.id == id)
+        .ok_or("unknown EVM venue")?;
+    let Abi::QuoterV2 { fee_pips } = venue.abi;
+    Ok(json!({
+        "status": crate::markets::freshness(source, now), "source_time_ms": source,
+        "time_basis": "block", "block": batch.block, "quotes": quotes, "failures": failures,
+        "fee": { "configured_fee_pips": fee_pips, "label": "Mock pool fee included in sampled amounts; gas units shown separately" },
+    }))
 }
 
 fn mock_rpc(request: Value) -> RpcResult<Value> {

@@ -40,7 +40,8 @@ fn rate_limit_stops_transport_and_preserves_ladder() {
     )
     .unwrap();
     assert_eq!(calls, 5);
-    let rows = result["samples"].as_array().unwrap();
+    let body = json!(result);
+    let rows = body["samples"].as_array().unwrap();
     assert_eq!(rows[0]["sample"]["status"], "quoted");
     for row in &rows[1..] {
         assert_eq!(row["sample"]["reason"], "rate_limited");
@@ -49,10 +50,10 @@ fn rate_limit_stops_transport_and_preserves_ladder() {
 
 #[test]
 fn rejects_mismatched_chain_and_malformed_wire_responses() {
-    assert_eq!(
+    assert!(matches!(
         sample(&mut mock_rpc, 2, &MOCK_VENUES, MOCK_DIRECTIONS),
         Err(Failure::InvalidConfiguration)
-    );
+    ));
     assert_eq!(
         read(
             &mut |_| Ok(json!({"jsonrpc":"2.0","id":2,"result":"0x1"})),
