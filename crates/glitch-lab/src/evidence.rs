@@ -1,6 +1,7 @@
 //! Evidence records for offline research.
 
 mod classification;
+pub mod dashboard;
 mod ideas;
 mod inspection;
 mod sharpe;

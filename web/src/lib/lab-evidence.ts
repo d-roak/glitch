@@ -32,6 +32,7 @@ export type ArchiveReport =
   | { kind: "synthetic"; rows: [string, number, number][] }
 
 export type RunDetail = { summary: RunSummary; live_eligible: false } & (
+  | { kind: "dashboard"; strategy_id: string; trial_number: number; inputs_json: string; outcome_json: string | null }
   | { kind: "imported"; archive_json: string; reports: { source: string; report: ArchiveReport }[] }
   | { kind: "native"; evidence_reason: string; created_at_ms: string; declaration_sha256: string;
       evaluator_sha256: string; cells: { id: string; inputs_json: string; outcome_json: string | null; diagnostics: Diagnostics | null }[] }

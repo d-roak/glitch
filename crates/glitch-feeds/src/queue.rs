@@ -52,10 +52,18 @@ pub(crate) enum Cancel {
     Missing,
 }
 
-pub(crate) struct Queue(Mutex<Connection>);
+pub(crate) struct Queue(
+    Mutex<Connection>,
+    Option<(String, Mutex<glitch_store::Registry>)>,
+);
 
 impl Queue {
-    pub fn new(mut db: Connection) -> Result<Self> {
+    #[cfg(test)]
+    pub fn new(db: Connection) -> Result<Self> {
+        Self::open(db, None)
+    }
+
+    pub fn open(mut db: Connection, evidence: Option<glitch_store::Registry>) -> Result<Self> {
         db.execute_batch("
             CREATE TABLE IF NOT EXISTS user_feeds (
                 id TEXT PRIMARY KEY NOT NULL,
@@ -136,7 +144,38 @@ impl Queue {
         }
         crate::strategies::initialize(&mut db)?;
         crate::backtests::initialize(&db)?;
-        Ok(Self(Mutex::new(db)))
+        let evidence = if let Some(mut registry) = evidence {
+            let identity = crate::backtests::evidence::reconcile(&db, &mut registry)?;
+            Some((identity, Mutex::new(registry)))
+        } else {
+            None
+        };
+        let queue = Self(Mutex::new(db), evidence);
+        queue.sync_evidence(&*queue.db()?)?;
+        Ok(queue)
+    }
+
+    pub(crate) fn sync_evidence(&self, db: &Connection) -> Result<()> {
+        self.sync_backtest(db, None)
+    }
+
+    pub(crate) fn sync_backtest(&self, db: &Connection, claim: Option<i64>) -> Result<()> {
+        if let Some((identity, evidence)) = &self.1 {
+            let mut registry = evidence
+                .lock()
+                .map_err(|_| "evidence database lock poisoned")?;
+            crate::backtests::evidence::sync(db, &mut registry, identity, claim)?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn evidence(&self) -> Result<MutexGuard<'_, glitch_store::Registry>> {
+        self.1
+            .as_ref()
+            .ok_or("evidence database unavailable")?
+            .1
+            .lock()
+            .map_err(|_| "evidence database lock poisoned".into())
     }
 
     pub(crate) fn db(&self) -> Result<MutexGuard<'_, Connection>> {
