@@ -97,7 +97,7 @@ test("sends inclusive UTC ranges to the API and reads backend mock metadata", as
   assert.deepEqual(calls, [`/api/feeds?period=${period}`, "/api/feeds/cb-btc-1h/sync"])
 })
 
-test("accepts a stale feed from the runner from the API", async () => {
+test("accepts a stale feed reported by the API", async () => {
   const feed = {
     feed: {
       id: "cb-btc-1h", venue: "coinbase", instrument: "BTC-USD",

@@ -91,7 +91,7 @@ export default function App() {
         if (health.status === "rejected") errors.push(`Health: ${message(health.reason)}`)
         setSnapshot({
           ...list, errors,
-          mock: list.mock || (jobs.status === "fulfilled" && jobs.value.mock),
+          mock: list.mock || (jobs.status === "fulfilled" && jobs.value.mock === true),
           jobs: jobs.status === "fulfilled" ? jobs.value.jobs : [],
           cancelDisabledReason: jobs.status === "fulfilled" ? jobs.value.cancelDisabledReason : "Jobs API unavailable.",
           cancelRunning: jobs.status === "fulfilled" && jobs.value.cancelRunning,
