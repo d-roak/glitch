@@ -1874,6 +1874,7 @@ fn evm_quote_fixture_requires_mock_mode_and_authorized_origin() -> Result<()> {
         queue: Queue::new(Connection::open_in_memory()?)?,
         min_free_bytes: 0,
         mock: false,
+        markets: None,
     };
     let get = |api: &Api, origin| {
         api.respond(
