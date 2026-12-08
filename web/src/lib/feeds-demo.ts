@@ -1,6 +1,8 @@
+import { dateRange } from "./feed-period.ts"
 import type { FeedDetail, FeedStatus, FeedSummary, FollowState, HealthEntry, Job } from "./feeds-api.ts"
 
 const minute = 60_000
+const rangeStart = "2024-01-01"
 const demoBanner = "Synthetic feed evidence and simulated jobs."
 
 interface Example {
@@ -40,13 +42,6 @@ function exampleById(id: string) {
   return example
 }
 
-function month(period: string, interval: number) {
-  const date = new Date(`${period}-01T00:00:00Z`)
-  const start = date.getTime() / minute
-  date.setUTCMonth(date.getUTCMonth() + 1)
-  return { start, total: (date.getTime() / minute - start) / interval }
-}
-
 function active(job: Job) {
   return job.state === "queued" || job.state === "running"
 }
@@ -69,6 +64,19 @@ export function createDemoFeeds(initialPeriod: string, now: () => number) {
   const records: SimulatedJob[] = []
   let nextId = 1
 
+  function bounds(period: string, interval: number) {
+    if (/^\d{4}-(0[1-9]|1[0-2])$/.test(period)) {
+      const month = new Date(`${period}-01T00:00:00Z`)
+      const start = month.getTime() / minute
+      month.setUTCMonth(month.getUTCMonth() + 1)
+      return { start, total: (month.getTime() / minute - start) / interval }
+    }
+    const [from, to, extra] = period.split("..")
+    const today = new Date(now()).toISOString().slice(0, 10)
+    const { start, end } = dateRange(from, extra === undefined ? to : "", rangeStart, today)
+    return { start: start / minute, total: (end - start) / minute / interval }
+  }
+
   function enqueue(example: Example, period: string, delay: number, state: Job["state"], firstBucketCount: number) {
     const started = now()
     const job: Job = {
@@ -77,7 +85,7 @@ export function createDemoFeeds(initialPeriod: string, now: () => number) {
       period,
       state,
       buckets_done: firstBucketCount,
-      buckets_total: month(period, example.interval).total,
+      buckets_total: bounds(period, example.interval).total,
       error: state === "failed" ? example.error ?? null : null,
       created_at: Math.floor(started / 1000),
       started_at: state === "queued" ? null : Math.floor(started / 1000),
@@ -88,7 +96,7 @@ export function createDemoFeeds(initialPeriod: string, now: () => number) {
   }
 
   for (const example of examples) {
-    const total = month(initialPeriod, example.interval).total
+    const total = bounds(initialPeriod, example.interval).total
     if (example.status === "complete") enqueue(example, initialPeriod, 0, "done", total)
     if (example.status === "failed") enqueue(example, initialPeriod, 0, "failed", Math.round(total * example.coverage))
     if (example.status === "syncing") enqueue(example, initialPeriod, 45_000, "running", Math.round(total * example.coverage))
@@ -118,7 +126,7 @@ export function createDemoFeeds(initialPeriod: string, now: () => number) {
   }
 
   function summary(example: Example, period: string, history: Job[]): FeedSummary {
-    const expected = month(period, example.interval).total
+    const expected = bounds(period, example.interval).total
     const relevant = history.filter((job) => job.feed === example.id && job.period === period)
     const latest = relevant[0]?.state
     const baseStatus = example.status === "syncing" || example.status === "failed" ? "partial" : example.status
@@ -131,7 +139,7 @@ export function createDemoFeeds(initialPeriod: string, now: () => number) {
     return {
       feed: {
         id: example.id, venue: example.venue, source: example.source, instrument: example.instrument,
-        dataset: "candles", interval_minutes: example.interval, start: "2024-01-01",
+        dataset: "candles", interval_minutes: example.interval, start: rangeStart,
         fetcher: example.fetcher ? "demo" : null, parent: null,
       },
       period,
@@ -158,17 +166,18 @@ export function createDemoFeeds(initialPeriod: string, now: () => number) {
   return {
     list(period: string) {
       const currentJobs = jobs()
-      return { feeds: examples.map((example) => summary(example, period, currentJobs)), banner: demoBanner }
+      return { feeds: examples.map((example) => summary(example, period, currentJobs)), banner: demoBanner, rangeStart }
     },
     detail(id: string, period: string): FeedDetail {
       const example = exampleById(id)
       const currentJobs = jobs()
       const feed = summary(example, period, currentJobs)
-      const { start, total } = month(period, example.interval)
-      const expected = Array.from({ length: total }, (_, index) => start + index * example.interval)
+      const { start, total } = bounds(period, example.interval)
+      const gapStart = start + (feed.covered_count ?? 0) * example.interval
+      const end = start + total * example.interval
       return {
         ...feed,
-        buckets: { expected, covered: expected.slice(0, feed.covered_count), gaps: expected.slice(feed.covered_count) },
+        gapRanges: gapStart < end ? [{ start: gapStart, end }] : [],
         jobs: currentJobs.filter((job) => job.feed === id),
         history: simulatedHistory(example, created),
         quarantine_reasons: example.status === "failed" ? ["Example batch: duplicate bucket timestamp."] : [],

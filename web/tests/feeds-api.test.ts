@@ -13,7 +13,7 @@ test("requests coverage and submits the actual sync request shape using same-ori
     return init?.method === "POST" ? json({ job_id: 7 }, 202) : json({ feeds: [] })
   }
   const client = createFeedsClient(fetcher)
-  assert.deepEqual(await client.list("2026-09"), { feeds: [], banner: null })
+  assert.deepEqual(await client.list("2026-09"), { feeds: [], banner: null, rangeStart: null })
   assert.deepEqual(await client.sync("hl-btc-1h", "2026-09"), { job_id: 7 })
   assert.deepEqual(calls, [
     ["/api/feeds?period=2026-09", { redirect: "error", cache: "no-store" }],
@@ -97,4 +97,29 @@ test("invalid responses and a network or server error never load demo data", asy
       /archive unavailable/, /invalid JSON/i, /invalid feeds/i, /invalid feeds/i, /offline/,
     ][index])
   }
+})
+
+test("uses inclusive UTC date ranges only in demo mode and binds jobs and gaps to that range", async () => {
+  const calls: string[] = []
+  const client = createFeedsClient(async (input) => {
+    calls.push(String(input))
+    return new Response(null, { status: 404 })
+  }, () => Date.UTC(2026, 11, 8, 12))
+  const period = "2024-02-28..2024-02-29"
+  await assert.rejects(client.list(period), /UTC month/)
+  assert.equal((await client.list("2026-12")).rangeStart, "2024-01-01")
+  const { feeds } = await client.list(period)
+  const feed = feeds.find(row => row.feed.id === "binance-doge-15m")!
+  assert.equal(feed.expected_count, 2 * 24 * 4)
+  assert.deepEqual((await client.detail(feed.feed.id, period)).gapRanges, [{
+    start: Date.UTC(2024, 1, 28) / 60_000,
+    end: Date.UTC(2024, 2, 1) / 60_000,
+  }])
+  await client.sync(feed.feed.id, period)
+  assert.equal((await client.jobs()).jobs[0].period, period)
+  assert.equal((await client.jobs()).jobs[0].buckets_total, 192)
+  await assert.rejects(client.list("2024-02-30..2024-03-01"), /date range/i)
+  await assert.rejects(client.list("2024-03-01..2024-02-29"), /date range/i)
+  await assert.rejects(client.list("2026-12-08..2026-12-09"), /date range/i)
+  assert.deepEqual(calls, ["/api/feeds?period=2026-12"])
 })

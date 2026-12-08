@@ -55,6 +55,7 @@ export interface FeedSummary {
 }
 
 export interface FeedDetail extends FeedSummary {
+  gapRanges?: { start: number; end: number }[]
   buckets?: { expected: number[]; covered: number[]; gaps: number[] }
   jobs: Job[]
   history?: { at_ms: number; ingest_latency_ms: number; data_age_seconds: number }[]
@@ -70,6 +71,7 @@ export interface HealthEntry {
 interface FeedList {
   feeds: FeedSummary[]
   banner: string | null
+  rangeStart: string | null
 }
 
 interface JobList {
@@ -156,11 +158,11 @@ export function createFeedsClient(fetcher: typeof fetch = (...args) => fetch(...
 
   return {
     async list(period: string): Promise<FeedList> {
-      const query = periodQuery(period)
       if (!demo) {
+        const query = periodQuery(period)
         const response = await request(`/api/feeds${query}`)
         if (response.status !== 404) {
-          return { feeds: listOf(await body(response), "feeds", isFeed), banner: null }
+          return { feeds: listOf(await body(response), "feeds", isFeed), banner: null, rangeStart: null }
         }
         demo = createDemoFeeds(period, now)
       }
@@ -168,10 +170,10 @@ export function createFeedsClient(fetcher: typeof fetch = (...args) => fetch(...
     },
     async detail(id: string, period: string): Promise<FeedDetail> {
       const path = feedPath(id)
-      const query = periodQuery(period)
       if (demo) {
         return demo.detail(id, period)
       }
+      const query = periodQuery(period)
       const result = await body(await request(path + query))
       if (!isFeed(result)) {
         throw new Error("Feed API returned invalid feed detail")
@@ -195,10 +197,10 @@ export function createFeedsClient(fetcher: typeof fetch = (...args) => fetch(...
     },
     async sync(id: string, period: string): Promise<SyncResult> {
       const path = feedPath(id)
-      periodQuery(period)
       if (demo) {
         return demo.sync(id, period)
       }
+      periodQuery(period)
       const result = await body(await request(`${path}/sync`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
