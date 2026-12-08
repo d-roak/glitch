@@ -5,6 +5,7 @@ import { Separator } from "@/components/ui/separator"
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { formatPeriod } from "@/lib/feed-period"
 import type { FeedDetail as Detail } from "@/lib/feeds-api"
 import { formatAge, formatCoverage, formatLatency, formatUtc } from "@/lib/feed-format"
 import { StatusBadge } from "./dashboard-status"
@@ -15,14 +16,18 @@ const chart = {
   data_age_seconds: { label: "Age (s)", color: "var(--chart-2)" },
 }
 
-function GapList({ gaps, interval }: { gaps: number[]; interval: number }) {
+function gapRanges(gaps: number[], interval: number) {
   const ranges: { start: number; end: number }[] = []
   for (const gap of gaps) {
     const previous = ranges.at(-1)
     if (previous?.end === gap) previous.end += interval
     else ranges.push({ start: gap, end: gap + interval })
   }
-  return ranges.length === 0 ? <p className="text-sm text-muted-foreground">No gaps in this month.</p> : (
+  return ranges
+}
+
+function GapList({ ranges }: { ranges: { start: number; end: number }[] }) {
+  return ranges.length === 0 ? <p className="text-sm text-muted-foreground">No gaps in this period.</p> : (
     <ul className="max-h-64 overflow-auto divide-y rounded-lg border px-3 text-sm">
       {ranges.map(({ start, end }) => <li className="py-2" key={start}>{formatUtc(start * 60_000)} → {formatUtc(end * 60_000)}</li>)}
     </ul>
@@ -41,7 +46,7 @@ export function FeedDetail({ id, detail, loading, error, close }: {
       <SheetContent className="w-full overflow-y-auto sm:max-w-2xl">
         <SheetHeader>
           <SheetTitle>{detail ? `${detail.feed.instrument} · ${detail.feed.source}` : id}</SheetTitle>
-          <SheetDescription>{detail ? `${detail.feed.dataset.replaceAll("_", " ")} · ${detail.feed.interval_minutes}m · ${detail.period} UTC` : "Feed detail"}</SheetDescription>
+          <SheetDescription>{detail ? `${detail.feed.dataset.replaceAll("_", " ")} · ${detail.feed.interval_minutes}m · ${formatPeriod(detail.period)} UTC` : "Feed detail"}</SheetDescription>
         </SheetHeader>
         <div className="grid gap-5 px-4 pb-6">
           {loading && <Skeleton className="h-52 w-full" />}
@@ -80,7 +85,7 @@ export function FeedDetail({ id, detail, loading, error, close }: {
               <Tabs defaultValue="gaps">
                 <TabsList><TabsTrigger value="gaps">Gaps</TabsTrigger><TabsTrigger value="jobs">Job history</TabsTrigger><TabsTrigger value="quarantine">Quarantine</TabsTrigger></TabsList>
                 <TabsContent value="gaps" className="mt-2">
-                  {detail.buckets ? <GapList gaps={detail.buckets.gaps} interval={detail.feed.interval_minutes} /> : <p className="text-sm text-muted-foreground">{detail.error ?? "Gap data unavailable."}</p>}
+                  {detail.gapRanges || detail.buckets ? <GapList ranges={detail.gapRanges ?? gapRanges(detail.buckets?.gaps ?? [], detail.feed.interval_minutes)} /> : <p className="text-sm text-muted-foreground">{detail.error ?? "Gap data unavailable."}</p>}
                 </TabsContent>
                 <TabsContent value="jobs" className="mt-2"><JobTable jobs={detail.jobs} /></TabsContent>
                 <TabsContent value="quarantine" className="mt-2">

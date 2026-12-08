@@ -3,7 +3,8 @@ import { ArrowUpRight, RefreshCw } from "lucide-react"
 import type { LegacyColumnDef as ColumnDef } from "@tanstack/react-table/legacy"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
-import { Input } from "@/components/ui/input"
+import { FeedPeriodPicker } from "./feed-period-picker"
+import { formatPeriod } from "@/lib/feed-period"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { DashboardTable } from "./dashboard-table"
@@ -30,7 +31,7 @@ export function FeedTable({ feeds, jobs, pending, open, sync }: {
     { id: "source", header: "Source", cell: ({ row: { original: { feed } } }) => (
       <><div className="max-w-28 whitespace-normal text-xs font-medium">{feed.source}</div><div className="text-xs text-muted-foreground">{feed.venue}</div></>
     ) },
-    { id: "period", header: "Period", cell: ({ row }) => row.original.period },
+    { id: "period", header: "Period", cell: ({ row }) => formatPeriod(row.original.period) },
     { id: "coverage", header: "Coverage", cell: ({ row: { original: feed } }) => (
       <Meter label={`Coverage for ${feed.feed.id}`} value={coveragePercent(feed.covered_fraction)}
         caption={formatCoverage(feed.covered_fraction)} />
@@ -88,11 +89,11 @@ const filters = [
   { label: "Status", values: (feed: FeedSummary) => feed.follow_state === "stalled" ? [feed.status, "stale"] : [feed.status] },
 ]
 
-export function FeedsPage({ period, setPeriod, ...table }: React.ComponentProps<typeof FeedTable> & {
+export function FeedsPage({ period, rangeStart, setPeriod, ...table }: React.ComponentProps<typeof FeedTable> & {
   period: string
+  rangeStart: string | null
   setPeriod: (period: string) => void
 }) {
-  const [currentMonth] = useState(() => new Date().toISOString().slice(0, 7))
   const [selected, setSelected] = useState<Record<string, string>>({})
   const filtered = table.feeds.filter(feed => filters.every(({ label, values }) => !selected[label] || values(feed).includes(selected[label])))
   return (
@@ -102,13 +103,8 @@ export function FeedsPage({ period, setPeriod, ...table }: React.ComponentProps<
           <CardTitle className="text-lg">Feed coverage</CardTitle>
           <span className="text-xs text-muted-foreground">{filtered.length} of {table.feeds.length} feeds</span>
         </div>
+        <FeedPeriodPicker period={period} rangeStart={rangeStart} setPeriod={setPeriod} />
         <div className="mt-3 flex flex-wrap items-end gap-3">
-          <label className="grid gap-1.5 text-xs text-muted-foreground">
-            Archive month (UTC)
-            <Input className="w-40 text-foreground" type="month" value={period}
-              max={currentMonth}
-              onChange={event => { if (/^\d{4}-\d{2}$/.test(event.target.value)) setPeriod(event.target.value) }} />
-          </label>
           {filters.map(({ label, values }) => {
             const options = [...new Set(table.feeds.flatMap(values))].sort()
             if (selected[label] && !options.includes(selected[label])) options.push(selected[label])

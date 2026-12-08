@@ -3,6 +3,7 @@ import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { formatUtc, isActiveJob } from "@/lib/feed-format"
+import { formatPeriod } from "@/lib/feed-period"
 import type { Job } from "@/lib/feeds-api"
 import { Meter, StatusBadge } from "./dashboard-status"
 import { DashboardTable } from "./dashboard-table"
@@ -11,7 +12,7 @@ export function JobTable({ jobs, cancel }: { jobs: Job[]; cancel?: (job: Job) =>
   const columns: ColumnDef<Job>[] = [
     { accessorKey: "id", header: "Job", cell: ({ row }) => `#${row.original.id}` },
     { accessorKey: "feed", header: "Feed" },
-    { accessorKey: "period", header: "Period" },
+    { id: "period", header: "Period", cell: ({ row }) => formatPeriod(row.original.period) },
     { id: "submitted", header: "Submitted", cell: ({ row }) => formatUtc(row.original.created_at * 1000) },
     { id: "status", header: "Status", cell: ({ row }) => <StatusBadge state={row.original.state} /> },
     { id: "progress", header: "Progress", cell: ({ row: { original: job } }) => (

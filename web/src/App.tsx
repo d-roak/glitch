@@ -39,6 +39,7 @@ function feedId(path: string) {
 interface Snapshot {
   feeds: FeedSummary[]
   banner: string | null
+  rangeStart: string | null
   jobs: Job[]
   cancelDisabledReason: string | null
   health: HealthEntry[]
@@ -187,7 +188,7 @@ export default function App() {
               <JobsPage jobs={snapshot.jobs} cancelDisabledReason={snapshot.cancelDisabledReason} pending={pending !== null}
                 cancel={jobId => void mutate(String(jobId), async () => { await api.cancel(jobId); return `Cancelled job #${jobId}.` })} />
             ) : (
-              <FeedsPage period={period} setPeriod={value => { setPeriod(value); setSnapshot(null) }} feeds={snapshot.feeds} jobs={snapshot.jobs} pending={pending}
+              <FeedsPage period={period} rangeStart={snapshot.rangeStart} setPeriod={value => { if (value !== period) { setPeriod(value); setSnapshot(null) } }} feeds={snapshot.feeds} jobs={snapshot.jobs} pending={pending}
                 open={id => navigate(`/feeds/${encodeURIComponent(id)}`)}
                 sync={id => void mutate(id, async () => { const result = await api.sync(id, period); return `Sync accepted as job #${result.job_id}.` })} />
             ))}
