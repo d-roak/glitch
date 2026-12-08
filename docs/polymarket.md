@@ -153,6 +153,33 @@ events with a common occurrence and ordered deadlines. Contracts with different
 closing windows do not inherit that ordering. This diagnostic is an offline
 API for supplied intervals.
 
+#### Archived book comparison
+
+`horizon_book_coherence` accepts four archived ask books (Up and Down for
+each contract), a share clip, an explicit receipt cutoff and freshness
+limit, and an additional cost tolerance per share. All four books must share
+one source timestamp while both contracts are open. Each market declares
+its fee evidence ID and half-open validity period covering both the source
+timestamp and decision cutoff. The caller verifies the cited rates, market
+rules, opening strikes and common source clock.
+
+The diagnostic walks each ask book for the entire clip and includes
+nonlinear taker fees at each depth level. If an Up share costs `U` and a Down
+share costs `D` on average, the interval is `[max(0, 1 − D), min(1, U)]`.
+These are the values at which buying Up or Down would break even on a unit
+payout. Unit costs round upward to 18 decimal places, widening the interval
+conservatively. Crossed implied intervals, insufficient depth and
+incompatible contracts are rejected. The existing strike-order check
+reports the minimum gap and flags it only if it strictly exceeds the
+declared additional tolerance. Price, size, fees and gaps use Decimal
+throughout. The report retains the four depth estimates, fee evidence IDs,
+source time, and decision cutoff.
+
+The fixture uses synthetic books and exercises fee and depth arithmetic.
+The output is labelled `same_close_book_diagnostic`. Real comparisons still
+require an independently verified archive, and replay must account for
+quote changes between observation and any hypothetical fill.
+
 #### Conditional TWAP benchmark
 
 `glitch.models.twap_fair_value.twap_up_diagnostic` estimates an Up probability
