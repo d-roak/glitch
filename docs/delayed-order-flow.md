@@ -31,16 +31,35 @@ does not enter mean depth. Prices, sizes, sums and ratio terms use exact
 so repeating quotients need no rounding. This slice uses no floating-point
 values.
 
-A recording adapter must validate symbol, channel, receipt-clock coverage and
-source freshness, split at gaps or incomplete books, and deduplicate trades
-before using these functions. Preserve recorder order for equal book receipt
-times. Trade aggregation within the window is order independent. The existing
-Hyperliquid frame validator rejects unknown sides at ingest, while the feature
-API counts unknown sides if provided by a future source adapter.
+For a finalized Hyperliquid recording, call
+`glitch_collect::ticks::order_flow::replay_order_flow::<1>` for BBO or
+`replay_order_flow::<5>` for five-rank fast L2. The caller supplies the market,
+decision time, window width, latency allowance, delay, maximum quote gap,
+maximum source age and wall-versus-monotonic clock tolerance. Replay checks
+archive integrity, including the source and chunk hashes, before returning a
+result with archive provenance. It preserves capture completion flags.
 
-Remaining study work includes archived-tick adaptation, past-only integrated
-OFI PCA, a frozen declaration and trial ledger, and prospective comparison
-against the no-signal and top-of-book controls using purged validation and
-blocked permutation. Treat inspected ticks as exploratory and any Hyperliquid
-price labels as settlement proxies. The Polymarket adapter needs ground-truth
-signed fills and an archive.
+Replay needs a quote at or before the window start and a qualifying update
+inside the window. It also needs a trade subscription acknowledgement by the
+window start in the same connection. It withholds the paired features across
+a disconnect, an incomplete or crossed selected book, excessive quote gaps,
+stale source timestamps or clock divergence. The quote at the cutoff must
+still be fresh. Other markets and the unselected book channel cannot fill
+gaps. Feature inputs stop at the delayed cutoff. Later records still undergo
+archive integrity checks.
+
+Trade identity within the selected market and continuous segment is
+`(source time, trade ID)`. Replay keeps the first receipt, counts duplicate
+receipts in the window, and rejects conflicting payloads for that identity.
+Trade IDs do not order events. A covered window with no classified volume
+carries an unavailable TFI ratio. The archive frame validator rejects
+unknown trade sides at ingest. The lower-level feature API counts unknown
+sides if supplied by another adapter.
+
+This API evaluates one decision per archive scan. It has no new serialized
+config or report schema. Batched study replay, past-only integrated OFI PCA,
+a frozen declaration and trial ledger, and prospective comparison against
+the no-signal and top-of-book controls using purged validation and blocked
+permutation remain open. Treat inspected ticks as exploratory and any
+Hyperliquid price labels as settlement proxies. The Polymarket adapter needs
+ground-truth signed fills and an archive.
