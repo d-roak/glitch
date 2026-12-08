@@ -5,7 +5,7 @@ use std::{fs, io::Write, path::Path};
 use flate2::{Compression, write::GzEncoder};
 use glitch_canon::sha256_hex;
 use glitch_collect::ticks::{
-    order_flow::{FlowRequest, replay_order_flow},
+    order_flow::{FlowRequest, replay_order_flow, replay_order_flow_batch},
     verify_archive,
 };
 use serde_json::{Value, json};
@@ -564,4 +564,88 @@ fn paired_bbo_checks_clock_and_quote_coverage_on_both_streams() {
     ] {
         assert!(read_pair(dir.path(), limits).unwrap().quotes.is_none());
     }
+}
+
+#[test]
+fn archive_flow_batch_preserves_cutoff_ties_and_unavailable_rows() {
+    let dir = tempfile::tempdir().unwrap();
+    flow_archive(dir.path(), None);
+    let request = flow_request();
+    let requests = [2500, 2900, 3000, 3001].map(|decision_ms| FlowRequest {
+        decision_ms,
+        width_ms: 900,
+        ..request
+    });
+    let batch = replay_order_flow_batch::<1>(dir.path(), &requests).unwrap();
+    assert_eq!(batch.rows.len(), requests.len());
+    assert!(batch.rows[0].features.is_none());
+    assert_eq!(
+        batch.rows[1]
+            .features
+            .as_ref()
+            .unwrap()
+            .book
+            .normalized_numerators[0]
+            .to_string(),
+        "4"
+    );
+    for (row, numerator, depth) in [(&batch.rows[2], "4", "6"), (&batch.rows[3], "392", "108")] {
+        let features = row.features.as_ref().unwrap();
+        assert_eq!(
+            features.book.normalized_numerators[0].to_string(),
+            numerator
+        );
+        assert_eq!(features.book.depth_denominator.to_string(), depth);
+        assert_eq!(features.trades.buy_volume.to_string(), "3");
+        assert_eq!(features.duplicate_trades, 1);
+    }
+    for (row, request) in batch.rows.iter().zip(requests) {
+        let single = replay_order_flow::<1>(dir.path(), request).unwrap();
+        assert_eq!(row.decision_ms, request.decision_ms);
+        assert_eq!(row.features, single.features);
+        assert_eq!(batch.archive.summary_sha256, single.archive.summary_sha256);
+    }
+}
+
+#[test]
+fn archive_flow_batch_rejects_bad_schedules_and_verifies_past_final_cutoff() {
+    let dir = tempfile::tempdir().unwrap();
+    flow_archive(dir.path(), None);
+    let request = flow_request();
+    let invalid = [
+        vec![],
+        vec![request, request],
+        vec![
+            request,
+            FlowRequest {
+                coin: "ETH",
+                decision_ms: 3001,
+                ..request
+            },
+        ],
+        vec![
+            request,
+            FlowRequest {
+                delay_ms: 999,
+                decision_ms: 3001,
+                ..request
+            },
+        ],
+        vec![
+            request,
+            FlowRequest {
+                decision_ms: 6001,
+                ..request
+            },
+        ],
+    ];
+    for requests in invalid {
+        assert!(replay_order_flow_batch::<1>(dir.path(), &requests).is_err());
+    }
+
+    let invalid_frame = PONG.replace("1000", "4000");
+    let records = format!("{invalid_frame}\nnot json\n");
+    let dir = tempfile::tempdir().unwrap();
+    write_archive(dir.path(), &records, 2);
+    assert!(replay_order_flow_batch::<1>(dir.path(), &[request]).is_err());
 }
