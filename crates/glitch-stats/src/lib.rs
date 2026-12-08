@@ -1,5 +1,6 @@
 //! Research metrics and statistical diagnostics.
 
+pub mod multitest;
 pub mod permutation;
 pub mod scoring;
 mod sharpe;

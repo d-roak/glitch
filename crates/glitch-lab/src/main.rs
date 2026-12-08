@@ -112,6 +112,22 @@ fn main() -> ExitCode {
             }
         };
     }
+    if args
+        .peek()
+        .is_some_and(|command| command == "multitest-report")
+    {
+        let paths: Vec<_> = args.skip(1).map(PathBuf::from).collect();
+        return match multitest_report(&paths) {
+            Ok(report) => {
+                println!("{report}");
+                ExitCode::SUCCESS
+            }
+            Err(error) => {
+                eprintln!("glitch-lab: {error}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     if args.peek().is_some_and(|command| command == "solana-fills") {
         let paths: Vec<_> = args.skip(1).map(PathBuf::from).collect();
         return match solana_fills::run(&paths) {
@@ -147,6 +163,7 @@ fn main() -> ExitCode {
 
     eprintln!("Usage: glitch-lab import-legacy <checkout> <registry-directory>");
     eprintln!("       glitch-lab sharpe-report <declaration.toml> <registry.sqlite3>");
+    eprintln!("       {MULTITEST_USAGE}");
     eprintln!("       {}", solana_fills::USAGE);
     eprintln!("       glitch-lab validate-series <archive.json>");
     eprintln!("       {SERVE_USAGE}");
@@ -163,6 +180,18 @@ fn sharpe_report(paths: &[PathBuf]) -> Result<String, Box<dyn std::error::Error>
     };
     let study = StudyDeclaration::from_toml(&std::fs::read_to_string(declaration)?)?;
     Ok(TrialLedger::read_only(registry, &study)?.sharpe_report()?)
+}
+
+const MULTITEST_USAGE: &str = "glitch-lab multitest-report <plan.json> <panel.json>";
+
+fn multitest_report(paths: &[PathBuf]) -> Result<String, Box<dyn std::error::Error>> {
+    let [plan, panel] = paths else {
+        return Err(format!("Usage: {MULTITEST_USAGE}").into());
+    };
+    let plan = glitch_canon::Strict::decode(&std::fs::read(plan)?)?;
+    let panel = glitch_canon::Strict::decode(&std::fs::read(panel)?)?;
+    let report = glitch_stats::multitest::evaluate(&plan, &panel)?;
+    Ok(serde_json::to_string(&report)?)
 }
 
 fn validate_series(paths: &[PathBuf]) -> Result<bool, Box<dyn std::error::Error>> {
