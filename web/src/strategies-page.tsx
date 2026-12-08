@@ -12,6 +12,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { activeRun, createStrategiesClient, parseBacktest, strategyHref, type Backtest, type BacktestArchive, type Id, type RunEntry, type Strategy, type StrategyDetail } from "@/lib/strategies-api"
 import { RunStatus, StrategyResult } from "./strategy-results"
 import { PerformanceRadar } from "./performance-radar"
+import { readStrategyDraft, writeStrategyDraft } from "@/lib/strategy-draft"
 
 const LazyPythonEditor = lazy(() => import("./python-editor").then(module => ({ default: module.PythonEditor })))
 
@@ -62,8 +63,8 @@ function Options({ id, value, onChange, options, placeholder }: {
   </Select>
 }
 
-function Source({ source, setSource, disabled, dirty, version, onSave }: {
-  source: string; setSource: (source: string) => void; disabled: boolean; dirty?: boolean; version?: string; onSave?: () => void
+function Source({ source, setSource, disabled, dirty, version, onSave, onBacktest }: {
+  source: string; setSource: (source: string) => void; disabled: boolean; dirty?: boolean; version?: string; onSave?: () => void; onBacktest?: () => void
 }) {
   const [dialog, setDialog] = useState<Template | null>(null)
   return <>
@@ -74,7 +75,7 @@ function Source({ source, setSource, disabled, dirty, version, onSave }: {
           onClick={() => dirty ? setDialog(name) : setSource(templates[name])}>{name}</Button>)}
       </div>
     </div>
-    <PythonEditor source={source} onChange={setSource} readOnly={disabled} onSave={onSave}
+    <PythonEditor source={source} onChange={setSource} readOnly={disabled} onSave={onSave} onBacktest={onBacktest}
       status={version ? `${dirty ? "Unsaved" : "Saved"} · ${version.slice(0, 12)}` : "New strategy draft"} />
     <Dialog open={dialog !== null} onOpenChange={open => { if (!open) setDialog(null) }}>
       <DialogContent>
@@ -272,6 +273,8 @@ function RunResults({ primary, comparison, revision, busy, cancel }: {
 
 function StrategyWorkspace({ id, tab, navigate }: { id: string; tab: string; navigate: (href: string) => void }) {
   const [detail, setDetail] = useState<StrategyDetail | null>(null)
+  const [recovered, setRecovered] = useState(false)
+  const [draftUnavailable, setDraftUnavailable] = useState(false)
   const [source, setSource] = useState("")
   const [version, setVersion] = useState("")
   const [loadError, setLoadError] = useState<string | null>(null)
@@ -293,7 +296,16 @@ function StrategyWorkspace({ id, tab, navigate }: { id: string; tab: string; nav
       try {
         const detail = await api.detail(id)
         if (closed) return
-        setSource(detail.source)
+        let draft: string | null = null
+        if (!detail.read_only) {
+          try {
+            draft = readStrategyDraft(window.localStorage, id, detail.version)
+          } catch {
+            setDraftUnavailable(true)
+          }
+        }
+        setRecovered(draft !== null && draft !== detail.source)
+        setSource(draft ?? detail.source)
         setVersion(detail.version)
         setDetail(detail)
         setLoadError(null)
@@ -330,6 +342,46 @@ function StrategyWorkspace({ id, tab, navigate }: { id: string; tab: string; nav
 
   const dirty = Boolean(detail && source !== detail.source)
   const historical = Boolean(detail && version !== detail.version)
+
+  useEffect(() => {
+    if (!dirty) return
+    function confirmLeave(event: BeforeUnloadEvent) {
+      event.preventDefault()
+      event.returnValue = true
+    }
+    window.addEventListener("beforeunload", confirmLeave)
+    return () => window.removeEventListener("beforeunload", confirmLeave)
+  }, [dirty])
+
+  function updateDraft(next: string) {
+    if (!detail || detail.read_only || historical || busy) return
+    setSource(next)
+    if (next === detail.source) setRecovered(false)
+    try {
+      writeStrategyDraft(window.localStorage, id, detail.version, next, detail.source)
+      setDraftUnavailable(false)
+    } catch {
+      setDraftUnavailable(true)
+    }
+  }
+
+  function clearDraft() {
+    if (!detail) return
+    setRecovered(false)
+    try {
+      const storage = window.localStorage
+      if (readStrategyDraft(storage, id, detail.version) === source) {
+        writeStrategyDraft(storage, id, detail.version, detail.source, detail.source)
+      }
+      setDraftUnavailable(false)
+    } catch {
+      setDraftUnavailable(true)
+    }
+  }
+
+  function configureBacktest() {
+    navigate(`${strategyHref(id)}?tab=backtests`)
+  }
   const runOptions = (runs ?? []).map(run => ({
     value: String(run.id), label: `#${run.trial_number} · ${run.state}${run.mock ? " · MOCK" : ""}`,
   }))
@@ -339,6 +391,7 @@ function StrategyWorkspace({ id, tab, navigate }: { id: string; tab: string; nav
     if (!detail || detail.read_only || historical || busy || !dirty || !source.trim()) return
     void action(async () => {
       const updated = await api.save(id, source)
+      clearDraft()
       setDetail(updated)
       setSource(updated.source)
       setVersion(updated.version)
@@ -370,7 +423,7 @@ function StrategyWorkspace({ id, tab, navigate }: { id: string; tab: string; nav
               <DialogDescription>Removes the strategy from the active list. Unsaved edits in this editor will be lost.</DialogDescription></DialogHeader>
             <DialogFooter>
               <DialogClose asChild><Button variant="outline">Keep strategy</Button></DialogClose>
-              <DialogClose asChild><Button variant="destructive" onClick={() => void action(async () => { await api.remove(id); navigate("/strategies") })}>Archive</Button></DialogClose>
+              <DialogClose asChild><Button variant="destructive" onClick={() => void action(async () => { await api.remove(id); clearDraft(); navigate("/strategies") })}>Archive</Button></DialogClose>
             </DialogFooter>
           </DialogContent>
         </Dialog>}
@@ -381,29 +434,58 @@ function StrategyWorkspace({ id, tab, navigate }: { id: string; tab: string; nav
         { key: "evidence", label: "Evidence", href: `${strategyHref(id)}?tab=evidence` },
       ]} />
       {tab === "code" && (
-        <Card>
-          <CardHeader><CardTitle>Strategy editor</CardTitle></CardHeader>
-          <CardContent className="grid gap-4">
-            <div className="grid max-w-xs gap-2 text-sm font-medium">
-              <label htmlFor="strategy-version">Version history</label>
-              <Options id="strategy-version" value={version} placeholder="Select a version"
-                options={[detail.version, ...detail.versions.filter(hash => hash !== detail.version)].map(hash => ({
-                  value: hash, label: `${hash.slice(0, 12)}${hash === detail.version ? " · current" : ""}`,
-                }))}
-                onChange={value => { if (!busy) setVersion(value) }} />
-              <code className="break-all text-xs text-muted-foreground">{version}</code>
-            </div>
-            {historical ? <p className="text-sm text-muted-foreground">
-              Source is available only for the current version. You can backtest this historical version.
-            </p> : detail.read_only ? <>
-              <Badge variant="outline" className="justify-self-start">Read-only starter</Badge>
-              <PythonEditor key={detail.version} source={detail.source} onChange={setSource} readOnly status={`Read-only · ${detail.version.slice(0, 12)}`} />
-            </> : <>
-              <Source key={detail.version} source={source} setSource={setSource} disabled={busy} dirty={dirty} version={detail.version} onSave={save} />
-              <Button className="justify-self-start" disabled={busy || !dirty || !source.trim()} onClick={save}>Save as new version</Button>
-            </>}
-          </CardContent>
-        </Card>
+        <div className="grid min-w-0 items-start gap-4 md:grid-cols-[11rem_minmax(0,1fr)]">
+          <Card>
+            <CardHeader><CardTitle>Versions</CardTitle></CardHeader>
+            <CardContent className="flex max-h-56 flex-wrap gap-1 overflow-auto md:grid md:max-h-[30rem]">
+              {[detail.version, ...detail.versions.filter(hash => hash !== detail.version)].map(hash =>
+                <Button key={hash} variant={hash === version ? "secondary" : "ghost"} size="sm"
+                  className="justify-start font-mono" aria-pressed={hash === version} title={hash} disabled={busy}
+                  onClick={() => setVersion(hash)}>
+                  {hash.slice(0, 12)}{hash === detail.version && <span className="font-sans">Current</span>}
+                </Button>
+              )}
+            </CardContent>
+          </Card>
+          <Card className="min-w-0">
+            <CardHeader><CardTitle><code>strategy.py</code></CardTitle></CardHeader>
+            <CardContent className="grid min-w-0 gap-4">
+              {historical ? <>
+                <p className="text-sm text-muted-foreground">Source is available only for the current version.</p>
+                <Button variant="outline" className="justify-self-start" onClick={configureBacktest}>Configure backtest</Button>
+              </> : detail.read_only ? <>
+                <Badge variant="outline" className="justify-self-start">Read-only starter</Badge>
+                <PythonEditor key={detail.version} source={detail.source} onChange={setSource} readOnly
+                  status={`Read-only · ${detail.version.slice(0, 12)}`} onBacktest={configureBacktest} />
+              </> : <>
+                {recovered && <Alert role="status"><AlertTitle>Local draft recovered</AlertTitle>
+                  <AlertDescription>Save as a new version to keep these edits in the strategy history.</AlertDescription>
+                </Alert>}
+                {draftUnavailable && dirty && <Alert variant="destructive"><AlertTitle>Draft recovery is unavailable</AlertTitle>
+                  <AlertDescription>Save a new version before leaving this strategy.</AlertDescription>
+                </Alert>}
+                <Source key={detail.version} source={source} setSource={updateDraft} disabled={busy}
+                  dirty={dirty} version={detail.version} onSave={dirty && source.trim() ? save : undefined}
+                  onBacktest={configureBacktest} />
+                <div className="flex flex-wrap gap-2">
+                  <Button disabled={busy || !dirty || !source.trim()} onClick={save}>Save as new version</Button>
+                  {dirty && <Dialog>
+                    <DialogTrigger asChild><Button disabled={busy} variant="outline">Discard draft</Button></DialogTrigger>
+                    <DialogContent>
+                      <DialogHeader><DialogTitle>Discard unsaved edits?</DialogTitle>
+                        <DialogDescription>Restore the current saved version of strategy.py.</DialogDescription>
+                      </DialogHeader>
+                      <DialogFooter>
+                        <DialogClose asChild><Button variant="outline">Keep editing</Button></DialogClose>
+                        <DialogClose asChild><Button variant="destructive" onClick={() => updateDraft(detail.source)}>Discard</Button></DialogClose>
+                      </DialogFooter>
+                    </DialogContent>
+                  </Dialog>}
+                </div>
+              </>}
+            </CardContent>
+          </Card>
+        </div>
       )}
       {tab === "backtests" && <div className="grid gap-2">
           <Failure error={feedError} />

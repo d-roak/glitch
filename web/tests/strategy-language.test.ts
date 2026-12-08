@@ -4,7 +4,7 @@ import { CompletionContext } from "@codemirror/autocomplete"
 import { python } from "@codemirror/lang-python"
 import { EditorState } from "@codemirror/state"
 import type { EditorView } from "@codemirror/view"
-import { saveStrategyKey } from "../src/strategy-keymap.ts"
+import { saveStrategyKey, strategyActionKey } from "../src/strategy-keymap.ts"
 import { strategyCompletion, syntaxDiagnostics } from "../src/strategy-language.ts"
 
 function state(doc: string) {
@@ -43,4 +43,18 @@ test("the editor save shortcut runs only when saving is available", () => {
   save = undefined
   assert.equal(key.run?.(editable), false)
   assert.equal(saves, 1)
+})
+
+test("the palette and backtest shortcuts consume the key only with an available action", () => {
+  let opened = 0
+  let action: (() => void) | undefined = () => { opened++ }
+  const view = { state: state("") } as EditorView
+  for (const key of ["Mod-Shift-p", "Mod-Enter"]) {
+    const binding = strategyActionKey(key, () => action)
+    assert.equal(binding.key, key)
+    assert.equal(binding.run?.(view), true)
+  }
+  action = undefined
+  assert.equal(strategyActionKey("Mod-Enter", () => action).run?.(view), false)
+  assert.equal(opened, 2)
 })

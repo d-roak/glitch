@@ -89,8 +89,62 @@ try {
   const { id } = await json(`${base}/api/strategies`, "POST", {
     name: "Browser defaults smoke", source: template.source,
   }, 201)
-  await json(`${session}/url`, "POST", { url: `${base}/strategies/${id}?tab=backtests` })
+  const strategyUrl = `${base}/strategies/${id}`
   const execute = async script => (await json(`${session}/execute/sync`, "POST", { script, args: [] })).value
+  const elementId = "element-6066-11e4-a52e-4f735466cecf"
+  const editor = () => execute('return document.querySelector(".cm-content")')
+  const keys = async (...actions) => json(`${session}/actions`, "POST", {
+    actions: [{ type: "key", id: "strategy-keyboard", actions }],
+  })
+  const down = value => ({ type: "keyDown", value })
+  const up = value => ({ type: "keyUp", value })
+  const control = "\uE009"
+  const shift = "\uE008"
+  const enter = "\uE007"
+  const escape = "\uE00C"
+
+  await json(`${session}/goog/cdp/execute`, "POST", {
+    cmd: "Emulation.setDeviceMetricsOverride",
+    params: { width: 390, height: 830, deviceScaleFactor: 1, mobile: false },
+  })
+  await json(`${session}/url`, "POST", { url: strategyUrl })
+  const editorElement = await until(editor, 30_000, "The strategy editor did not load")
+  assert.equal(await execute(`
+    const bounds = document.querySelector(".cm-editor").getBoundingClientRect();
+    return innerWidth === 390 && bounds.left >= 0 && bounds.right <= innerWidth;
+  `), true, "The editor extends beyond the phone-width viewport")
+  await json(`${session}/element/${editorElement[elementId]}/click`, "POST", {})
+  await keys(down(control), down(shift), down("P"), up("P"), up(shift), up(control))
+  await until(() => execute(`
+    return Boolean(document.querySelector('[aria-label="Filter editor commands"]'));
+  `), 5000, "The palette shortcut did not open the editor commands")
+  await keys(down(escape), up(escape))
+  await until(() => execute('return document.activeElement?.classList.contains("cm-content")'),
+    5000, "Closing the palette did not return focus to the editor")
+  const home = "\uE011"
+  await keys(down(control), down(home), up(home), up(control), down("x"), up("x"))
+  await until(() => execute('return document.body.innerText.includes("Unsaved ·")'),
+    5000, "The editor did not mark the draft as unsaved")
+  const firstLine = () => execute('return document.querySelector(".cm-line")?.textContent')
+  const draftLine = await firstLine()
+  assert.ok(draftLine.startsWith("x"))
+  assert.equal(await execute(`
+    const leaving = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(leaving);
+    return leaving.defaultPrevented;
+  `), true, "Unsaved edits did not install the unload guard")
+  const newTab = await json(`${session}/window/new`, "POST", { type: "tab" })
+  await json(`${session}/window`, "POST", { handle: newTab.value.handle })
+  await json(`${session}/url`, "POST", { url: strategyUrl })
+  await until(() => execute('return document.body.innerText.includes("Local draft recovered")'),
+    30_000, "The draft was not recovered in a fresh tab")
+  const recoveredEditor = await until(editor, 30_000, "The recovered editor did not load")
+  assert.equal(await firstLine(), draftLine)
+  await json(`${session}/element/${recoveredEditor[elementId]}/click`, "POST", {})
+  await keys(down(control), down(enter), up(enter), up(control))
+  await until(() => execute('return new URLSearchParams(location.search).get("tab") === "backtests"'),
+    5000, "The backtest shortcut did not open the configuration")
+  assert.deepEqual((await json(`${base}/api/backtests?strategy_id=${encodeURIComponent(id)}`)).backtests, [])
   const runButton = await until(() => execute(`
     return Array.from(document.querySelectorAll("button")).find(
       button => button.textContent.trim() === "Run backtest" && !button.disabled
