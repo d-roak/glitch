@@ -114,10 +114,27 @@ impl Viewer {
                 "Use the listener address shown by glitch-lab",
             );
         }
+        let (route, _) = path.split_once('?').unwrap_or((path, ""));
+        if let Some(endpoint) = route
+            .strip_prefix("/api/lab")
+            .filter(|path| path.starts_with('/'))
+        {
+            return match self.api.get(endpoint) {
+                Some(body) => json_reply(output, "200 OK", body),
+                None => json_reply(
+                    output,
+                    "404 Not Found",
+                    r#"{"error":"Unknown lab endpoint"}"#,
+                ),
+            };
+        }
         if let Some(web) = &self.web {
             // Period selections are handled by the browser. Queries never affect
             // asset selection, nor do they get reflected in redirect headers.
-            let (path, _) = path.split_once('?').unwrap_or((path, ""));
+            let path = route;
+            if let Some(location) = glitch_web::study_redirect(path) {
+                return glitch_web::write_study_redirect(output, location);
+            }
             if let Some(location) = study_redirect(path) {
                 return reply(
                     output,
@@ -143,15 +160,21 @@ impl Viewer {
 
 fn study_redirect(path: &str) -> Option<String> {
     match path {
-        "/studies" => Some("/studies/".into()),
-        "/runs" | "/ledger" | "/compare" | "/funnel" | "/series-quality" | "/maker-competition" => {
-            Some(format!("/studies{path}"))
-        }
+        "/funnel" | "/maker-competition" => Some(format!("/studies{path}")),
         _ => {
             let id: i64 = path.strip_prefix("/run/")?.parse().ok()?;
             Some(format!("/studies/run/{id}"))
         }
     }
+}
+
+fn json_reply(mut output: impl Write, status: &str, body: &str) -> io::Result<()> {
+    write!(
+        output,
+        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\
+         Connection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n\r\n{body}",
+        body.len()
+    )
 }
 
 fn html_reply(output: impl Write, host: &str, body: &str) -> io::Result<()> {

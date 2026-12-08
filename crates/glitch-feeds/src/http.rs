@@ -548,9 +548,14 @@ fn dispatch(
     let path = header.target.split('?').next().unwrap_or_default();
     if header.method == "GET"
         && body.is_empty()
-        && let Some(file) = bundle.and_then(|bundle| bundle.get(path))
+        && let Some(bundle) = bundle
     {
-        return file.write_response(output);
+        if let Some(location) = glitch_web::study_redirect(path) {
+            return glitch_web::write_study_redirect(output, location);
+        }
+        if let Some(file) = bundle.get(path) {
+            return file.write_response(output);
+        }
     }
     reply(output, api.route(header, body))
 }
@@ -721,12 +726,25 @@ mod serving_tests {
         ] {
             assert!(response.contains(header), "{header}");
         }
+        for (old, canonical) in [
+            ("/studies/", "/studies"),
+            ("/studies/runs", "/runs"),
+            ("/studies/ledger", "/ledger"),
+            ("/studies/compare", "/compare"),
+            ("/studies/series-quality", "/series-quality"),
+        ] {
+            let redirect = request(old, "glitch.droak.sh")?;
+            assert!(redirect.starts_with("HTTP/1.1 308"));
+            assert!(redirect.contains(&format!("Location: {canonical}\r\n")));
+            assert!(request(canonical, "glitch.droak.sh")?.ends_with("\r\n\r\ndashboard"));
+        }
         let asset = request("/assets/app-B4A1Cd23.js", "glitch.droak.sh")?;
         assert!(asset.contains("Content-Type: text/javascript"));
         assert!(asset.ends_with("export {};"));
         for target in [
             "/api/unknown",
-            "/studies/",
+            "/studies/funnel",
+            "/api/lab/studies",
             "/assets/../index.html",
             "/feeds/%2e%2e",
             "/assets/%2e%2e/index.html",

@@ -17,7 +17,17 @@ fn response(viewer: &Viewer, method: &str, path: &str, host: &str) -> String {
     String::from_utf8(output).unwrap()
 }
 
+fn json_response(viewer: &Viewer, endpoint: &str) -> serde_json::Value {
+    let raw = response(viewer, "GET", &format!("/api/lab/{endpoint}"), HOST);
+    let (header, body) = raw.split_once("\r\n\r\n").unwrap();
+    assert!(header.starts_with("HTTP/1.1 200"), "{endpoint}: {header}");
+    assert!(header.contains("Content-Type: application/json"));
+    assert!(header.contains("Cache-Control: no-store"));
+    serde_json::from_str(body).unwrap()
+}
+
 #[test]
+#[allow(clippy::indexing_slicing)]
 fn routes_use_archive_and_never_mutate_registry() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("registry.db");
@@ -55,6 +65,46 @@ fn routes_use_archive_and_never_mutate_registry() {
     drop(inspections);
     let before = std::fs::read(&path).unwrap();
     let viewer = Viewer::open(&path, Some(HASH), Some(&comparison)).unwrap();
+    for endpoint in ["studies", "runs"] {
+        let payload = json_response(&viewer, endpoint);
+        assert_eq!(
+            payload["runs"],
+            json!([{
+                "id": id.to_string(),
+                "study": null,
+                "evidence": "EXPLORATORY",
+                "recorded_trials": 1,
+                "declared_trials": 1,
+            }])
+        );
+    }
+    assert_eq!(
+        json_response(&viewer, "studies")["maker_competition_available"],
+        false
+    );
+    let ledger_payload = json_response(&viewer, "ledger");
+    assert_eq!(ledger_payload["trials"], json!([]));
+    let inspections = ledger_payload["inspections"].as_array().unwrap();
+    assert!(
+        inspections
+            .iter()
+            .any(|entry| { entry["payload_json"].as_str().unwrap().contains("holdout") })
+    );
+    let compare = json_response(&viewer, "compare");
+    assert_eq!(compare["selection_adjustment"], "unadjusted");
+    assert_eq!(
+        compare["rows"][0],
+        json!({"id":"base","n":30,"score":"-1.08","note":null})
+    );
+    assert_eq!(compare["rows"][1]["n"], 0);
+    assert_eq!(compare["rows"][1]["score"], serde_json::Value::Null);
+    assert_eq!(
+        json_response(&viewer, "series-quality"),
+        serde_json::Value::Null
+    );
+    assert!(response(&viewer, "GET", "/api/lab/no-such-page", HOST).starts_with("HTTP/1.1 404"));
+    assert!(response(&viewer, "POST", "/api/lab/runs", HOST).starts_with("HTTP/1.1 405"));
+    assert!(response(&viewer, "GET", "/api/lab/runs", "other.example").starts_with("HTTP/1.1 403"));
     let detail = response(&viewer, "GET", &format!("/run/{id}"), HOST);
     for marker in [
         "200 OK",
@@ -322,6 +372,7 @@ fn completed_registry_outcome_renders_without_the_dataset_files() {
 }
 
 #[test]
+#[allow(clippy::indexing_slicing)]
 fn series_quality_view_shows_quarantine_without_mutating_the_archive() {
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("registry.db");
@@ -332,6 +383,15 @@ fn series_quality_view_shows_quarantine_without_mutating_the_archive() {
 
     let viewer = Viewer::open_with_archive(&db, None, None, Some(&archive), None).unwrap();
     assert!(response(&viewer, "GET", "/", HOST).contains("Series quality"));
+    let quality = json_response(&viewer, "series-quality");
+    assert_eq!(quality["status"], "quarantined");
+    assert_eq!(quality["live_eligible"], false);
+    assert!(quality.to_string().contains("malformed_archive"));
+    assert!(
+        quality
+            .to_string()
+            .contains(&glitch_canon::sha256_hex(bytes))
+    );
     let report = response(&viewer, "GET", "/series-quality", HOST);
     assert!(report.starts_with("HTTP/1.1 200"));
     assert!(report.contains("malformed_archive"));
@@ -413,6 +473,11 @@ fn web_bundle_serves_spa_assets_and_canonical_study_routes() {
         "/feeds",
         "/feeds/btc-1m?period=2024-02",
         "/jobs",
+        "/studies",
+        "/runs",
+        "/ledger",
+        "/compare",
+        "/series-quality",
         "/index.html",
     ] {
         let html = response(&viewer, "GET", path, HOST);
@@ -456,19 +521,19 @@ fn web_bundle_serves_spa_assets_and_canonical_study_routes() {
         );
     }
 
-    for (old, canonical, heading) in [
-        ("/studies", "/studies/", "Studies"),
-        ("/runs", "/studies/runs", "Runs"),
-        ("/ledger", "/studies/ledger", "Ledger"),
-        ("/funnel", "/studies/funnel", "Hypothesis funnel"),
+    for (old, canonical) in [
+        ("/studies/", "/studies"),
+        ("/studies/runs", "/runs"),
+        ("/studies/ledger", "/ledger"),
+        ("/studies/compare", "/compare"),
+        ("/studies/series-quality", "/series-quality"),
     ] {
         let redirect = response(&viewer, "GET", old, HOST);
         assert!(redirect.starts_with("HTTP/1.1 308"));
         assert!(redirect.contains(&format!("Location: {canonical}\r\n")));
-        let rendered = response(&viewer, "GET", canonical, HOST);
-        assert!(rendered.starts_with("HTTP/1.1 200"));
-        assert!(rendered.contains(&format!("<h1>{heading}</h1>")));
     }
+    let funnel = response(&viewer, "GET", "/studies/funnel", HOST);
+    assert!(funnel.contains("<h1>Hypothesis funnel</h1>"));
     assert!(
         response(&viewer, "POST", "/assets/index-Ab1-_XyZ.js", HOST).starts_with("HTTP/1.1 405")
     );

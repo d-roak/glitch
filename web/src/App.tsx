@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useState, type CSSProperties } from "react"
-import { Activity, CircleAlert, Database, FlaskConical, ListChecks, ScrollText, Terminal } from "lucide-react"
+import { Activity, CircleAlert, Database, ListChecks } from "lucide-react"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Breadcrumb, BreadcrumbItem, BreadcrumbList, BreadcrumbPage } from "@/components/ui/breadcrumb"
@@ -15,15 +15,15 @@ import { createFeedsClient, type FeedDetail as Detail, type FeedSummary, type He
 import { formatAge, isActiveJob } from "@/lib/feed-format"
 import { FeedsPage } from "./feeds-page"
 import { JobsPage } from "./jobs-page"
+import { LabPage } from "./lab-page"
+import { labRoutes } from "./lib/lab-routes"
 
 const FeedDetail = lazy(() => import("./feed-detail").then(module => ({ default: module.FeedDetail })))
 const api = createFeedsClient()
 const nav = [
-  { title: "Feeds", icon: Database, href: "/feeds", spa: true },
-  { title: "Studies", icon: FlaskConical, href: "/studies/" },
-  { title: "Runs", icon: Terminal, href: "/studies/runs" },
-  { title: "Ledger", icon: ScrollText, href: "/studies/ledger" },
-  { title: "Jobs", icon: ListChecks, href: "/jobs", spa: true },
+  { title: "Feeds", icon: Database, href: "/feeds" },
+  ...labRoutes,
+  { title: "Jobs", icon: ListChecks, href: "/jobs" },
 ]
 
 function message(error: unknown) {
@@ -59,7 +59,8 @@ export default function App() {
   const id = feedId(path)
   const currentDetail = detailResult?.id === id && detailResult?.period === period ? detailResult : null
   const jobsPage = path === "/jobs" || path === "/jobs/"
-  const title = jobsPage ? "Jobs" : "Feeds"
+  const labRoute = labRoutes.find(route => route.href === path.replace(/\/$/, ""))
+  const title = labRoute?.title ?? (jobsPage ? "Jobs" : "Feeds")
 
   useEffect(() => {
     const onPop = () => setPath(window.location.pathname)
@@ -68,6 +69,7 @@ export default function App() {
   }, [])
 
   useEffect(() => {
+    if (labRoute) return
     let closed = false
     let timer: ReturnType<typeof setTimeout> | undefined
     let shouldPoll = false
@@ -104,7 +106,7 @@ export default function App() {
     }
     void load()
     return () => { closed = true; clearTimeout(timer) }
-  }, [period, id, revision])
+  }, [period, id, revision, labRoute])
 
   function navigate(href: string) {
     window.history.pushState(null, "", href)
@@ -142,7 +144,7 @@ export default function App() {
                     <SidebarMenuItem key={item.title}>
                       <SidebarMenuButton asChild isActive={title === item.title}>
                         <a href={item.href} aria-current={title === item.title ? "page" : undefined} onClick={event => {
-                          if (item.spa && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey && event.button === 0) {
+                          if (!event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey && event.button === 0) {
                             event.preventDefault()
                             navigate(item.href)
                           }
@@ -164,34 +166,36 @@ export default function App() {
             <Breadcrumb><BreadcrumbList><BreadcrumbItem><BreadcrumbPage>{title}</BreadcrumbPage></BreadcrumbItem></BreadcrumbList></Breadcrumb>
             <div className="ml-auto flex flex-wrap items-center gap-2">
               <span data-dashboard-host className="hidden text-xs text-muted-foreground sm:inline">{window.location.host}</span>
-              <Badge variant="outline">{loadError || snapshot?.errors.length ? "API error" : stalled.length ? "Stalled feeds" : snapshot ? "Research only" : "Loading"}</Badge>
+              <Badge variant="outline">{labRoute ? "Research only" : loadError || snapshot?.errors.length ? "API error" : stalled.length ? "Stalled feeds" : snapshot ? "Research only" : "Loading"}</Badge>
               <Badge variant="outline">Live eligibility: false</Badge>
             </div>
           </header>
           <section className="grid min-w-0 gap-4 p-3 sm:p-5" aria-labelledby="page-title">
-            <h1 id="page-title" className="text-2xl font-semibold tracking-tight">{jobsPage ? "Jobs" : "Data feeds"}</h1>
-            {snapshot?.banner && <Alert><AlertTitle>DEMO DATA</AlertTitle><AlertDescription>{snapshot.banner}</AlertDescription></Alert>}
-            {stalled.length > 0 && <Alert variant="destructive">
-              <CircleAlert aria-hidden="true" /><AlertTitle>Stalled feeds</AlertTitle>
-              <AlertDescription>{stalled.map(feed => `${feed.id} (${formatAge(feed.data_age_seconds)})`).join(", ")}</AlertDescription>
-            </Alert>}
-            {(loadError || actionError || Boolean(snapshot?.errors.length)) && <Alert variant="destructive" role="alert">
-              <CircleAlert aria-hidden="true" /><AlertTitle>Dashboard request failed</AlertTitle>
-              <AlertDescription>
-                {[loadError, actionError, ...(snapshot?.errors ?? [])].filter(Boolean).map(error => <p key={error}>{error}</p>)}
-                <Button className="mt-2" size="sm" variant="outline" onClick={() => { setActionError(null); refresh(value => value + 1) }}>Refresh data</Button>
-              </AlertDescription>
-            </Alert>}
-            {receipt && <p role="status" className="text-sm">{receipt} <Button variant="link" onClick={() => navigate("/jobs")}>View jobs</Button></p>}
-            {!snapshot && !loadError && <Skeleton className="h-64 w-full" />}
-            {snapshot && (jobsPage ? (
-              <JobsPage jobs={snapshot.jobs} cancelDisabledReason={snapshot.cancelDisabledReason} pending={pending !== null}
-                cancel={jobId => void mutate(String(jobId), async () => { await api.cancel(jobId); return `Cancelled job #${jobId}.` })} />
-            ) : (
-              <FeedsPage period={period} rangeStart={snapshot.rangeStart} setPeriod={value => { if (value !== period) { setPeriod(value); setSnapshot(null) } }} feeds={snapshot.feeds} jobs={snapshot.jobs} pending={pending}
-                open={id => navigate(`/feeds/${encodeURIComponent(id)}`)}
-                sync={id => void mutate(id, async () => { const result = await api.sync(id, period); return `Sync accepted as job #${result.job_id}.` })} />
-            ))}
+            <h1 id="page-title" className="text-2xl font-semibold tracking-tight">{labRoute?.title ?? (jobsPage ? "Jobs" : "Data feeds")}</h1>
+            {labRoute ? <LabPage key={labRoute.href} route={labRoute.href} /> : <>
+              {snapshot?.banner && <Alert><AlertTitle>DEMO DATA</AlertTitle><AlertDescription>{snapshot.banner}</AlertDescription></Alert>}
+              {stalled.length > 0 && <Alert variant="destructive">
+                <CircleAlert aria-hidden="true" /><AlertTitle>Stalled feeds</AlertTitle>
+                <AlertDescription>{stalled.map(feed => `${feed.id} (${formatAge(feed.data_age_seconds)})`).join(", ")}</AlertDescription>
+              </Alert>}
+              {(loadError || actionError || Boolean(snapshot?.errors.length)) && <Alert variant="destructive" role="alert">
+                <CircleAlert aria-hidden="true" /><AlertTitle>Dashboard request failed</AlertTitle>
+                <AlertDescription>
+                  {[loadError, actionError, ...(snapshot?.errors ?? [])].filter(Boolean).map(error => <p key={error}>{error}</p>)}
+                  <Button className="mt-2" size="sm" variant="outline" onClick={() => { setActionError(null); refresh(value => value + 1) }}>Refresh data</Button>
+                </AlertDescription>
+              </Alert>}
+              {receipt && <p role="status" className="text-sm">{receipt} <Button variant="link" onClick={() => navigate("/jobs")}>View jobs</Button></p>}
+              {!snapshot && !loadError && <Skeleton className="h-64 w-full" />}
+              {snapshot && (jobsPage ? (
+                <JobsPage jobs={snapshot.jobs} cancelDisabledReason={snapshot.cancelDisabledReason} pending={pending !== null}
+                  cancel={jobId => void mutate(String(jobId), async () => { await api.cancel(jobId); return `Cancelled job #${jobId}.` })} />
+              ) : (
+                <FeedsPage period={period} rangeStart={snapshot.rangeStart} setPeriod={value => { if (value !== period) { setPeriod(value); setSnapshot(null) } }} feeds={snapshot.feeds} jobs={snapshot.jobs} pending={pending}
+                  open={id => navigate(`/feeds/${encodeURIComponent(id)}`)}
+                  sync={id => void mutate(id, async () => { const result = await api.sync(id, period); return `Sync accepted as job #${result.job_id}.` })} />
+              ))}
+            </>}
           </section>
           {id && <Suspense fallback={<p role="status" className="p-4 text-sm">Opening feed detail…</p>}><FeedDetail id={id} detail={currentDetail?.data ?? null} loading={!currentDetail && !loadError}
             error={currentDetail?.error ?? loadError} close={() => navigate("/feeds")} /></Suspense>}

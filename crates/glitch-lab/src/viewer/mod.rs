@@ -1,5 +1,6 @@
 //! Read-only HTTP views of a settled local lab registry snapshot.
 
+mod api;
 mod archive;
 mod funnel;
 mod http;
@@ -98,6 +99,7 @@ pub enum ViewerError {
 
 pub struct Viewer {
     web: Option<WebBundle>,
+    api: api::Snapshot,
     index: String,
     run_index: String,
     feeds_placeholder: String,
@@ -137,6 +139,7 @@ impl Viewer {
         let artifacts = ArtifactStore::new(path.with_file_name("artifacts"));
         let mut imported = BTreeMap::<String, Vec<(i64, &str)>>::new();
         let mut native = String::new();
+        let mut summaries = Vec::new();
         for row in registry.records(Table::Runs)? {
             let Some(declaration) = read_declaration(&row)? else {
                 let payload: serde_json::Value = serde_json::from_str(&row.payload_json)?;
@@ -156,6 +159,13 @@ impl Viewer {
                 {
                     let id = row.id;
                     const TRIALS: &str = "Trials: see archived ledger index. Inherited trials: unknown. Live eligible: false.";
+                    summaries.push(api::RunSummary {
+                        id: id.to_string(),
+                        study: Some(study.to_owned()),
+                        evidence: "STALE",
+                        recorded_trials: None,
+                        declared_trials: None,
+                    });
                     let study = html_text(study);
                     imported
                         .entry(study.clone())
@@ -188,6 +198,13 @@ impl Viewer {
             };
             let badge_class = badge.to_ascii_lowercase();
             let id = row.id;
+            summaries.push(api::RunSummary {
+                id: id.to_string(),
+                study: None,
+                evidence: badge,
+                recorded_trials: Some(outcomes.len()),
+                declared_trials: Some(declaration.cells.len()),
+            });
             let trials = format!(
                 "Trials: {} recorded / {} declared cells. Inherited trials: unknown. Live eligible: false.",
                 outcomes.len(),
@@ -264,9 +281,10 @@ impl Viewer {
             "Hypothesis funnel",
             &funnel::render(&trial_records)?,
         );
+        let inspections = registry.records(Table::Inspections)?;
         for (records, heading) in [
-            (trial_records, "Trial ledger"),
-            (registry.records(Table::Inspections)?, "Inspection ledger"),
+            (&trial_records, "Trial ledger"),
+            (&inspections, "Inspection ledger"),
         ] {
             write!(ledger, "<h2>{heading}</h2>")?;
             if records.is_empty() {
@@ -283,11 +301,22 @@ impl Viewer {
             }
         }
         let comparison = comparison_path
-            .map(|path| {
-                Ok::<_, ViewerError>(tearsheet::html(&Comparison::from_json(&fs::read(path)?)?))
-            })
+            .map(|path| Ok::<_, ViewerError>(Comparison::from_json(&fs::read(path)?)?))
             .transpose()?;
-        let series_quality = archive_path.map(render_series_quality).transpose()?;
+        let series_quality = archive_path.map(Report::read).transpose()?;
+        let api = api::Snapshot::new(
+            summaries,
+            &trial_records,
+            &inspections,
+            comparison.as_ref(),
+            series_quality.as_ref(),
+            competition_path.is_some(),
+        )?;
+        let comparison = comparison.as_ref().map(tearsheet::html);
+        let series_quality = series_quality
+            .as_ref()
+            .map(render_series_quality)
+            .transpose()?;
         if series_quality.is_some() {
             index.push_str(r#"<p><a href="/studies/series-quality">Series quality</a></p>"#);
         }
@@ -310,6 +339,7 @@ impl Viewer {
         }
         Ok(Self {
             web: None,
+            api,
             index: page("Studies", &index),
             run_index: page("Runs", &run_index),
             feeds_placeholder: page_in(
@@ -405,13 +435,12 @@ fn page_in(active: &str, title: &str, body: &str) -> String {
     )
 }
 
-fn render_series_quality(path: &Path) -> Result<String, ViewerError> {
-    let report = Report::read(path)?;
+fn render_series_quality(report: &Report) -> Result<String, ViewerError> {
     Ok(page(
         "Series quality",
         &format!(
             "<pre>{}</pre>",
-            html_text(&serde_json::to_string_pretty(&report)?)
+            html_text(&serde_json::to_string_pretty(report)?)
         ),
     ))
 }

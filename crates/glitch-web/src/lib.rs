@@ -42,11 +42,41 @@ impl WebBundle {
                     .bytes()
                     .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
         });
-        if matches!(path, "/" | "/index.html" | "/feeds" | "/jobs") || detail {
+        if matches!(
+            path,
+            "/" | "/index.html"
+                | "/feeds"
+                | "/jobs"
+                | "/studies"
+                | "/runs"
+                | "/ledger"
+                | "/compare"
+                | "/series-quality"
+        ) || detail
+        {
             return Some(&self.index);
         }
         self.files.get(path)
     }
+}
+
+/// Legacy URLs for study pages that now live in the dashboard.
+pub fn study_redirect(path: &str) -> Option<&'static str> {
+    Some(match path {
+        "/studies/" => "/studies",
+        "/studies/runs" => "/runs",
+        "/studies/ledger" => "/ledger",
+        "/studies/compare" => "/compare",
+        "/studies/series-quality" => "/series-quality",
+        _ => return None,
+    })
+}
+
+pub fn write_study_redirect(mut output: impl io::Write, location: &'static str) -> io::Result<()> {
+    write!(
+        output,
+        "HTTP/1.1 308 Permanent Redirect\r\nLocation: {location}\r\nContent-Length: 0\r\nConnection: close\r\nCache-Control: no-store\r\n\r\n"
+    )
 }
 
 fn load_assets(
