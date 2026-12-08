@@ -9,6 +9,7 @@ use crate::{
     http::{Response, error},
 };
 
+mod amm;
 mod wire;
 
 const MINUTE: i64 = 60_000;
@@ -100,7 +101,7 @@ impl MarketData {
                 "markets": [{"pair": "BTC-USD", "base": "BTC", "quote": "USD",
                     "venues": VENUES.map(Venue::metadata)},
                     {"pair": evm_quotes::MOCK_PAIR, "base": "ETH", "quote": "USDC",
-                    "venues": evm_quotes::market_venues()}],
+                    "venues": [evm_quotes::market_venues().as_slice(), &[amm::metadata()]].concat()}],
                 "retention_ms": RETENTION, "quote_sample_ms": MINUTE,
                 "comparison": "BTC-USD uses synthetic USD; mock Binance USDC valued at 1 USD; spot and perpetual are distinct instruments",
             })));
@@ -110,18 +111,21 @@ impl MarketData {
         let segments: Vec<_> = route.split('/').collect();
         let latest = now / MINUTE * MINUTE;
         let result = match segments.as_slice() {
-            [evm_quotes::MOCK_PAIR, "quotes"] if quote_query(query).is_some() => unsupported(),
             [evm_quotes::MOCK_PAIR, "quotes"] => {
-                return Ok(error(
-                    400,
-                    "expected positive base size and window=5m,15m,1h,4h,24h",
-                ));
+                let Some((size, window)) = quote_query(query) else {
+                    return Ok(error(
+                        400,
+                        "expected positive base size and window=5m,15m,1h,4h,24h",
+                    ));
+                };
+                amm::quotes(now, latest, size, window)?
             }
-            [evm_quotes::MOCK_PAIR, "depth"] if query.is_empty() => unsupported(),
+            [evm_quotes::MOCK_PAIR, "depth"] if query.is_empty() => amm::depth(now, latest)?,
             [evm_quotes::MOCK_PAIR, "venues", venue, resource]
-                if evm_quotes::has_market_venue(venue) =>
+                if *venue == amm::ID || evm_quotes::has_market_venue(venue) =>
             {
                 match *resource {
+                    "book" if query.is_empty() && *venue == amm::ID => amm::ladder(now, latest)?,
                     "book" if query.is_empty() => evm_quotes::market_ladder(venue, now)?,
                     "trades" if query.is_empty() => evm_quotes::market_trades(venue, now)?,
                     "stats" if query.is_empty() => unsupported(),
@@ -206,17 +210,13 @@ impl MarketData {
                         (&bid, &ask)
                     && freshness(reference.source_time_ms, now) == "ok"
                 {
-                    let spread = offset_bps(ask.checked_sub(bid)?, mid)?;
-                    ranking.push((
-                        spread,
-                        json!({
-                            "venue": venue.id(), "source_time_ms": book.source_time_ms,
-                            "bid": text(*bid), "ask": text(*ask),
-                            "bid_bps": text(offset_bps(bid.checked_sub(&mid)?, mid)?),
-                            "ask_bps": text(offset_bps(ask.checked_sub(&mid)?, mid)?),
-                            "spread_bps": text(spread),
-                        }),
-                    ));
+                    ranking.push(ranking_row(
+                        venue.id(),
+                        book.source_time_ms,
+                        *bid,
+                        *ask,
+                        mid,
+                    )?);
                 }
                 points.push(json!({
                     "sample_time_ms": time, "source_time_ms": book.source_time_ms,
@@ -250,6 +250,20 @@ impl MarketData {
             json!({"pair": "BTC-USD", "reference_mid": reference_view(&reference, mid, now), "venues": venues}),
         )
     }
+}
+
+fn ranking_row(venue: &str, source: i64, bid: Dec, ask: Dec, mid: Dec) -> Result<(Dec, Value)> {
+    let spread = offset_bps(ask.checked_sub(&bid)?, mid)?;
+    Ok((
+        spread,
+        json!({
+            "venue": venue, "source_time_ms": source,
+            "bid": text(bid), "ask": text(ask),
+            "bid_bps": text(offset_bps(bid.checked_sub(&mid)?, mid)?),
+            "ask_bps": text(offset_bps(ask.checked_sub(&mid)?, mid)?),
+            "spread_bps": text(spread),
+        }),
+    ))
 }
 
 fn reference_view(book: &Book, mid: Dec, now: i64) -> Value {

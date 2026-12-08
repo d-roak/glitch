@@ -58,14 +58,21 @@ test("quotes retain independent side states and the server's bps ranking", async
   t.mock.method(globalThis, "fetch", async () => Response.json({
     mock: true, reference_mid: { price: "100", status: "ok", venue: "base", source_time_ms: 20 },
     venues: [
-      { venue: "short", fee: { label: "Mock", bps: "3.5" }, points: [short, first] },
-      { venue: "base", fee: { label: "Mock", bps: "2" }, points: [first] },
+      { venue: "short", fee: { kind: "assumed_quote_currency_taker_fee", label: "Mock", bps: "3.5" }, points: [short, first] },
+      { venue: "base", fee: { kind: "assumed_pool_input_fee", label: "Mock pool fee · 30 bps", bps: "30" }, points: [first] },
+      { venue: "pool", fee: { label: "Exact-base quote history unavailable" }, points: [
+        { sample_time_ms: 20, bid: { status: "not_supported" }, ask: { status: "not_supported" } },
+      ] },
     ],
     ranking: [{ venue: "base", source_time_ms: 20, bid_bps: "-2", ask_bps: "3", spread_bps: "4.999999" }],
   }))
   const result = await readQuotes("/api/markets/ETH-USDC/quotes?size=0.1&window=5m", new AbortController().signal)
   assert.deepEqual(latestQuote(result.data?.venues[0].samples ?? [])?.ask, { price: null, status: "insufficient_depth" })
   assert.equal(result.data?.ranking[0].spread_bps, 4.999999)
+  assert.equal(result.data?.venues[0].fee_label, "Mock · 3.5 bps taker")
+  assert.equal(result.data?.venues[1].fee_label, "Mock pool fee · 30 bps")
+  assert.equal(result.data?.venues[2].samples[0].source_time_ms, null)
+  assert.equal(result.data?.venues[2].samples[0].ask.status, "not_supported")
   assert.deepEqual(limitPlot([[0, 1], [1, 9], [2, 3], null, [4, 8], [5, 1]], 2), [[0, 1], [1, 9], null])
 })
 

@@ -155,15 +155,22 @@ market_path = f'{markets_path}/{catalog["markets"][0]["pair"]}'
 pamm_pairs = [pair for pair in catalog["markets"] if pair["pair"] == "ETH-USDC"]
 assert len(pamm_pairs) == 1
 pamm_pair = pamm_pairs[0]
-assert {venue["id"] for venue in pamm_pair["venues"]} == {"mock-pamm-a", "mock-pamm-b"}
+assert {venue["id"] for venue in pamm_pair["venues"]} == {"mock-pamm-a", "mock-pamm-b", "mock-amm"}
 for venue in pamm_pair["venues"]:
     assert 'id="root"' in request(f'/data/markets/ETH-USDC/{venue["id"]}', 200)
-assert {venue["kind"] for venue in pamm_pair["venues"]} == {"pamm"}
+assert {venue["kind"] for venue in pamm_pair["venues"]} == {"pamm", "amm"}
 pamm_book = json.loads(request(f"{markets_path}/ETH-USDC/venues/mock-pamm-b/book", 200, **proxy))
 assert pamm_book["mock"] and pamm_book["quotes"] and len(pamm_book["failures"]) == 2
 assert pamm_book["time_basis"] == "block"
-pamm_depth = json.loads(request(f"{markets_path}/ETH-USDC/depth", 200, **proxy))
-assert pamm_depth["status"] == "not_supported"
+amm_book = json.loads(request(f"{markets_path}/ETH-USDC/venues/mock-amm/book", 200, **proxy))
+assert amm_book["curve"] == "constant_product" and len(amm_book["quotes"]) == 5
+eth_quotes = json.loads(request(f"{markets_path}/ETH-USDC/quotes?size=0.1&window=5m", 200, **proxy))
+assert [row["venue"] for row in eth_quotes["ranking"]] == ["mock-amm"]
+eth_depth = json.loads(request(f"{markets_path}/ETH-USDC/depth", 200, **proxy))
+assert eth_depth["reference_mid"]["venue"] == "mock-amm"
+assert {row["venue"]: row["status"] for row in eth_depth["venues"]} == {
+    "mock-amm": "ok", "mock-pamm-a": "not_supported", "mock-pamm-b": "not_supported",
+}
 book = json.loads(request(f"{market_path}/venues/hyperliquid/book", 200))
 assert book["status"] == "ok" and book["bids"] and book["asks"]
 candles = json.loads(request(f"{market_path}/venues/coinbase/candles?interval=15m", 200))
