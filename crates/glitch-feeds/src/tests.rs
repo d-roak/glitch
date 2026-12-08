@@ -1768,9 +1768,13 @@ fn live_and_archive_routes_keep_following_and_backfills_independent() -> Result<
     assert_eq!(write("PATCH", dataset, "http://local", label).0, 404);
     assert_eq!(get("/api/datasets/base?period=2024-02").0, 404);
     assert!(
-        get("/api/datasets?period=2024-02").1["datasets"]
-            .as_array()
-            .is_some_and(|rows| rows.iter().all(|row| row["dataset_id"] != "base"))
+        get("/api/datasets?period=2024-02")
+            .1
+            .get("datasets")
+            .and_then(serde_json::Value::as_array)
+            .is_some_and(|rows| rows
+                .iter()
+                .all(|row| row.get("dataset_id") != Some(&json!("base"))))
     );
     assert_eq!(get("/api/feeds/base").0, 200);
     assert_eq!(get("/api/feeds/base?period=2024-02").0, 200);
