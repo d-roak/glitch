@@ -84,11 +84,55 @@ function FeedControls({ enabled, endpoint, canEditEndpoint, setEndpoint, setEnab
   </div>
 }
 
-export function FeedDetail({ id, detail, loading, error, close, setFollowing, setEndpoint, setEnabled, remove }: {
+function DatasetControls({ label, save, remove }: {
+  label: string | null | undefined
+  save: (label: string) => Promise<void>
+  remove: () => Promise<void>
+}) {
+  const [confirm, setConfirm] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState("")
+  async function run(action: () => Promise<void>) {
+    setBusy(true)
+    setError("")
+    try {
+      await action()
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : String(failure))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return <div className="grid gap-3">
+    <form className="flex items-end gap-2" onSubmit={event => {
+      event.preventDefault()
+      const value = new FormData(event.currentTarget).get("label")
+      if (typeof value === "string") void run(() => save(value))
+    }}>
+      <label className="grid min-w-0 flex-1 gap-1.5 text-sm">Dataset label
+        <Input name="label" key={label} defaultValue={label ?? ""} maxLength={80} required disabled={busy} />
+      </label>
+      <Button size="sm" type="submit" variant="outline" disabled={busy}>Save label</Button>
+    </form>
+    {confirm && <p className="text-sm">Remove this dataset from Archive and the backtest picker? Stored data and job history are kept.</p>}
+    <div className="flex flex-wrap gap-2">
+      {confirm ? <>
+        <Button size="sm" variant="destructive" disabled={busy} onClick={() => void run(remove)}>Confirm remove</Button>
+        <Button size="sm" variant="outline" disabled={busy} onClick={() => setConfirm(false)}>Cancel</Button>
+      </> : <Button size="sm" variant="outline" disabled={busy} onClick={() => setConfirm(true)}>Remove from catalog</Button>}
+    </div>
+    {error && <p role="alert" className="text-sm text-red-300">{error}</p>}
+  </div>
+}
+
+export function FeedDetail({ id, detail, loading, error, close, setFollowing, setEndpoint, setEnabled, remove, labelDataset, removeDataset }: {
   id: string | null
   detail: Detail | DatasetDetail | null
   loading: boolean
   error: string | null
+  labelDataset: (label: string) => Promise<void>
+  removeDataset: () => Promise<void>
   close: () => void
   setFollowing: (following: boolean) => Promise<void>
   setEndpoint: (endpoint: string) => Promise<void>
@@ -164,6 +208,7 @@ export function FeedDetail({ id, detail, loading, error, close, setFollowing, se
                 </Card>
               </>}
               {archive && <>
+                <DatasetControls label={archive.label} save={labelDataset} remove={removeDataset} />
                 <Separator />
                 <Tabs defaultValue="gaps">
                   <TabsList><TabsTrigger value="gaps">Gaps</TabsTrigger><TabsTrigger value="jobs">Job history</TabsTrigger><TabsTrigger value="quarantine">Quarantine</TabsTrigger></TabsList>

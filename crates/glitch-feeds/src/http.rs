@@ -57,6 +57,12 @@ struct BackfillRequest {
     period: String,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DatasetLabel {
+    label: String,
+}
+
 struct Header<'a> {
     method: &'a str,
     target: &'a str,
@@ -273,6 +279,12 @@ impl Api {
                 self.queue
                     .set_following(id, input.following)
                     .map(|()| (200, json!({"following": input.following})))
+            }
+            "PATCH" | "DELETE"
+                if !header.target.contains('?')
+                    && let Some(id) = dataset_path =>
+            {
+                self.change_dataset(header, id, body)
             }
             "PATCH" | "DELETE" if feed_path.is_some() && !header.target.contains('?') => {
                 let Some(id) = feed_path.filter(|id| valid_id(id)) else {
@@ -511,6 +523,44 @@ impl Api {
         })
     }
 
+    fn change_dataset(&self, header: &Header<'_>, id: &str, body: &[u8]) -> Result<Response> {
+        if !valid_id(id)
+            || (!self.registry.0.contains_key(id)
+                && !self
+                    .queue
+                    .user_series(true)?
+                    .iter()
+                    .any(|user| user.feed.id == id))
+        {
+            return Ok(error(404, "unknown dataset"));
+        }
+        if header.method == "DELETE" {
+            if !body.is_empty() {
+                return Ok(error(400, "unexpected body"));
+            }
+            self.queue.hide_dataset(id)?;
+            return Ok((200, json!({"removed": true})));
+        }
+        if header.header("content-type") != Some("application/json") {
+            return Ok(error(415, "expected application/json"));
+        }
+        let Ok(input) = serde_json::from_slice::<DatasetLabel>(body) else {
+            return Ok(error(400, "expected a dataset label"));
+        };
+        let label = input.label.trim();
+        if label.is_empty() || label.chars().count() > 80 || label.chars().any(char::is_control) {
+            return Ok(error(
+                400,
+                "expected a label of 1 to 80 characters without control characters",
+            ));
+        }
+        Ok(if self.queue.label_dataset(id, label)? {
+            (200, json!({"label": label}))
+        } else {
+            error(404, "unknown dataset")
+        })
+    }
+
     fn coverage_response(
         &self,
         id: Option<&str>,
@@ -519,12 +569,18 @@ impl Api {
         archive: bool,
     ) -> Result<Response> {
         let users = self.queue.user_series(archive)?;
+        let catalog = if archive {
+            self.queue.dataset_catalog()?
+        } else {
+            BTreeMap::new()
+        };
         let entries = self
             .registry
             .0
             .values()
             .map(|feed| (feed, None))
-            .chain(users.iter().map(|user| (&user.feed, Some(user.enabled))));
+            .chain(users.iter().map(|user| (&user.feed, Some(user.enabled))))
+            .filter(|(feed, _)| !catalog.get(&feed.id).is_some_and(|entry| entry.hidden));
         let range_start = entries.clone().map(|(feed, _)| feed.start.as_str()).min();
         let jobs = self.queue.list()?;
         let now = now_ms()?;
@@ -533,7 +589,14 @@ impl Api {
         }
         if let Some(id) = id {
             let Some((feed, enabled)) = entries.into_iter().find(|(feed, _)| feed.id == id) else {
-                return Ok(error(404, "unknown feed"));
+                return Ok(error(
+                    404,
+                    if archive {
+                        "unknown dataset"
+                    } else {
+                        "unknown feed"
+                    },
+                ));
             };
             return self
                 .feed(feed, enabled, period, &jobs, true, now)
@@ -541,7 +604,13 @@ impl Api {
                     (
                         200,
                         if archive {
-                            dataset_row(row, &feed.id)
+                            dataset_row(
+                                row,
+                                &feed.id,
+                                catalog
+                                    .get(&feed.id)
+                                    .and_then(|entry| entry.label.as_deref()),
+                            )
                         } else {
                             row
                         },
@@ -553,7 +622,13 @@ impl Api {
             .map(|(feed, enabled)| {
                 let row = self.feed(feed, enabled, period, &jobs, false, now)?;
                 Ok(if archive {
-                    dataset_row(row, &feed.id)
+                    dataset_row(
+                        row,
+                        &feed.id,
+                        catalog
+                            .get(&feed.id)
+                            .and_then(|entry| entry.label.as_deref()),
+                    )
                 } else {
                     row
                 })
@@ -769,10 +844,11 @@ fn rate_limited<'a>(mut jobs: impl Iterator<Item = &'a Job>) -> bool {
         .is_some_and(|error| error == glitch_collect::Error::RateLimited.to_string())
 }
 
-fn dataset_row(mut row: Value, id: &str) -> Value {
+fn dataset_row(mut row: Value, id: &str, label: Option<&str>) -> Value {
     // Keep the existing archive series key so the runner can continue using feed_id.
     if let Value::Object(fields) = &mut row {
         fields.insert("dataset_id".into(), json!(id));
+        fields.insert("label".into(), json!(label));
     }
     row
 }

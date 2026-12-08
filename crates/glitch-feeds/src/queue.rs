@@ -57,6 +57,11 @@ pub(crate) struct Queue(
     Option<(String, Mutex<glitch_store::Registry>)>,
 );
 
+pub(crate) struct DatasetCatalogEntry {
+    pub label: Option<String>,
+    pub hidden: bool,
+}
+
 impl Queue {
     #[cfg(test)]
     pub fn new(db: Connection) -> Result<Self> {
@@ -73,6 +78,11 @@ impl Queue {
                 start TEXT NOT NULL,
                 enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0, 1)),
                 deleted INTEGER NOT NULL DEFAULT 0 CHECK(deleted IN (0, 1))
+            ) STRICT;
+            CREATE TABLE IF NOT EXISTS dataset_catalog (
+                id TEXT PRIMARY KEY NOT NULL,
+                label TEXT,
+                hidden INTEGER NOT NULL CHECK(hidden IN (0, 1))
             ) STRICT;
             CREATE TABLE IF NOT EXISTS feed_jobs (
                 id INTEGER PRIMARY KEY,
@@ -182,6 +192,41 @@ impl Queue {
         self.0
             .lock()
             .map_err(|_| "job database lock poisoned".into())
+    }
+
+    pub fn dataset_catalog(
+        &self,
+    ) -> Result<std::collections::BTreeMap<String, DatasetCatalogEntry>> {
+        let db = self.db()?;
+        let mut query = db.prepare("SELECT id, label, hidden FROM dataset_catalog")?;
+        Ok(query
+            .query_map([], |row| {
+                Ok((
+                    row.get(0)?,
+                    DatasetCatalogEntry {
+                        label: row.get(1)?,
+                        hidden: row.get(2)?,
+                    },
+                ))
+            })?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn label_dataset(&self, id: &str, label: &str) -> Result<bool> {
+        Ok(self.db()?.execute(
+            "INSERT INTO dataset_catalog (id, label, hidden) VALUES (?1, ?2, 0)
+             ON CONFLICT(id) DO UPDATE SET label=excluded.label WHERE hidden=0",
+            params![id, label],
+        )? != 0)
+    }
+
+    pub fn hide_dataset(&self, id: &str) -> Result<()> {
+        self.db()?.execute(
+            "INSERT INTO dataset_catalog (id, hidden) VALUES (?1, 1)
+             ON CONFLICT(id) DO UPDATE SET hidden=1",
+            [id],
+        )?;
+        Ok(())
     }
 
     #[cfg(test)]

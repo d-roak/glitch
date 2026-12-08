@@ -77,13 +77,16 @@ pub(crate) fn catalog(api: &Api) -> Result<Response> {
         Vec::new()
     };
     let mut archives = Vec::new();
+    let catalog = api.queue.dataset_catalog()?;
     for feed in api.registry.0.values().chain(
         users
             .iter()
             .filter(|user| user.enabled)
             .map(|user| &user.feed),
     ) {
-        if select(feed, api.mock).is_none() {
+        if catalog.get(&feed.id).is_some_and(|entry| entry.hidden)
+            || select(feed, api.mock).is_none()
+        {
             continue;
         }
         let coverage = if api.mock {

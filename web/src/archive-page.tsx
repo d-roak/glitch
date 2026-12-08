@@ -20,12 +20,12 @@ export function ArchiveTable({ feeds, jobs, pending, open, sync }: {
   sync: (id: string) => void
 }) {
   const columns: ColumnDef<DatasetSummary>[] = [
-    { id: "feed", header: "Dataset", cell: ({ row: { original: { feed } } }) => (
+    { id: "feed", header: "Dataset", cell: ({ row: { original: { feed, dataset_id, label } } }) => (
       <>
-        <Button variant="link" className="h-auto p-0 font-semibold" onClick={() => open(feed.id)}>
-          {feed.instrument} <ArrowUpRight aria-hidden="true" />
+        <Button variant="link" className="h-auto p-0 font-semibold" onClick={() => open(dataset_id)}>
+          {label || feed.instrument} <ArrowUpRight aria-hidden="true" />
         </Button>
-        <div className="text-xs text-muted-foreground capitalize">{feed.dataset.replaceAll("_", " ")} · {feed.interval_minutes}m</div>
+        <div className="text-xs text-muted-foreground capitalize">{label && `${feed.instrument} · `}{feed.dataset.replaceAll("_", " ")} · {feed.interval_minutes}m</div>
       </>
     ) },
     { id: "source", header: "Source", cell: ({ row: { original: { feed } } }) => (
@@ -60,7 +60,7 @@ export function ArchiveTable({ feeds, jobs, pending, open, sync }: {
       ) : button
     } },
   ]
-  return <DashboardTable data={feeds} columns={columns} empty="No datasets match these filters." openRow={row => open(row.feed.id)} />
+  return <DashboardTable data={feeds} columns={columns} empty="No datasets match these filters." openRow={row => open(row.dataset_id)} />
 }
 
 const filters = [

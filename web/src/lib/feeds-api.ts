@@ -52,6 +52,7 @@ export interface FeedSummary {
 
 export interface DatasetSummary extends FeedSummary {
   dataset_id: string
+  label?: string | null
   period: string
   status: FeedStatus
   live_eligible: false
@@ -150,7 +151,8 @@ function isFeed(value: unknown): value is FeedSummary {
 
 function isDataset(value: unknown): value is DatasetSummary {
   if (!record(value) || !isFeed(value)) return false
-  return value.dataset_id === value.feed.id && typeof value.period === "string"
+  return value.dataset_id === value.feed.id && (value.label === undefined || value.label === null || typeof value.label === "string")
+    && typeof value.period === "string"
     && ["complete", "partial", "syncing", "empty", "failed", "no-fetcher", "retention-limited", "stale"].includes(String(value.status))
 }
 
@@ -232,18 +234,18 @@ function periodQuery(period: string) {
   return `?period=${period}`
 }
 
-function feedPath(id: string) {
+function feedPath(id: string, collection: "feeds" | "datasets" = "feeds") {
   if (!/^[a-z0-9-]{1,80}$/.test(id)) {
     throw new Error("Invalid feed ID")
   }
-  return `/api/feeds/${id}`
+  return `/api/${collection}/${id}`
 }
 
 export function createFeedsClient(fetcher: typeof fetch = (...args) => fetch(...args)) {
   const request = (path: string, init?: RequestInit) =>
     fetcher(path, { redirect: "error", cache: "no-store", ...init })
 
-  async function write(path: string, method: "POST" | "PATCH" | "DELETE", input?: CreateFeed | { feeds: CreateFeed[] } | { enabled: boolean } | { endpoint: string } | { following: boolean }) {
+  async function write(path: string, method: "POST" | "PATCH" | "DELETE", input?: CreateFeed | { feeds: CreateFeed[] } | { enabled: boolean } | { endpoint: string } | { following: boolean } | { label: string }) {
     await body(await request(path, typeof input === "undefined" ? { method } : {
       method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(input),
     }))
@@ -268,6 +270,8 @@ export function createFeedsClient(fetcher: typeof fetch = (...args) => fetch(...
     setFollowing: (id: string, following: boolean) => write(`${feedPath(id)}/follow`, "PATCH", { following }),
     setEnabled: (id: string, enabled: boolean) => write(feedPath(id), "PATCH", { enabled }),
     remove: (id: string) => write(feedPath(id), "DELETE"),
+    labelDataset: (id: string, label: string) => write(feedPath(id, "datasets"), "PATCH", { label }),
+    removeDataset: (id: string) => write(feedPath(id, "datasets"), "DELETE"),
     async live() {
       const value = await body(await request("/api/feeds"))
       return { feeds: listOf(value, "feeds", isFeed), mock: record(value) && value.mock === true }
@@ -292,8 +296,7 @@ export function createFeedsClient(fetcher: typeof fetch = (...args) => fetch(...
       }
     },
     async detail(id: string, period: string): Promise<DatasetDetail> {
-      feedPath(id)
-      const result = await body(await request(`/api/datasets/${id}${periodQuery(period)}`))
+      const result = await body(await request(`${feedPath(id, "datasets")}${periodQuery(period)}`))
       if (!isDataset(result)) {
         throw new Error("Feed API returned invalid feed detail")
       }

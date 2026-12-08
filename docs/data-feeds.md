@@ -88,6 +88,8 @@ candle closed during the last completed UTC day.
 | `GET /api/feeds` or `GET /api/feeds/{id}` | Follow and freshness metrics without a historical period. |
 | `PATCH /api/feeds/{id}/follow` | Send `{"following":false}` to pause a configured schedule or `true` to resume. A job already running can finish. |
 | `GET /api/datasets?period=2026-09` or `GET /api/datasets/{dataset_id}?period=2026-09` | Browse coverage and read gap ranges and recorded quarantine reasons. The dataset ID is the existing archive series ID. |
+| `PATCH /api/datasets/{dataset_id}` | Set a display label with `{"label":"BTC reference candles"}`. Labels apply across date ranges. |
+| `DELETE /api/datasets/{dataset_id}` | Hide the series from Archive and the backtest picker. Files, job history, live following and explicit legacy `feed_id` reads are preserved. |
 | `GET /api/backfills` | Manual backfill job history. |
 | `POST /api/backfills` | Send `{"dataset_id":"hl-btc-1h","period":"2026-09"}` to queue a backfill for a series with a fetcher. A follow schedule is optional. Cancel with the jobs endpoint. Retry by submitting the same selection. |
 | `GET /api/feeds?period=2026-09` | Legacy coverage summaries, optionally filtered with `&venue=hyperliquid`. |

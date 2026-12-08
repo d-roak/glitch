@@ -1750,6 +1750,36 @@ fn live_and_archive_routes_keep_following_and_backfills_independent() -> Result<
         queued.1.get("job_id")
     );
     assert_eq!(get("/api/backfills").1.pointer("/jobs/1"), None);
+    let dataset = "/api/datasets/base";
+    let label = br#"{"label":" February source "}"#;
+    assert_eq!(write("PATCH", dataset, "http://other", label).0, 403);
+    assert_eq!(
+        write("PATCH", dataset, "http://local", br#"{"label":" "}"#).0,
+        400
+    );
+    assert_eq!(write("PATCH", dataset, "http://local", label).0, 200);
+    let labeled = get("/api/datasets/base?period=2024-02");
+    assert_eq!(labeled.1.get("label"), Some(&json!("February source")));
+    assert_eq!(labeled.1.get("dataset_id"), Some(&json!("base")));
+    let jobs = get("/api/jobs");
+    let windows = api.queue.windows("base")?.len();
+    assert_eq!(write("DELETE", dataset, "http://other", b"").0, 403);
+    assert_eq!(write("DELETE", dataset, "http://local", b"").0, 200);
+    assert_eq!(write("PATCH", dataset, "http://local", label).0, 404);
+    assert_eq!(get("/api/datasets/base?period=2024-02").0, 404);
+    assert!(
+        get("/api/datasets?period=2024-02")
+            .1
+            .get("datasets")
+            .and_then(serde_json::Value::as_array)
+            .is_some_and(|rows| rows
+                .iter()
+                .all(|row| row.get("dataset_id") != Some(&json!("base"))))
+    );
+    assert_eq!(get("/api/feeds/base").0, 200);
+    assert_eq!(get("/api/feeds/base?period=2024-02").0, 200);
+    assert_eq!(get("/api/jobs"), jobs);
+    assert_eq!(api.queue.windows("base")?.len(), windows);
     Ok(())
 }
 
