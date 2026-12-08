@@ -7,12 +7,15 @@ from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from decimal import Context, Decimal
 from enum import StrEnum
-from math import fsum, log, sqrt
+from math import erfc, fsum, log, sqrt
 from statistics import mean
 
 MINUTE_MS = 60_000
 WINDOW = 60
 DECAY = 0.94
+PAIRED_LAG_MINUTES = 5
+MIN_PAIRED_OBSERVATIONS = 30
+NORMAL_95 = 1.959963984540054
 
 
 class Asset(StrEnum):
@@ -78,6 +81,21 @@ class Trial:
 
 
 @dataclass(frozen=True)
+class LossComparison:
+    mean_difference: float
+    interval_95: tuple[float, float] | None = None
+    dm_statistic: float | None = None
+    p_value: float | None = None
+
+
+@dataclass(frozen=True)
+class PairedComparison:
+    scored: int
+    qlike: LossComparison
+    mse: LossComparison
+
+
+@dataclass(frozen=True)
 class Benchmark:
     asset: Asset
     source: Source
@@ -85,6 +103,7 @@ class Benchmark:
     last_target_ms: int
     trials: tuple[Trial, Trial]
     evidence: str = "exploratory"
+    paired: PairedComparison | None = None
 
 
 def _squared_changes(closes: Sequence[MinuteClose]) -> Iterator[tuple[int, float]]:
@@ -120,26 +139,65 @@ def benchmark(asset: Asset, source: Source, closes: Sequence[MinuteClose]) -> Be
 
     predictions = forecasts(closes)
     targets = _squared_changes(closes[WINDOW:])
-    complete_pairs = [
-        (trailing.variance, ewma.variance, target)
-        for (trailing, ewma), (_, target) in zip(predictions[:-1], targets, strict=True)
-        if trailing.variance > 0 and ewma.variance > 0
-    ]
-    scored = len(complete_pairs)
+    trailing_qlike: list[float] = []
+    ewma_qlike: list[float] = []
+    trailing_mse: list[float] = []
+    ewma_mse: list[float] = []
+    qlike_differences: dict[int, float] = {}
+    mse_differences: dict[int, float] = {}
+    for minute, ((trailing, ewma), (_, target)) in enumerate(zip(predictions[:-1], targets, strict=True)):
+        if trailing.variance == 0 or ewma.variance == 0:
+            continue
+        trailing_qlike.append(log(trailing.variance) + target / trailing.variance)
+        ewma_qlike.append(log(ewma.variance) + target / ewma.variance)
+        trailing_mse.append((target - trailing.variance) ** 2)
+        ewma_mse.append((target - ewma.variance) ** 2)
+        qlike_differences[minute] = ewma_qlike[-1] - trailing_qlike[-1]
+        mse_differences[minute] = ewma_mse[-1] - trailing_mse[-1]
 
-    def trial(estimator: Estimator, column: int) -> Trial:
+    scored = len(qlike_differences)
+
+    def trial(estimator: Estimator, column: int, qlike: list[float], mse: list[float]) -> Trial:
         return Trial(
             estimator=estimator,
             scored=scored,
             zero_variance=sum(pair[column].variance == 0 for pair in predictions[:-1]),
-            qlike=mean(log(row[column]) + row[2] / row[column] for row in complete_pairs) if scored else None,
-            mse=mean((row[2] - row[column]) ** 2 for row in complete_pairs) if scored else None,
+            qlike=mean(qlike) if scored else None,
+            mse=mean(mse) if scored else None,
         )
+
+    paired = (
+        PairedComparison(scored, _compare_losses(qlike_differences), _compare_losses(mse_differences))
+        if scored
+        else None
+    )
 
     return Benchmark(
         asset,
         source,
         predictions[0][0].as_of_ms,
         closes[-1].as_of_ms,
-        (trial(Estimator.TRAILING, 0), trial(Estimator.EWMA, 1)),
+        (trial(Estimator.TRAILING, 0, trailing_qlike, trailing_mse), trial(Estimator.EWMA, 1, ewma_qlike, ewma_mse)),
+        paired=paired,
     )
+
+
+def _compare_losses(differences: dict[int, float]) -> LossComparison:
+    average = mean(differences.values())
+    count = len(differences)
+    if count < MIN_PAIRED_OBSERVATIONS:
+        return LossComparison(average)
+
+    centered = {minute: value - average for minute, value in differences.items()}
+    terms = [fsum(value * value for value in centered.values())]
+    for lag in range(1, PAIRED_LAG_MINUTES + 1):
+        weight = 1 - lag / (PAIRED_LAG_MINUTES + 1)
+        terms.append(2 * weight * fsum(value * centered.get(minute - lag, 0.0) for minute, value in centered.items()))
+    variance_sum = fsum(terms)
+    if variance_sum <= 0:
+        return LossComparison(average)
+
+    standard_error = sqrt(variance_sum) / count
+    margin = NORMAL_95 * standard_error
+    statistic = average / standard_error
+    return LossComparison(average, (average - margin, average + margin), statistic, erfc(abs(statistic) / sqrt(2)))
