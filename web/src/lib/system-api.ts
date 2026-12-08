@@ -44,6 +44,7 @@ export function systemRows(data: unknown, key: string): SystemRow[] {
 }
 
 const maxLogCharacters = 2_000_000
+const maxSnapshotBytes = 2_000_000
 
 export function visibleLogLines(lines: string[]): string[] {
   let remaining = maxLogCharacters
@@ -114,7 +115,27 @@ export function createSystemClient(request = fetch) {
   return {
     json,
     async logs(query: LogQuery, cursor: string | null, signal: AbortSignal) {
-      return logPage(await json(logPath(query, cursor), signal))
+      const response = await get(logPath(query, cursor), signal)
+      const reader = response.body?.getReader()
+      if (!reader) throw new Error("The log snapshot has no body.")
+      const decoder = new TextDecoder()
+      let bytes = 0
+      let body = ""
+      try {
+        while (true) {
+          const { value, done } = await reader.read()
+          if (done) break
+          bytes += value.byteLength
+          if (bytes > maxSnapshotBytes) {
+            throw new Error("The log snapshot exceeded the download limit.")
+          }
+          body += decoder.decode(value, { stream: true })
+        }
+        return logPage(JSON.parse(body + decoder.decode()))
+      } finally {
+        await reader.cancel().catch(() => undefined)
+        reader.releaseLock()
+      }
     },
     async follow(query: LogQuery, cursor: string, signal: AbortSignal, onPage: (page: LogPage) => void) {
       const response = await get(logPath(query, cursor, true), signal, "text/event-stream")
