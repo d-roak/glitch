@@ -1,3 +1,4 @@
+import { Input } from "@/components/ui/input"
 import { useState } from "react"
 import { Button } from "@/components/ui/button"
 import { CartesianGrid, Line, LineChart, XAxis, YAxis } from "recharts"
@@ -36,8 +37,11 @@ function GapList({ ranges }: { ranges: { start: number; end: number }[] }) {
   )
 }
 
-function FeedControls({ enabled, setEnabled, remove }: {
+function FeedControls({ enabled, endpoint, canEditEndpoint, setEndpoint, setEnabled, remove }: {
   enabled: boolean
+  endpoint?: string
+  canEditEndpoint: boolean
+  setEndpoint: (endpoint: string) => Promise<void>
   setEnabled: (enabled: boolean) => Promise<void>
   remove: () => Promise<void>
 }) {
@@ -56,6 +60,16 @@ function FeedControls({ enabled, setEnabled, remove }: {
     }
   }
   return <div className="grid gap-2">
+    {endpoint && (canEditEndpoint ? <form className="flex items-end gap-2" onSubmit={event => {
+      event.preventDefault()
+      const value = new FormData(event.currentTarget).get("endpoint")
+      if (typeof value === "string") void run(() => setEndpoint(value))
+    }}>
+      <label className="grid min-w-0 flex-1 gap-1.5 text-sm">Subgraph HTTPS endpoint
+        <Input name="endpoint" key={endpoint} defaultValue={endpoint} type="url" required disabled={busy} />
+      </label>
+      <Button size="sm" type="submit" variant="outline" disabled={busy}>Save endpoint</Button>
+    </form> : <p className="break-all text-sm text-muted-foreground">Subgraph endpoint · {endpoint}</p>)}
     {confirm && <p className="text-sm">Remove this feed from the dashboard? Its archive and job history are kept.</p>}
     <div className="flex flex-wrap gap-2">
       {confirm ? <>
@@ -70,12 +84,13 @@ function FeedControls({ enabled, setEnabled, remove }: {
   </div>
 }
 
-export function FeedDetail({ id, detail, loading, error, close, setEnabled, remove }: {
+export function FeedDetail({ id, detail, loading, error, close, setEndpoint, setEnabled, remove }: {
   id: string | null
   detail: Detail | null
   loading: boolean
   error: string | null
   close: () => void
+  setEndpoint: (endpoint: string) => Promise<void>
   setEnabled: (enabled: boolean) => Promise<void>
   remove: () => Promise<void>
 }) {
@@ -92,7 +107,7 @@ export function FeedDetail({ id, detail, loading, error, close, setEnabled, remo
           {detail && (
             <>
               <div className="flex flex-wrap gap-2"><StatusBadge state={detail.status} /><StatusBadge state={detail.follow_state} /></div>
-              {detail.builtin === false && <FeedControls key={detail.feed.id} enabled={detail.enabled !== false} setEnabled={setEnabled} remove={remove} />}
+              {detail.builtin === false && <FeedControls key={detail.feed.id} enabled={detail.enabled !== false} endpoint={detail.feed.endpoint} canEditEndpoint={detail.jobs.length === 0} setEndpoint={setEndpoint} setEnabled={setEnabled} remove={remove} />}
               <dl className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-3">
                 <div><dt className="text-muted-foreground">Coverage</dt><dd>{formatCoverage(detail.covered_fraction)}</dd></div>
                 <div><dt className="text-muted-foreground">Last data</dt><dd>{formatUtc(detail.last_bucket_end)}<br />{formatAge(detail.data_age_seconds)}</dd></div>

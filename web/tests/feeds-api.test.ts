@@ -197,3 +197,32 @@ test("uses the backend mock flag for feed and job pages", async () => {
   assert.equal((await client.list("2026-09")).mock, true)
   assert.equal((await client.jobs()).mock, true)
 })
+
+test("uses backend mock status and keeps endpoint testing separate from creation", async () => {
+  const definition = {
+    id: "user-pool", connector: "uniswap_v3",
+    instrument: "0x0000000000000000000000000000000000001234",
+    interval_minutes: 1440, start: "2024-02-28",
+    endpoint: "https://subgraph.example/uniswap",
+  }
+  const sample = [{ close: "101", volume_usd: "404" }]
+  const calls: string[] = []
+  const client = createFeedsClient(async (path, request) => {
+    calls.push(String(path))
+    if (path === "/api/feeds?period=2024-02") return json({ feeds: [], mock: true })
+    if (path === "/api/connectors/test") {
+      assert.equal(request?.method, "POST")
+      assert.equal(request?.body, JSON.stringify(definition))
+      return json({ rows: sample, mock: true })
+    }
+    assert.equal(path, "/api/feeds/user-pool")
+    assert.equal(request?.method, "PATCH")
+    assert.deepEqual(JSON.parse(String(request?.body)), { endpoint: definition.endpoint })
+    return json({ updated: true, mock: true })
+  })
+  assert.equal((await client.list("2024-02")).mock, true)
+  assert.deepEqual(await client.testEndpoint(definition), sample)
+  await client.setEndpoint(definition.id, definition.endpoint)
+  assert.deepEqual(calls, ["/api/feeds?period=2024-02", "/api/connectors/test", "/api/feeds/user-pool"])
+  await assert.rejects(createFeedsClient(async () => json({ rows: sample })).testEndpoint(definition), /invalid mock sample/)
+})

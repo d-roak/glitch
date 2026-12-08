@@ -31,6 +31,7 @@ export interface FeedSummary {
     start: string
     fetcher: string | null
     parent: string | null
+    endpoint?: string
   }
   builtin?: boolean
   enabled?: boolean
@@ -99,7 +100,8 @@ export interface Connector {
   params_schema: {
     properties: {
       id: { pattern: string }
-      instrument: { enum: string[] } | { pattern: string }
+      instrument: ({ enum: string[] } | { pattern: string; placeholder?: string }) & { title?: string }
+      endpoint?: { format: "uri" }
       interval_minutes: { enum: number[] }
       start: { minimum_date: string }
     }
@@ -113,6 +115,7 @@ export interface CreateFeed {
   interval_minutes: number
   start: string
   terms_acceptance?: string
+  endpoint?: string
 }
 
 interface SyncResult {
@@ -130,6 +133,7 @@ function isFeed(value: unknown): value is FeedSummary {
   const { feed, period, status, follow_state, live_eligible } = value
   return typeof feed.id === "string" && /^[a-z0-9-]{1,80}$/.test(feed.id)
     && [feed.venue, feed.instrument, feed.source, feed.dataset, feed.start].every((field) => typeof field === "string")
+    && (feed.endpoint === undefined || typeof feed.endpoint === "string")
     && typeof feed.interval_minutes === "number" && feed.interval_minutes > 0
     && (feed.fetcher === null || typeof feed.fetcher === "string")
     && typeof period === "string" && live_eligible === false
@@ -145,9 +149,12 @@ function isConnector(value: unknown): value is Connector {
   if (terms !== null && (!record(terms)
     || typeof terms.version !== "string" || typeof terms.text !== "string"
     || typeof terms.url !== "string" || !terms.url.startsWith("https://"))) return false
-  const { id, instrument, interval_minutes, start } = value.params_schema.properties
+  const { id, instrument, interval_minutes, start, endpoint } = value.params_schema.properties
   return record(id) && typeof id.pattern === "string"
-    && record(instrument) && (typeof instrument.pattern === "string"
+    && record(instrument) && (instrument.title === undefined || typeof instrument.title === "string")
+    && (instrument.placeholder === undefined || typeof instrument.placeholder === "string")
+    && (endpoint === undefined || (record(endpoint) && endpoint.format === "uri"))
+    && (typeof instrument.pattern === "string"
       || (Array.isArray(instrument.enum) && instrument.enum.every(item => typeof item === "string")))
     && record(interval_minutes) && Array.isArray(interval_minutes.enum) && interval_minutes.enum.every(Number.isSafeInteger)
     && record(start) && typeof start.minimum_date === "string"
@@ -222,7 +229,7 @@ export function createFeedsClient(fetcher: typeof fetch = (...args) => fetch(...
   const request = (path: string, init?: RequestInit) =>
     fetcher(path, { redirect: "error", cache: "no-store", ...init })
 
-  async function write(path: string, method: "POST" | "PATCH" | "DELETE", input?: CreateFeed | { enabled: boolean }) {
+  async function write(path: string, method: "POST" | "PATCH" | "DELETE", input?: CreateFeed | { enabled: boolean } | { endpoint: string }) {
     await body(await request(path, typeof input === "undefined" ? { method } : {
       method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(input),
     }))
@@ -233,6 +240,16 @@ export function createFeedsClient(fetcher: typeof fetch = (...args) => fetch(...
       return listOf(await body(await request("/api/connectors")), "connectors", isConnector)
     },
     create: (input: CreateFeed) => write("/api/feeds", "POST", input),
+    async testEndpoint(input: CreateFeed): Promise<Record<string, unknown>[]> {
+      const result = await body(await request("/api/connectors/test", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input),
+      }))
+      if (!record(result) || result.mock !== true || !Array.isArray(result.rows) || !result.rows.every(record)) {
+        throw new Error("Feed API returned an invalid mock sample")
+      }
+      return result.rows
+    },
+    setEndpoint: (id: string, endpoint: string) => write(feedPath(id), "PATCH", { endpoint }),
     setEnabled: (id: string, enabled: boolean) => write(feedPath(id), "PATCH", { enabled }),
     remove: (id: string) => write(feedPath(id), "DELETE"),
     async list(period: string): Promise<FeedList> {

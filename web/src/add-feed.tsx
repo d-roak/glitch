@@ -6,9 +6,10 @@ import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import type { Connector, CreateFeed } from "@/lib/feeds-api"
 
-export function AddFeed({ connectors, create }: {
+export function AddFeed({ connectors, create, testEndpoint }: {
   connectors: () => Promise<Connector[]>
   create: (input: CreateFeed) => Promise<void>
+  testEndpoint?: (input: CreateFeed) => Promise<Record<string, unknown>[]>
 }) {
   const [open, setOpen] = useState(false)
   const [choices, setChoices] = useState<Connector[]>([])
@@ -16,7 +17,8 @@ export function AddFeed({ connectors, create }: {
   const [instrument, setInstrument] = useState("")
   const [interval, setInterval] = useState("")
   const [acceptedTerms, setAcceptedTerms] = useState(false)
-  const [pending, setPending] = useState(false)
+  const [pending, setPending] = useState<"test" | "create" | null>(null)
+  const [sample, setSample] = useState<Record<string, unknown>[] | null>(null)
   const [error, setError] = useState("")
   const connector = choices.find(choice => choice.kind === kind)
   const instrumentSchema = connector?.params_schema.properties.instrument
@@ -41,19 +43,27 @@ export function AddFeed({ connectors, create }: {
     event.preventDefault()
     if (!canCreate) return
     const fields = new FormData(event.currentTarget)
-    setPending(true)
+    const action = (event.nativeEvent as SubmitEvent).submitter?.getAttribute("value") === "test" ? "test" : "create"
+    setPending(action)
+    setSample(null)
     setError("")
     try {
-      await create({
+      const input: CreateFeed = {
         id: String(fields.get("id")), connector: connector.kind, instrument,
         interval_minutes: Number(interval), start: String(fields.get("start")),
         ...(terms && { terms_acceptance: terms.version }),
-      })
-      setOpen(false)
+        ...(connector.params_schema.properties.endpoint && { endpoint: String(fields.get("endpoint")) }),
+      }
+      if (action === "test" && testEndpoint) {
+        setSample(await testEndpoint(input))
+      } else {
+        await create(input)
+        setOpen(false)
+      }
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : String(failure))
     } finally {
-      setPending(false)
+      setPending(null)
     }
   }
 
@@ -63,6 +73,7 @@ export function AddFeed({ connectors, create }: {
       if (next) {
         setAcceptedTerms(false)
         setChoices([])
+        setSample(null)
         setKind("")
         setInstrument("")
         setInterval("")
@@ -71,16 +82,17 @@ export function AddFeed({ connectors, create }: {
       setOpen(next)
     }}>
       <DialogTrigger asChild><Button size="sm">Add feed</Button></DialogTrigger>
-      <DialogContent>
+      <DialogContent className="max-h-[90dvh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>Add feed</DialogTitle>
           <DialogDescription>Create a candle feed for manual sync.</DialogDescription>
         </DialogHeader>
-        <form className="grid gap-4" onSubmit={event => void submit(event)}>
+        <form className="grid gap-4" onChange={() => setSample(null)} onSubmit={event => void submit(event)}>
           <div className="grid gap-1.5">
             <label htmlFor="feed-connector">Connector</label>
-            <Select value={kind} disabled={pending || choices.length === 0} onValueChange={value => {
+            <Select value={kind} disabled={pending !== null || choices.length === 0} onValueChange={value => {
               setAcceptedTerms(false)
+              setSample(null)
               setKind(value)
               setInstrument("")
               setInterval("")
@@ -91,39 +103,44 @@ export function AddFeed({ connectors, create }: {
           </div>
           {connector && (
             <>
-              <p className="text-sm break-all text-muted-foreground">{connector.endpoint}</p>
+              {connector.params_schema.properties.endpoint ? (
+                <label className="grid gap-1.5">Subgraph HTTPS endpoint
+                  <Input name="endpoint" type="url" placeholder="https://subgraph.example/uniswap-v3" required disabled={pending !== null} />
+                  <span className="text-xs text-muted-foreground">Mock mode stores the URL and uses a simulated response. Use a public URL without credentials or query parameters.</span>
+                </label>
+              ) : <p className="text-sm break-all text-muted-foreground">{connector.endpoint}</p>}
               <label className="grid gap-1.5">Feed ID
-                <Input name="id" placeholder="user-btc-hourly" required disabled={pending} pattern={connector.params_schema.properties.id.pattern} />
+                <Input name="id" placeholder="user-btc-hourly" required disabled={pending !== null} pattern={connector.params_schema.properties.id.pattern} />
                 <span className="text-xs text-muted-foreground">Start with user- and use lowercase letters, digits, or hyphens.</span>
               </label>
               <div className="grid grid-cols-2 gap-3">
                 <div className="grid gap-1.5">
-                  <label htmlFor="feed-instrument">Pair</label>
+                  <label htmlFor="feed-instrument">{instrumentSchema?.title ?? "Pair"}</label>
                   {instrumentSchema && "enum" in instrumentSchema ? (
-                    <Select value={instrument} onValueChange={setInstrument} disabled={pending}>
+                    <Select value={instrument} onValueChange={value => { setInstrument(value); setSample(null) }} disabled={pending !== null}>
                       <SelectTrigger id="feed-instrument"><SelectValue placeholder="Choose pair" /></SelectTrigger>
                       <SelectContent>{instrumentSchema.enum.map(value => <SelectItem key={value} value={value}>{value}</SelectItem>)}</SelectContent>
                     </Select>
                   ) : instrumentSchema && (
-                    <Input id="feed-instrument" placeholder="ETHUSDT" value={instrument} required
-                      autoCapitalize="characters" spellCheck={false} pattern={instrumentSchema.pattern}
-                      onChange={event => setInstrument(event.target.value.toUpperCase())} disabled={pending}
-                      aria-describedby="feed-pair-hint" />
+                    <Input id="feed-instrument" placeholder={instrumentSchema.placeholder} value={instrument} required
+                      autoCapitalize="off" spellCheck={false} pattern={instrumentSchema.pattern}
+                      onChange={event => setInstrument(instrumentSchema.title ? event.target.value.toLowerCase() : event.target.value.toUpperCase())} disabled={pending !== null}
+                      aria-describedby={terms ? "feed-pair-hint" : undefined} />
                   )}
-                  {instrumentSchema && "pattern" in instrumentSchema && (
+                  {terms && instrumentSchema && "pattern" in instrumentSchema && (
                     <span id="feed-pair-hint" className="text-xs text-muted-foreground">Use the Binance symbol without a separator.</span>
                   )}
                 </div>
                 <div className="grid gap-1.5">
                   <label htmlFor="feed-interval">Interval</label>
-                  <Select value={interval} onValueChange={setInterval} disabled={pending}>
+                  <Select value={interval} onValueChange={value => { setInterval(value); setSample(null) }} disabled={pending !== null}>
                     <SelectTrigger id="feed-interval"><SelectValue placeholder="Choose interval" /></SelectTrigger>
                     <SelectContent>{connector.params_schema.properties.interval_minutes.enum.map(value => <SelectItem key={value} value={String(value)}>{value}m</SelectItem>)}</SelectContent>
                   </Select>
                 </div>
               </div>
               <label className="grid gap-1.5">Start date (UTC)
-                <Input type="date" name="start" min={connector.params_schema.properties.start.minimum_date} required disabled={pending} />
+                <Input type="date" name="start" min={connector.params_schema.properties.start.minimum_date} required disabled={pending !== null} />
               </label>
               {terms && (
                 <div className="grid gap-2 rounded-md border border-border p-3 text-sm">
@@ -132,7 +149,7 @@ export function AddFeed({ connectors, create }: {
                     <a className="underline underline-offset-4" href={terms.url} target="_blank" rel="noreferrer">Dataset terms</a>
                   </div>
                   <label className="flex items-center gap-2">
-                    <Checkbox checked={acceptedTerms} onCheckedChange={checked => setAcceptedTerms(checked === true)} disabled={pending} />
+                    <Checkbox checked={acceptedTerms} onCheckedChange={checked => { setAcceptedTerms(checked === true); setSample(null) }} disabled={pending !== null} />
                     I accept the terms for this feed.
                   </label>
                 </div>
@@ -140,7 +157,14 @@ export function AddFeed({ connectors, create }: {
             </>
           )}
           {error && <p role="alert" className="text-sm text-red-300">{error}</p>}
-          <DialogFooter><Button type="submit" disabled={!canCreate}>{pending ? "Creating…" : "Create feed"}</Button></DialogFooter>
+          {sample && <section aria-label="Parsed mock sample" className="min-w-0">
+            <p role="status" className="text-sm">Parsed mock sample</p>
+            <pre className="max-h-32 overflow-auto rounded-md border p-2 text-xs">{JSON.stringify(sample, null, 2)}</pre>
+          </section>}
+          <DialogFooter>
+            <Button type="submit" disabled={!canCreate}>{pending === "create" ? "Creating…" : "Create feed"}</Button>
+            {testEndpoint && <Button type="submit" value="test" variant="outline" disabled={!canCreate}>{pending === "test" ? "Testing…" : "Test endpoint"}</Button>}
+          </DialogFooter>
         </form>
       </DialogContent>
     </Dialog>

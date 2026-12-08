@@ -199,7 +199,7 @@ export default function App() {
                 cancel={jobId => void mutate(String(jobId), async () => { const result = await api.cancel(jobId); return result === "requested" ? `Cancellation requested for job #${jobId}.` : `Cancelled job #${jobId}.` })} />
             ) : (
               <FeedsPage period={period} rangeStart={snapshot.rangeStart} rangeEnd={snapshot.rangeEnd} presets={snapshot.presets} setPeriod={value => { if (value !== period) { setPeriod(value); setSnapshot(null) } }} feeds={snapshot.feeds} jobs={snapshot.jobs} pending={pending}
-                addFeed={<AddFeed connectors={api.connectors} create={async input => {
+                addFeed={<AddFeed connectors={api.connectors} testEndpoint={snapshot.mock ? api.testEndpoint : undefined} create={async input => {
                   await api.create(input)
                   refresh(value => value + 1)
                 }} />}
@@ -210,7 +210,10 @@ export default function App() {
           </section>
           {id && <Suspense fallback={<p role="status" className="p-4 text-sm">Opening feed detail…</p>}><FeedDetail id={id} detail={currentDetail?.data ?? null} loading={!currentDetail && !loadError}
             error={currentDetail?.error ?? loadError} close={() => navigate("/feeds")}
-            setEnabled={async enabled => {
+            setEndpoint={async endpoint => {
+              await api.setEndpoint(id, endpoint)
+              refresh(value => value + 1)
+            }} setEnabled={async enabled => {
               await api.setEnabled(id, enabled)
               refresh(value => value + 1)
             }} remove={async () => {

@@ -5,6 +5,7 @@ mod freshness;
 mod http;
 mod mock;
 mod queue;
+mod uniswap;
 mod user_feeds;
 
 use std::{
@@ -363,6 +364,14 @@ impl Api {
                     coinbase::disk_guard(&self.root, self.min_free_bytes)
                         .and_then(|()| mock::hyperliquid(feed, &self.root, period, now, work))
                 }
+                FetcherName::UniswapV3 if self.mock => uniswap::Uniswap {
+                    feed,
+                    root: &self.root,
+                    period,
+                    min_free_bytes: self.min_free_bytes,
+                }
+                .run(work),
+                FetcherName::UniswapV3 => Err("Uniswap requires mock mode".into()),
                 FetcherName::Noop => Noop.run(work),
                 FetcherName::CoinbaseCandles => Coinbase {
                     feed,

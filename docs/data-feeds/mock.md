@@ -1,0 +1,19 @@
+# Mock feed dashboard
+
+Build the dashboard with `pnpm --dir web install --frozen-lockfile --ignore-scripts` and `pnpm --dir web run build`. Use a dedicated registry and archive root for mock sessions.
+
+```sh
+mkdir -p .feedback/mock-feeds
+printf 'feeds = []\n' > .feedback/mock-registry.toml
+cargo run --locked -p glitch-feeds -- serve .feedback/mock-registry.toml \
+  .feedback/mock-feeds .feedback/mock-feeds/jobs.sqlite3 \
+  127.0.0.1:8080 1 0 --web-dir web/dist --mock
+```
+
+Open `http://127.0.0.1:8080/feeds` and look for the **MOCK DATA** banner. Under **Add feed**, choose a connector, a UTC start date, and an interval. Choose **Test endpoint** to see a parsed sample before creating a feed. The sample uses the submitted settings and leaves the archive and job queue untouched.
+
+- **Uniswap v3** accepts a pool address and a public HTTPS subgraph URL without credentials, secrets in the path, query parameters, or a fragment. Choose the daily interval. The parser reads [Uniswap v3 pool-day fields](https://raw.githubusercontent.com/Uniswap/v3-subgraph/main/src/v3/schema.graphql). OHLC is the price of token0 and volume is in USD. Edit the endpoint before queuing the first sync. A new endpoint after that requires a new feed ID so existing evidence retains its original source identity.
+- **Binance Spot** accepts a symbol such as `ETHUSDT`. The shared mock transport uses Binance-format ZIP archives and checksum responses for historical days, with REST klines for unpublished recent days. Test endpoint parses one mock REST kline in memory.
+- **Coinbase Exchange** uses the existing candle parser and page archive.
+
+Choose a UTC month or inclusive date range, then **Sync** to populate coverage. Open a feed’s details to disable or remove it. Removal keeps archive evidence and job history. These mock payloads are deterministic examples. They do not establish that a real provider lists a symbol or indexes a pool. The mock server makes no provider requests, marks its archive root, and stores its SQLite registry within that root.

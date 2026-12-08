@@ -5,12 +5,14 @@ use serde_json::{Value, json};
 
 use crate::{
     Queue, Result,
-    coverage::{Feed, date, valid_id},
+    coverage::{Feed, FetcherName, date, valid_id},
 };
 
 pub(crate) const PREFIX: &str = "user-";
 pub(crate) const COINBASE: &str = "coinbase_candles";
 pub(crate) const BINANCE: &str = "binance_klines";
+pub(crate) const UNISWAP: &str = "uniswap_v3";
+const POOL_PATTERN: &str = "^0x[0-9a-f]{40}$";
 const BINANCE_TERMS: &str = "binance-vision-v1";
 const CAPACITY: i64 = 16;
 
@@ -18,6 +20,7 @@ struct Connector {
     kind: &'static str,
     label: &'static str,
     endpoint: &'static str,
+    fetcher: FetcherName,
     instrument: Instrument,
     intervals: &'static [i64],
     earliest: &'static str,
@@ -27,6 +30,7 @@ struct Connector {
 enum Instrument {
     Listed(&'static [&'static str]),
     BinanceSpot,
+    Pool,
 }
 
 impl Instrument {
@@ -34,13 +38,24 @@ impl Instrument {
         match self {
             Self::Listed(symbols) => symbols.contains(&symbol),
             Self::BinanceSpot => valid_spot_symbol(symbol),
+            Self::Pool => symbol.strip_prefix("0x").is_some_and(|hex| {
+                hex.len() == 40
+                    && hex
+                        .bytes()
+                        .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+            }),
         }
     }
 
     fn schema(&self) -> Value {
         match self {
             Self::Listed(symbols) => json!({"type": "string", "enum": symbols}),
-            Self::BinanceSpot => json!({"type": "string", "pattern": SPOT_SYMBOL_PATTERN}),
+            Self::BinanceSpot => {
+                json!({"type": "string", "pattern": SPOT_SYMBOL_PATTERN, "placeholder": "ETHUSDT"})
+            }
+            Self::Pool => {
+                json!({"type": "string", "pattern": POOL_PATTERN, "title": "Pool address", "placeholder": "0x…"})
+            }
         }
     }
 }
@@ -48,6 +63,7 @@ impl Instrument {
 const CONNECTORS: &[Connector] = &[
     Connector {
         kind: COINBASE,
+        fetcher: FetcherName::CoinbaseCandles,
         label: "Coinbase Exchange",
         endpoint: "https://api.exchange.coinbase.com",
         instrument: Instrument::Listed(&["BTC-USD", "ETH-USD"]),
@@ -57,12 +73,23 @@ const CONNECTORS: &[Connector] = &[
     },
     Connector {
         kind: BINANCE,
+        fetcher: FetcherName::BinanceKlines,
         label: "Binance Spot",
         endpoint: "https://data.binance.vision",
         instrument: Instrument::BinanceSpot,
         intervals: &[1, 5, 15, 60, 240, 1440],
         earliest: "2017-08-18",
         terms: Some(BINANCE_TERMS),
+    },
+    Connector {
+        kind: UNISWAP,
+        fetcher: FetcherName::UniswapV3,
+        label: "Uniswap v3",
+        endpoint: "",
+        instrument: Instrument::Pool,
+        intervals: &[1440],
+        earliest: "2021-05-05",
+        terms: None,
     },
 ];
 
@@ -75,12 +102,18 @@ pub(crate) struct Create {
     interval_minutes: i64,
     start: String,
     terms_acceptance: Option<String>,
+    endpoint: Option<String>,
 }
 
 impl Create {
-    pub fn valid(&self) -> bool {
+    pub fn valid(&self, mock: bool) -> bool {
         CONNECTORS.iter().any(|connector| {
             self.connector == connector.kind
+                && if connector.kind == UNISWAP {
+                    mock && self.endpoint.as_deref().is_some_and(valid_endpoint)
+                } else {
+                    self.endpoint.is_none()
+                }
                 && self.id.starts_with(PREFIX)
                 && self.id.len() > PREFIX.len()
                 && valid_id(&self.id)
@@ -91,16 +124,58 @@ impl Create {
                 && self.terms_acceptance.as_deref() == connector.terms
         })
     }
+
+    pub fn sample(&self) -> Result<Value> {
+        let start = date(&self.start)?;
+        let interval = u64::try_from(self.interval_minutes)? * 60;
+        match self.connector.as_str() {
+            COINBASE => {
+                use glitch_collect::coinbase::{Backfill, normalize};
+                let product = self.instrument.parse()?;
+                let start = u64::try_from(start)? * 60;
+                let request = Backfill::new(product, interval, start, start + interval)?;
+                let page = request.mock_response((start + interval) * 1000 + 1000)?;
+                Ok(serde_json::to_value(normalize(
+                    product,
+                    request.window(),
+                    interval,
+                    page.received_ms,
+                    &page.bytes,
+                )?)?)
+            }
+            BINANCE => {
+                let feed = crate::binance::spot_feed(&self.instrument, self.interval_minutes)?;
+                Ok(glitch_collect::binance::Unit::new(feed, &self.start)?.mock_sample()?)
+            }
+            UNISWAP => crate::uniswap::sample(&self.instrument, start),
+            _ => Err("unknown connector".into()),
+        }
+    }
+}
+
+pub(crate) fn valid_endpoint(value: &str) -> bool {
+    url::Url::parse(value).is_ok_and(|url| {
+        let Some(url::Host::Domain(host)) = url.host() else {
+            return false;
+        };
+        url.scheme() == "https"
+            && url.username().is_empty()
+            && url.password().is_none()
+            && url.query().is_none()
+            && url.fragment().is_none()
+            && host.contains('.')
+    })
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Edit {
-    pub enabled: bool,
+    pub enabled: Option<bool>,
+    pub endpoint: Option<String>,
 }
 
-pub(crate) fn connectors() -> Value {
-    let connectors: Vec<_> = CONNECTORS.iter().map(|connector| {
+pub(crate) fn connectors(mock: bool) -> Value {
+    let connectors: Vec<_> = CONNECTORS.iter().filter(|connector| mock || connector.kind != UNISWAP).map(|connector| {
         let terms_notice = connector.terms.map(|version| json!({
             "version": version,
             "text": "Binance Vision data is for specified noncommercial uses. Review the dataset license and Binance Terms of Use before collecting data.",
@@ -114,6 +189,10 @@ pub(crate) fn connectors() -> Value {
             ("interval_minutes".into(), json!({"type": "integer", "enum": connector.intervals})),
             ("start".into(), json!({"type": "string", "format": "date", "minimum_date": connector.earliest})),
         ]);
+        if connector.kind == UNISWAP {
+            required.push("endpoint");
+            drop(properties.insert("endpoint".into(), json!({"type": "string", "format": "uri"})));
+        }
         if let Some(version) = connector.terms {
             required.push("terms_acceptance");
             drop(properties.insert("terms_acceptance".into(), json!({"const": version})));
@@ -138,7 +217,7 @@ pub(crate) fn connectors() -> Value {
 pub(crate) fn migrate(db: &mut rusqlite::Connection) -> Result<()> {
     let tx = db.transaction()?;
     let version: i64 = tx.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    if version >= 1 {
+    if version >= 2 {
         tx.commit()?;
         return Ok(());
     }
@@ -157,14 +236,19 @@ pub(crate) fn migrate(db: &mut rusqlite::Connection) -> Result<()> {
                 enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0, 1)),
                 deleted INTEGER NOT NULL DEFAULT 0 CHECK(deleted IN (0, 1)),
                 terms_acceptance TEXT,
+                endpoint TEXT,
                 CHECK(
-                    (connector='coinbase_candles' AND instrument IN ('BTC-USD','ETH-USD')
+                    (connector='coinbase_candles' AND endpoint IS NULL AND instrument IN ('BTC-USD','ETH-USD')
                        AND interval_minutes IN (1,60) AND terms_acceptance IS NULL)
                     OR
-                    (connector='binance_klines' AND length(instrument) BETWEEN 2 AND 32
+                    (connector='binance_klines' AND endpoint IS NULL AND length(instrument) BETWEEN 2 AND 32
                        AND instr(instrument, char(0))=0 AND instrument NOT GLOB '*[^A-Z0-9]*'
                        AND interval_minutes IN (1,5,15,60,240,1440)
                        AND terms_acceptance IS 'binance-vision-v1')
+                    OR
+                    (connector='uniswap_v3' AND substr(instrument, 1, 2)='0x' AND length(instrument)=42
+                       AND substr(instrument, 3) NOT GLOB '*[^a-f0-9]*' AND interval_minutes=1440
+                       AND terms_acceptance IS NULL AND endpoint IS NOT NULL)
                 )
             ) STRICT;
         ",
@@ -180,7 +264,7 @@ pub(crate) fn migrate(db: &mut rusqlite::Connection) -> Result<()> {
          DROP TABLE user_feeds;
          ALTER TABLE user_feeds_next RENAME TO user_feeds;"
     ))?;
-    tx.pragma_update(None, "user_version", 1)?;
+    tx.pragma_update(None, "user_version", 2)?;
     tx.commit()?;
     Ok(())
 }
@@ -200,17 +284,23 @@ impl Queue {
     pub fn user_feeds(&self) -> Result<Vec<UserFeed>> {
         let db = self.db()?;
         let mut query = db.prepare(
-            "SELECT id, instrument, interval_minutes, start, enabled, connector
+            "SELECT id, instrument, interval_minutes, start, enabled, connector, endpoint
              FROM user_feeds WHERE deleted=0 ORDER BY id",
         )?;
         let rows = query.query_map([], |row| {
+            let kind: String = row.get(5)?;
+            let connector = CONNECTORS
+                .iter()
+                .find(|connector| connector.kind == kind)
+                .ok_or(rusqlite::Error::InvalidQuery)?;
             Ok(UserFeed {
                 feed: Feed::managed_candles(
                     row.get(0)?,
                     row.get(1)?,
                     row.get(2)?,
                     row.get(3)?,
-                    row.get::<_, String>(5)? == BINANCE,
+                    connector.fetcher,
+                    row.get(6)?,
                 ),
                 enabled: row.get(4)?,
             })
@@ -220,9 +310,9 @@ impl Queue {
 
     pub fn create_user_feed(&self, input: &Create) -> Result<Mutation> {
         let inserted = self.db()?.execute(
-            "INSERT INTO user_feeds (id, connector, instrument, interval_minutes, start, terms_acceptance)
-             SELECT ?1, ?2, ?3, ?4, ?5, ?6 WHERE
-                 (SELECT count(*) FROM user_feeds WHERE deleted=0) < ?7
+            "INSERT INTO user_feeds (id, connector, instrument, interval_minutes, start, terms_acceptance, endpoint)
+             SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7 WHERE
+                 (SELECT count(*) FROM user_feeds WHERE deleted=0) < ?8
              ON CONFLICT(id) DO NOTHING",
             params![
                 input.id,
@@ -231,10 +321,26 @@ impl Queue {
                 input.interval_minutes,
                 input.start,
                 input.terms_acceptance,
+                input.endpoint,
                 CAPACITY
             ],
         )?;
         Ok(if inserted == 1 {
+            Mutation::Applied
+        } else {
+            Mutation::Conflict
+        })
+    }
+
+    pub fn edit_mock_endpoint(&self, id: &str, endpoint: &str) -> Result<Mutation> {
+        let db = self.db()?;
+        // Never change a source identity once sync might have produced evidence.
+        let changed = db.execute(
+            "UPDATE user_feeds SET endpoint=?2 WHERE id=?1 AND deleted=0 AND connector='uniswap_v3'
+             AND NOT EXISTS (SELECT 1 FROM feed_jobs WHERE feed=?1)",
+            params![id, endpoint],
+        )?;
+        Ok(if changed == 1 {
             Mutation::Applied
         } else {
             Mutation::Conflict

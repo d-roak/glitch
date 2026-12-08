@@ -1291,3 +1291,108 @@ fn running_cancellation_keeps_completed_page_and_prevents_next_fetch() -> Result
     assert_eq!(api.queue.windows("cb-test")?.len(), 1);
     Ok(())
 }
+
+#[test]
+fn mock_connectors_parse_test_and_sync_through_the_dashboard_api() -> Result<()> {
+    use serde_json::json;
+
+    let root = tempfile::tempdir()?;
+    let database = root.path().join("jobs.sqlite3");
+    let _archive_guard = mock::prepare(root.path(), &database, true)?;
+    let db = Connection::open(&database)?;
+    let api = Api {
+        registry: Registry::parse("feeds = []")?,
+        root: root.path().into(),
+        queue: Queue::new(db)?,
+        min_free_bytes: 0,
+        mock: true,
+    };
+    let request = |method: &str, path: &str, body: &[u8]| {
+        api.respond(
+            &format!("{method} {path} HTTP/1.1\r\nHost: localhost\r\nOrigin: http://localhost\r\nContent-Type: application/json\r\nContent-Length: {}", body.len()),
+            body,
+            "localhost",
+        )
+    };
+    let connectors = request("GET", "/api/connectors", &[]);
+    assert_eq!(connectors.1.get("mock"), Some(&json!(true)));
+    assert_eq!(
+        connectors.1.pointer("/connectors/2/kind"),
+        Some(&json!("uniswap_v3"))
+    );
+    let definitions = [
+        json!({"id":"user-pool", "connector":"uniswap_v3",
+            "instrument":"0x0000000000000000000000000000000000001234",
+            "interval_minutes":1440, "start":"2024-02-28",
+            "endpoint":"https://subgraph.example/uniswap"}),
+        json!({"id":"user-eth", "connector":"binance_klines", "instrument":"ETHUSDT",
+            "interval_minutes":1440, "start":"2024-02-28", "terms_acceptance":"binance-vision-v1"}),
+        json!({"id":"user-btc", "connector":"coinbase_candles", "instrument":"BTC-USD",
+            "interval_minutes":60, "start":"2024-02-28"}),
+    ];
+    let mut invalid = definitions[0].clone();
+    for endpoint in [
+        "http://subgraph.example/uniswap",
+        "https://127.0.0.1",
+        "https://subgraph.example/uniswap?test=1",
+        "https://user@subgraph.example/uniswap",
+    ] {
+        *invalid.get_mut("endpoint").ok_or("missing endpoint")? = json!(endpoint);
+        assert_eq!(
+            request(
+                "POST",
+                "/api/connectors/test",
+                &serde_json::to_vec(&invalid)?
+            )
+            .0,
+            400
+        );
+    }
+    for definition in definitions {
+        let id = definition
+            .get("id")
+            .and_then(serde_json::Value::as_str)
+            .ok_or("missing id")?;
+        let path = format!("/api/feeds/{id}");
+        let detail = format!("{path}?period=2024-02-28..2024-03-01");
+        let body = serde_json::to_vec(&definition)?;
+        let sample = request("POST", "/api/connectors/test", &body);
+        assert_eq!(sample.0, 200, "{sample:?}");
+        let close = if id == "user-pool" { "101" } else { "102" };
+        assert_eq!(sample.1.pointer("/rows/0/close"), Some(&json!(close)));
+        assert_eq!(request("GET", &detail, b"").0, 404);
+        assert!(!root.path().join("feeds").exists() || id != "user-pool");
+        assert_eq!(request("POST", "/api/feeds", &body).0, 201);
+        let edit = br#"{"endpoint":"https://new.example/uniswap"}"#;
+        if id == "user-pool" {
+            assert_eq!(request("PATCH", &path, edit).0, 200);
+            assert_eq!(
+                request("GET", &detail, b"").1.pointer("/feed/endpoint"),
+                Some(&json!("https://new.example/uniswap"))
+            );
+        }
+        let sync = format!("{path}/sync");
+        let period = br#"{"period":"2024-02-28..2024-03-01"}"#;
+        assert_eq!(request("POST", &sync, period).0, 202);
+        if id == "user-pool" {
+            assert_eq!(request("PATCH", &path, edit).0, 409);
+        }
+        assert!(api.run_next()?);
+        let evidence = request("GET", &detail, b"");
+        assert_eq!(
+            evidence.1.get("status"),
+            Some(&json!("complete")),
+            "{evidence:?}"
+        );
+        assert_eq!(evidence.1.get("live_eligible"), Some(&json!(false)));
+        assert_eq!(
+            evidence.1.get("covered_count"),
+            Some(&json!(if id == "user-btc" { 72 } else { 3 }))
+        );
+        assert_eq!(request("PATCH", &path, br#"{"enabled":false}"#).0, 200);
+        assert_eq!(request("POST", &sync, period).0, 409);
+        assert_eq!(request("DELETE", &path, b"").0, 200);
+        assert_eq!(request("GET", &detail, b"").0, 404);
+    }
+    Ok(())
+}
