@@ -14,7 +14,10 @@ from `/api/lab/runs/:id` and the hypothesis journal from `/api/lab/funnel`.
 Open a run at `/run/:id` or the hypothesis funnel at `/funnel`. Those paths
 work with the deployed router. Older `/studies/run/:id` and `/studies/funnel`
 links redirect to them. Without `--web-dir`, the server serves the JSON API
-and redirects only. The offline `ideas funnel` and maker competition HTML
+and redirects, plus the plain-text liveness endpoint at `/healthz`.
+The health endpoint returns `ok` after the snapshot has loaded and follows
+the same access checks as viewer pages. Use HEAD to check response headers
+without downloading the body. The offline `ideas funnel` and maker competition HTML
 exports remain available.
 
 ## Optional completed-outcome metrics
