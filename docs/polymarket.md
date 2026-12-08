@@ -224,6 +224,26 @@ dated depth and fee allowances, and a declared chronological trial ledger
 remain outside this benchmark. Any future Hyperliquid inputs must be
 explicitly identified as proxies.
 
+#### Conditional forecast versus archived books
+
+The Rust `horizon_model_book_gap` diagnostic compares a supplied
+`TwapForecast` with the same contract's dated Up and Down books. To use the
+Python benchmark, carry over its probability as exact decimal text, its
+observation and availability times, its source label, and the original
+contract metadata used to compute it. The Rust API checks its standard
+Decimal precision and range limits and rejects values outside those limits.
+The forecast and both books must share a source timestamp, and all evidence
+must be available by the specified cutoff. The caller verifies the clocks
+and original evidence. Synthetic inputs retain their label.
+
+The gap is the Decimal distance from the probability to the nearest point
+in the existing fee- and depth-adjusted interval. The distance is zero
+inside the interval. Only a gap strictly above the declared additional cost
+per share sets the diagnostic flag. Depth and fees are already included in
+the interval. Repeat for each horizon and use `horizon_book_coherence` for the
+cross-contract strike-order check. This API has fixture coverage and requires
+verified simultaneous books and underlying observations for an empirical study.
+
 ## Paired execution-risk sensitivity
 
 In Rust, declare an `ExecutionRiskGrid` of explicit decimal probability points
