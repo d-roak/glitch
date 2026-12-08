@@ -1,6 +1,6 @@
 from dataclasses import replace
 from decimal import Decimal, localcontext
-from math import erfc, log, sqrt
+from math import erfc, log, pi, sqrt
 
 import pytest
 from glitch.models.volatility import (
@@ -9,6 +9,8 @@ from glitch.models.volatility import (
     MinuteClose,
     Source,
     benchmark,
+    benchmark_bipower,
+    bipower_forecasts,
     forecasts,
 )
 from hypothesis import given
@@ -33,9 +35,10 @@ def test_every_prefix_has_identical_complete_forecasts(tail: list[int]) -> None:
     observations = closes(61) + tuple(
         MinuteClose(index * 60_000, D(price)) for index, price in enumerate(tail, start=61)
     )
-    full = forecasts(observations)
-    for count in range(61, len(observations) + 1):
-        assert forecasts(observations[:count]) == full[: count - 60]
+    for forecast in (forecasts, bipower_forecasts):
+        full = forecast(observations)
+        for count in range(61, len(observations) + 1):
+            assert forecast(observations[:count]) == full[: count - 60]
 
 
 def test_jump_is_scored_before_either_estimator_sees_it() -> None:
@@ -154,3 +157,55 @@ def test_paired_interval_is_unavailable_for_short_or_degenerate_samples() -> Non
     assert constant.paired.mse.dm_statistic is None
     flat = tuple(MinuteClose(index * MINUTE_MS, Decimal(100)) for index in range(100))
     assert benchmark(Asset.SOL, Source.SYNTHETIC, flat).paired is None
+
+
+def test_bipower_uses_all_59_adjacent_products_and_preserves_sigma_units() -> None:
+    trailing, bipower = bipower_forecasts(closes(61))[0]
+    assert trailing.variance == 9
+    assert bipower.estimator.value == "bipower_60@1"
+    assert bipower.variance == pytest.approx(pi * 9 / 2)
+    assert bipower.sigma is not None
+    assert float(bipower.sigma) == pytest.approx(sqrt(pi * 9 / 120))
+
+
+def test_bipower_ignores_a_single_jump_among_zero_changes() -> None:
+    tape = tuple(MinuteClose(index * MINUTE_MS, D(100 if index < 30 else 130)) for index in range(63))
+    trailing, bipower = bipower_forecasts(tape)[0]
+    assert trailing.variance == 15
+    assert bipower.variance == 0
+    assert bipower.sigma is None
+    report = benchmark_bipower(Asset.ETH, Source.SYNTHETIC, tape)
+    assert [(trial.scored, trial.zero_variance, trial.qlike, trial.mse) for trial in report.trials] == [
+        (0, 0, None, None),
+        (0, 2, None, None),
+    ]
+    assert report.paired is None
+
+
+def test_bipower_scores_next_minute_and_drops_pairs_outside_the_window() -> None:
+    tape = tuple(
+        MinuteClose(index * MINUTE_MS, D(price))
+        for index, price in enumerate([100, 103, 101] + [101] * 58 + [111, 111])
+    )
+    first, second, _ = bipower_forecasts(tape)
+    expected = pi * 6 / (2 * 59)
+    assert first[1].variance == pytest.approx(expected)
+    assert second[1].variance == 0
+
+    report = benchmark_bipower(Asset.SOL, Source.HYPERLIQUID, tape)
+    control, candidate = report.trials
+    assert candidate.scored == control.scored == 1
+    assert candidate.zero_variance == 1
+    assert candidate.qlike == pytest.approx(log(expected) + 100 / expected)
+    assert candidate.mse == pytest.approx((100 - expected) ** 2)
+    assert report.paired is not None
+    assert report.paired.scored == 1
+    assert report.paired.qlike.mean_difference == pytest.approx(
+        log(expected) + 100 / expected - log(13 / 60) - 100 / (13 / 60)
+    )
+
+
+def test_bipower_rejects_gapped_history() -> None:
+    tape = closes(64)
+    with pytest.raises(ValueError, match="contiguous"):
+        benchmark_bipower(Asset.BTC, Source.SYNTHETIC, (*tape[:61], *tape[62:]))

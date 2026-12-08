@@ -7,7 +7,8 @@ from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from decimal import Context, Decimal
 from enum import StrEnum
-from math import erfc, fsum, log, sqrt
+from itertools import pairwise
+from math import erfc, fsum, log, pi, sqrt
 from statistics import mean
 
 MINUTE_MS = 60_000
@@ -32,6 +33,7 @@ class Source(StrEnum):
 class Estimator(StrEnum):
     TRAILING = "trailing_rv_60@1"
     EWMA = "ewma_094_seed_60@1"
+    BIPOWER = "bipower_60@1"
 
 
 @dataclass(frozen=True)
@@ -106,54 +108,76 @@ class Benchmark:
     paired: PairedComparison | None = None
 
 
-def _squared_changes(closes: Sequence[MinuteClose]) -> Iterator[tuple[int, float]]:
+def _changes(closes: Sequence[MinuteClose]) -> Iterator[tuple[int, float]]:
     context = Context(prec=50)
-    for previous, current in zip(closes, closes[1:], strict=False):
+    for previous, current in pairwise(closes):
         if current.as_of_ms - previous.as_of_ms != MINUTE_MS:
             raise ValueError("closes must be contiguous and in chronological order")
         change = float(context.subtract(current.price, previous.price))
-        yield current.as_of_ms, change * change
+        yield current.as_of_ms, change
 
 
 def forecasts(closes: Sequence[MinuteClose]) -> tuple[tuple[Forecast, Forecast], ...]:
     """Emit both forecasts at each minute boundary after a 60-return warm-up."""
+    return _forecasts(closes, Estimator.EWMA)
+
+
+def bipower_forecasts(closes: Sequence[MinuteClose]) -> tuple[tuple[Forecast, Forecast], ...]:
+    """Emit the trailing RV control and rolling bipower forecast after 60 changes."""
+    return _forecasts(closes, Estimator.BIPOWER)
+
+
+def _forecasts(closes: Sequence[MinuteClose], estimator: Estimator) -> tuple[tuple[Forecast, Forecast], ...]:
     window: deque[float] = deque(maxlen=WINDOW)
     result: list[tuple[Forecast, Forecast]] = []
-    ewma: float | None = None
-    for timestamp, squared_change in _squared_changes(closes):
-        window.append(squared_change)
+    candidate: float | None = None
+    for timestamp, change in _changes(closes):
+        window.append(change)
         if len(window) < WINDOW:
             continue
-        trailing = fsum(window) / WINDOW
-        ewma = trailing if ewma is None else DECAY * ewma + (1 - DECAY) * squared_change
-        result.append((Forecast(timestamp, Estimator.TRAILING, trailing), Forecast(timestamp, Estimator.EWMA, ewma)))
+        trailing = fsum(value * value for value in window) / WINDOW
+        if estimator is Estimator.BIPOWER:
+            candidate = (pi / 2) * (fsum(abs(left * right) for left, right in pairwise(window)) / (WINDOW - 1))
+        else:
+            candidate = trailing if candidate is None else DECAY * candidate + (1 - DECAY) * (change * change)
+        result.append((Forecast(timestamp, Estimator.TRAILING, trailing), Forecast(timestamp, estimator, candidate)))
     return tuple(result)
 
 
 def benchmark(asset: Asset, source: Source, closes: Sequence[MinuteClose]) -> Benchmark:
-    """Score paired forecasts on the squared price change in the following minute."""
+    """Compare EWMA to trailing RV on the squared price change in the following minute."""
+    return _benchmark(asset, source, closes, Estimator.EWMA)
+
+
+def benchmark_bipower(asset: Asset, source: Source, closes: Sequence[MinuteClose]) -> Benchmark:
+    """Compare bipower to trailing RV on the squared price change in the following minute."""
+    return _benchmark(asset, source, closes, Estimator.BIPOWER)
+
+
+def _benchmark(asset: Asset, source: Source, closes: Sequence[MinuteClose], estimator: Estimator) -> Benchmark:
     if not isinstance(asset, Asset) or not isinstance(source, Source):
         raise ValueError("asset and source must use the declared benchmark labels")
     if len(closes) < WINDOW + 2:
         raise ValueError("benchmark requires at least 62 completed minute closes")
 
-    predictions = forecasts(closes)
-    targets = _squared_changes(closes[WINDOW:])
+    predictions = _forecasts(closes, estimator)[:-1]
+    targets = _changes(closes[WINDOW:])
     trailing_qlike: list[float] = []
-    ewma_qlike: list[float] = []
+    candidate_qlike: list[float] = []
     trailing_mse: list[float] = []
-    ewma_mse: list[float] = []
+    candidate_mse: list[float] = []
     qlike_differences: dict[int, float] = {}
     mse_differences: dict[int, float] = {}
-    for minute, ((trailing, ewma), (_, target)) in enumerate(zip(predictions[:-1], targets, strict=True)):
-        if trailing.variance == 0 or ewma.variance == 0:
+    for minute, ((trailing, candidate), (_, change)) in enumerate(zip(predictions, targets, strict=True)):
+        target = change * change
+        if trailing.variance == 0 or candidate.variance == 0:
             continue
         trailing_qlike.append(log(trailing.variance) + target / trailing.variance)
-        ewma_qlike.append(log(ewma.variance) + target / ewma.variance)
+        candidate_qlike.append(log(candidate.variance) + target / candidate.variance)
         trailing_mse.append((target - trailing.variance) ** 2)
-        ewma_mse.append((target - ewma.variance) ** 2)
-        qlike_differences[minute] = ewma_qlike[-1] - trailing_qlike[-1]
-        mse_differences[minute] = ewma_mse[-1] - trailing_mse[-1]
+        candidate_mse.append((target - candidate.variance) ** 2)
+        qlike_differences[minute] = candidate_qlike[-1] - trailing_qlike[-1]
+        mse_differences[minute] = candidate_mse[-1] - trailing_mse[-1]
 
     scored = len(qlike_differences)
 
@@ -161,7 +185,7 @@ def benchmark(asset: Asset, source: Source, closes: Sequence[MinuteClose]) -> Be
         return Trial(
             estimator=estimator,
             scored=scored,
-            zero_variance=sum(pair[column].variance == 0 for pair in predictions[:-1]),
+            zero_variance=sum(pair[column].variance == 0 for pair in predictions),
             qlike=mean(qlike) if scored else None,
             mse=mean(mse) if scored else None,
         )
@@ -177,7 +201,10 @@ def benchmark(asset: Asset, source: Source, closes: Sequence[MinuteClose]) -> Be
         source,
         predictions[0][0].as_of_ms,
         closes[-1].as_of_ms,
-        (trial(Estimator.TRAILING, 0, trailing_qlike, trailing_mse), trial(Estimator.EWMA, 1, ewma_qlike, ewma_mse)),
+        (
+            trial(Estimator.TRAILING, 0, trailing_qlike, trailing_mse),
+            trial(estimator, 1, candidate_qlike, candidate_mse),
+        ),
         paired=paired,
     )
 
