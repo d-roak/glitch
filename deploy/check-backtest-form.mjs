@@ -5,7 +5,7 @@ import { request } from "node:http"
 const { chromium } = await import(process.env.GLITCH_PLAYWRIGHT_MODULE)
 const token = (await readFile(process.env.GLITCH_FEEDS_PROXY_TOKEN_FILE, "utf8")).trim()
 const origin = "https://glitch.test"
-const browser = await chromium.launch()
+const browser = await chromium.launch({ channel: "chrome" })
 try {
   const page = await browser.newPage()
   // Emulate the authenticated TLS proxy while using the CI container's private IP.
