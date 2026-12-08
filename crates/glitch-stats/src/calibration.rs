@@ -66,6 +66,32 @@ pub struct BetaReport {
     pub after: scoring::Report,
 }
 
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct OnlineConfig {
+    pub split: Config,
+    /// Normalized gradient step in (0, 1].
+    pub learning_rate: f64,
+    /// Fraction of the previous deviation from identity retained per update.
+    pub retention: f64,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct OnlineReport {
+    pub cutoff_ms: i64,
+    pub fit_rows: usize,
+    pub updates: usize,
+    pub learning_rate: f64,
+    pub retention: f64,
+    pub slope: f64,
+    pub intercept: f64,
+    pub slope_at_bound: bool,
+    pub intercept_at_bound: bool,
+    pub before: scoring::Report,
+    pub after: scoring::Report,
+}
+
 /// A single, predeclared isotonic trial.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -98,12 +124,88 @@ pub enum Error {
     UnidentifiedPlatt,
     #[error("beta fit requires both label classes and at least three distinct forecasts")]
     UnidentifiedBeta,
+    #[error("online learning rate must be in (0, 1] and retention in [0, 1)")]
+    OnlineParameters,
+    #[error("online calibration requires at least one settled fit row")]
+    EmptyOnlineFit,
     #[error("isotonic minimum must be at least {MIN_ISOTONIC_STEP_ROWS} rows per step")]
     IsotonicMinimum,
     #[error("isotonic step has {rows} rows, below the declared minimum of {minimum}")]
     IsotonicStepTooSmall { rows: usize, minimum: usize },
     #[error(transparent)]
     Scoring(#[from] ScoreError),
+}
+
+/// Replay earlier outcomes by settlement batch, then freeze the logistic map
+/// before scoring any evaluation rows.
+pub fn evaluate_online(
+    config: &OnlineConfig,
+    fit: &Dataset,
+    test: &Dataset,
+) -> Result<OnlineReport, Error> {
+    if !(0.0 < config.learning_rate
+        && config.learning_rate <= 1.0
+        && (0.0..1.0).contains(&config.retention))
+    {
+        return Err(Error::OnlineParameters);
+    }
+    validate_fit(&config.split, fit)?;
+    if fit.rows.is_empty() {
+        return Err(Error::EmptyOnlineFit);
+    }
+
+    let mut rows: Vec<_> = fit.rows.iter().collect();
+    rows.sort_unstable_by(|left, right| {
+        left.settles_at_ms
+            .cmp(&right.settles_at_ms)
+            .then_with(|| left.model.total_cmp(&right.model))
+            .then_with(|| left.outcome.cmp(&right.outcome))
+    });
+    let mut slope = 1.0;
+    let mut intercept = 0.0;
+    let mut updates = 0;
+    for batch in rows.chunk_by(|left, right| left.settles_at_ms == right.settles_at_ms) {
+        slope = 1.0 + config.retention * (slope - 1.0);
+        intercept *= config.retention;
+        let mut slope_gradient = 0.0;
+        let mut intercept_gradient = 0.0;
+        let mut max_squared_norm: f64 = 1.0;
+        for row in batch {
+            let x = log_odds(row.model);
+            let residual = logistic_residual(slope * x + intercept, row.outcome);
+            slope_gradient += x * residual;
+            intercept_gradient += residual;
+            max_squared_norm = max_squared_norm.max(1.0 + x * x);
+        }
+        let step = config.learning_rate / (batch.len() as f64 * max_squared_norm);
+        slope = (slope - step * slope_gradient).clamp(0.0, MAX_SLOPE);
+        intercept = (intercept - step * intercept_gradient).clamp(-MAX_INTERCEPT, MAX_INTERCEPT);
+        updates += 1;
+    }
+    if (slope - 1.0).abs() <= 1e-12 && intercept.abs() <= 1e-12 {
+        (slope, intercept) = (1.0, 0.0);
+    }
+    let (before, after) = score_pair(&config.split, test, |p| {
+        validate_probability(p)?;
+        Ok(if (slope, intercept) == (1.0, 0.0) {
+            p
+        } else {
+            open_probability(sigmoid(slope * log_odds(p) + intercept))
+        })
+    })?;
+    Ok(OnlineReport {
+        cutoff_ms: config.split.cutoff_ms,
+        fit_rows: fit.rows.len(),
+        updates,
+        learning_rate: config.learning_rate,
+        retention: config.retention,
+        slope,
+        intercept,
+        slope_at_bound: slope == 0.0 || slope == MAX_SLOPE,
+        intercept_at_bound: intercept.abs() == MAX_INTERCEPT,
+        before,
+        after,
+    })
 }
 
 /// Fit once and score both forecasts on the exact same later rows.

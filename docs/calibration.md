@@ -126,3 +126,42 @@ before calibration and 0.1687 after beta calibration, below the temperature
 control on the same rows. Fit and evaluation use the same split guard as
 the other maps. The caller declares the trial and records its result or
 failure. The beta report supplies pooled point estimates.
+
+## Recursive logistic recalibration with forgetting
+
+Declare an `OnlineConfig` and call `glitch_stats::calibration::evaluate_online`.
+The fit replays earlier labels in availability order, treating equal settlement
+timestamps as one batch. The caller must use availability timestamps that
+include any publication delay. The final coefficients are frozen at the
+cutoff and used for every scored forecast. Evaluation labels never update
+the map.
+
+Guo et al. (§4.1) give the affine sigmoid fit. Write x = logit(p),
+v = (x, 1), and z = θ · v for slope and intercept θ. For y in {0, 1},
+binary negative log likelihood is ln(1 + exp(z)) − yz. Differentiating
+with respect to θ gives (sigmoid(z) − y)v.
+[Guo et al. (2017)](https://arxiv.org/pdf/1706.04599)
+
+The recursive update is a local adaptation. Start at the identity
+θ₀ = (1, 0). At each settlement batch, first retain a fraction ρ of the last
+deviation from identity, giving θ* = θ₀ + ρ(θ − θ₀). Take one step from θ*
+against the batch mean gradient, with step size η / maxᵢ(1 + xᵢ²).
+The normalization bounds sensitivity to extreme log odds because each
+row's Hessian is sigmoid(z)(1 − sigmoid(z)) vvᵀ, with spectral norm at most
+(1 + x²)/4. Project the result onto slope [0, 64] and intercept [−64, 64].
+Retention is per settlement batch, with no decay for elapsed time alone.
+Declare ρ in [0, 1) and η in (0, 1]. Tied rows are summed in canonical
+forecast-probability and outcome order. Near-identity final coefficients
+(within 1e-12 of both identity values) are reported and applied as identity.
+
+Kuleshov and Liang (§3) study a bucketed recalibration meta-algorithm in a
+predict-then-observe setting. Their guarantees do not apply to this
+projected logistic update or its frozen evaluation block.
+[Kuleshov and Liang (2016)](https://arxiv.org/pdf/1607.03594)
+
+The report records the declared learning rate and retention, final pooled
+coefficients and bound flags, the fit row and update counts, and matched raw
+and recalibrated scores. Coefficients, settings, probabilities, and scores
+are binary64. Counts and timestamps are integers. There is no monetary
+conversion. Fixed-map evaluation uses the same chronology and provenance
+guards as Platt. The caller still declares and logs each trial and failure.

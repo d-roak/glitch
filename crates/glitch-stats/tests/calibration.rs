@@ -456,3 +456,128 @@ fn beta_outputs_stay_open_at_extremes_and_report_schema_is_strict() {
     assert_eq!(report.b.to_bits(), 0.0_f64.to_bits());
     assert!(report.a_at_bound && report.b_at_bound);
 }
+
+fn online_config() -> calibration::OnlineConfig {
+    calibration::OnlineConfig {
+        split: config(),
+        learning_rate: 1.0,
+        retention: 0.9,
+    }
+}
+
+fn settled_batch(start: i64, settlement: i64, low: f64, high: f64) -> Dataset {
+    let mut batch = block(start, low, high);
+    for row in &mut batch.rows {
+        row.settles_at_ms = settlement;
+    }
+    batch
+}
+
+#[test]
+fn online_gradient_improves_brier_and_preserves_identity() {
+    let cfg = online_config();
+    let fit = settled_batch(0, 100, 0.05, 0.95);
+    let test = block(200, 0.05, 0.95);
+    let report = calibration::evaluate_online(&cfg, &fit, &test).unwrap();
+    let x = 19.0_f64.ln();
+    let expected = 1.0 - 0.15 * x / (1.0 + x * x);
+    assert!((report.slope - expected).abs() < 1e-12);
+    assert!(report.intercept.abs() < 1e-12);
+    assert_eq!(report.updates, 1);
+    assert!((report.before.model.brier - 0.1825).abs() < 1e-12);
+    assert!((report.after.model.brier - 0.180509451163796).abs() < 1e-12);
+    assert!(report.after.model.log_loss < report.before.model.log_loss);
+
+    let fit = settled_batch(0, 100, 0.2, 0.8);
+    let test = block(200, 0.2, 0.8);
+    let report = calibration::evaluate_online(&cfg, &fit, &test).unwrap();
+    assert_eq!(report.slope, 1.0);
+    assert_eq!(report.intercept, 0.0);
+    assert_eq!(report.before.model.brier, report.after.model.brier);
+}
+
+#[test]
+fn online_forgetting_and_tied_settlements_are_deterministic() {
+    let test = block(200, f64::from_bits(1), 1.0 - f64::EPSILON / 2.0);
+    let mut fit = settled_batch(0, 151, 0.05, 0.95);
+    // Forecasts arrive in one order but labels become available in another.
+    fit.rows.extend(settled_batch(50, 150, 0.2, 0.8).rows);
+    fit.rows.sort_by_key(|row| row.forecast_at_ms);
+    let mut cfg = online_config();
+    let recent = calibration::evaluate_online(&cfg, &fit, &test).unwrap();
+    assert_eq!(recent.updates, 2);
+    assert!(recent.slope < 1.0);
+    cfg.retention = 0.0;
+    let forgotten = calibration::evaluate_online(&cfg, &fit, &test).unwrap();
+    let last =
+        calibration::evaluate_online(&cfg, &settled_batch(0, 151, 0.05, 0.95), &test).unwrap();
+    assert_eq!(forgotten.slope.to_bits(), last.slope.to_bits());
+    let probabilities: Vec<_> = recent
+        .after
+        .isotonic
+        .iter()
+        .map(|step| step.low_probability)
+        .collect();
+    assert!(matches!(probabilities.as_slice(), [lo, hi] if 0.0 < *lo && lo < hi && *hi < 1.0));
+
+    let mut reversed = settled_batch(0, 151, 0.05, 0.95);
+    reversed.rows.reverse();
+    for row in &mut reversed.rows {
+        row.forecast_at_ms = 0;
+    }
+    let reordered = calibration::evaluate_online(&cfg, &reversed, &test).unwrap();
+    assert_eq!(reordered.slope.to_bits(), last.slope.to_bits());
+    assert_eq!(reordered.intercept.to_bits(), last.intercept.to_bits());
+}
+
+#[test]
+fn online_rejects_leakage_and_unknown_fields() {
+    let mut cfg = online_config();
+    let mut fit = settled_batch(0, 100, 0.05, 0.95);
+    let test = block(200, 0.05, 0.95);
+    let original = calibration::evaluate_online(&cfg, &fit, &test).unwrap();
+    let mut adversarial = test.clone();
+    for row in &mut adversarial.rows {
+        row.outcome = !row.outcome;
+        row.model = 0.99;
+    }
+    let changed = calibration::evaluate_online(&cfg, &fit, &adversarial).unwrap();
+    assert_eq!(original.slope.to_bits(), changed.slope.to_bits());
+    assert_eq!(original.intercept.to_bits(), changed.intercept.to_bits());
+
+    let mut report = serde_json::to_value(original).unwrap();
+    report
+        .as_object_mut()
+        .unwrap()
+        .insert("live".into(), true.into());
+    assert!(serde_json::from_value::<calibration::OnlineReport>(report).is_err());
+    let mut declaration = serde_json::to_value(&cfg).unwrap();
+    declaration
+        .as_object_mut()
+        .unwrap()
+        .insert("refit".into(), true.into());
+    assert!(serde_json::from_value::<calibration::OnlineConfig>(declaration).is_err());
+    cfg.retention = f64::NAN;
+    assert!(matches!(
+        calibration::evaluate_online(&cfg, &fit, &test),
+        Err(Error::OnlineParameters)
+    ));
+    cfg = online_config();
+    cfg.learning_rate = 0.0;
+    assert!(matches!(
+        calibration::evaluate_online(&cfg, &fit, &test),
+        Err(Error::OnlineParameters)
+    ));
+    cfg = online_config();
+    let mut empty = fit.clone();
+    empty.rows.clear();
+    assert!(matches!(
+        calibration::evaluate_online(&cfg, &empty, &test),
+        Err(Error::EmptyOnlineFit)
+    ));
+    fit.rows.first_mut().unwrap().settles_at_ms = cfg.split.cutoff_ms;
+    assert!(matches!(
+        calibration::evaluate_online(&cfg, &fit, &test),
+        Err(Error::Chronology)
+    ));
+}
