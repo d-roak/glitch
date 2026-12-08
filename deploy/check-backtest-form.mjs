@@ -73,7 +73,6 @@ try {
     capabilities: { alwaysMatch: {
       browserName: "chrome",
       pageLoadStrategy: "eager",
-      unhandledPromptBehavior: "accept",
       "goog:chromeOptions": {
         args: ["--headless", "--no-sandbox", "--disable-dev-shm-usage", "--remote-debugging-pipe"],
       },
@@ -116,8 +115,9 @@ try {
   `), true, "The editor extends beyond the phone-width viewport")
   await json(`${session}/element/${editorElement[elementId]}/click`, "POST", {})
   await keys(down(control), down(shift), down("P"), up("P"), up(shift), up(control))
-  await until(() => execute('return Boolean(document.querySelector("[aria-label=\"Filter editor commands\"]"))'),
-    5000, "The palette shortcut did not open the editor commands")
+  await until(() => execute(`
+    return Boolean(document.querySelector('[aria-label="Filter editor commands"]'));
+  `), 5000, "The palette shortcut did not open the editor commands")
   await keys(down(escape), up(escape))
   await until(() => execute('return document.activeElement?.classList.contains("cm-content")'),
     5000, "Closing the palette did not return focus to the editor")
@@ -128,9 +128,16 @@ try {
   const firstLine = () => execute('return document.querySelector(".cm-line")?.textContent')
   const draftLine = await firstLine()
   assert.ok(draftLine.startsWith("x"))
-  await json(`${session}/refresh`, "POST", {})
+  assert.equal(await execute(`
+    const leaving = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(leaving);
+    return leaving.defaultPrevented;
+  `), true, "Unsaved edits did not install the unload guard")
+  const newTab = await json(`${session}/window/new`, "POST", { type: "tab" })
+  await json(`${session}/window`, "POST", { handle: newTab.value.handle })
+  await json(`${session}/url`, "POST", { url: strategyUrl })
   await until(() => execute('return document.body.innerText.includes("Local draft recovered")'),
-    30_000, "The draft was not recovered after refresh")
+    30_000, "The draft was not recovered in a fresh tab")
   const recoveredEditor = await until(editor, 30_000, "The recovered editor did not load")
   assert.equal(await firstLine(), draftLine)
   await json(`${session}/element/${recoveredEditor[elementId]}/click`, "POST", {})
