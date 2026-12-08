@@ -518,6 +518,7 @@ dependencies = [
  "glitch-engine",
  "glitch-num",
  "glitch-risk",
+ "glitch-stats",
  "httpdate",
  "libc",
  "reqwest",

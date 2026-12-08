@@ -5,6 +5,9 @@
 use std::{cmp::Ordering, path::Path};
 
 use glitch_num::{Dec, NumError, RoundingMode};
+use glitch_stats::permutation::{
+    PermutationError, PermutationPlan, PermutationReport, blocked_permutation,
+};
 use serde::{Deserialize, Serialize};
 
 use super::{BinnedMicroprice, Error, HorizonPair};
@@ -14,6 +17,9 @@ use crate::ticks::{
 };
 
 const BLOCK_MS: u64 = 600_000;
+const NO_SIGNAL_BRIER: f64 = 0.25;
+const BRIER_GAIN_UNIT: &str = "brier_gain_ppb";
+const PPB: f64 = 1_000_000_000.0;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -65,12 +71,38 @@ pub struct ArchiveReport {
     pub folds: Vec<FoldReport>,
 }
 
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct GuardedArchiveReport {
+    pub evaluation: ArchiveReport,
+    pub permutation: PermutationOutcome,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(tag = "status", rename_all = "snake_case", deny_unknown_fields)]
+pub enum PermutationOutcome {
+    Scored {
+        report: PermutationReport,
+    },
+    Unavailable {
+        plan: PermutationPlan,
+        expected_rows: usize,
+        matched_rows: usize,
+    },
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum EvaluationError {
     #[error(transparent)]
     Archive(#[from] ArchiveError),
     #[error(transparent)]
     Model(#[from] Error),
+    #[error(
+        "permutation needs one UTC ten-minute fold, a regular cadence of at least one second, the sampling horizon, brier_gain_ppb units and at most 10,000 draws"
+    )]
+    InvalidPermutationPlan,
+    #[error(transparent)]
+    Permutation(#[from] PermutationError),
 }
 
 /// Evaluate one declared variant on a finalized archive without network access.
@@ -78,6 +110,79 @@ pub fn evaluate_archive(
     capture: &Path,
     sampling: &SamplingPlan,
     logistic: &LogisticPlan,
+) -> Result<ArchiveReport, EvaluationError> {
+    evaluate_archive_inner(capture, sampling, logistic, |_, _, _| {})
+}
+
+/// Evaluate the archive and test fixed predictions from one predeclared fold.
+/// Do not pool folds: predictions in later folds may depend on earlier labels.
+pub fn evaluate_archive_with_permutation(
+    capture: &Path,
+    sampling: &SamplingPlan,
+    logistic: &LogisticPlan,
+    plan: &PermutationPlan,
+) -> Result<GuardedArchiveReport, EvaluationError> {
+    let expected_rows = validate_permutation(plan, sampling.horizon_ms)?;
+    let mut predictions = Vec::new();
+    let evaluation =
+        evaluate_archive_inner(capture, sampling, logistic, |at_ms, probability, up| {
+            if at_ms
+                .checked_sub(plan.first_bar_ms)
+                .is_some_and(|offset| offset < BLOCK_MS && offset.is_multiple_of(plan.bar_ms))
+            {
+                predictions.push((probability, up));
+            }
+        })?;
+    Ok(GuardedArchiveReport {
+        evaluation,
+        permutation: permutation_score(plan, expected_rows, &predictions)?,
+    })
+}
+
+fn validate_permutation(plan: &PermutationPlan, horizon_ms: u64) -> Result<usize, EvaluationError> {
+    if !plan.first_bar_ms.is_multiple_of(BLOCK_MS)
+        || plan.bar_ms < 1000
+        || !BLOCK_MS.is_multiple_of(plan.bar_ms)
+        || plan.label_horizon_ms != horizon_ms
+        || plan.score_unit != BRIER_GAIN_UNIT
+        || plan.draws > 10_000
+    {
+        return Err(EvaluationError::InvalidPermutationPlan);
+    }
+    let rows = (BLOCK_MS / plan.bar_ms) as usize;
+    plan.validate(rows)?;
+    Ok(rows)
+}
+
+fn permutation_score(
+    plan: &PermutationPlan,
+    expected_rows: usize,
+    predictions: &[(f64, bool)],
+) -> Result<PermutationOutcome, PermutationError> {
+    if predictions.len() != expected_rows {
+        return Ok(PermutationOutcome::Unavailable {
+            plan: plan.clone(),
+            expected_rows,
+            matched_rows: predictions.len(),
+        });
+    }
+    let report = blocked_permutation(plan, expected_rows, |order| {
+        let mut squared_error = 0.0;
+        for ((probability, _), source) in predictions.iter().zip(order) {
+            let (_, up) = predictions.get(*source)?;
+            squared_error += (probability - f64::from(*up)).powi(2);
+        }
+        let gain = NO_SIGNAL_BRIER - squared_error / expected_rows as f64;
+        Some((gain * PPB).round_ties_even() as i64)
+    })?;
+    Ok(PermutationOutcome::Scored { report })
+}
+
+fn evaluate_archive_inner(
+    capture: &Path,
+    sampling: &SamplingPlan,
+    logistic: &LogisticPlan,
+    on_prediction: impl FnMut(u64, f64, bool),
 ) -> Result<ArchiveReport, EvaluationError> {
     let sampled = sample_archive(capture, sampling)?;
     let mut pairs = Vec::new();
@@ -88,12 +193,13 @@ pub fn evaluate_archive(
             None => unavailable_triggers.push(row.trigger_ms),
         }
     }
-    let folds = walk_forward(
+    let folds = walk_forward_inner(
         &sampling.coin,
         &sampling.channel,
         sampling.horizon_ms,
         logistic,
         &pairs,
+        on_prediction,
     )?;
     Ok(ArchiveReport {
         declaration_sha256: sampled.archive.declaration_sha256,
@@ -106,6 +212,7 @@ pub fn evaluate_archive(
 }
 
 struct Row {
+    at_ms: u64,
     end_ms: u64,
     features: [f64; 3],
     up: bool,
@@ -137,7 +244,11 @@ fn predict(weights: [f64; 4], features: [f64; 3], scales: [f64; 3]) -> f64 {
     sigmoid(logit)
 }
 
-fn score(training: &[Row], test: &[Row]) -> Option<FoldScores> {
+fn score(
+    training: &[Row],
+    test: &[Row],
+    mut on_prediction: impl FnMut(u64, f64, bool),
+) -> Option<FoldScores> {
     if test.is_empty() || !training.iter().any(|row| row.up) || training.iter().all(|row| row.up) {
         return None;
     }
@@ -177,7 +288,9 @@ fn score(training: &[Row], test: &[Row]) -> Option<FoldScores> {
     };
     for row in test {
         let label = f64::from(row.up);
-        loss += (predict([intercept, a, b, c], row.features, scales) - label).powi(2);
+        let probability = predict([intercept, a, b, c], row.features, scales);
+        on_prediction(row.at_ms, probability, row.up);
+        loss += (probability - label).powi(2);
         let control_probability = match row.threshold_call {
             Some(true) => {
                 control.up_calls += 1;
@@ -198,7 +311,7 @@ fn score(training: &[Row], test: &[Row]) -> Option<FoldScores> {
     Some(FoldScores {
         rows: test.len(),
         logistic_brier: loss / test.len() as f64,
-        no_signal_brier: 0.25,
+        no_signal_brier: NO_SIGNAL_BRIER,
         threshold_control: Some(control),
     })
 }
@@ -212,6 +325,17 @@ pub fn walk_forward(
     horizon_ms: u64,
     plan: &LogisticPlan,
     pairs: &[HorizonPair],
+) -> Result<Vec<FoldReport>, Error> {
+    walk_forward_inner(coin, channel, horizon_ms, plan, pairs, |_, _, _| {})
+}
+
+fn walk_forward_inner(
+    coin: &str,
+    channel: &str,
+    horizon_ms: u64,
+    plan: &LogisticPlan,
+    pairs: &[HorizonPair],
+    mut on_prediction: impl FnMut(u64, f64, bool),
 ) -> Result<Vec<FoldReport>, Error> {
     let parse = |edges: &[String]| {
         edges
@@ -266,6 +390,7 @@ pub fn walk_forward(
                 None
             };
             test.push(Row {
+                at_ms: pair.start.at_ms,
                 end_ms: pair.end_ms,
                 features: [
                     statistical_feature(imbalance)?,
@@ -284,10 +409,67 @@ pub fn walk_forward(
             missing_adjustments,
             training_rows,
             eligible_test_rows: test.len(),
-            scores: score(prior.split_at(training_rows).0, &test),
+            scores: score(prior.split_at(training_rows).0, &test, &mut on_prediction),
         });
         prior.extend(test);
         seen += block.len();
     }
     Ok(folds)
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::panic)]
+mod tests {
+    use super::*;
+    use glitch_stats::permutation::{BlockMode, Matching};
+
+    fn plan() -> PermutationPlan {
+        PermutationPlan {
+            trial_id: "fixture".into(),
+            score_unit: "brier_gain_ppb".into(),
+            seed: 42,
+            draws: 1000,
+            alpha_ppm: 50_000,
+            first_bar_ms: 1_200_000,
+            bar_ms: 150_000,
+            rows_per_block: 2,
+            label_horizon_ms: 30_000,
+            mode: BlockMode::Continuous,
+            matching: Matching::Unrestricted {},
+        }
+    }
+
+    #[test]
+    fn null_shuffles_label_blocks_against_fixed_probabilities() {
+        let plan = plan();
+        let rows = [(1.0, true), (1.0, true), (0.0, false), (0.0, false)];
+        let PermutationOutcome::Scored { report } = permutation_score(&plan, 4, &rows).unwrap()
+        else {
+            panic!("expected four matched predictions");
+        };
+        assert_eq!(report.observed_gain, 250_000_000);
+        assert!(report.null_gains.contains(&-750_000_000));
+        assert!(report.null_gains.contains(&250_000_000));
+        assert_eq!(report.p_denominator, 1001);
+        assert!(!report.reject_null);
+        let PermutationOutcome::Unavailable { matched_rows, .. } =
+            permutation_score(&plan, 4, rows.get(1..).unwrap()).unwrap()
+        else {
+            panic!("missing slots must withhold the test");
+        };
+        assert_eq!(matched_rows, 3);
+    }
+
+    #[test]
+    fn rejects_misaligned_folds_and_incorrect_horizons() {
+        let original = plan();
+        assert_eq!(validate_permutation(&original, 30_000).unwrap(), 4);
+        let mut plan = original.clone();
+        plan.first_bar_ms += 1;
+        assert!(validate_permutation(&plan, 30_000).is_err());
+        assert!(validate_permutation(&original, 60_000).is_err());
+        let mut plan = original;
+        plan.rows_per_block = 3;
+        assert!(validate_permutation(&plan, 30_000).is_err());
+    }
 }

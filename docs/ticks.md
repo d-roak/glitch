@@ -173,3 +173,28 @@ Use `glitch_collect::ticks::imbalance::evaluate_archive` to run a single
 declared sampling and bin configuration directly from a verified archive.
 The serializable report preserves both archive hashes, both plans, triggers
 without usable pairs, and per-block coverage and scores.
+
+Use `evaluate_archive_with_permutation` to add a blocked null diagnostic to
+one archive evaluation. Declare a single UTC ten-minute test fold before
+evaluation. Its first bar is the fold start on the delayed feature clock.
+The declared cadence must divide ten minutes and be at least one second.
+The sampling triggers for the panel are its feature times minus the declared
+delay. Use the same horizon in both plans. The shared permutation guard
+requires at least two exchangeable blocks, each at least one horizon long,
+and 1,000 to 10,000 seeded draws for this evaluator.
+
+The evaluator freezes one fold's logistic fit and the 0.5 baseline. It
+shuffles contiguous blocks of labels against the same probabilities. The
+statistic is the baseline Brier score minus logistic Brier score, computed
+in `f64` and rounded half-even to integer parts per billion before ranking
+ties. The report retains the plan, observed gain, null draws and upper-tail
+p-value. Folds are tested individually because later fits can use labels from
+earlier folds. The diagnostic assumes exchangeability within declared
+strata. Dependence across adjacent blocks and a small number of distinct
+label orders can limit inference even with many draws.
+
+A missing scheduled prediction, including a flat label or an unscored fold,
+makes the permutation unavailable. The report keeps the expected and matched
+row counts and the walk-forward scores that could be computed. It never
+compresses the grid across gaps. The diagnostic uses Hyperliquid midpoint
+labels. It does not evaluate profitability or contract settlement.
