@@ -133,3 +133,37 @@ The [frozen ticks-001 probe](experiments/ticks-001.md) remains the documented
 negative control. The fixture tests exercise feature accounting and rejection.
 The fitted readout describes a Hyperliquid midpoint, which would be a proxy
 if used for Chainlink or Binance settlement research.
+
+The `walk_forward` readout groups quality-qualified pairs by the UTC
+ten-minute block of the delayed feature timestamp. Each block's binned
+adjustment uses only prior labels ending strictly before that block. The
+logistic training rows use adjustments frozen at their own block cutoffs,
+and their labels face the same strict purge at the current cutoff. Flat
+labels contribute to the binned mean and are excluded from direction
+scoring. Rows with an empty adjustment bin are counted and skipped. A block
+with no usable test rows or only one direction in training has no score.
+
+Following Gould and Bonart's logistic link (eq. 17), the probability of an
+up move conditional on a non-flat markout is `1 / (1 + exp(-z))`. This study
+uses an intercept and three slopes in `z`, with signed queue imbalance,
+spread and the binned midpoint adjustment as features. It uses elapsed
+time horizons and an explicit fixed optimizer (256 full-batch steps of 0.5
+on mean log loss with an L2 slope penalty of 0.01). Each feature is scaled
+by the larger of one and its maximum absolute value in training. Each
+scored block reports mean squared probability error (Brier score) for the
+model and a constant 0.5 on identical rows.
+[Gould and Bonart, §5.3](https://arxiv.org/pdf/1512.03492).
+
+Price and label accounting stays decimal. The three statistical inputs
+are rounded half-even to 12 decimal places, then converted to finite
+`f64` only if their shortest decimal representations round-trip exactly
+to those rounded values. Scales, optimizer state, probabilities and Brier
+scores use `f64`. The frozen probe used cost-adjusted markouts following a
+threshold signal. Its aggregate results are historical context for this
+direction study and have no corresponding Brier score. Existing recordings
+are exploratory. The walk-forward fixtures exercise accounting and causality.
+
+Use `glitch_collect::ticks::imbalance::evaluate_archive` to run a single
+declared sampling and bin configuration directly from a verified archive.
+The serializable report preserves both archive hashes, both plans, triggers
+without usable pairs, and per-block coverage and scores.
