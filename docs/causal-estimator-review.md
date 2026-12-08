@@ -146,3 +146,24 @@ as the scorer's settlement timestamp. The configured base rate must have
 been available by the first scored forecast. The probability inputs and
 score diagnostics use binary64. Timestamps, counts and bin indices are
 integers. This slice contains no financial amounts or financial conversions.
+
+## Archived label timing
+
+`adaptive_scoring::evaluate_archived` keeps the declared settlement boundary
+separate from observed outcome availability. Settlement must follow the
+decision, and a known outcome must arrive at or after settlement. Only
+availability controls training and cutoff membership. Unresolved outcomes
+stay unresolved even after settlement.
+
+The caller supplies independently verified archive provenance for each row.
+A scoring cohort carries one explicit label source. Hyperliquid proxy labels
+retain the proxy marker in the report. Polymarket settlement rows require
+midpoint and ask probabilities known by the decision timestamp. The adapter
+checks timestamps and probability ranges. Contract identity, exact payoff
+rules, and timestamp evidence belong to the archive importer.
+
+The adapter uses binary64 for probabilities and score diagnostics. Timestamps
+and counts are integers. No financial amounts cross this interface. The
+regression fixtures exercise archived row shapes with invented timestamps
+and outcomes. Market archive ingestion and study ledger integration remain
+open.

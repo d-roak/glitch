@@ -1,7 +1,10 @@
 //! Offline predict-then-update replay for overlapping decision horizons.
 
+use serde::{Deserialize, Serialize};
+
 /// One decision and an optional later label, as seen in the archived record.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct Observation<F, L> {
     pub decision_ms: i64,
     pub feature: F,
@@ -9,7 +12,8 @@ pub struct Observation<F, L> {
 }
 
 /// The label and the time it became available to the learner.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct Released<L> {
     pub at_ms: i64,
     pub outcome: L,
@@ -44,12 +48,19 @@ pub enum Error<E> {
 ///
 /// The entire timeline is validated before invoking the learner.
 pub fn replay<F, L, M: Learner<F, L>>(
-    mut learner: M,
+    learner: M,
     rows: &[Observation<F, L>],
+) -> Result<Vec<M::Prediction>, Error<M::Error>> {
+    replay_rows(learner, rows.iter())
+}
+
+pub(crate) fn replay_rows<'a, F: 'a, L: 'a, M: Learner<F, L>>(
+    mut learner: M,
+    rows: impl ExactSizeIterator<Item = &'a Observation<F, L>> + Clone,
 ) -> Result<Vec<M::Prediction>, Error<M::Error>> {
     let mut releases = Vec::new();
     let mut previous_decision = 0;
-    for (row, observation) in rows.iter().enumerate() {
+    for (row, observation) in rows.clone().enumerate() {
         let decision_ms = observation.decision_ms;
         if decision_ms < previous_decision {
             return Err(Error::Chronology { row });
@@ -67,7 +78,7 @@ pub fn replay<F, L, M: Learner<F, L>>(
     releases.sort_unstable_by_key(|&(at_ms, row, _, _)| (at_ms, row));
     let mut pending = releases.into_iter().peekable();
     let mut predictions = Vec::with_capacity(rows.len());
-    for (row, observation) in rows.iter().enumerate() {
+    for (row, observation) in rows.enumerate() {
         while let Some((_, source, feature, outcome)) =
             pending.next_if(|&(at_ms, _, _, _)| at_ms < observation.decision_ms)
         {
