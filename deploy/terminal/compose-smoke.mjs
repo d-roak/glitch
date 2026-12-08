@@ -74,10 +74,16 @@ function alive(pid) {
 async function teardown(mode) {
   const { ws, closed, expect } = await session()
   // Start a command in a separate session that ignores PTY hangup and TERM.
-  ws.send(Buffer.from("setsid sh -c 'trap \"\" HUP TERM; echo $$; exec sleep 100' </dev/null >/tmp/terminal-child &\n"
-    + "while ! test -s /tmp/terminal-child; do sleep .05; done; printf 'pids %s %s\\n' $$ \"$(cat /tmp/terminal-child)\"; rm /tmp/terminal-child\n"))
-  const [, shell, detached] = await expect(/\r?\npids ([0-9]+) ([0-9]+)\r?\n/)
+  ws.send(Buffer.from("setsid sh -c 'trap \"\" HUP TERM; printf \"\\ndetached %s\\n\" $$; exec sleep 100 >/dev/null 2>&1' </dev/null &\n"
+    + "printf '\\nshell %s\\n' $$\n"))
+  const [, shell] = await expect(/\r?\nshell ([0-9]+)\r?\n/)
+  const [, detached] = await expect(/\r?\ndetached ([0-9]+)\r?\n/)
   assert(alive(shell) && alive(detached), mode + ' must begin with live descendant processes')
+  if (mode === 'disconnect') {
+    ws.send(Buffer.from("if kill -9 \"$PPID\" || kill -STOP \"$PPID\"; then printf '\\nsignal %s\\n' escaped; "
+      + "else printf '\\nsignal %s\\n' denied; fi\n"))
+    await expect(/\r?\nsignal denied\r?\n/)
+  }
   let keepTyping
   if (mode === 'disconnect') ws.terminate()
   if (mode === 'max') keepTyping = setInterval(() => ws.send(Buffer.from(':\n')), 350)

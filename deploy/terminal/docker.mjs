@@ -68,6 +68,13 @@ const securityOptions = value => empty(value) || (Array.isArray(value)
   && value.every(option => ['no-new-privileges', 'no-new-privileges:true',
     'no-new-privileges=true', 'apparmor=docker-default'].includes(option)))
 
+function nonRootUser(value) {
+  if (typeof value !== 'string' || value.trim() !== value
+      || !/^[1-9][0-9]{0,9}(?::(?:0|[1-9][0-9]{0,9}))?$/.test(value)) return false
+  // Linux reserves the all-ones UID and GID.
+  return value.split(':').every(id => Number(id) < 0xffffffff)
+}
+
 export function eligible(info, name) {
   const host = info?.HostConfig
   const labels = info?.Config?.Labels
@@ -75,7 +82,8 @@ export function eligible(info, name) {
     && info.State?.Running === true && info.State.Paused === false && info.State.Restarting === false
     && labels?.['io.glitch.terminal'] === 'allow'
     && !['terminal', 'terminal-broker', 'terminal-proxy', 'socket-proxy'].includes(labels['com.docker.compose.service'])
-    && host.Privileged === false && Array.isArray(info.Mounts) && info.Mounts.length === 0
+    && host.Privileged === false && host.ReadonlyRootfs === true && nonRootUser(info.Config?.User)
+    && Array.isArray(info.Mounts) && info.Mounts.length === 0
     && typeof host.NetworkMode === 'string' && host.NetworkMode.length > 0
     && host.NetworkMode !== 'host' && !host.NetworkMode.startsWith('container:')
     && host.PidMode === '' && ['private', 'none'].includes(host.IpcMode)
@@ -91,7 +99,7 @@ async function ready(stream) {
   while (stream.readable && !signal.aborted) {
     const byte = stream.read(1)
     if (byte) {
-      if (byte[0] !== 0) throw new Error('Target supervisor did not initialize')
+      if (byte[0] !== 2) throw new Error('Target supervisor did not initialize with signal isolation')
       return
     }
     // A close without readable activity also expires at the setup deadline.
@@ -135,7 +143,7 @@ export const docker = {
     if (!idPattern.test(id)) throw new Error('Invalid container ID')
     // Command, privilege and attachment options are owned entirely by the broker.
     const exec = await request('POST', `/containers/${id}/exec`, {
-      Cmd: ['/usr/local/bin/glitch-terminal-session'], Privileged: false, Tty: true,
+      Cmd: ['/usr/local/bin/glitch-terminal-session-v2'], Privileged: false, Tty: true,
       AttachStdin: true, AttachStdout: true, AttachStderr: true,
     })
     if (!idPattern.test(exec?.Id)) throw new Error('Invalid exec ID')

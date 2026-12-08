@@ -14,13 +14,13 @@ const id = '1'.repeat(64)
 const info = {
   Id: id, Name: '/sandbox', State: { Running: true, Paused: false, Restarting: false }, Mounts: [],
   HostConfig: {
-    Privileged: false, NetworkMode: 'none', PidMode: '', IpcMode: 'private',
+    Privileged: false, ReadonlyRootfs: true, NetworkMode: 'none', PidMode: '', IpcMode: 'private',
     UsernsMode: '', UTSMode: '', CgroupnsMode: 'private', CapAdd: null, Devices: [],
     DeviceRequests: null, DeviceCgroupRules: null, SecurityOpt: null,
     MaskedPaths: ['/proc/kcore', '/sys/firmware'],
     ReadonlyPaths: ['/proc/sys', '/proc/sysrq-trigger'],
   },
-  Config: { Labels: { 'io.glitch.terminal': 'allow' } },
+  Config: { User: '65534:65534', Labels: { 'io.glitch.terminal': 'allow' } },
 }
 
 test('configuration requires authentication and defaults to an empty allowlist', () => {
@@ -48,8 +48,17 @@ test('infrastructure, mounts, and host namespaces are ineligible even with the o
   }
   assert(!eligible({
     ...info,
-    Config: { Labels: { ...info.Config.Labels, 'com.docker.compose.service': 'socket-proxy' } },
+    Config: { ...info.Config, Labels: { ...info.Config.Labels, 'com.docker.compose.service': 'socket-proxy' } },
   }, 'sandbox'))
+})
+
+test('eligible targets require a numeric non-root user and a read-only root filesystem', () => {
+  for (const User of [undefined, null, '', '0', '00', 'root', '0:65534', 'root:65534',
+    '0:root', 'root:root', 'operator', '65534:root', ' 0', '4294967295:42']) {
+    assert(!eligible({ ...info, Config: { ...info.Config, User } }, 'sandbox'), String(User))
+  }
+  assert(eligible({ ...info, Config: { ...info.Config, User: '65534' } }, 'sandbox'))
+  assert(!eligible({ ...info, HostConfig: { ...info.HostConfig, ReadonlyRootfs: false } }, 'sandbox'))
 })
 
 test('broker gates upgrades, binds sessions to inspected IDs and validates resize', async t => {

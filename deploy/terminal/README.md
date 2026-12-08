@@ -27,10 +27,16 @@ No dashboard code needs to change. Point the admin gateway's existing
   each approved target `io.glitch.terminal=allow`. With either authorization
   missing, a target is unavailable. Use isolated, disposable, credential-free
   Linux targets with `/bin/sh` and the supervisor installed at
-  `/usr/local/bin/glitch-terminal-session`. The reference
+  `/usr/local/bin/glitch-terminal-session-v2`. Rebuild images carrying the
+  earlier supervisor before enabling the terminal. The reference
   `target.Dockerfile` builds a static supervisor. Copy that build stage into
   other trusted target images at build time. Keep the executable root-owned
-  and run the target as an unprivileged user without writable access to it.
+  and set the target user to a numeric nonzero UID, with an optional numeric
+  GID. Run with a read-only root filesystem (`read_only: true` in Compose
+  or `--read-only` with Docker).
+  The Docker host must enable Landlock signal scoping (ABI 6, available since
+  Linux 6.12) and permit the Landlock syscalls under its runtime profile.
+  The supervisor refuses shell startup when it cannot apply that scope.
   Use private PID, IPC, cgroup and UTS namespaces. Set `cgroup: private` in
   Compose or `--cgroupns private` with Docker. Keep the terminal, broker and
   Docker proxies unlabeled.
@@ -55,6 +61,10 @@ A read-only bind of the Unix socket does not make the Docker API read-only.
 The broker starts a fixed supervisor against the inspected container ID.
 The supervisor runs a fixed interactive shell as the target image's default user
 with Linux's no-new-privileges bit set.
+The shell and its descendants enter a Landlock signal domain. The supervisor
+stays outside that domain so the kernel blocks shell signals to it while
+allowing the supervisor to terminate descendants. The supervisor also marks
+itself non-dumpable to protect its process descriptors.
 The shell inherits the target's
 environment, working directory, filesystem, and network. An operator can
 read anything that user can access and write or connect wherever that user
@@ -64,7 +74,8 @@ execution container could reveal credentials or change runtime state. Such
 containers must never be enabled. The broker requires Docker's isolation
 fields and rejects mounts, privilege, added capabilities, device grants and
 cgroup rules, missing path protections, security profile overrides, and
-host or shared namespaces. Operators still assess network reachability,
+host or shared namespaces. It requires a numeric non-root user and a
+read-only root filesystem. Operators still assess network reachability,
 image contents, and application permissions. A disposable networkless target offers the
 smallest reach. Shell users are trusted operators and can affect workloads
 inside the target boundary, including disrupting its processes.
@@ -79,9 +90,8 @@ leave the PTY or start a new process group. An independent heartbeat lease
 also triggers cleanup when the broker disappears. If Docker cannot confirm
 exit, the broker refuses new sessions until restarted. Before restarting
 after an unconfirmed cleanup, inspect the target and stop it if needed.
-The supervisor enforces process lifetime for trusted operators. A shell with
-permission to kill or suspend the supervisor or to start work via an existing
-service can defeat that lifetime boundary.
+The supervisor governs its descendants. Work delegated to an already-running
+service runs under that service's own lifetime.
 
 Audit records pair a start event with an end event by session ID. They
 include operator, container, timestamps, termination reason and cleanup
@@ -91,5 +101,6 @@ to the operator's audit sink.
 
 The access boundary is covered by the broker rejection tests and a Compose smoke
 test using a disposable networkless Alpine target. The latter verifies
-authentication, WebSocket upgrade rejection, PTY resize, and descendant
-cleanup on disconnect, idle timeout, maximum duration and broker SIGTERM.
+authentication, WebSocket upgrade rejection, PTY resize, denied attempts to
+kill or suspend the supervisor, and descendant cleanup on disconnect, idle
+timeout, maximum duration and broker SIGTERM.

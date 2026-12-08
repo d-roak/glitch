@@ -26,7 +26,7 @@ export TERMINAL_IDLE_SECONDS=2 TERMINAL_MAX_SECONDS=5
 export TERMINAL_TEST_CA="$test_dir/root.crt"
 
 docker build -f target.Dockerfile --tag "$target_image" .
-target_id=$(docker run -d --name "$TERMINAL_ALLOWLIST" --network none --cgroupns private --pids-limit 32 "$target_image")
+target_id=$(docker run -d --name "$TERMINAL_ALLOWLIST" --network none --cgroupns private --read-only --pids-limit 32 "$target_image")
 "${compose[@]}" up -d --build
 export TERMINAL_TEST_BROKER
 TERMINAL_TEST_BROKER=$("${compose[@]}" ps -q terminal-broker)

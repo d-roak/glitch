@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
+#include <linux/landlock.h>
 #include <poll.h>
 #include <pty.h>
 #include <signal.h>
@@ -8,6 +9,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/prctl.h>
+#include <sys/syscall.h>
 #include <sys/wait.h>
 #include <termios.h>
 #include <time.h>
@@ -130,10 +132,25 @@ static void relay(int master, pid_t shell)
 
 int main(void)
 {
+    if (getuid() == 0 || geteuid() == 0) {
+        fputs("Terminal supervisor requires a non-root user\n", stderr);
+        return EXIT_FAILURE;
+    }
+
+    // The supervisor stays outside the child's Landlock signal domain so it
+    // can still terminate descendants. Child job control stays within it.
+    const struct landlock_ruleset_attr scope = { .scoped = LANDLOCK_SCOPE_SIGNAL };
+    int ruleset = (int)syscall(SYS_landlock_create_ruleset, &scope, sizeof scope, 0);
+    if (ruleset < 0) {
+        fputs("Terminal supervisor requires Landlock signal scoping (ABI 6)\n", stderr);
+        return EXIT_FAILURE;
+    }
+
     struct termios original, raw;
     struct sigaction action = {.sa_handler = stop};
     sigemptyset(&action.sa_mask);
     if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) < 0
+        || prctl(PR_SET_DUMPABLE, 0, 0, 0, 0) < 0
         || prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) < 0
         || access("/proc/thread-self/children", R_OK) < 0
         || sigaction(SIGTERM, &action, NULL) < 0
@@ -146,21 +163,38 @@ int main(void)
     if (tcsetattr(STDIN_FILENO, TCSANOW, &raw) < 0)
         return EXIT_FAILURE;
 
-    int master;
+    int master, setup[2];
+    if (pipe2(setup, O_CLOEXEC) < 0)
+        return EXIT_FAILURE;
     pid_t shell = forkpty(&master, NULL, &original, NULL);
     if (shell < 0)
         return EXIT_FAILURE;
     if (shell == 0) {
+        close(setup[0]);
+        if (syscall(SYS_landlock_restrict_self, ruleset, 0) < 0)
+            _exit(126);
+        close(ruleset);
+        const unsigned char isolated = 1;
+        if (write(setup[1], &isolated, 1) != 1)
+            _exit(126);
+        close(setup[1]);
         execl("/bin/sh", "/bin/sh", "-i", (char *)NULL);
         _exit(127);
     }
 
-    const unsigned char ready = 0;
-    if (fcntl(master, F_SETFL, O_NONBLOCK) == 0
+    close(ruleset);
+    close(setup[1]);
+    struct pollfd child_setup = {setup[0], POLLIN, 0};
+    unsigned char isolated;
+    bool child_ready = poll(&child_setup, 1, 1000) > 0
+        && read(setup[0], &isolated, 1) == 1 && isolated == 1;
+    close(setup[0]);
+    const unsigned char ready = 2;
+    if (child_ready && fcntl(master, F_SETFL, O_NONBLOCK) == 0
         && fcntl(STDOUT_FILENO, F_SETFL, O_NONBLOCK) == 0
         && write_all(STDOUT_FILENO, &ready, 1))
         relay(master, shell);
     terminate_tree();
     close(master);
-    return EXIT_SUCCESS;
+    return child_ready ? EXIT_SUCCESS : EXIT_FAILURE;
 }
