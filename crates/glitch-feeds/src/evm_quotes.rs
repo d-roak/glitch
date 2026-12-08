@@ -404,8 +404,6 @@ pub(crate) fn market_ladder(id: &str, now: i64) -> crate::Result<Value> {
 
 /// Project validated block logs into the dashboard trade schema.
 pub(crate) fn market_trades(id: &str, now: i64) -> crate::Result<Value> {
-    use glitch_num::{Dec, RoundingMode};
-
     let batch = mock_batch().map_err(|_| "invalid EVM mock quote fixture")?;
     let logs = batch
         .swap_logs
@@ -425,21 +423,7 @@ pub(crate) fn market_trades(id: &str, now: i64) -> crate::Result<Value> {
     let trades = swaps
         .into_iter()
         .skip(first)
-        .map(|swap| {
-            let (side, base, counter) = match (swap.token_in, swap.token_out) {
-                (ETH, USDC) => ("sell", swap.amount_in, swap.amount_out),
-                (USDC, ETH) => ("buy", swap.amount_out, swap.amount_in),
-                _ => return Err("swap tokens do not match ETH/USDC".into()),
-            };
-            let size = Dec::parse(&format!("{base}e-18"))?;
-            let counter = Dec::parse(&format!("{counter}e-6"))?;
-            let price = counter.div_round(&size, -8, RoundingMode::HalfEven)?;
-            Ok(json!({
-                "id": format!("{}:{}", swap.transaction_hash, swap.log_index),
-                "source_time_ms": source, "side": side,
-                "size": size.to_canonical_string(), "price": price.to_canonical_string(),
-            }))
-        })
+        .map(|swap| swap.market_trade(source))
         .collect::<crate::Result<Vec<_>>>()?;
     Ok(json!({
         "status": crate::markets::freshness(source, now), "source_time_ms": source,

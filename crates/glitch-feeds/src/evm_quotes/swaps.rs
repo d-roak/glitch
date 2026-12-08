@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use num_bigint::{BigInt, Sign};
 
-use super::{Failure, Read, RpcResult, Serialize, Value, address, json, quantity, read};
+use super::{ETH, Failure, Read, RpcResult, Serialize, USDC, Value, address, json, quantity, read};
 
 // keccak256("Swap(address,address,int256,int256,uint160,uint128,int24)")
 const SWAP_TOPIC: &str = "0xc42079f94a6350d7e6235f29174924f928cc2ac818eb64fed8004e115fbcca67";
@@ -43,6 +43,26 @@ pub(super) struct Swap<'a> {
     amount_out: String,
     transaction_hash: String,
     log_index: u64,
+}
+
+impl Swap<'_> {
+    pub(super) fn market_trade(self, source: i64) -> crate::Result<Value> {
+        use glitch_num::{Dec, RoundingMode};
+
+        let (side, base, counter) = match (self.token_in, self.token_out) {
+            (ETH, USDC) => ("sell", self.amount_in, self.amount_out),
+            (USDC, ETH) => ("buy", self.amount_out, self.amount_in),
+            _ => return Err("swap tokens do not match ETH/USDC".into()),
+        };
+        let size = Dec::parse(&format!("{base}e-18"))?;
+        let counter = Dec::parse(&format!("{counter}e-6"))?;
+        let price = counter.div_round(&size, -8, RoundingMode::HalfEven)?;
+        Ok(json!({
+            "id": format!("{}:{}", self.transaction_hash, self.log_index),
+            "source_time_ms": source, "side": side,
+            "size": size.to_canonical_string(), "price": price.to_canonical_string(),
+        }))
+    }
 }
 
 pub(super) fn valid_hash(hash: &str) -> bool {
