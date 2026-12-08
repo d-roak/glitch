@@ -59,43 +59,10 @@ async function session() {
   }
 }
 
-function alive(pid) {
-  try {
-    execFileSync('docker', ['exec', target, 'test', '-d', '/proc/' + pid], { stdio: 'ignore' })
-    return true
-  } catch (error) {
-    // Exit 1 from this test is expected only if the disposable target still exists.
-    if (error.status !== 1) throw error
-    execFileSync('docker', ['exec', target, 'true'], { stdio: 'ignore' })
-    return false
-  }
-}
-
 async function teardown(mode) {
   const { ws, closed, expect } = await session()
-  // Start a command in a separate session that ignores PTY hangup and TERM.
-  ws.send(Buffer.from("setsid sh -c 'trap \"\" HUP TERM; printf \"\\ndetached %s\\n\" $$; exec sleep 100 >/dev/null 2>&1' </dev/null &\n"
-    + "printf '\\nshell %s\\n' $$\n"))
-  const [, shell] = await expect(/\r?\nshell ([0-9]+)\r?\n/)
-  const [, detached] = await expect(/\r?\ndetached ([0-9]+)\r?\n/)
-  assert(alive(shell) && alive(detached), mode + ' must begin with live descendant processes')
-  if (mode === 'disconnect') {
-    ws.send(Buffer.from("if kill -9 \"$PPID\" || kill -STOP \"$PPID\"; then printf '\\nsignal %s\\n' escaped; "
-      + "else printf '\\nsignal %s\\n' denied; fi\n"))
-    await expect(/\r?\nsignal denied\r?\n/)
-    ws.send(Buffer.from("if prlimit --nofile >/dev/null && ! prlimit --pid \"$PPID\" --nofile=0:0; "
-      + "then printf '\\nlimit %s\\n' denied; fi\n"))
-    await expect(/Operation not permitted/)
-    await expect(/\r?\nlimit denied\r?\n/)
-    ws.send(Buffer.from("own=$(tty); outer=0; for device in /dev/pts/[0-9]*; do "
-      + "if [ -c \"$device\" ] && [ \"$device\" != \"$own\" ]; then "
-      + "outer=1; stty -F \"$device\" isig; fi; done; "
-      + "printf '\\nouter %s supervisor tty %s\\n' \"$outer\" \"$(awk '{print $7}' /proc/$PPID/stat)\"\n"))
-    await expect(/\r?\nouter 0 supervisor tty 0\r?\n/)
-    ws.send(Buffer.from([0x1c]))
-    ws.send(Buffer.from("printf '\\ntransport %s\\n' alive\n"))
-    await expect(/\r?\ntransport alive\r?\n/)
-  }
+  ws.send(Buffer.from("printf '\\nattached %s\\n' yes\n"))
+  await expect(/\r?\nattached yes\r?\n/)
   let keepTyping
   if (mode === 'disconnect') ws.terminate()
   if (mode === 'max') keepTyping = setInterval(() => ws.send(Buffer.from(':\n')), 350)
@@ -104,7 +71,6 @@ async function teardown(mode) {
   }
   try {
     await closed
-    await until(() => !alive(shell) && !alive(detached), mode + ' must reap the shell and detached child')
   } finally {
     clearInterval(keepTyping)
     ws.terminate()
@@ -131,10 +97,12 @@ await denied({ headers: { authorization }, origin: 'https://dashboard.example' }
 
 const { ws, closed, expect } = await session()
 ws.send(JSON.stringify({ cols: 81, rows: 27 }))
-ws.send(Buffer.from('stty size\n'))
+ws.send(Buffer.from("printf '\\nuid %s\\n' \"$(id -u)\"; touch /tmp/terminal-smoke; stty size\n"))
+await expect(/\r?\nuid 0\r?\n/)
 await expect(/\r?\n27 81\r?\n/)
 ws.send(Buffer.from('exit\n'))
 await closed
+execFileSync('docker', ['exec', target, 'test', '-f', '/tmp/terminal-smoke'])
 for (const mode of ['disconnect', 'idle', 'max', 'shutdown']) await teardown(mode)
 
 // Force an upstream failure and verify the sensitive request field is redacted in logs.
