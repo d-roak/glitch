@@ -80,6 +80,7 @@ export async function readLab<P extends LabPath>(path: P, signal: AbortSignal) {
   const endpoint = isRunPath(path) ? `/runs/${path.slice("/run/".length)}` : path
   const response = await fetch(`/api/lab${endpoint}`, { signal })
   const json = response.headers.get("content-type")?.includes("application/json")
+  if (!json && response.status === 404) return { data: null, mock: false, raw: "" }
   if (!json || (!response.ok && response.status !== 404)) {
     throw new Error(`Lab API returned HTTP ${response.status}.`)
   }

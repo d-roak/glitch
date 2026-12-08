@@ -62,7 +62,16 @@ disconnect.addEventListener('click', () => socket?.close())
 fetch('/api/containers', { cache: 'no-store' }).then(async response => {
   if (!response.ok) throw new Error('Inventory unavailable')
   const names = await response.json()
-  for (const name of names) select.add(new Option(name, name))
+  const container = new URLSearchParams(location.search).get('container')
+  if (container !== null) {
+    if (!names.includes(container)) {
+      status.textContent = 'The requested container is unavailable.'
+      return
+    }
+    select.add(new Option(container, container, true, true))
+  } else {
+    for (const name of names) select.add(new Option(name, name))
+  }
   status.textContent = names.length ? 'Choose a container to start a session.' : 'No allowed running containers.'
   select.disabled = connect.disabled = !names.length
 }).catch(() => {

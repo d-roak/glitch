@@ -35,9 +35,14 @@ impl WebBundle {
     }
 
     pub fn get(&self, path: &str) -> Option<&File> {
-        let detail = path
+        let clean = path.strip_suffix('/').unwrap_or(path);
+        let data = clean
+            .strip_prefix("/data")
+            .filter(|tail| tail.starts_with('/'))
+            .unwrap_or(clean);
+        let detail = data
             .strip_prefix("/feeds/")
-            .or_else(|| path.strip_prefix("/archive/"))
+            .or_else(|| data.strip_prefix("/archive/"))
             .is_some_and(|id| {
                 !id.is_empty()
                     && id.len() <= 80
@@ -55,19 +60,71 @@ impl WebBundle {
                         .bytes()
                         .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
             });
+        let container = clean.strip_prefix("/containers/").is_some_and(|tail| {
+            let name = match tail.split_once('/') {
+                Some((name, "logs" | "terminal")) => name,
+                Some(_) => return false,
+                None => tail,
+            };
+            name.len() <= 128
+                && name
+                    .as_bytes()
+                    .first()
+                    .is_some_and(u8::is_ascii_alphanumeric)
+                && name
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
+        });
+        let old_lab = clean
+            .strip_prefix("/studies")
+            .filter(|tail| tail.starts_with('/'))
+            .unwrap_or(clean);
+        let lab = clean
+            .strip_prefix("/strategies/lab/")
+            .is_some_and(|id| matches!(id, "ledger" | "maker-competition") || lab_run_id(id))
+            || old_lab.strip_prefix("/run/").is_some_and(lab_run_id)
+            || matches!(
+                old_lab,
+                "/studies"
+                    | "/runs"
+                    | "/ledger"
+                    | "/funnel"
+                    | "/compare"
+                    | "/series-quality"
+                    | "/maker-competition"
+            );
         if matches!(
             path,
             "/" | "/index.html" | "/feeds" | "/archive" | "/jobs" | "/strategies" | "/strategies/"
         ) || matches!(
-            path.strip_suffix('/').unwrap_or(path),
-            "/system" | "/system/containers" | "/system/logs" | "/system/terminal"
+            clean,
+            "/system"
+                | "/system/containers"
+                | "/system/logs"
+                | "/system/terminal"
+                | "/containers"
+                | "/data"
+                | "/data/feeds"
+                | "/data/archive"
+                | "/data/jobs"
+                | "/data/quality"
+                | "/feeds"
+                | "/archive"
+                | "/jobs"
         ) || detail
             || strategy
+            || container
+            || lab
         {
             return Some(&self.index);
         }
         self.files.get(path)
     }
+}
+
+fn lab_run_id(id: &str) -> bool {
+    id.parse::<i64>()
+        .is_ok_and(|value| value > 0 && value.to_string() == id)
 }
 
 fn load_assets(
@@ -242,10 +299,35 @@ mod tests {
             "/system/logs",
             "/system/logs/",
             "/system/terminal",
+            "/data",
+            "/data/feeds",
+            "/data/feeds/btc-1m",
+            "/data/archive",
+            "/data/archive/btc-1m",
+            "/data/jobs",
+            "/data/quality",
+            "/containers",
+            "/containers/lab.worker-1",
+            "/containers/lab.worker-1/logs",
+            "/containers/lab.worker-1/terminal",
+            "/strategies/lab/1",
+            "/strategies/lab/ledger",
+            "/strategies/lab/maker-competition",
         ] {
             assert!(bundle.get(path).is_some(), "{path}");
         }
-        for path in ["/system/unknown", "/system//", "/api/system/containers"] {
+        for path in [
+            "/system/unknown",
+            "/system//",
+            "/api/system/containers",
+            "/data/other",
+            "/data/archive/%2e%2e",
+            "/containers/../logs",
+            "/containers/worker/other",
+            "/containers/worker/logs/extra",
+            "/strategies/lab/00",
+            "/strategies/lab/1/extra",
+        ] {
             assert!(bundle.get(path).is_none(), "{path}");
         }
         Ok(())

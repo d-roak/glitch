@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode, type Ref } from "react"
+import { useEffect, useRef, useState, type FormEvent, type Ref } from "react"
+import { RouteTabs } from "./route-tabs"
 import { ExternalLink } from "lucide-react"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
@@ -8,7 +9,7 @@ import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
-import { containerNames, createSystemClient, SystemError, systemRows, terminalUrl, visibleLogLines, type LogQuery, type SystemRoute, type SystemRow } from "@/lib/system-api"
+import { createSystemClient, SystemError, systemRows, terminalUrl, visibleLogLines, type LogQuery, type SystemRow } from "@/lib/system-api"
 
 const api = createSystemClient()
 
@@ -36,7 +37,7 @@ function display(value: unknown): string {
   return String(value)
 }
 
-function Containers({ rows }: { rows: SystemRow[] }) {
+function Containers({ rows, linkNames = false }: { rows: SystemRow[]; linkNames?: boolean }) {
   return <Card className="min-w-0">
     <CardHeader><CardTitle>Container inventory</CardTitle><CardDescription>{rows.length} reported by the container service</CardDescription></CardHeader>
     <CardContent>
@@ -45,7 +46,8 @@ function Containers({ rows }: { rows: SystemRow[] }) {
         <TableBody>
           {rows.map((row, index) => <TableRow key={index}>{containerFields.map(([key]) =>
             <TableCell key={key} className={key === "name" ? "font-medium" : "max-w-72 whitespace-normal break-words"}>
-              {key === "state" || key === "health" ? <Badge variant="outline">{display(row[key])}</Badge> : display(row[key])}
+              {key === "state" || key === "health" ? <Badge variant="outline">{display(row[key])}</Badge> : key === "name" && linkNames && typeof row.name === "string" && /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(row.name)
+                ? <a className="underline underline-offset-4" href={`/containers/${row.name}`}>{row.name}</a> : display(row[key])}
             </TableCell>)}</TableRow>)}
           {!rows.length && <TableRow><TableCell colSpan={containerFields.length} className="text-center text-muted-foreground">No containers reported.</TableCell></TableRow>}
         </TableBody>
@@ -60,7 +62,7 @@ function TerminalLink({ url }: { url: string | null }) {
       <CardTitle>{url ? "Web terminal" : "Terminal unavailable"}</CardTitle>
       <CardDescription>{url
         ? "The configured terminal opens in a new tab on its own origin."
-        : "An administrator must configure a separate ttyd URL to enable this link."}</CardDescription>
+        : "An administrator must configure a separate terminal URL to enable this link."}</CardDescription>
     </CardHeader>
     {url && <CardContent><Button asChild><a href={url} target="_blank" rel="noopener noreferrer">
       Open terminal <ExternalLink aria-hidden="true" />
@@ -72,8 +74,7 @@ const timeRanges = [
   ["15m", "Last 15 minutes"], ["1h", "Last hour"], ["24h", "Last 24 hours"], ["7d", "Last 7 days"],
 ] as const
 
-function Logs({ names }: { names: string[] }) {
-  const [container, setContainer] = useState(names[0] ?? "")
+function Logs({ container }: { container: string }) {
   const [since, setSince] = useState<string>(timeRanges[0][0])
   const [q, setSearch] = useState("")
   const [submitted, setSubmitted] = useState({ query: { container, since, q }, revision: 0 })
@@ -87,30 +88,21 @@ function Logs({ names }: { names: string[] }) {
   return <Card className="min-w-0">
     <CardHeader><CardTitle>Container logs</CardTitle></CardHeader>
     <CardContent className="grid gap-4">
-      {!names.length ? <p className="text-sm text-muted-foreground">No containers have been reported.</p> : <>
-        <form className="flex flex-wrap items-end gap-3" onSubmit={apply}>
-          <div className="grid gap-1.5">
-            <label htmlFor="log-container" className="text-sm">Source</label>
-            <Select value={container} onValueChange={setContainer}>
-              <SelectTrigger id="log-container" className="min-w-40"><SelectValue /></SelectTrigger>
-              <SelectContent>{names.map(name => <SelectItem key={name} value={name}>{name}</SelectItem>)}</SelectContent>
-            </Select>
-          </div>
-          <div className="grid gap-1.5">
-            <label htmlFor="log-since" className="text-sm">Time range</label>
-            <Select value={since} onValueChange={setSince}>
-              <SelectTrigger id="log-since"><SelectValue /></SelectTrigger>
-              <SelectContent>{timeRanges.map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}</SelectContent>
-            </Select>
-          </div>
-          <div className="grid flex-1 gap-1.5">
-            <label htmlFor="log-search" className="text-sm">Search</label>
-            <Input id="log-search" type="search" value={q} maxLength={256} onChange={event => setSearch(event.target.value)} />
-          </div>
-          <Button type="submit" variant="outline">Apply filters</Button>
-        </form>
-        <LogOutput key={submitted.revision} query={submitted.query} wrap={wrap} setWrap={setWrap} />
-      </>}
+      <form className="flex flex-wrap items-end gap-3" onSubmit={apply}>
+        <div className="grid gap-1.5">
+          <label htmlFor="log-since" className="text-sm">Time range</label>
+          <Select value={since} onValueChange={setSince}>
+            <SelectTrigger id="log-since"><SelectValue /></SelectTrigger>
+            <SelectContent>{timeRanges.map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}</SelectContent>
+          </Select>
+        </div>
+        <div className="grid flex-1 gap-1.5">
+          <label htmlFor="log-search" className="text-sm">Search</label>
+          <Input id="log-search" type="search" value={q} maxLength={256} onChange={event => setSearch(event.target.value)} />
+        </div>
+        <Button type="submit" variant="outline">Apply filters</Button>
+      </form>
+      <LogOutput key={submitted.revision} query={submitted.query} wrap={wrap} setWrap={setWrap} />
     </CardContent>
   </Card>
 }
@@ -201,27 +193,53 @@ export function LogText({ lines, wrap, output }: { lines: string[]; wrap: boolea
   return <pre ref={output} tabIndex={0} aria-label="Log output" className={`max-h-[60vh] overflow-auto rounded-md border bg-background p-3 text-xs leading-relaxed ${wrap ? "whitespace-pre-wrap break-all" : "whitespace-pre"}`}>{lines.join("\n")}</pre>
 }
 
-export function SystemPage({ route }: { route: SystemRoute }) {
+export function SystemPage({ route, navigate }: {
+  route: { name: string | null; tab: string }
+  navigate: (href: string) => void
+}) {
+  const { name, tab } = route
+  return name ? <>
+    <Button variant="link" className="justify-self-start px-0" asChild><a href="/containers">All containers</a></Button>
+    <h2 className="break-all text-xl font-semibold">{name}</h2>
+    <RouteTabs label="Container" active={tab} navigate={navigate} tabs={[
+      { key: "overview", label: "Overview", href: `/containers/${name}` },
+      { key: "logs", label: "Logs", href: `/containers/${name}/logs` },
+      { key: "terminal", label: "Terminal", href: `/containers/${name}/terminal` },
+    ]} />
+    {tab === "logs" ? <Logs container={name} /> : <ContainerResource name={name} terminal={tab === "terminal"} />}
+  </> : <ContainerResource name={null} terminal={false} />
+}
+
+function ContainerResource({ name, terminal }: { name: string | null; terminal: boolean }) {
   const [revision, refresh] = useState(0)
-  const [result, setResult] = useState<{ content: ReactNode } | { error: unknown } | null>(null)
-  const endpoint = route === "/system/terminal" ? "terminal" : "containers"
+  const [result, setResult] = useState<{ rows: SystemRow[] } | { url: string | null } | { error: unknown } | null>(null)
   const reload = () => { setResult(null); refresh(value => value + 1) }
 
   useEffect(() => {
     const controller = new AbortController()
-    void api.json(endpoint, controller.signal).then(data => {
+    void api.json(terminal ? "terminal" : "containers", controller.signal).then(data => {
       if (controller.signal.aborted) return
-      const content = route === "/system/logs" ? <Logs names={containerNames(data)} />
-        : route === "/system/terminal" ? <TerminalLink url={terminalUrl(data, window.location.origin)} />
-          : <Containers rows={systemRows(data, "containers")} />
-      setResult({ content })
+      if (terminal) {
+        const url = terminalUrl(data, window.location.origin)
+        const target = url ? new URL(url) : null
+        if (target && name) target.searchParams.set("container", name)
+        setResult({ url: target?.href ?? null })
+      } else {
+        const rows = systemRows(data, "containers")
+        setResult({ rows: name === null ? rows : rows.filter(row => row.name === name) })
+      }
     }).catch(error => {
       if (!controller.signal.aborted) setResult({ error })
     })
     return () => controller.abort()
-  }, [endpoint, revision, route])
+  }, [name, revision, terminal])
 
   if (!result) return <Skeleton aria-label="Loading container service" className="h-64 w-full" />
   if ("error" in result) return <RequestError error={result.error} retry={reload} />
-  return <>{route === "/system/containers" && <div><Button variant="outline" size="sm" onClick={reload}>Refresh inventory</Button></div>}{result.content}</>
+  if ("url" in result) return <TerminalLink url={result.url} />
+  return <>
+    <div><Button variant="outline" size="sm" onClick={reload}>Refresh inventory</Button></div>
+    {name && !result.rows.length ? <Alert><AlertTitle>Container unavailable</AlertTitle><AlertDescription>The inventory did not report {name}.</AlertDescription></Alert>
+      : <Containers rows={result.rows} linkNames={name === null} />}
+  </>
 }
