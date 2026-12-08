@@ -126,6 +126,13 @@ The native binary also supports `cargo run -p glitch-lab -- serve snapshot.db`.
 Imported legacy runs retain STALE and show their archived artifact and ledger
 references.
 
+Pass `--web-dir web/dist` to serve the built dashboard at `/` alongside
+the archived pages at `/studies/`. The server loads the bundle at startup,
+so restart it after rebuilding. Old study URLs redirect when the dashboard
+is enabled. Follow [the UI build instructions](../../docs/ui.md) to create the
+bundle. The lab viewer currently returns 404 for the feeds API. The dashboard
+then shows the bundled demo with an explicit banner.
+
 Use a settled copy of the lab registry. The viewer opens it read-only,
 renders the pages at startup and closes SQLite before serving. Restart to
 load a newer copy. Run pages show each declared cell, its committed outcome
