@@ -12,56 +12,45 @@ const secret = 'a'.repeat(64)
 const headers = { 'x-terminal-key': secret, 'x-terminal-user': 'test-operator' }
 const id = '1'.repeat(64)
 const info = {
-  Id: id, Name: '/sandbox', State: { Running: true, Paused: false, Restarting: false }, Mounts: [],
+  Id: id, Name: '/sandbox', State: { Running: true, Paused: false, Restarting: false },
   HostConfig: {
-    Privileged: false, ReadonlyRootfs: true, NetworkMode: 'none', PidMode: '', IpcMode: 'private',
-    UsernsMode: '', UTSMode: '', CgroupnsMode: 'private', CapAdd: null, Devices: [],
-    DeviceRequests: null, DeviceCgroupRules: null, SecurityOpt: null, GroupAdd: null,
-    MaskedPaths: ['/proc/kcore', '/sys/firmware'],
-    ReadonlyPaths: ['/proc/sys', '/proc/sysrq-trigger'],
+    Privileged: false, ReadonlyRootfs: false, NetworkMode: 'bridge', PidMode: '',
+    IpcMode: 'private', UsernsMode: '', UTSMode: '', CgroupnsMode: 'private',
+    Tmpfs: { '/tmp': 'rw' }, GroupAdd: ['12'],
+    CapAdd: null, Devices: [], DeviceRequests: null, DeviceCgroupRules: null,
   },
-  Config: { User: '65534:65534', Labels: { 'io.glitch.terminal': 'allow' } },
+  Mounts: [{ Type: 'volume', Destination: '/data' }],
+  Config: { User: '', Labels: null },
 }
 
 test('configuration requires authentication and defaults to an empty allowlist', () => {
   assert.throws(() => configuration({ TERMINAL_ORIGIN: origin }))
   const env = { TERMINAL_ORIGIN: origin, TERMINAL_SHARED_KEY: secret }
   assert.equal(configuration(env).names.size, 0)
-  assert.throws(() => configuration({ ...env, TERMINAL_ALLOWLIST: 'glitch-terminal-broker' }))
+  for (const name of ['glitch-terminal-broker', 'terminal', 'terminal-broker', 'sidecar_socket-proxy-2']) {
+    assert.throws(() => configuration({ ...env, TERMINAL_ALLOWLIST: name }), name)
+  }
 })
 
-test('infrastructure, mounts, and host namespaces are ineligible even with the opt-in label', () => {
+test('ordinary containers qualify and infrastructure or unsafe Docker configurations are excluded', () => {
   assert(eligible(info, 'sandbox'))
-  assert(!eligible({ ...info, Mounts: [{ Type: 'bind' }] }, 'sandbox'))
+  assert(!eligible(info, 'SandBox'))
+  assert(!eligible({ ...info, Id: 'invalid' }, 'sandbox'))
+  assert(!eligible({ ...info, State: { ...info.State, Paused: true } }, 'sandbox'))
+  assert(!eligible({ ...info, State: { ...info.State, Running: false } }, 'sandbox'))
+  assert(!eligible({ ...info, Mounts: [{ Source: '/var/run/docker.sock', Destination: '/socket' }] }, 'sandbox'))
   for (const [field, value] of [
+    ['Privileged', true], ['NetworkMode', 'host'], ['NetworkMode', 'container:other'],
     ['PidMode', 'host'], ['UTSMode', 'host'], ['UsernsMode', 'host'], ['CgroupnsMode', 'host'],
-    ['DeviceCgroupRules', ['a *:* rwm']], ['MaskedPaths', []], ['ReadonlyPaths', []],
-    ['SecurityOpt', ['seccomp=unconfined']], ['SecurityOpt', ['apparmor=unconfined']],
-    ['SecurityOpt', ['systempaths=unconfined']],
+    ['CapAdd', ['SYS_ADMIN']], ['Devices', [{ PathOnHost: '/dev/sda' }]],
   ]) {
     assert(!eligible({ ...info, HostConfig: { ...info.HostConfig, [field]: value } }, 'sandbox'), field)
   }
-  for (const field of Object.keys(info.HostConfig)) {
-    const host = { ...info.HostConfig }
-    delete host[field]
-    assert(!eligible({ ...info, HostConfig: host }, 'sandbox'), 'missing ' + field)
+  for (const service of ['terminal', 'terminal-broker', 'terminal-proxy', 'socket-proxy']) {
+    assert(!eligible({
+      ...info, Config: { Labels: { 'com.docker.compose.service': service } },
+    }, 'sandbox'), service)
   }
-  assert(!eligible({
-    ...info,
-    Config: { ...info.Config, Labels: { ...info.Config.Labels, 'com.docker.compose.service': 'socket-proxy' } },
-  }, 'sandbox'))
-})
-
-test('eligible targets require a numeric non-root user and a read-only root filesystem', () => {
-  for (const User of [undefined, null, '', '0', '00', 'root', '0:65534', 'root:65534',
-    '0:root', 'root:root', 'operator', '65534', '65534:root', '65534:0', ' 0', '4294967295:42']) {
-    assert(!eligible({ ...info, Config: { ...info.Config, User } }, 'sandbox'), String(User))
-  }
-  assert(eligible(info, 'sandbox'))
-  assert(!eligible({ ...info, HostConfig: { ...info.HostConfig, ReadonlyRootfs: false } }, 'sandbox'))
-  assert(!eligible({ ...info, HostConfig: { ...info.HostConfig, GroupAdd: ['0'] } }, 'sandbox'))
-  assert(eligible({ ...info, HostConfig: { ...info.HostConfig, Tmpfs: {} } }, 'sandbox'))
-  assert(!eligible({ ...info, HostConfig: { ...info.HostConfig, Tmpfs: { '/tmp': 'rw' } } }, 'sandbox'))
 })
 
 test('broker gates upgrades, binds sessions to inspected IDs and validates resize', async t => {
@@ -120,11 +109,10 @@ test('broker gates upgrades, binds sessions to inspected IDs and validates resiz
   assert.equal(audit[0].container, 'sandbox')
   assert.equal(audit[0].session, audit[1].session)
   assert.equal(audit[1].reason, 'invalid terminal message')
-  assert.equal(audit[1].cleanup, 'confirmed')
 })
 
-test('a cleaning session still occupies a slot until exit is confirmed', async t => {
-  const finishes = []
+test('four live sessions fill the cap and disconnect releases a slot without inspecting exit', async t => {
+  const stops = []
   const audit = []
   const engine = {
     inspect: async () => info,
@@ -132,7 +120,7 @@ test('a cleaning session still occupies a slot until exit is confirmed', async t
       stream: new PassThrough(),
       input: async () => {},
       resize: async () => {},
-      stop: () => new Promise(resolve => finishes.push(resolve)),
+      stop: () => stops.push('attachment closed'),
     }),
   }
   const { server, shutdown } = broker({ origin, secret, names: new Set(['sandbox']) }, engine, line => {
@@ -142,23 +130,21 @@ test('a cleaning session still occupies a slot until exit is confirmed', async t
   await once(server, 'listening')
   const url = 'ws://127.0.0.1:' + server.address().port + '/api/exec?container=sandbox'
   const sessions = []
-  t.after(() => {
-    shutdown()
-    for (const resolve of finishes) resolve()
-  })
+  t.after(shutdown)
   for (let i = 0; i < 4; i++) {
     const ws = new WebSocket(url, { headers, origin })
     sessions.push(ws)
     await once(ws, 'message')
   }
-  sessions[0].terminate()
-  await once(sessions[0], 'close')
   const refused = new WebSocket(url, { headers, origin })
   const [error] = await once(refused, 'error')
   assert.match(error.message, /503/)
-  assert.equal(finishes.length, 1)
-  finishes[0]()
+  assert.deepEqual(stops, [])
+  const disconnected = once(sessions[0], 'close')
+  sessions[0].close()
+  await disconnected
   const replacement = new WebSocket(url, { headers, origin })
   await once(replacement, 'message')
+  assert.deepEqual(stops, ['attachment closed'])
   assert.equal(audit.filter(record => record.event === 'terminal_session_end').length, 1)
 })

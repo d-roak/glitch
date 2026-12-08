@@ -23,24 +23,20 @@ No dashboard code needs to change. Point the admin gateway's existing
 - The terminal serves TLS using a Caddy internal CA. Trust that CA only using
   the operator's approved client trust procedure. The CA and leaf keys are
   persisted in the terminal-only `terminal-tls` volume.
-- Set `TERMINAL_ALLOWLIST` to exact Docker names separated by commas and label
-  each approved target `io.glitch.terminal=allow`. With either authorization
-  missing, a target is unavailable. Use isolated, disposable, credential-free
-  Linux targets with `/bin/sh` and the supervisor installed at
-  `/usr/local/bin/glitch-terminal-session-v3`. Rebuild images carrying the
-  earlier supervisor before enabling the terminal. The reference
-  `target.Dockerfile` builds a static supervisor. Copy that build stage into
-  other trusted target images at build time. Keep the executable root-owned
-  and set the target user to an explicit numeric nonzero UID and GID.
-  Leave supplemental group overrides unset.
-  Run with a read-only root filesystem (`read_only: true` in Compose
-  or `--read-only` with Docker).
-  The Docker host must enable Landlock signal scoping (ABI 6, available since
-  Linux 6.12) and permit the Landlock syscalls under its runtime profile.
-  The supervisor refuses shell startup when it cannot apply that scope.
-  Use private PID, IPC, cgroup and UTS namespaces. Set `cgroup: private` in
-  Compose or `--cgroupns private` with Docker. Keep the terminal, broker and
-  Docker proxies unlabeled.
+- Set `TERMINAL_ALLOWLIST` to exact Docker names separated by commas. An
+  empty list enables zero containers. Use ordinary running Linux containers
+  with `/bin/sh`. The target image needs no rebuild or terminal-specific
+  configuration. Docker Engine API v1.44 and its native PTY are sufficient
+  on Linux 6.8 x86-64.
+- Link to `/?container=<exact-name>` on the terminal origin to preselect a
+  container from the allowed running inventory. The operator still clicks
+  Connect to start the session. The broker checks the name again at connect.
+- The stock Caddy image has no maintained built-in limiter for failed Basic
+  Auth attempts. This overlay does not throttle password guesses. The
+  community [rate-limit module](https://github.com/mholt/caddy-ratelimit/issues/82)
+  requires a custom Caddy build and tracks requests, with failure-only Basic
+  Auth limiting an open feature request. Keep the listener on an
+  operator-only network.
 - To disable access, take down the terminal and broker services. Keep the
   terminal TLS volume if reusing the CA later. Removing a target from the
   allowlist requires restarting the broker and closes sessions at the gateway.
@@ -59,62 +55,33 @@ the trusted computing base. A compromise of the terminal can impersonate the
 operator at the broker and compromise of the broker can control the daemon.
 A read-only bind of the Unix socket does not make the Docker API read-only.
 
-The broker starts a fixed supervisor against the inspected container ID.
-The supervisor runs a fixed interactive shell as the target image's default user
-with Linux's no-new-privileges bit set.
-The shell and its descendants enter a Landlock signal domain. The supervisor
-stays outside that domain so the kernel blocks shell signals to it while
-allowing the supervisor to terminate descendants. The supervisor also marks
-itself non-dumpable to protect its process descriptors.
-Docker attaches the supervisor over pipes. The shell's own PTY is the only
-controlling terminal in the session. A native seccomp filter on x86-64 or
-arm64 restricts resource-limit operations from the shell to the calling
-process. The supervisor opens its process enumeration descriptor before
-launching the shell and reuses it through cleanup.
-The shell inherits the target's
-environment, working directory, filesystem, and network. An operator can
-read anything that user can access and write or connect wherever that user
-has permission. Even an unprivileged research shell could alter datasets or
-send data over its network. A shell in a signer, admin gateway, proxy, or
-execution container could reveal credentials or change runtime state. Such
-containers must never be enabled. The broker requires Docker's isolation
-fields and rejects mounts including Docker tmpfs mounts, privilege, added
-capabilities, device grants and cgroup rules, missing path protections, security profile overrides, and
-host or shared namespaces. It requires a numeric non-root user and group and a
-read-only root filesystem. Operators still assess network reachability,
-image contents, and application permissions. A disposable networkless target offers the
-smallest reach. Shell users are trusted operators and can affect workloads
-inside the target boundary, including disrupting its processes.
+The broker requests a native Docker PTY against the inspected container ID.
+It always starts `/bin/sh` with `Privileged: false`. Docker applies the
+container's configured user, environment, working directory and runtime
+permissions. A root container gives the operator a root shell inside it.
+The shell can read or change data, including mounted data, and reach services
+where the container has access. Allowlisting a target grants that access to
+trusted operators. Keep credential-bearing and control-plane containers off
+the list. The broker excludes terminal infrastructure and socket proxies by
+name or Compose service and rejects privileged targets, host/shared
+namespaces, added capabilities or device grants, and mounts with a Docker
+socket path. It exposes inventory,
+interactive exec, and PTY resize. It has no container lifecycle or file APIs.
 
-Four broker sessions can be open at once, including sessions in cleanup.
-User input resets the five-minute idle timer. The maximum session length is
-thirty minutes. Operators can shorten those limits with
-`TERMINAL_IDLE_SECONDS` and `TERMINAL_MAX_SECONDS`. Disconnect, timeout and
-broker shutdown tell the in-container supervisor to kill and reap the shell
-tree. The supervisor adopts orphaned descendants, including commands that
-leave the PTY or start a new process group. An independent heartbeat lease
-also triggers cleanup when the broker disappears. If Docker cannot confirm
-exit, including when exec inspection reports the exec as missing, the broker
-refuses new sessions until restarted. Before restarting
-after an unconfirmed cleanup, inspect the target and stop it if needed.
-The supervisor governs its descendants. Work delegated to an already-running
-service runs under that service's own lifetime.
-
-Known limit: cleanup is not guaranteed against a deliberate terminal user.
-One who kills or hangs the supervisor can leave processes running in the
-target container until that container restarts. If the broker cannot confirm
-exit it refuses new sessions, but restarting the broker clears the refusal
-without removing those processes.
+Four attached or opening sessions can occupy the broker at once. User input
+resets the five-minute idle timer. The maximum session length is thirty
+minutes. Operators can shorten those limits with `TERMINAL_IDLE_SECONDS` and
+`TERMINAL_MAX_SECONDS`. Disconnect, timeout and broker shutdown close the
+attachment and release its slot. The broker does not confirm shell or
+descendant exit. Commands can continue running until the target restarts,
+and closing the terminal does not undo changes made in the container.
 
 Audit records pair a start event with an end event by session ID. They
-include operator, container, timestamps, termination reason and cleanup
-status. Keystrokes and output are excluded. Graceful shutdown drains active
-sessions. A hard crash can leave a start without an end. Route service logs
-to the operator's audit sink.
+include the operator, container, timestamps and termination reason.
+Keystrokes and output are excluded. A hard crash can leave a start without
+an end. Route service logs to the operator's audit sink.
 
-The access boundary is covered by the broker rejection tests and a Compose smoke
-test using a disposable networkless Alpine target. The latter verifies
-authentication, WebSocket upgrade rejection, PTY resize, and descendant
-cleanup on disconnect, idle timeout, maximum duration and broker SIGTERM.
-It also checks that the shell cannot signal the supervisor, change its file
-descriptor limit or target it with a terminal-generated quit signal.
+CI tests the access boundary and runs the terminal against a stock Alpine
+container. The smoke test checks authentication, exact Origin, root and
+writable target access, PTY resize, and attachment closure on disconnect,
+idle timeout, maximum duration and broker SIGTERM.
