@@ -249,7 +249,7 @@ fn chronological_comparison_rejects_overlap_mismatched_inputs_and_retains_unavai
 fn shift_declaration() -> glitch_lab::lead_lag::ShiftDeclaration {
     serde_json::from_value(json!({
         "estimator": declaration(),
-        "request": replay(Value::Null)["request"],
+        "request": replay(Value::Null).get("request").unwrap(),
         "follower_shifts_ms": [-500, 100],
     }))
     .unwrap()
@@ -266,11 +266,10 @@ fn shifted_placebo_preserves_every_lag_and_counts_only_shifted_overlaps() {
     .unwrap();
     assert_eq!(report.observed.clocks[0].best_lags_ms, [10]);
     assert_eq!(report.observed.clocks[1].best_lags_ms, [30]);
-    assert_eq!(report.placebos.len(), 2);
-
-    let negative = &report.placebos[0];
+    let [negative, positive] = report.placebos.as_slice() else {
+        panic!("expected both declared placebos");
+    };
     assert_eq!(negative.follower_shift_ms, -500);
-    let positive = &report.placebos[1];
     assert_eq!(positive.follower_shift_ms, 100);
     for placebo in [negative, positive] {
         for clock in &placebo.clocks {
@@ -298,7 +297,7 @@ fn shifted_placebo_preserves_every_lag_and_counts_only_shifted_overlaps() {
                     overlap_pairs,
                     ..
                 },
-        } = clock.trials[index].outcome
+        } = clock.trials.get(index).unwrap().outcome
         else {
             panic!("expected shifted increments to overlap");
         };
@@ -345,9 +344,17 @@ fn shifted_placebo_rejects_overlapping_grids_and_retains_unavailable_coverage() 
             })
     );
     let mut encoded = serde_json::to_value(report).unwrap();
-    encoded["placebos"][0]["extra"] = json!(true);
+    encoded
+        .pointer_mut("/placebos/0")
+        .unwrap()
+        .as_object_mut()
+        .unwrap()
+        .insert("extra".into(), json!(true));
     assert!(serde_json::from_value::<ShiftReport>(encoded).is_err());
     let mut encoded = serde_json::to_value(shift_declaration()).unwrap();
-    encoded["extra"] = json!(true);
+    encoded
+        .as_object_mut()
+        .unwrap()
+        .insert("extra".into(), json!(true));
     assert!(serde_json::from_value::<ShiftDeclaration>(encoded).is_err());
 }
