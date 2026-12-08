@@ -114,14 +114,17 @@ Environment=GLITCH_BACKTEST_PYTHON=/path/to/release/backtest-venv/bin/python
 ```
 
 The supervisor's temporary files use the service's private `/tmp`. The installed
-wheel and the native extension need read access only. The existing profile can
-reach Bubblewrap, but a temporary local unit with these hardening settings
-rejected user namespace creation. Keep the runner disabled on that host until
-the host administrator verifies the distribution's executable-specific
-Bubblewrap AppArmor policy and the scope prerequisites above. That probe
-does not establish which host control denied the namespace. Keep namespace
-restrictions for unrelated programs and run the checks below before enabling
-the service.
+wheel and the native extension need read access only. On the local Ubuntu
+24.04 host, a Bubblewrap namespace probe reached exec from the shell and
+with only `NoNewPrivileges=yes`. The combined deployed profile blocked it.
+Separate transient units reproduced the denial with each of
+`ProtectSystem=strict`, `ProtectHome=read-only`, and `PrivateTmp=yes`.
+Keep those settings enabled and leave the deployed runner disabled on this
+host until it passes the tests below. The probe does not establish which
+underlying host control denied Bubblewrap. An executable-specific AppArmor
+policy and user-manager scope support are deployment prerequisites. No unit
+setting that resolves the denial while preserving the deployed protections
+has been verified.
 
 Build the feeds test executable with `cargo test --locked -p glitch-feeds --no-run`.
 Run it under a temporary user unit with the identical settings above and a
