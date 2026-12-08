@@ -5,7 +5,15 @@ from decimal import Decimal
 
 import pytest
 from glitch.models.binary_fair_value import TECHNIQUE_ID, ProbabilityBounds, scenario_up
-from glitch.models.volatility import MinuteClose, bipower_forecasts, forecasts, medrv_forecasts, minrv_forecasts
+from glitch.models.volatility import (
+    MinuteClose,
+    MinuteRange,
+    bipower_forecasts,
+    forecasts,
+    medrv_forecasts,
+    minrv_forecasts,
+    parkinson_forecasts,
+)
 
 D = Decimal
 VOLATILITY = D("0.03")
@@ -86,3 +94,10 @@ def test_scenario_accepts_causal_volatility_in_price_units_per_sqrt_second() -> 
             sigma = forecast.sigma
             assert sigma is not None
             assert bounds(Market(), volatility=sigma).label == "uncalibrated_normal_scenario"
+
+
+def test_scenario_accepts_parkinson_sigma() -> None:
+    bars = tuple(MinuteRange(index * 60_000, D(100), D(102), D(98)) for index in range(61))
+    sigma = parkinson_forecasts(bars)[0][1].sigma
+    assert sigma is not None
+    assert bounds(Market(), volatility=sigma).label == "uncalibrated_normal_scenario"

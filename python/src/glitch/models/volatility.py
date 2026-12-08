@@ -36,6 +36,17 @@ class Estimator(StrEnum):
     BIPOWER = "bipower_60@1"
     MINRV = "minrv_60@1"
     MEDRV = "medrv_60@1"
+    PARKINSON = "parkinson_arithmetic_60@1"
+
+
+def _validate_price(price: Decimal) -> None:
+    if (
+        not isinstance(price, Decimal)
+        or not price.is_finite()
+        or not Decimal("1e-18") <= price <= Decimal("1e12")
+        or Decimal(str(float(price))) != price
+    ):
+        raise ValueError("price must be a positive, bounded Decimal that round-trips through float")
 
 
 @dataclass(frozen=True)
@@ -48,13 +59,22 @@ class MinuteClose:
     def __post_init__(self) -> None:
         if type(self.as_of_ms) is not int or not 0 <= self.as_of_ms <= 2**53 or self.as_of_ms % MINUTE_MS:
             raise ValueError("as_of_ms must be a bounded UTC minute boundary")
-        if (
-            not isinstance(self.price, Decimal)
-            or not self.price.is_finite()
-            or not Decimal("1e-18") <= self.price <= Decimal("1e12")
-            or Decimal(str(float(self.price))) != self.price
-        ):
-            raise ValueError("price must be a positive, bounded Decimal that round-trips through float")
+        _validate_price(self.price)
+
+
+@dataclass(frozen=True)
+class MinuteRange(MinuteClose):
+    """Close and extrema for the completed minute ending at as_of_ms."""
+
+    high: Decimal
+    low: Decimal
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        _validate_price(self.high)
+        _validate_price(self.low)
+        if not self.low <= self.price <= self.high:
+            raise ValueError("range must satisfy low <= close <= high")
 
 
 @dataclass(frozen=True)
@@ -139,6 +159,26 @@ def medrv_forecasts(closes: Sequence[MinuteClose]) -> tuple[tuple[Forecast, Fore
     return _forecasts(closes, Estimator.MEDRV)
 
 
+def parkinson_forecasts(bars: Sequence[MinuteRange]) -> tuple[tuple[Forecast, Forecast], ...]:
+    """Pair trailing close RV with arithmetic Parkinson over the same 60 minutes."""
+    context = Context(prec=50)
+    squared_changes: deque[float] = deque(maxlen=WINDOW)
+    squared_ranges: deque[float] = deque(maxlen=WINDOW)
+    predictions: list[tuple[Forecast, Forecast]] = []
+    for (timestamp, change), bar in zip(_changes(bars), bars[1:], strict=True):
+        price_range = float(context.subtract(bar.high, bar.low))
+        squared_ranges.append(price_range**2)
+        squared_changes.append(change * change)
+        if len(squared_changes) == WINDOW:
+            predictions.append(
+                (
+                    Forecast(timestamp, Estimator.TRAILING, fsum(squared_changes) / WINDOW),
+                    Forecast(timestamp, Estimator.PARKINSON, fsum(squared_ranges) / (WINDOW * 4 * log(2))),
+                )
+            )
+    return tuple(predictions)
+
+
 def _forecasts(closes: Sequence[MinuteClose], estimator: Estimator) -> tuple[tuple[Forecast, Forecast], ...]:
     window: deque[float] = deque(maxlen=WINDOW)
     result: list[tuple[Forecast, Forecast]] = []
@@ -184,13 +224,31 @@ def benchmark_medrv(asset: Asset, source: Source, closes: Sequence[MinuteClose])
     return _benchmark(asset, source, closes, Estimator.MEDRV)
 
 
-def _benchmark(asset: Asset, source: Source, closes: Sequence[MinuteClose], estimator: Estimator) -> Benchmark:
+def benchmark_parkinson(asset: Asset, source: Source, bars: Sequence[MinuteRange]) -> Benchmark:
+    """Compare arithmetic Parkinson to trailing RV on the next squared minute change."""
+    _validate_benchmark(asset, source, bars)
+    return _score(asset, source, bars, Estimator.PARKINSON, parkinson_forecasts(bars)[:-1])
+
+
+def _validate_benchmark(asset: Asset, source: Source, closes: Sequence[MinuteClose]) -> None:
     if not isinstance(asset, Asset) or not isinstance(source, Source):
         raise ValueError("asset and source must use the declared benchmark labels")
     if len(closes) < WINDOW + 2:
         raise ValueError("benchmark requires at least 62 completed minute closes")
 
-    predictions = _forecasts(closes, estimator)[:-1]
+
+def _benchmark(asset: Asset, source: Source, closes: Sequence[MinuteClose], estimator: Estimator) -> Benchmark:
+    _validate_benchmark(asset, source, closes)
+    return _score(asset, source, closes, estimator, _forecasts(closes, estimator)[:-1])
+
+
+def _score(
+    asset: Asset,
+    source: Source,
+    closes: Sequence[MinuteClose],
+    estimator: Estimator,
+    predictions: Sequence[tuple[Forecast, Forecast]],
+) -> Benchmark:
     targets = _changes(closes[WINDOW:])
     trailing_qlike: list[float] = []
     candidate_qlike: list[float] = []
