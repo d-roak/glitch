@@ -93,3 +93,36 @@ rates 0.5 and 0.8 on each block. Platt recovers slope 0.5 and intercept ln(2).
 Later-block Brier changes from 0.250 to 0.205 and is lower than the
 temperature control on those same rows. The caller must declare and log
 each trial and supply split-safe forecasts as described above.
+
+## Pooled beta recalibration
+
+Declare beta as a separate trial using the same `Config` and call
+`glitch_stats::calibration::evaluate_beta`. Kull et al. take the ratio
+of two class-conditional beta densities. Cancelling common powers gives
+posterior odds proportional to p^a / (1 − p)^b, where a is the difference
+of the positive and negative alpha shapes and b is the reverse difference
+of their beta shapes. The normalizers and prior odds go into the constant.
+Taking logs gives z = a ln(p) − b ln(1 − p) + intercept, and applying
+sigmoid gives the calibrated probability. The derivative of z with respect
+to p is a/p + b/(1 − p), so nonnegative coefficients ensure monotonicity.
+[Kull, Silva Filho, and Flach (2017), §§3.1 and 3.3](https://proceedings.mlr.press/v54/kull17a/kull17a.pdf)
+
+The bounds and fitting procedure are implementation choices. Fit binary
+negative log likelihood using a and b in [0, 64] and the intercept in
+[−64, 64]. Each derivative is the logistic residual times the corresponding
+feature. Profile out the intercept first, then b, using bounded gradient
+bisection for each convex problem. Identical forecasts share weighted
+residuals. Require both outcomes and at least three distinct forecasts.
+The report records the two shape coefficients, intercept, and bound flags.
+The slope with respect to the input log odds varies with p as
+a × (1 − p) + b × p. There is no single beta slope for sizing. Fits within
+1e-12 of every identity coefficient preserve raw probabilities exactly.
+Probabilities remain open even under numerical saturation. Coefficients,
+probabilities, and scores are binary64 statistics. Counts and timestamps
+are integers. There is no conversion to or from monetary amounts.
+
+The synthetic asymmetric fixture yields later-block Brier scores of 0.1891
+before calibration and 0.1687 after beta calibration, below the temperature
+control on the same rows. Fit and evaluation use the same split guard as
+the other maps. The caller declares the trial and records its result or
+failure. The beta report supplies pooled point estimates.
