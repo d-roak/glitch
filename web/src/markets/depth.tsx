@@ -1,0 +1,33 @@
+import { useMemo } from "react"
+import { type Depth, type Pair } from "./api"
+import { LinePlot, type PlotLine } from "./line-plot"
+import { bps, colors, number, statusLabel, time } from "./model"
+const compact = new Intl.NumberFormat("en-US", { notation: "compact", maximumSignificantDigits: 3 })
+
+export function DepthChart({ data, pair, visible, stale = false }: { data: Depth; pair: Pair; visible: string[]; stale?: boolean }) {
+  const lines = useMemo(() => data.venues.flatMap<PlotLine>(venue => {
+    if (stale || data.reference.status !== "ok" || !visible.includes(venue.venue) || venue.status !== "ok") return []
+    const color = colors[pair.venues.findIndex(item => item.id === venue.venue) % colors.length] ?? colors[0]
+    return (["bids", "asks"] as const).map(side => ({
+      key: `${venue.venue}-${side}`, color, dashed: side === "bids",
+      points: [...venue[side]].sort((a, b) => a.offset_bps - b.offset_bps)
+        .map(point => [point.offset_bps, Math.log10(point.cumulative_size)]),
+    }))
+  }), [data, pair, visible, stale])
+
+  return <>
+    <p className="text-xs text-muted-foreground">
+      Reference mid {number(data.reference.price)} {pair.quote} · {pair.venues.find(venue => venue.id === data.reference.venue)?.name ?? data.reference.venue} · {time(data.reference.source_time_ms)} · {statusLabel[data.reference.status]}
+    </p>
+    <LinePlot label={`Cumulative depth in ${pair.base} versus reference mid`} lines={lines} centerX
+      xLabel={value => bps(value)} yLabel={value => compact.format(10 ** value)} />
+    <p className="text-xs text-muted-foreground">Offset from reference mid (bps) · cumulative size ({pair.base}, log scale) · solid ask · dashed bid</p>
+    <ul className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+      {visible.map(id => {
+        const venue = data.venues.find(item => item.venue === id)
+        return <li key={id}>{pair.venues.find(venue => venue.id === id)?.name ?? id} · {stale ? "Stale" : statusLabel[venue?.status ?? "missing"]}
+          {venue?.source_time_ms != null && ` · ${time(venue.source_time_ms)}`}</li>
+      })}
+    </ul>
+  </>
+}

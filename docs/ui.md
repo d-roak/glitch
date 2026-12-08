@@ -49,3 +49,31 @@ the close of the newest bucket in that window. Repeated and older windows do
 not add dots. With earlier ledger evidence, the chart can show age at the start
 of the range, and it shows age at response time without inventing latency
 samples. Archive-only feeds with no fetch ledger have no chart history.
+
+## Markets
+
+Data → Markets reads the same-origin market catalog. A pair opens the venue
+comparison, and a venue opens its candle and liquidity view. The CLOB panel
+groups displayed price levels away from the raw top of book. Its mid and size
+imbalance use the ungrouped snapshot. Pool views consume quoted sizes and
+sampled depth. The frontend does not infer a pool curve.
+
+TradingView Lightweight Charts™ is bundled locally and loaded on demand
+(Apache-2.0). Copyright © 2025 [TradingView, Inc.](https://www.tradingview.com/).
+The candle panel displays the attribution. See the [upstream NOTICE](https://github.com/tradingview/lightweight-charts/blob/v5.0.9/NOTICE).
+
+### Market API integration
+
+The browser decodes the decimal strings and source timestamps documented by
+the feeds API in #606. Quotes use a base-asset size and the API's named windows.
+The table displays the server's latest ranking and fee assumptions. The depth
+chart labels the API's reference mid and uses a logarithmic base-size axis.
+Unavailable quote sides break their own chart lines, and the stats panel shows
+the units reported by each venue.
+
+The #607 pool adapters still need integration with the shared market API.
+The pool UI expects venue `/book` to return a `quotes` list with base size,
+source time, and bid/ask objects using the same side statuses as pair quotes.
+It uses pair `/depth` for cumulative liquidity. The browser test exercises
+that proposed pool shape through a test-only API; the dashboard has no
+fixture fallback.

@@ -1271,6 +1271,9 @@ mod serving_tests {
             "/studies/",
             "/run/1",
             "/data/quality",
+            "/data/markets",
+            "/data/markets/ETH-USDC",
+            "/data/markets/ETH-USDC/hyperliquid",
             "/containers/glitch-feeds/logs",
             "/containers/glitch-feeds/terminal",
         ] {

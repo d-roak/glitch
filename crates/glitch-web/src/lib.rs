@@ -75,6 +75,13 @@ impl WebBundle {
                     .bytes()
                     .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
         });
+        let market =
+            clean
+                .strip_prefix("/data/markets/")
+                .is_some_and(|tail| match tail.split_once('/') {
+                    Some((pair, venue)) => market_segment(pair) && market_segment(venue),
+                    None => market_segment(tail),
+                });
         let old_lab = clean
             .strip_prefix("/studies")
             .filter(|tail| tail.starts_with('/'))
@@ -108,18 +115,31 @@ impl WebBundle {
                 | "/data/archive"
                 | "/data/jobs"
                 | "/data/quality"
+                | "/data/markets"
                 | "/feeds"
                 | "/archive"
                 | "/jobs"
         ) || detail
             || strategy
             || container
+            || market
             || lab
         {
             return Some(&self.index);
         }
         self.files.get(path)
     }
+}
+
+fn market_segment(value: &str) -> bool {
+    value.len() <= 128
+        && value
+            .as_bytes()
+            .first()
+            .is_some_and(u8::is_ascii_alphanumeric)
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
 }
 
 fn lab_run_id(id: &str) -> bool {
@@ -202,6 +222,7 @@ fn hashed_asset(name: &str) -> bool {
 
 fn content_type(name: &str) -> Option<&'static str> {
     Some(match name.rsplit_once('.')?.1 {
+        "txt" => "text/plain; charset=utf-8",
         "css" => "text/css; charset=utf-8",
         "js" => "text/javascript; charset=utf-8",
         "woff" => "font/woff",
@@ -310,6 +331,9 @@ mod tests {
             "/data/archive/btc-1m",
             "/data/jobs",
             "/data/quality",
+            "/data/markets",
+            "/data/markets/ETH-USDC",
+            "/data/markets/ETH-USDC/amm.v1/",
             "/containers",
             "/containers/lab.worker-1",
             "/containers/lab.worker-1/logs",
@@ -325,6 +349,10 @@ mod tests {
             "/system//",
             "/api/system/containers",
             "/data/other",
+            "/data/markets//venue",
+            "/data/markets/ETH-USDC/%2e%2e",
+            "/data/markets/ETH-USDC/venue/extra",
+            "/api/markets",
             "/data/archive/%2e%2e",
             "/containers/../logs",
             "/containers/worker/other",

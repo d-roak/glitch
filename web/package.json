@@ -27,6 +27,7 @@
     "class-variance-authority": "0.7.1",
     "clsx": "2.1.1",
     "date-fns": "4.4.0",
+    "lightweight-charts": "5.0.9",
     "lucide-react": "1.88.0",
     "radix-ui": "1.8.3",
     "react": "19.3.1",

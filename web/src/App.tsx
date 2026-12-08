@@ -17,11 +17,13 @@ import { AddFeed } from "./add-feed"
 import { ArchivePage } from "./archive-page"
 import { FeedsPage } from "./feeds-page"
 import { canonicalDashboardLocation, containerRoute, dataTabs } from "@/lib/dashboard-routes"
+import { marketRoute } from "@/markets/api"
 import { strategyPath } from "@/lib/strategies-api"
 import { JobsPage } from "./jobs-page"
 
 import { RouteTabs } from "./route-tabs"
 
+const MarketsPage = lazy(() => import("./markets/markets-page").then(module => ({ default: module.MarketsPage })))
 const SystemPage = lazy(() => import("./system-page").then(module => ({ default: module.SystemPage })))
 const StrategiesPage = lazy(() => import("./strategies-page").then(module => ({ default: module.StrategiesPage })))
 const LabPage = lazy(() => import("./lab-page").then(module => ({ default: module.LabPage })))
@@ -77,6 +79,8 @@ export default function App() {
   const id = feedId(path)
   const currentDetail = detailResult?.path === path && detailResult.period === period ? detailResult : null
   const dataTab = path.split("/")[2] ?? "feeds"
+  const markets = marketRoute(path)
+  const marketPage = markets !== undefined
   const jobsPage = dataTab === "jobs"
   const quality = dataTab === "quality" && path === "/data/quality"
   const system = containerRoute(path)
@@ -94,7 +98,7 @@ export default function App() {
   }, [])
 
   useEffect(() => {
-    if (title !== "Data" || quality) return
+    if (title !== "Data" || quality || marketPage) return
     let closed = false
     let timer: ReturnType<typeof setTimeout> | undefined
     let shouldPoll = false
@@ -142,7 +146,7 @@ export default function App() {
     }
     void load()
     return () => { closed = true; clearTimeout(timer) }
-  }, [period, id, path, archive, mode, revision, study, strategy, quality, title])
+  }, [period, id, path, archive, mode, revision, study, strategy, quality, marketPage, title])
 
   function navigate(href: string) {
     window.history.pushState(null, "", href)
@@ -202,7 +206,7 @@ export default function App() {
             <Breadcrumb><BreadcrumbList><BreadcrumbItem><BreadcrumbPage>{title}</BreadcrumbPage></BreadcrumbItem></BreadcrumbList></Breadcrumb>
             <div className="ml-auto flex flex-wrap items-center gap-2">
               <span data-dashboard-host className="hidden text-xs text-muted-foreground sm:inline">{window.location.host}</span>
-              {!system && <><Badge variant="outline">{study || quality || strategy !== undefined ? "Research only" : loadError || snapshot?.errors.length ? "API error" : stalled.length ? "Stalled feeds" : snapshot ? "Research only" : "Loading"}</Badge>
+              {!system && <><Badge variant="outline">{study || quality || marketPage || strategy !== undefined ? "Research only" : loadError || snapshot?.errors.length ? "API error" : stalled.length ? "Stalled feeds" : snapshot ? "Research only" : "Loading"}</Badge>
               <Badge variant="outline">Live eligibility: false</Badge></>}
             </div>
           </header>
@@ -213,6 +217,7 @@ export default function App() {
             {system ? <Suspense fallback={<Skeleton className="h-64 w-full" />}><SystemPage key={path} route={system} navigate={navigate} /></Suspense>
               : study ? <Suspense fallback={<Skeleton className="h-64 w-full" />}><StudyPage key={study} id={study} params={params} navigate={navigate} /></Suspense>
               : strategy !== undefined ? <Suspense fallback={<Skeleton className="h-64 w-full" />}><StrategiesPage id={strategy} params={params} navigate={navigate} /></Suspense>
+              : markets ? <Suspense fallback={<Skeleton className="h-64 w-full" />}><MarketsPage route={markets} navigate={navigate} /></Suspense>
               : quality ? <Suspense fallback={<Skeleton className="h-64 w-full" />}><LabPage path="/series-quality" /></Suspense> : <>
             {snapshot?.mock && <Alert><AlertTitle>MOCK DATA</AlertTitle><AlertDescription>Provider responses are generated offline.</AlertDescription></Alert>}
             {stalled.length > 0 && <Alert variant="destructive">
