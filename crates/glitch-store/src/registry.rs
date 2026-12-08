@@ -193,6 +193,21 @@ impl Registry {
     pub fn get(&self, table: Table, id: i64) -> Result<Option<Record>, Error> {
         get(&self.db, table, id)
     }
+
+    /// Check every stored payload digest in a single read transaction.
+    pub fn verify(&self) -> Result<(), Error> {
+        let snapshot =
+            rusqlite::Transaction::new_unchecked(&self.db, TransactionBehavior::Deferred)?;
+        for table in Table::ALL {
+            let mut statement = ordered_records(&snapshot, table)?;
+            let mut rows = statement.query([])?;
+            while let Some(row) = rows.next()? {
+                read_record(row)?;
+            }
+        }
+        snapshot.commit()?;
+        Ok(())
+    }
 }
 
 fn append(
@@ -225,12 +240,16 @@ fn get(db: &Connection, table: Table, id: i64) -> Result<Option<Record>, Error> 
 }
 
 fn records(db: &Connection, table: Table) -> Result<Vec<Record>, Error> {
+    let mut statement = ordered_records(db, table)?;
+    statement.query_and_then([], read_record)?.collect()
+}
+
+fn ordered_records(db: &Connection, table: Table) -> Result<rusqlite::Statement<'_>, Error> {
     let sql = format!(
         "SELECT id, created_at_ms, payload_json, payload_sha256 FROM {} ORDER BY id",
         table.name()
     );
-    let mut statement = db.prepare(&sql)?;
-    statement.query_and_then([], read_record)?.collect()
+    Ok(db.prepare(&sql)?)
 }
 
 fn read_record(row: &rusqlite::Row<'_>) -> Result<Record, Error> {

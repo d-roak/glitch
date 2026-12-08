@@ -4,7 +4,10 @@ use std::{fs, io::Write, path::Path};
 
 use flate2::{Compression, write::GzEncoder};
 use glitch_canon::sha256_hex;
-use glitch_collect::ticks::verify_archive;
+use glitch_collect::ticks::{
+    order_flow::{FlowRequest, replay_order_flow},
+    verify_archive,
+};
 use serde_json::{Value, json};
 
 const PONG: &str = r#"{"kind":"message","received_ms":1000,"monotonic_ns":10,"connection":1,"payload":{"channel":"pong"}}"#;
@@ -18,11 +21,11 @@ fn write_archive(root: &Path, records: &str, count: u64) {
         "classification": "public_tick_capture_not_strategy_validation",
         "declared_at_ms": 1000,
         "live_eligible": false,
-        "coins": ["BTC"],
+        "coins": ["BTC", "ETH"],
         "channels": ["bbo", "l2Book", "trades"],
-        "requested_seconds": 1,
+        "requested_seconds": 5,
         "max_raw_bytes": 1_048_576,
-        "max_records": 10,
+        "max_records": 100,
         "code_sha256": {"ticks.py": sha256_hex(source)}
     });
     let declaration = serde_json::to_vec(&declaration).unwrap();
@@ -33,13 +36,13 @@ fn write_archive(root: &Path, records: &str, count: u64) {
     fs::write(root.join("events-0000.jsonl.gz"), &gzip).unwrap();
     let summary = json!({
         "declaration_sha256": sha256_hex(&declaration),
-        "ended_at_ms": 1001,
+        "ended_at_ms": 5000,
         "live_eligible": false,
         "complete": false,
         "continuous_connection": false,
         "records": count,
         "raw_bytes": records.len(),
-        "trade_events": 0,
+        "trade_events": records.lines().filter_map(|line| serde_json::from_str::<Value>(line).ok()).filter(|row| row["payload"]["channel"] == "trades").map(|row| row["payload"]["data"].as_array().unwrap().len()).sum::<usize>(),
         "files": {"events-0000.jsonl.gz": {"sha256": sha256_hex(&gzip), "bytes": gzip.len()}}
     });
     fs::write(
@@ -135,4 +138,119 @@ fn rejects_symlinked_source_even_if_the_hash_matches() {
     fs::rename(&archive_source, &original).unwrap();
     std::os::unix::fs::symlink(original, archive_source).unwrap();
     assert!(verify_archive(dir.path()).is_err());
+}
+
+fn flow_archive(root: &Path, break_coverage: Option<&str>) {
+    let trade = json!({"coin":"BTC","time":1490,"tid":7,"hash":"public",
+                       "side":"B","px":"100","sz":"3"});
+    let quote = |coin: &str, time, size| {
+        json!({"channel":"bbo","data":{
+        "coin":coin,"time":time,"bbo":[{"px":"100","sz":size,"n":1},
+                                      {"px":"101","sz":"2","n":1}]}})
+    };
+    let depth = |time, size, fast| {
+        json!({"channel":"l2Book","data":{
+        "coin":"BTC","time":time,"fast":fast,"levels":[
+            (96..=100).rev().map(|px| json!({"px":px.to_string(),"sz":size,"n":1})).collect::<Vec<_>>(),
+            (101..=105).map(|px| json!({"px":px.to_string(),"sz":"2","n":1})).collect::<Vec<_>>()
+        ]}})
+    };
+    let records = [
+        (1000, "connected", json!({})),
+        (1000, "message", json!({"channel":"subscriptionResponse","data":{
+            "method":"subscribe","subscription":{"type":"trades","coin":"BTC"}}})),
+        (1000, "message", quote("BTC", 1000, "2")),
+        (1000, "message", depth(1000, "2", true)),
+        (1200, "message", quote("ETH", 1200, "80")),
+        (1500, "message", json!({"channel":"trades","data":[trade.clone(),trade]})),
+        (1600, if break_coverage == Some("disconnect") {"disconnect"} else {"message"},
+            if break_coverage == Some("disconnect") {json!({"reason":"gap"})}
+            else {json!({"channel":"pong"})}),
+        (1900, "message", quote("BTC", if break_coverage == Some("stale") {1000} else {1900}, "4")),
+        (1900, "message", depth(1900, "4", break_coverage != Some("slow"))),
+        (2001, "message", quote("BTC", 2001, "100")),
+    ].map(|(received_ms, kind, payload)| json!({
+        "kind":kind,"received_ms":received_ms,
+        "monotonic_ns":if break_coverage == Some("clock") {received_ms * 1000} else {received_ms * 1_000_000},
+        "connection":1,"payload":payload
+    }).to_string() + "\n").concat();
+    write_archive(root, &records, 10);
+}
+
+fn flow_request() -> FlowRequest<'static> {
+    FlowRequest {
+        coin: "BTC",
+        decision_ms: 3000,
+        width_ms: 1000,
+        delay_ms: 1000,
+        measured_latency_ms: 0,
+        max_quote_gap_ms: 1000,
+        max_source_age_ms: 250,
+        max_clock_divergence_ms: 10,
+    }
+}
+
+#[test]
+fn archive_flow_is_delayed_isolated_and_deduplicated() {
+    let dir = tempfile::tempdir().unwrap();
+    flow_archive(dir.path(), None);
+    let request = flow_request();
+    let report = replay_order_flow::<1>(dir.path(), request).unwrap();
+    let features = report.features.unwrap();
+    assert!(features.book.approximate);
+    assert_eq!(features.book.normalized_numerators[0].to_string(), "4");
+    assert_eq!(features.book.depth_denominator.to_string(), "6");
+    assert_eq!(features.trades.buy_volume.to_string(), "3");
+    assert_eq!(features.duplicate_trades, 1);
+    assert!(!report.archive.complete);
+    assert!(
+        replay_order_flow::<1>(
+            dir.path(),
+            FlowRequest {
+                coin: "SOL",
+                ..request
+            }
+        )
+        .is_err()
+    );
+    assert!(
+        replay_order_flow::<1>(
+            dir.path(),
+            FlowRequest {
+                delay_ms: 999,
+                ..request
+            }
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn archive_flow_withholds_features_across_gaps_and_stale_quotes() {
+    for case in ["disconnect", "stale", "clock"] {
+        let dir = tempfile::tempdir().unwrap();
+        flow_archive(dir.path(), Some(case));
+        let report = replay_order_flow::<1>(dir.path(), flow_request()).unwrap();
+        assert!(report.features.is_none(), "{case}");
+    }
+}
+
+#[test]
+fn archive_flow_requires_fast_five_rank_books_for_depth() {
+    for case in [None, Some("slow")] {
+        let dir = tempfile::tempdir().unwrap();
+        flow_archive(dir.path(), case);
+        let report = replay_order_flow::<5>(dir.path(), flow_request()).unwrap();
+        if case.is_some() {
+            assert!(report.features.is_none());
+        } else {
+            let features = report.features.unwrap();
+            assert!(features.book.approximate);
+            assert_eq!(
+                features.book.normalized_numerators.map(|n| n.to_string()),
+                ["20"; 5]
+            );
+            assert_eq!(features.book.depth_denominator.to_string(), "30");
+        }
+    }
 }

@@ -104,8 +104,8 @@ export function AddFeed({ connectors, create, testEndpoint }: {
           {connector && (
             <>
               {connector.params_schema.properties.endpoint ? (
-                <label className="grid gap-1.5">Subgraph HTTPS endpoint
-                  <Input name="endpoint" type="url" placeholder="https://subgraph.example/uniswap-v3" required disabled={pending !== null} />
+                <label className="grid gap-1.5">{connector.params_schema.properties.endpoint.title ?? "HTTPS endpoint"}
+                  <Input name="endpoint" type="url" placeholder="https://provider.example/candles" required disabled={pending !== null} />
                   <span className="text-xs text-muted-foreground">Mock mode stores the URL and uses a simulated response. Use a public URL without credentials or query parameters.</span>
                 </label>
               ) : <p className="text-sm break-all text-muted-foreground">{connector.endpoint}</p>}

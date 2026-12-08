@@ -67,6 +67,7 @@ def test_transitive_closure_and_stable_digest(checkout: Path) -> None:
         "from os import environ",
         "import os as system\nvalue = system.environ",
         "from time import time as clock",
+        "import random as rng\nvalue = rng.random()",
         "import time as clock\nvalue = clock.time()",
         "from datetime import datetime\nvalue = datetime.now()",
         "from datetime import date\nvalue = date.today()",

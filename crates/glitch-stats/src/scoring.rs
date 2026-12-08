@@ -348,7 +348,7 @@ struct Pool {
     count: usize,
 }
 
-fn isotonic(rows: &[Row]) -> Vec<IsotonicBlock> {
+pub(crate) fn isotonic(rows: &[Row]) -> Vec<IsotonicBlock> {
     let mut pairs: Vec<_> = rows
         .iter()
         .map(|row| {

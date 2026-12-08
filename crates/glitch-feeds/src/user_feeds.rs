@@ -6,12 +6,15 @@ use serde_json::{Value, json};
 use crate::{
     Queue, Result,
     coverage::{Feed, FetcherName, date, valid_id},
+    custom_candles::WireFormat,
 };
 
 pub(crate) const PREFIX: &str = "user-";
 pub(crate) const COINBASE: &str = "coinbase_candles";
 pub(crate) const BINANCE: &str = "binance_klines";
 pub(crate) const UNISWAP: &str = "uniswap_v3";
+const REST: &str = "rest_candles";
+const PAIR_PATTERN: &str = r"^[A-Z0-9]{1,16}[\-\/][A-Z0-9]{1,16}$";
 const POOL_PATTERN: &str = "^0x[0-9a-f]{40}$";
 const BINANCE_TERMS: &str = "binance-vision-v1";
 const CAPACITY: i64 = 16;
@@ -20,6 +23,7 @@ struct Connector {
     kind: &'static str,
     label: &'static str,
     endpoint: &'static str,
+    custom: Option<(&'static str, WireFormat)>,
     fetcher: FetcherName,
     instrument: Instrument,
     intervals: &'static [i64],
@@ -31,6 +35,7 @@ enum Instrument {
     Listed(&'static [&'static str]),
     BinanceSpot,
     Pool,
+    Pair,
 }
 
 impl Instrument {
@@ -38,6 +43,14 @@ impl Instrument {
         match self {
             Self::Listed(symbols) => symbols.contains(&symbol),
             Self::BinanceSpot => valid_spot_symbol(symbol),
+            Self::Pair => symbol.split_once(['-', '/']).is_some_and(|(base, quote)| {
+                [base, quote].into_iter().all(|asset| {
+                    (1..=16).contains(&asset.len())
+                        && asset
+                            .bytes()
+                            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
+                })
+            }),
             Self::Pool => symbol.strip_prefix("0x").is_some_and(|hex| {
                 hex.len() == 40
                     && hex
@@ -53,6 +66,9 @@ impl Instrument {
             Self::BinanceSpot => {
                 json!({"type": "string", "pattern": SPOT_SYMBOL_PATTERN, "placeholder": "ETHUSDT"})
             }
+            Self::Pair => {
+                json!({"type": "string", "pattern": PAIR_PATTERN, "placeholder": "BTC-USD"})
+            }
             Self::Pool => {
                 json!({"type": "string", "pattern": POOL_PATTERN, "title": "Pool address", "placeholder": "0x…"})
             }
@@ -66,6 +82,7 @@ const CONNECTORS: &[Connector] = &[
         fetcher: FetcherName::CoinbaseCandles,
         label: "Coinbase Exchange",
         endpoint: "https://api.exchange.coinbase.com",
+        custom: None,
         instrument: Instrument::Listed(&["BTC-USD", "ETH-USD"]),
         intervals: &[1, 60],
         earliest: "2020-01-01",
@@ -76,6 +93,7 @@ const CONNECTORS: &[Connector] = &[
         fetcher: FetcherName::BinanceKlines,
         label: "Binance Spot",
         endpoint: "https://data.binance.vision",
+        custom: None,
         instrument: Instrument::BinanceSpot,
         intervals: &[1, 5, 15, 60, 240, 1440],
         earliest: "2017-08-18",
@@ -86,9 +104,21 @@ const CONNECTORS: &[Connector] = &[
         fetcher: FetcherName::UniswapV3,
         label: "Uniswap v3",
         endpoint: "",
+        custom: Some(("Subgraph HTTPS endpoint", WireFormat::Uniswap)),
         instrument: Instrument::Pool,
         intervals: &[1440],
         earliest: "2021-05-05",
+        terms: None,
+    },
+    Connector {
+        kind: REST,
+        fetcher: FetcherName::RestCandles,
+        label: "Generic REST candles",
+        endpoint: "",
+        custom: Some(("REST HTTPS endpoint", WireFormat::Rest)),
+        instrument: Instrument::Pair,
+        intervals: &[60, 1440],
+        earliest: "2009-01-03",
         terms: None,
     },
 ];
@@ -109,7 +139,7 @@ impl Create {
     pub fn valid(&self, mock: bool) -> bool {
         CONNECTORS.iter().any(|connector| {
             self.connector == connector.kind
-                && if connector.kind == UNISWAP {
+                && if connector.custom.is_some() {
                     mock && self.endpoint.as_deref().is_some_and(valid_endpoint)
                 } else {
                     self.endpoint.is_none()
@@ -128,6 +158,13 @@ impl Create {
     pub fn sample(&self) -> Result<Value> {
         let start = date(&self.start)?;
         let interval = u64::try_from(self.interval_minutes)? * 60;
+        let connector = CONNECTORS
+            .iter()
+            .find(|connector| connector.kind == self.connector)
+            .ok_or("unknown connector")?;
+        if let Some((_, format)) = connector.custom {
+            return format.sample(&self.instrument, self.interval_minutes, start);
+        }
         match self.connector.as_str() {
             COINBASE => {
                 use glitch_collect::coinbase::{Backfill, normalize};
@@ -147,7 +184,6 @@ impl Create {
                 let feed = crate::binance::spot_feed(&self.instrument, self.interval_minutes)?;
                 Ok(glitch_collect::binance::Unit::new(feed, &self.start)?.mock_sample()?)
             }
-            UNISWAP => crate::uniswap::sample(&self.instrument, start),
             _ => Err("unknown connector".into()),
         }
     }
@@ -175,7 +211,7 @@ pub(crate) struct Edit {
 }
 
 pub(crate) fn connectors(mock: bool) -> Value {
-    let connectors: Vec<_> = CONNECTORS.iter().filter(|connector| mock || connector.kind != UNISWAP).map(|connector| {
+    let connectors: Vec<_> = CONNECTORS.iter().filter(|connector| mock || connector.custom.is_none()).map(|connector| {
         let terms_notice = connector.terms.map(|version| json!({
             "version": version,
             "text": "Binance Vision data is for specified noncommercial uses. Review the dataset license and Binance Terms of Use before collecting data.",
@@ -189,9 +225,9 @@ pub(crate) fn connectors(mock: bool) -> Value {
             ("interval_minutes".into(), json!({"type": "integer", "enum": connector.intervals})),
             ("start".into(), json!({"type": "string", "format": "date", "minimum_date": connector.earliest})),
         ]);
-        if connector.kind == UNISWAP {
+        if let Some((title, _)) = connector.custom {
             required.push("endpoint");
-            drop(properties.insert("endpoint".into(), json!({"type": "string", "format": "uri"})));
+            drop(properties.insert("endpoint".into(), json!({"type": "string", "format": "uri", "title": title})));
         }
         if let Some(version) = connector.terms {
             required.push("terms_acceptance");
@@ -217,7 +253,7 @@ pub(crate) fn connectors(mock: bool) -> Value {
 pub(crate) fn migrate(db: &mut rusqlite::Connection) -> Result<()> {
     let tx = db.transaction()?;
     let version: i64 = tx.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    if version >= 2 {
+    if version >= 3 {
         tx.commit()?;
         return Ok(());
     }
@@ -249,6 +285,11 @@ pub(crate) fn migrate(db: &mut rusqlite::Connection) -> Result<()> {
                     (connector='uniswap_v3' AND substr(instrument, 1, 2)='0x' AND length(instrument)=42
                        AND substr(instrument, 3) NOT GLOB '*[^a-f0-9]*' AND interval_minutes=1440
                        AND terms_acceptance IS NULL AND endpoint IS NOT NULL)
+                    OR
+                    (connector='rest_candles' AND length(instrument) BETWEEN 3 AND 33
+                       AND instr(instrument, char(0))=0 AND instrument NOT GLOB '*[^A-Z0-9/-]*'
+                       AND interval_minutes IN (60,1440)
+                       AND terms_acceptance IS NULL AND endpoint IS NOT NULL)
                 )
             ) STRICT;
         ",
@@ -258,13 +299,14 @@ pub(crate) fn migrate(db: &mut rusqlite::Connection) -> Result<()> {
     } else {
         "NULL"
     };
+    let endpoint = if version >= 2 { "endpoint" } else { "NULL" };
     tx.execute_batch(&format!(
-        "INSERT INTO user_feeds_next (id, connector, instrument, interval_minutes, start, enabled, deleted, terms_acceptance)
-         SELECT id, connector, instrument, interval_minutes, start, enabled, deleted, {terms} FROM user_feeds;
+        "INSERT INTO user_feeds_next (id, connector, instrument, interval_minutes, start, enabled, deleted, terms_acceptance, endpoint)
+         SELECT id, connector, instrument, interval_minutes, start, enabled, deleted, {terms}, {endpoint} FROM user_feeds;
          DROP TABLE user_feeds;
          ALTER TABLE user_feeds_next RENAME TO user_feeds;"
     ))?;
-    tx.pragma_update(None, "user_version", 2)?;
+    tx.pragma_update(None, "user_version", 3)?;
     tx.commit()?;
     Ok(())
 }
@@ -342,7 +384,7 @@ impl Queue {
         let db = self.db()?;
         // Never change a source identity once sync might have produced evidence.
         let changed = db.execute(
-            "UPDATE user_feeds SET endpoint=?2 WHERE id=?1 AND deleted=0 AND connector='uniswap_v3'
+            "UPDATE user_feeds SET endpoint=?2 WHERE id=?1 AND deleted=0 AND endpoint IS NOT NULL
              AND NOT EXISTS (SELECT 1 FROM feed_jobs WHERE feed=?1)",
             params![id, endpoint],
         )?;

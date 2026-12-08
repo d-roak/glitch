@@ -18,6 +18,24 @@ retain the manifest and source bytes for replay since the current catalog
 lives in memory. A snapshot provides no evidence of prospective collection,
 an untouched holdout, or eligibility for live execution.
 
+## Durable local catalog
+
+Use `catalog::Catalog::register` with the study registry, dataset kind, dataset
+path, provenance path and declared half-open coverage window. The catalog
+hashes both files as supplied and writes metadata to the append-only datasets
+table. IDs are derived from the full dataset SHA-256. A repeated registration
+returns the original row, including its coverage and absolute path hints, even
+if the caller supplies a different copy. Keep the original paths available for
+verification.
+
+Reopen the registry to query `Catalog::coverage` or call `verified_snapshot`
+before a run to recheck both files and get the version 1 snapshot digest.
+Registration accepts opaque files. Its coverage is caller-declared, gap
+evidence is unavailable, and all records are conservatively marked as
+previously inspected. Format validation and gap extraction belong to format
+adapters. The sequential study runner still accepts its existing in-memory
+catalog and verifies the exact bytes passed to each evaluator.
+
 ## Rust source manifests
 
 Call `code_manifest::collect_rust` at a Git workspace root with the names of the

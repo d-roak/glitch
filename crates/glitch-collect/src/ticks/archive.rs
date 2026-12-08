@@ -7,7 +7,7 @@ use std::{
 
 use flate2::bufread::MultiGzDecoder;
 use glitch_canon::{Strict, sha256_hex, sha256_reader};
-use glitch_data::tick::schema::{MAX_FRAME_BYTES, parse_message};
+use glitch_data::tick::schema::{MAX_FRAME_BYTES, ParsedMessage, parse_message};
 use serde::{Deserialize, Deserializer, Serialize, de};
 use serde_json::{Value, value::RawValue};
 
@@ -107,8 +107,7 @@ fn chunk_manifest<'de, D: Deserializer<'de>>(
 #[serde(deny_unknown_fields)]
 struct Record {
     kind: String,
-    #[serde(rename = "received_ms")]
-    _received_ms: u64,
+    received_ms: u64,
     monotonic_ns: u64,
     connection: u64,
     payload: Box<RawValue>,
@@ -247,7 +246,23 @@ fn object_payload(raw: &RawValue) -> Result<serde_json::Map<String, Value>, Arch
         .ok_or(ArchiveError::Invalid("invalid control event payload"))
 }
 
-fn validate_record(raw: &[u8], coins: &[&str], totals: &mut Totals) -> Result<(), ArchiveError> {
+/// A validated record borrowed from the archive reader.
+pub(super) struct Event<'a> {
+    pub kind: &'a str,
+    pub received_ms: u64,
+    pub monotonic_ns: u64,
+    pub connection: u64,
+    pub message: Option<ParsedMessage>,
+}
+
+type Visitor<'a> = dyn FnMut(Event<'_>) -> Result<(), ArchiveError> + 'a;
+
+fn validate_record(
+    raw: &[u8],
+    coins: &[&str],
+    totals: &mut Totals,
+    visit: &mut Visitor<'_>,
+) -> Result<(), ArchiveError> {
     require(
         raw.trim_ascii_start().first() == Some(&b'{'),
         "capture record must be a JSON object",
@@ -263,6 +278,13 @@ fn validate_record(raw: &[u8], coins: &[&str], totals: &mut Totals) -> Result<()
         (1..=3).contains(&record.connection),
         "capture connection must be in [1, 3]",
     )?;
+    let mut event = Event {
+        kind: &record.kind,
+        received_ms: record.received_ms,
+        monotonic_ns: record.monotonic_ns,
+        connection: record.connection,
+        message: None,
+    };
     if record.kind == "message" {
         let message = parse_message(record.payload.get(), coins).map_err(ArchiveError::Frame)?;
         let stored: Value = serde_json::from_str(record.payload.get())
@@ -272,7 +294,8 @@ fn validate_record(raw: &[u8], coins: &[&str], totals: &mut Totals) -> Result<()
             "public trade payload contains unredacted trader addresses",
         )?;
         totals.trade_events += message.trade_count as u64;
-        return Ok(());
+        event.message = Some(message);
+        return visit(event);
     }
 
     let payload = object_payload(&record.payload)?;
@@ -287,7 +310,8 @@ fn validate_record(raw: &[u8], coins: &[&str], totals: &mut Totals) -> Result<()
         }
         _ => false,
     };
-    require(valid, "invalid capture control event")
+    require(valid, "invalid capture control event")?;
+    visit(event)
 }
 
 fn read_chunk(
@@ -295,6 +319,7 @@ fn read_chunk(
     declaration: &Declaration,
     coins: &[&str],
     totals: &mut Totals,
+    visit: &mut Visitor<'_>,
 ) -> Result<(), ArchiveError> {
     let mut stream = BufReader::new(MultiGzDecoder::new(BufReader::new(file)));
     let mut raw = Vec::new();
@@ -317,7 +342,7 @@ fn read_chunk(
                 && totals.records <= declaration.max_records,
             "capture records exceed declared limits",
         )?;
-        validate_record(&raw, coins, totals)?;
+        validate_record(&raw, coins, totals, visit)?;
     }
 }
 
@@ -325,6 +350,14 @@ fn read_chunk(
 /// public frame schema. Finalized incomplete captures are valid evidence and keep
 /// their original completion flags. Source files are hashed and never executed.
 pub fn verify_archive(capture: &Path) -> Result<VerifiedArchive, ArchiveError> {
+    scan_archive(capture, None, &mut |_| Ok(()))
+}
+
+pub(super) fn scan_archive(
+    capture: &Path,
+    scope: Option<(&str, u64)>,
+    visit: &mut Visitor<'_>,
+) -> Result<VerifiedArchive, ArchiveError> {
     let capture = std::path::absolute(capture)?;
     for path in capture.ancestors().collect::<Vec<_>>().into_iter().rev() {
         require(
@@ -340,6 +373,14 @@ pub fn verify_archive(capture: &Path) -> Result<VerifiedArchive, ArchiveError> {
         "capture declaration hash differs from summary",
     )?;
     validate_declaration(&declaration, &summary)?;
+    require(
+        scope.is_none_or(|(coin, _)| declaration.coins.iter().any(|declared| declared == coin)),
+        "requested market was not declared in the archive",
+    )?;
+    require(
+        scope.is_none_or(|(_, cutoff)| cutoff <= summary.ended_at_ms),
+        "requested cutoff is after the capture ended",
+    )?;
     verify_source(&capture, &declaration)?;
 
     let expected: BTreeSet<_> = (0..summary.files.len())
@@ -371,7 +412,7 @@ pub fn verify_archive(capture: &Path) -> Result<VerifiedArchive, ArchiveError> {
             "capture chunk hash or byte count differs from summary",
         )?;
         file.rewind()?;
-        read_chunk(file, &declaration, &coins, &mut totals)?;
+        read_chunk(file, &declaration, &coins, &mut totals, visit)?;
     }
     require(
         (totals.records, totals.raw_bytes, totals.trade_events)

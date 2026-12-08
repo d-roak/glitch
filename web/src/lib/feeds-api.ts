@@ -109,7 +109,7 @@ export interface Connector {
     properties: {
       id: { pattern: string }
       instrument: ({ enum: string[] } | { pattern: string; placeholder?: string }) & { title?: string }
-      endpoint?: { format: "uri" }
+      endpoint?: { format: "uri"; title?: string }
       interval_minutes: { enum: number[] }
       start: { minimum_date: string }
     }
@@ -166,7 +166,8 @@ function isConnector(value: unknown): value is Connector {
   return record(id) && typeof id.pattern === "string"
     && record(instrument) && (instrument.title === undefined || typeof instrument.title === "string")
     && (instrument.placeholder === undefined || typeof instrument.placeholder === "string")
-    && (endpoint === undefined || (record(endpoint) && endpoint.format === "uri"))
+    && (endpoint === undefined || (record(endpoint) && endpoint.format === "uri"
+      && (endpoint.title === undefined || typeof endpoint.title === "string")))
     && (typeof instrument.pattern === "string"
       || (Array.isArray(instrument.enum) && instrument.enum.every(item => typeof item === "string")))
     && record(interval_minutes) && Array.isArray(interval_minutes.enum) && interval_minutes.enum.every(Number.isSafeInteger)

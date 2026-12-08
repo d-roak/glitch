@@ -1,4 +1,4 @@
-# Offline binary temperature scaling
+# Offline binary recalibration
 
 The pooled temperature control fits once on an earlier block and compares raw
 and recalibrated probabilities on the same later rows with the existing Brier,
@@ -38,3 +38,30 @@ The regression fixture produces a Brier score of 0.1825 before scaling and
 0.1600 afterward. These are synthetic scores. The fitted slope is a pooled
 point estimate. Bucket estimates, uncertainty, and any use in sizing require
 separate validation.
+
+## Guarded isotonic recalibration
+
+Declare one `IsotonicConfig` and use
+`glitch_stats::calibration::evaluate_isotonic` on the same chronological
+split. The fit minimizes squared error over nondecreasing maps. For a fixed
+pool, differentiating the sum of squared residuals gives a fitted value
+equal to the fraction of positive labels. Pool adjacent groups when their
+means violate the order, then repeat against the previous group. Equal
+forecast inputs share a pool and adjacent equal rates form one step.
+[Niculescu-Mizil and Caruana (2005), §2.2, equation 6 and table 1](https://icml.cc/Conferences/2005/proceedings/papers/079_GoodProbabilities_NiculescuMizilCaruana.pdf)
+
+The minimum support is a local research guard. Declare at least 200 fit
+rows per step. If any final step has fewer rows, reject the trial and retain
+the failure in the caller's ledger. Each step starts at its lowest fitted
+forecast, with the first and last steps extending to the edges of the input
+domain. Input forecasts must be strictly inside (0,1). Clip empirical rates
+of zero and one to the nearest representable open probabilities when
+scoring. The fit report retains the original empirical rates, support,
+minimum, and cutoff. Like the score quantities, support endpoints and rates
+are binary64. Counts and timestamps are integers. The step map has no
+single slope or intercept.
+
+On the synthetic two-step fixture, the later block has Brier score 0.1825
+before and 0.1600 afterward. On the fixture with calibrated forecasts at the
+two support points, the scores agree exactly. Real contract archives and
+fitted-step uncertainty remain outside this evaluation.
