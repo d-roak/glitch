@@ -5,7 +5,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use super::Viewer;
+use super::{HOST_MARKER, Viewer, html_text};
 
 const LIMIT: usize = 8192;
 const TIMEOUT: Duration = Duration::from_secs(2);
@@ -139,10 +139,15 @@ impl Viewer {
             );
         }
         match self.get(path) {
-            Some(body) => reply(output, "200 OK", "", body),
+            Some(body) => html_reply(output, expected_host, body),
             None => reply(output, "404 Not Found", "", "Page not found"),
         }
     }
+}
+
+fn html_reply(output: impl Write, host: &str, body: &str) -> io::Result<()> {
+    let host = format!("<span class=\"host\">{}</span>", html_text(host));
+    reply(output, "200 OK", "", &body.replacen(HOST_MARKER, &host, 1))
 }
 
 fn reply(mut output: impl Write, status: &str, headers: &str, body: &str) -> io::Result<()> {
@@ -150,7 +155,7 @@ fn reply(mut output: impl Write, status: &str, headers: &str, body: &str) -> io:
         output,
         "HTTP/1.1 {status}\r\n{headers}Content-Type: text/html; charset=utf-8\r\n\
          Content-Length: {}\r\nConnection: close\r\nCache-Control: no-store\r\n\
-         Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'\r\n\
+         Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'\r\n\
          X-Content-Type-Options: nosniff\r\n\r\n{body}",
         body.len()
     )
