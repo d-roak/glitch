@@ -298,20 +298,31 @@ fn feed_detail_exposes_measured_history_independent_of_coverage_period() -> Resu
     };
     let (code, body) = get("/api/feeds/base?period=2024-03");
     assert_eq!(code, 200);
-    let history = body["history"].as_array().ok_or("missing history")?;
-    assert_eq!(history.len(), 2);
+    let Some([retrieval, response]) = body
+        .get("history")
+        .and_then(serde_json::Value::as_array)
+        .map(Vec::as_slice)
+    else {
+        return Err("expected one retrieval and one age-only history sample".into());
+    };
     assert_eq!(
-        history[0],
-        serde_json::json!({
+        retrieval,
+        &serde_json::json!({
             "at_ms": retrieved_at_ms,
             "ingest_latency_ms": retrieved_at_ms - (start + 5) * 60_000,
             "data_age_seconds": (retrieved_at_ms - (start + 5) * 60_000) / 1000,
         })
     );
-    assert!(history[1]["ingest_latency_ms"].is_null());
+    assert_eq!(
+        response.get("ingest_latency_ms"),
+        Some(&serde_json::Value::Null)
+    );
     let (code, list) = get("/api/feeds?period=2024-03");
     assert_eq!(code, 200);
-    let feeds = list["feeds"].as_array().ok_or("missing feeds")?;
+    let feeds = list
+        .get("feeds")
+        .and_then(serde_json::Value::as_array)
+        .ok_or("missing feeds")?;
     assert!(!feeds.is_empty());
     assert!(feeds.iter().all(|feed| feed.get("history").is_none()));
     Ok(())
