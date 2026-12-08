@@ -5,6 +5,7 @@ mod coverage;
 mod custom_candles;
 mod freshness;
 mod http;
+mod markets;
 mod mock;
 mod queue;
 mod sandbox_runner;
@@ -212,6 +213,10 @@ fn main() -> Result<()> {
         root,
         queue,
         min_free_bytes: options.min_free_bytes,
+        markets: options
+            .mock
+            .then(markets::MarketData::from_env)
+            .transpose()?,
         mock: options.mock,
     });
     for index in 0..options.workers {

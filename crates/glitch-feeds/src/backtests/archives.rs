@@ -385,6 +385,7 @@ mod tests {
             queue: Queue::new(Connection::open_in_memory()?)?,
             root: root.path().into(),
             min_free_bytes: 0,
+            markets: None,
             mock: true,
         };
         let binance = crate::user_feeds::connectors(true);

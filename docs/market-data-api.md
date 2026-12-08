@@ -1,0 +1,58 @@
+# Market data API
+
+The feeds server exposes read-only JSON under `/api/markets` with its existing
+Host, Origin and proxy-token checks. Compose mock mode serves one synthetic
+`BTC-USD` comparison across Hyperliquid BTC perpetual, Binance BTCUSDC spot and
+Coinbase BTC-USD spot. The comparison uses a fixed synthetic USDC/USD ratio of 1.
+The catalog retains each native symbol, quote currency and instrument type.
+Every successful mock response carries `mock: true` and `label: "MOCK DATA"`.
+Real-mode discovery returns an empty catalog with `status: "not_supported"`.
+
+| GET path | Query | Response |
+| --- | --- | --- |
+| `/api/markets` | None | `markets[]` with `pair`, `base`, `quote` and `venues[]`. Each venue has `id`, `kind`, `symbol`, `instrument` and `native_quote_currency`. Includes `retention_ms`, `quote_sample_ms` and the comparison assumption. |
+| `/api/markets/{pair}/venues/{venue}/book` | None | `mid`, `imbalance`, `bids[]`, `asks[]`, `status`, `source_time_ms` and `time_basis`. Levels have `price`, `size` and `cumulative_size`. Imbalance is (total bid size − total ask size) divided by their sum. |
+| `/api/markets/{pair}/venues/{venue}/trades` | None | `trades[]`, up to 50 ascending rows with `id`, `source_time_ms`, aggressor `side`, `price` and `size`. |
+| `/api/markets/{pair}/venues/{venue}/candles` | `interval=5m\|15m\|1h\|4h` | `interval_ms` and ascending `candles[]` with `start_ms`, `end_ms`, `source_time_ms`, `open`, `high`, `low`, `close`, `volume` and `status`. Only complete, UTC-aligned buckets within retention are published. |
+| `/api/markets/{pair}/venues/{venue}/stats` | None | `mark`, `oracle`, `funding`, `open_interest`, `volume_24h`, `funding_countdown`. Each stat has `status`. Available stats carry `value`, `unit`, `source_time_ms` and `time_basis`. Countdown adds `next_funding_time_ms`. |
+| `/api/markets/{pair}/quotes` | Positive base `size` and `window=5m\|15m\|1h\|4h\|24h` | `pair`, `size`, `window_ms`, `reference_mid`, `venues[]` and `ranking[]`. A venue has `venue`, `fee` and ascending `points[]`. A point has `sample_time_ms`, `source_time_ms`, `time_basis`, `bid` and `ask`. Both sides have `status`. |
+| `/api/markets/{pair}/depth` | None | `pair`, `reference_mid` and `venues[]`. Venue rows have `venue`, `status`, `source_time_ms`, `time_basis`, `fee`, `bids[]` and `asks[]`. Levels carry `offset_bps`, `price` and `cumulative_size`. Depth represents displayed, pre-fee book liquidity. |
+
+Decimal prices, quantities, rates and basis points are JSON strings. Times are
+Unix milliseconds. The source time is the venue timestamp where the wire schema
+provides it. `time_basis: "receipt"` identifies synthetic receipt time on
+timestamp-free messages. Trades use venue event time and candle source time is
+the last included trade. Stats report a unit for each available value. The mock
+24-hour volume figures are standalone venue fixtures. The funding countdown is
+computed from the mock hourly schedule.
+
+Successful quote sides carry fee-adjusted `price` and `gross_price` as
+volume-weighted quote currency per base unit. A side with insufficient book size
+reports `insufficient_depth` and `available_size`. It omits both prices. Fees
+assume quote-currency taker charges on both sides. Set
+`GLITCH_MARKET_MOCK_TAKER_BPS=4.5,10,60` in Hyperliquid, Binance, Coinbase order
+to override the demo values. These are configurable assumptions for mock data.
+The ranking includes only venues with two current, complete quotes at the
+requested size. Each row gives the source time, fee-adjusted bid and ask, their
+signed offsets from the reference, and `spread_bps`, sorted narrowest first.
+The reference for quotes and depth is the Coinbase top-of-book midpoint, with
+its venue, price, timestamp, time basis and status. Depth offsets are signed as
+`10,000 × (level price − reference) / reference`. Cumulative size starts at each
+venue's best price.
+
+Mock history is generated for one-minute samples inside a rolling 24-hour
+window. Each venue contributes one parsed trade per minute. Polls within the same
+minute see the same book, trades and candles. The countdown follows server time.
+The server stores no mock market samples on disk and materializes at most 1,440
+points per venue per quote request. Consumers can render unavailable values as
+gaps. Statuses include `ok`, `stale` (current observation more than two minutes
+old), `missing`, `not_supported` (such as funding for spot) and
+`insufficient_depth`. Unknown markets or venues return 404. Unsupported query
+parameters return 400.
+
+The wire fixtures use [Hyperliquid WebSocket subscriptions](https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/api/websocket/subscriptions),
+[Binance Spot WebSocket streams](https://developers.binance.com/en/docs/catalog/core-trading-spot-trading/api/ws-streams/~)
+and [Coinbase Exchange WebSocket channels](https://docs.cdp.coinbase.com/exchange/websocket-feed/channels).
+Venue kinds in the shared contract are `clob`, `amm` and `pamm`. This implementation
+publishes `clob` venues. Connector and dashboard integration are tracked in #607
+and #608.

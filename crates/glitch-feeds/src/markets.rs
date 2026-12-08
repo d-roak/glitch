@@ -1,0 +1,560 @@
+use std::cmp::Ordering;
+
+use glitch_num::{Dec, RoundingMode};
+use serde::Serialize;
+use serde_json::{Value, json};
+
+use crate::{
+    Result,
+    http::{Response, error},
+};
+
+mod wire;
+
+const MINUTE: i64 = 60_000;
+const RETENTION: i64 = 24 * 60 * MINUTE;
+const STALE_AFTER: i64 = 2 * MINUTE;
+const ROUND: RoundingMode = RoundingMode::HalfEven;
+const VENUES: [Venue; 3] = [Venue::Hyperliquid, Venue::Binance, Venue::Coinbase];
+
+#[derive(Clone, Copy)]
+enum Venue {
+    Hyperliquid,
+    Binance,
+    Coinbase,
+}
+
+impl Venue {
+    fn id(self) -> &'static str {
+        match self {
+            Self::Hyperliquid => "hyperliquid",
+            Self::Binance => "binance",
+            Self::Coinbase => "coinbase",
+        }
+    }
+
+    fn symbol(self) -> &'static str {
+        match self {
+            Self::Hyperliquid => "BTC",
+            Self::Binance => "BTCUSDC",
+            Self::Coinbase => "BTC-USD",
+        }
+    }
+
+    fn metadata(self) -> Value {
+        let (instrument, quote_currency) = match self {
+            Self::Hyperliquid => ("perpetual", "USD"),
+            Self::Binance => ("spot", "USDC"),
+            Self::Coinbase => ("spot", "USD"),
+        };
+        json!({
+            "id": self.id(), "kind": "clob", "symbol": self.symbol(),
+            "instrument": instrument, "native_quote_currency": quote_currency,
+        })
+    }
+}
+
+/// Mock configuration is read once before the server starts.
+pub(crate) struct MarketData {
+    fees: [Dec; 3],
+}
+
+impl MarketData {
+    pub(crate) fn from_env() -> Result<Self> {
+        Self::with_fees(
+            &std::env::var("GLITCH_MARKET_MOCK_TAKER_BPS").or_else(|failure| match failure {
+                std::env::VarError::NotPresent => Ok("4.5,10,60".to_owned()),
+                other => Err(other),
+            })?,
+        )
+    }
+
+    fn with_fees(raw: &str) -> Result<Self> {
+        let ceiling = Dec::parse("1000")?;
+        let fees = raw
+            .split(',')
+            .map(|field| {
+                decimal(field)
+                    .filter(|value| {
+                        !field.starts_with('-') && value.compare(&ceiling) != Ordering::Greater
+                    })
+                    .ok_or("mock taker fees must be decimals from 0 to 1000 bps")
+            })
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        Ok(Self {
+            fees: fees
+                .try_into()
+                .map_err(|_| "expected three mock taker fees")?,
+        })
+    }
+
+    pub(crate) fn route(&self, path: &str, query: &str, now: i64) -> Result<Response> {
+        let tail = path
+            .strip_prefix("/api/markets")
+            .ok_or("invalid market prefix")?;
+        if tail.is_empty() {
+            if !query.is_empty() {
+                return Ok(error(400, "markets does not accept query parameters"));
+            }
+            return Ok(mock_response(json!({
+                "markets": [{"pair": "BTC-USD", "base": "BTC", "quote": "USD",
+                    "venues": VENUES.map(Venue::metadata)}],
+                "retention_ms": RETENTION, "quote_sample_ms": MINUTE,
+                "comparison": "synthetic USD; mock Binance USDC valued at 1 USD; spot and perpetual are distinct instruments",
+            })));
+        }
+
+        let route = tail.strip_prefix('/').unwrap_or(tail);
+        let segments: Vec<_> = route.split('/').collect();
+        let latest = now / MINUTE * MINUTE;
+        let result = match segments.as_slice() {
+            ["BTC-USD", "quotes"] => {
+                let Some((size, window)) = quote_query(query) else {
+                    return Ok(error(
+                        400,
+                        "expected positive size in BTC and window=5m,15m,1h,4h,24h",
+                    ));
+                };
+                self.quotes(now, latest, size, window)?
+            }
+            ["BTC-USD", "depth"] if query.is_empty() => self.depth(now, latest)?,
+            ["BTC-USD", "venues", venue, resource] => {
+                let Some(venue) = VENUES.into_iter().find(|item| item.id() == *venue) else {
+                    return Ok(error(404, "unknown market venue"));
+                };
+                match *resource {
+                    "book" if query.is_empty() => wire::book(venue, latest)?.view(now)?,
+                    "stats" if query.is_empty() => wire::stats(venue, latest, now)?,
+                    "trades" if query.is_empty() => trades(venue, latest)?,
+                    "candles" => {
+                        let Some(interval) =
+                            query.strip_prefix("interval=").and_then(candle_interval)
+                        else {
+                            return Ok(error(400, "expected interval=5m,15m,1h,4h"));
+                        };
+                        candles(venue, latest, interval)?
+                    }
+                    "book" | "stats" | "trades" => {
+                        return Ok(error(400, "resource does not accept query parameters"));
+                    }
+                    _ => return Ok(error(404, "unknown market resource")),
+                }
+            }
+            ["BTC-USD", "depth"] => {
+                return Ok(error(400, "depth does not accept query parameters"));
+            }
+            _ => return Ok(error(404, "unknown market route")),
+        };
+        Ok(mock_response(result))
+    }
+
+    fn quotes(&self, now: i64, latest: i64, size: Dec, window: i64) -> Result<Value> {
+        let reference = wire::book(Venue::Coinbase, latest)?;
+        let mid = reference.mid()?;
+        let mut venues = Vec::new();
+        let mut ranking = Vec::new();
+        for (venue, fee) in VENUES.into_iter().zip(self.fees) {
+            let buy = fee_multiplier(fee, true)?;
+            let sell = fee_multiplier(fee, false)?;
+            let mut points = Vec::new();
+            for time in sample_times(latest, window) {
+                let book = wire::book(venue, time)?;
+                let status =
+                    freshness(book.source_time_ms, if time == latest { now } else { time });
+                let (bid, ask) = if status == "ok" {
+                    (
+                        quote(&book.bids, size, sell)?,
+                        quote(&book.asks, size, buy)?,
+                    )
+                } else {
+                    (Quote::Unavailable(status), Quote::Unavailable(status))
+                };
+                if time == latest
+                    && let (Quote::Priced { net: bid, .. }, Quote::Priced { net: ask, .. }) =
+                        (&bid, &ask)
+                    && freshness(reference.source_time_ms, now) == "ok"
+                {
+                    let spread = offset_bps(ask.checked_sub(bid)?, mid)?;
+                    ranking.push((
+                        spread,
+                        json!({
+                            "venue": venue.id(), "source_time_ms": book.source_time_ms,
+                            "bid": text(*bid), "ask": text(*ask),
+                            "bid_bps": text(offset_bps(bid.checked_sub(&mid)?, mid)?),
+                            "ask_bps": text(offset_bps(ask.checked_sub(&mid)?, mid)?),
+                            "spread_bps": text(spread),
+                        }),
+                    ));
+                }
+                points.push(json!({
+                    "sample_time_ms": time, "source_time_ms": book.source_time_ms,
+                    "time_basis": book.time_basis, "bid": bid.view(), "ask": ask.view(),
+                }));
+            }
+            venues.push(json!({"venue": venue.id(), "fee": fee_label(fee), "points": points}));
+        }
+        ranking.sort_by(|(left, _), (right, _)| left.compare(right));
+        let ranking: Vec<_> = ranking.into_iter().map(|(_, row)| row).collect();
+        Ok(json!({
+            "pair": "BTC-USD", "size": text(size), "window_ms": window,
+            "reference_mid": reference_view(&reference, mid, now), "venues": venues, "ranking": ranking,
+        }))
+    }
+
+    fn depth(&self, now: i64, latest: i64) -> Result<Value> {
+        let reference = wire::book(Venue::Coinbase, latest)?;
+        let mid = reference.mid()?;
+        let mut venues = Vec::new();
+        for (venue, fee) in VENUES.into_iter().zip(self.fees) {
+            let book = wire::book(venue, latest)?;
+            venues.push(json!({
+                "venue": venue.id(), "source_time_ms": book.source_time_ms,
+                "status": freshness(book.source_time_ms, now), "time_basis": book.time_basis,
+                "fee": fee_label(fee),
+                "bids": depth_levels(&book.bids, mid)?, "asks": depth_levels(&book.asks, mid)?,
+            }));
+        }
+        Ok(
+            json!({"pair": "BTC-USD", "reference_mid": reference_view(&reference, mid, now), "venues": venues}),
+        )
+    }
+}
+
+fn reference_view(book: &Book, mid: Dec, now: i64) -> Value {
+    json!({
+        "venue": "coinbase", "price": text(mid), "source_time_ms": book.source_time_ms,
+        "time_basis": book.time_basis, "status": freshness(book.source_time_ms, now),
+    })
+}
+
+fn mock_response(mut value: Value) -> Response {
+    if let Some(fields) = value.as_object_mut() {
+        drop(fields.insert("mock".into(), json!(true)));
+        drop(fields.insert("label".into(), json!("MOCK DATA")));
+    }
+    (200, value)
+}
+
+fn candle_interval(raw: &str) -> Option<i64> {
+    match raw {
+        "5m" => Some(5 * MINUTE),
+        "15m" => Some(15 * MINUTE),
+        "1h" => Some(60 * MINUTE),
+        "4h" => Some(240 * MINUTE),
+        _ => None,
+    }
+}
+
+fn quote_query(query: &str) -> Option<(Dec, i64)> {
+    let (mut size, mut window) = (None, None);
+    for field in query.split('&') {
+        match field.split_once('=')? {
+            ("size", value) if size.is_none() => size = Some(positive(value)?),
+            ("window", value) if window.is_none() => {
+                window = Some(if value == "24h" {
+                    RETENTION
+                } else {
+                    candle_interval(value)?
+                });
+            }
+            _ => return None,
+        }
+    }
+    Some((size?, window?))
+}
+
+fn decimal(raw: &str) -> Option<Dec> {
+    let digits = raw.strip_prefix('-').unwrap_or(raw);
+    let (whole, fraction) = digits.split_once('.').unwrap_or((digits, ""));
+    if whole.is_empty()
+        || whole.len() > 14
+        || fraction.len() > 8
+        || digits.ends_with('.')
+        || !whole
+            .bytes()
+            .chain(fraction.bytes())
+            .all(|byte| byte.is_ascii_digit())
+    {
+        return None;
+    }
+    Dec::parse(raw).ok()
+}
+
+fn positive(raw: &str) -> Option<Dec> {
+    let zero = Dec::parse("0").ok()?;
+    decimal(raw).filter(|value| value.compare(&zero) == Ordering::Greater)
+}
+
+fn min(left: Dec, right: Dec) -> Dec {
+    if left.compare(&right) == Ordering::Greater {
+        right
+    } else {
+        left
+    }
+}
+
+fn max(left: Dec, right: Dec) -> Dec {
+    if left.compare(&right) == Ordering::Less {
+        right
+    } else {
+        left
+    }
+}
+
+fn text(value: Dec) -> String {
+    value.to_canonical_string()
+}
+
+fn sample_times(latest: i64, window: i64) -> impl Iterator<Item = i64> {
+    let first = (latest - window + MINUTE).max(0);
+    (0..=((latest - first) / MINUTE)).map(move |index| first + index * MINUTE)
+}
+
+fn freshness(source: i64, now: i64) -> &'static str {
+    match now.checked_sub(source) {
+        Some(0..=STALE_AFTER) => "ok",
+        Some(age) if age > STALE_AFTER => "stale",
+        _ => "missing",
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Level {
+    price: Dec,
+    size: Dec,
+}
+
+impl Level {
+    fn parse(price: &str, size: &str) -> Result<Self> {
+        Ok(Self {
+            price: positive(price).ok_or("invalid market price")?,
+            size: positive(size).ok_or("invalid market size")?,
+        })
+    }
+}
+
+struct Book {
+    source_time_ms: i64,
+    time_basis: &'static str,
+    bids: Vec<Level>,
+    asks: Vec<Level>,
+}
+
+impl Book {
+    fn new(
+        source_time_ms: i64,
+        time_basis: &'static str,
+        bids: Vec<Level>,
+        asks: Vec<Level>,
+    ) -> Result<Self> {
+        if source_time_ms < 0
+            || !(1..=100).contains(&bids.len())
+            || !(1..=100).contains(&asks.len())
+            || !bids.windows(2).all(
+                |pair| matches!(pair, [a, b] if a.price.compare(&b.price) == Ordering::Greater),
+            )
+            || !asks
+                .windows(2)
+                .all(|pair| matches!(pair, [a, b] if a.price.compare(&b.price) == Ordering::Less))
+            || !matches!((bids.first(), asks.first()), (Some(bid), Some(ask)) if bid.price.compare(&ask.price) == Ordering::Less)
+        {
+            return Err("invalid or crossed order book".into());
+        }
+        Ok(Self {
+            source_time_ms,
+            time_basis,
+            bids,
+            asks,
+        })
+    }
+
+    fn mid(&self) -> Result<Dec> {
+        let bid = self.bids.first().ok_or("missing bid")?;
+        let ask = self.asks.first().ok_or("missing ask")?;
+        Ok(bid
+            .price
+            .checked_add(&ask.price)?
+            .div_round(&Dec::parse("2")?, -9, ROUND)?)
+    }
+
+    fn view(&self, now: i64) -> Result<Value> {
+        let (bids, bid_total) = book_levels(&self.bids)?;
+        let (asks, ask_total) = book_levels(&self.asks)?;
+        let imbalance = bid_total.checked_sub(&ask_total)?.div_round(
+            &bid_total.checked_add(&ask_total)?,
+            -6,
+            ROUND,
+        )?;
+        Ok(json!({
+            "status": freshness(self.source_time_ms, now), "source_time_ms": self.source_time_ms,
+            "time_basis": self.time_basis, "mid": text(self.mid()?), "imbalance": text(imbalance),
+            "bids": bids, "asks": asks,
+        }))
+    }
+}
+
+fn book_levels(levels: &[Level]) -> Result<(Vec<Value>, Dec)> {
+    let mut total = Dec::parse("0")?;
+    let mut rows = Vec::with_capacity(levels.len());
+    for level in levels {
+        total = total.checked_add(&level.size)?;
+        rows.push(json!({"price": text(level.price), "size": text(level.size), "cumulative_size": text(total)}));
+    }
+    Ok((rows, total))
+}
+
+fn fee_multiplier(fee: Dec, buy: bool) -> Result<Dec> {
+    let rate = fee.div_round(&Dec::parse("10000")?, -12, ROUND)?;
+    let one = Dec::parse("1")?;
+    Ok(if buy {
+        one.checked_add(&rate)?
+    } else {
+        one.checked_sub(&rate)?
+    })
+}
+
+fn fee_label(fee: Dec) -> Value {
+    json!({"kind": "assumed_quote_currency_taker_fee", "bps": text(fee), "label": "MOCK assumption"})
+}
+
+enum Quote {
+    Priced { net: Dec, gross: Dec },
+    Insufficient(Dec),
+    Unavailable(&'static str),
+}
+
+impl Quote {
+    fn view(&self) -> Value {
+        match *self {
+            Self::Priced { net, gross } => json!({
+                "status": "ok", "price": text(net), "gross_price": text(gross),
+            }),
+            Self::Insufficient(size) => json!({
+                "status": "insufficient_depth", "available_size": text(size),
+            }),
+            Self::Unavailable(status) => json!({"status": status}),
+        }
+    }
+}
+
+fn quote(levels: &[Level], size: Dec, fee: Dec) -> Result<Quote> {
+    let zero = Dec::parse("0")?;
+    let mut remaining = size;
+    let mut notional = zero;
+    for level in levels {
+        let take = min(remaining, level.size);
+        notional = notional.checked_add(&take.mul_round(&level.price, -16, ROUND)?)?;
+        remaining = remaining.checked_sub(&take)?;
+        if remaining.compare(&zero) == Ordering::Equal {
+            let net = notional.mul_round(&fee, -28, ROUND)?;
+            return Ok(Quote::Priced {
+                net: net.div_round(&size, -8, ROUND)?,
+                gross: notional.div_round(&size, -8, ROUND)?,
+            });
+        }
+    }
+    Ok(Quote::Insufficient(size.checked_sub(&remaining)?))
+}
+
+fn offset_bps(delta: Dec, mid: Dec) -> Result<Dec> {
+    Ok(delta
+        .mul_round(&Dec::parse("10000")?, -9, ROUND)?
+        .div_round(&mid, -6, ROUND)?)
+}
+
+fn depth_levels(levels: &[Level], mid: Dec) -> Result<Vec<Value>> {
+    let mut total = Dec::parse("0")?;
+    levels.iter().map(|level| {
+        total = total.checked_add(&level.size)?;
+        let offset = offset_bps(level.price.checked_sub(&mid)?, mid)?;
+        Ok(json!({"offset_bps": text(offset), "price": text(level.price), "cumulative_size": text(total)}))
+    }).collect()
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Side {
+    Buy,
+    Sell,
+}
+
+struct Trade {
+    id: i64,
+    source_time_ms: i64,
+    side: Side,
+    level: Level,
+}
+
+fn trades(venue: Venue, latest: i64) -> Result<Value> {
+    let rows = sample_times(latest, 50 * MINUTE)
+        .map(|time| {
+            let trade = wire::trade(venue, time)?;
+            Ok(json!({
+                "id": trade.id.to_string(), "source_time_ms": trade.source_time_ms, "side": trade.side,
+                "price": text(trade.level.price), "size": text(trade.level.size),
+            }))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok(json!({"trades": rows}))
+}
+
+struct Candle {
+    start: i64,
+    first: Level,
+    last: Level,
+    high: Dec,
+    low: Dec,
+    volume: Dec,
+    source_time_ms: i64,
+}
+
+impl Candle {
+    fn new(start: i64, trade: &Trade) -> Self {
+        Self {
+            start,
+            first: trade.level,
+            last: trade.level,
+            high: trade.level.price,
+            low: trade.level.price,
+            volume: trade.level.size,
+            source_time_ms: trade.source_time_ms,
+        }
+    }
+
+    fn add(&mut self, trade: &Trade) -> Result<()> {
+        self.last = trade.level;
+        self.high = max(self.high, trade.level.price);
+        self.low = min(self.low, trade.level.price);
+        self.volume = self.volume.checked_add(&trade.level.size)?;
+        self.source_time_ms = trade.source_time_ms;
+        Ok(())
+    }
+
+    fn view(&self, interval: i64) -> Value {
+        json!({
+            "start_ms": self.start, "end_ms": self.start + interval,
+            "source_time_ms": self.source_time_ms, "open": text(self.first.price),
+            "high": text(self.high), "low": text(self.low), "close": text(self.last.price),
+            "volume": text(self.volume), "status": "ok",
+        })
+    }
+}
+
+fn candles(venue: Venue, latest: i64, interval: i64) -> Result<Value> {
+    let first = (latest - RETENTION + MINUTE).max(0);
+    let start = (first + interval - 1) / interval * interval;
+    let end = latest / interval * interval;
+    let mut rows = Vec::new();
+    for index in 0..((end - start) / interval) {
+        let bucket = start + index * interval;
+        let mut candle = Candle::new(bucket, &wire::trade(venue, bucket)?);
+        for minute in 1..(interval / MINUTE) {
+            candle.add(&wire::trade(venue, bucket + minute * MINUTE)?)?;
+        }
+        rows.push(candle.view(interval));
+    }
+    Ok(json!({"interval_ms": interval, "candles": rows}))
+}
+
+#[cfg(test)]
+mod tests;

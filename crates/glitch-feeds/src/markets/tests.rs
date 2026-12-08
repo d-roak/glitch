@@ -1,0 +1,177 @@
+#![allow(clippy::indexing_slicing)]
+
+use super::*;
+
+const NOW: i64 = 1_800_000_012_345;
+
+fn mock() -> Result<MarketData> {
+    MarketData::with_fees("4.5,10,60")
+}
+
+#[test]
+fn quote_walks_levels_and_charges_the_fee_on_each_side() -> Result<()> {
+    let levels = [Level::parse("100", "0.5")?, Level::parse("110", "1")?];
+    let size = Dec::parse("1")?;
+    let bps = Dec::parse("100")?;
+    let ask = quote(&levels, size, fee_multiplier(bps, true)?)?.view();
+    let bid = quote(&levels, size, fee_multiplier(bps, false)?)?.view();
+    assert_eq!(ask["gross_price"], "105.00000000");
+    assert_eq!(ask["price"], "106.05000000");
+    assert_eq!(bid["price"], "103.95000000");
+    let unavailable = quote(&levels, Dec::parse("2")?, fee_multiplier(bps, true)?)?.view();
+    assert_eq!(
+        unavailable,
+        json!({"status": "insufficient_depth", "available_size": "1.5"})
+    );
+    Ok(())
+}
+
+#[test]
+fn market_routes_return_bounded_repeatable_venue_samples() -> Result<()> {
+    let market = mock()?;
+    let (_, catalog) = market.route("/api/markets", "", NOW)?;
+    assert_eq!(catalog["label"], "MOCK DATA");
+    assert_eq!(
+        catalog["markets"][0]["venues"].as_array().map(Vec::len),
+        Some(3)
+    );
+    let path = "/api/markets/BTC-USD/quotes";
+    let query = "size=0.1&window=24h";
+    let (code, response) = market.route(path, query, NOW)?;
+    assert_eq!(code, 200);
+    assert_eq!(response, market.route(path, query, NOW + 1000)?.1);
+    let series = response["venues"]
+        .as_array()
+        .ok_or("missing quote venues")?;
+    for venue in series {
+        let points = venue["points"].as_array().ok_or("missing quote points")?;
+        assert_eq!(points.len(), 1440);
+        assert_eq!(points[0]["sample_time_ms"], (NOW / MINUTE - 1439) * MINUTE);
+        assert_eq!(points[1439]["source_time_ms"], NOW / MINUTE * MINUTE);
+        assert_eq!(points[1439]["bid"]["status"], "ok");
+    }
+    assert_eq!(response["ranking"][0]["venue"], "hyperliquid");
+    assert_eq!(response["reference_mid"]["venue"], "coinbase");
+    let (_, unavailable) = market.route(path, "size=9&window=5m", NOW)?;
+    assert_eq!(unavailable["ranking"], json!([]));
+    assert_eq!(
+        unavailable["venues"][0]["points"][0]["ask"]["status"],
+        "insufficient_depth"
+    );
+    Ok(())
+}
+
+#[test]
+fn venue_routes_share_trade_clock_and_expose_depth_and_unsupported_stats() -> Result<()> {
+    let market = mock()?;
+    let latest = NOW / MINUTE * MINUTE;
+    for venue in VENUES {
+        let path = format!("/api/markets/BTC-USD/venues/{}", venue.id());
+        let (_, book) = market.route(&format!("{path}/book"), "", NOW)?;
+        assert_eq!(book["source_time_ms"], latest);
+        assert_eq!(book["bids"][0]["cumulative_size"], "0.25");
+        assert_eq!(book["bids"][1]["cumulative_size"], "0.60");
+        let (_, trades) = market.route(&format!("{path}/trades"), "", NOW)?;
+        assert_eq!(trades["trades"][49]["source_time_ms"], latest);
+        let (_, candles) = market.route(&format!("{path}/candles"), "interval=5m", NOW)?;
+        let rows = candles["candles"].as_array().ok_or("missing candles")?;
+        let last = rows.last().ok_or("missing last candle")?;
+        assert!(rows.len() <= 288);
+        assert_eq!(last["end_ms"], latest / (5 * MINUTE) * 5 * MINUTE);
+        let start = last["start_ms"].as_i64().ok_or("missing candle start")?;
+        assert_eq!(last["open"], text(wire::trade(venue, start)?.level.price));
+        assert_eq!(last["source_time_ms"], start + 4 * MINUTE);
+        let (_, stats) = market.route(&format!("{path}/stats"), "", NOW)?;
+        assert_eq!(stats["volume_24h"]["source_time_ms"], latest);
+        if matches!(venue, Venue::Hyperliquid) {
+            assert_eq!(stats["funding_countdown"]["source_time_ms"], NOW);
+        } else {
+            assert_eq!(stats["funding"], json!({"status": "not_supported"}));
+        }
+    }
+    let (_, depth) = market.route("/api/markets/BTC-USD/depth", "", NOW)?;
+    let coinbase = &depth["venues"][2];
+    assert!(
+        coinbase["bids"][0]["offset_bps"]
+            .as_str()
+            .is_some_and(|offset| offset.starts_with('-'))
+    );
+    assert_eq!(coinbase["asks"][1]["cumulative_size"], "0.60");
+    assert_eq!(
+        wire::book(Venue::Coinbase, latest)?.view(latest + STALE_AFTER + 1)?["status"],
+        "stale"
+    );
+    assert_eq!(
+        wire::book(Venue::Coinbase, latest)?.view(latest - 1)?["status"],
+        "missing"
+    );
+    Ok(())
+}
+
+#[test]
+fn rejects_bad_parameters_and_unconfigured_venues() -> Result<()> {
+    for invalid in ["4.5,10", "0,0,-1", "0,0,1000.00000001", "0,0,1e2"] {
+        assert!(MarketData::with_fees(invalid).is_err());
+    }
+    let market = mock()?;
+    for invalid in [
+        "size=0&window=5m",
+        "size=1e2&window=5m",
+        "size=1&window=1y",
+        "size=1&size=2&window=5m",
+        "size=1&window=5m&extra=1",
+        "size=999999999999999999999999&window=5m",
+    ] {
+        assert_eq!(
+            market.route("/api/markets/BTC-USD/quotes", invalid, NOW)?.0,
+            400
+        );
+    }
+    assert_eq!(
+        market
+            .route("/api/markets/BTC-USD/venues/uniswap/book", "", NOW)?
+            .0,
+        404
+    );
+    assert_eq!(
+        market
+            .route(
+                "/api/markets/BTC-USD/venues/coinbase/candles",
+                "interval=999h",
+                NOW
+            )?
+            .0,
+        400
+    );
+    Ok(())
+}
+
+#[test]
+fn http_uses_shared_access_checks_and_disables_market_sources_outside_mock() -> Result<()> {
+    use crate::{Queue, Registry, http::Api};
+    let mut api = Api {
+        registry: Registry::parse(include_str!("../../../../config/data-feeds.toml"))?,
+        root: std::path::PathBuf::new(),
+        queue: Queue::new(rusqlite::Connection::open_in_memory()?)?,
+        min_free_bytes: 0,
+        mock: false,
+        markets: None,
+    };
+    let get = "GET /api/markets HTTP/1.1\r\nHost: localhost";
+    assert_eq!(
+        api.respond(get, b"", "localhost"),
+        (
+            200,
+            json!({"markets": [], "mock": false, "status": "not_supported"})
+        )
+    );
+    api.mock = true;
+    api.markets = Some(mock()?);
+    assert_eq!(api.respond(get, b"", "localhost").1["label"], "MOCK DATA");
+    assert_eq!(api.respond(get, b"", "different-host").0, 403);
+    let cross_origin = format!("{get}\r\nOrigin: https://other.example");
+    assert_eq!(api.respond(&cross_origin, b"", "localhost").0, 403);
+    let post = "POST /api/markets HTTP/1.1\r\nHost: localhost\r\nOrigin: http://localhost";
+    assert_eq!(api.respond(post, b"", "localhost").0, 405);
+    Ok(())
+}

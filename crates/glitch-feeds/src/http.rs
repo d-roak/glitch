@@ -30,6 +30,7 @@ pub(crate) struct Api {
     pub queue: Queue,
     pub min_free_bytes: u64,
     pub mock: bool,
+    pub markets: Option<crate::markets::MarketData>,
 }
 
 pub(crate) type Response = (u16, Value);
@@ -214,6 +215,19 @@ impl Api {
             return error(400, "invalid body length");
         }
         let (path, query) = header.target.split_once('?').unwrap_or((header.target, ""));
+        if path == "/api/markets" || path.starts_with("/api/markets/") {
+            if header.method != "GET" || !body.is_empty() {
+                return error(405, "market routes are read-only");
+            }
+            return match &self.markets {
+                Some(markets) => internal(now_ms().and_then(|now| markets.route(path, query, now))),
+                None if path == "/api/markets" && query.is_empty() => (
+                    200,
+                    json!({"markets": [], "mock": false, "status": "not_supported"}),
+                ),
+                None => error(404, "market data source is not enabled"),
+            };
+        }
         if research_path(path) {
             if matches!(header.method, "POST" | "PUT")
                 && !path.ends_with("/cancel")
@@ -1180,6 +1194,7 @@ mod serving_tests {
             root: PathBuf::new(),
             queue: Queue::new(rusqlite::Connection::open_in_memory()?)?,
             min_free_bytes: 0,
+            markets: None,
             mock: false,
         };
         let access = Access::new("127.0.0.1:8080".parse()?, &["glitch.droak.sh".into()], None);
@@ -1218,6 +1233,7 @@ mod serving_tests {
             root: root.path().into(),
             queue: Queue::new(rusqlite::Connection::open_in_memory()?)?,
             min_free_bytes: 0,
+            markets: None,
             mock: false,
         };
         let access = Access::new("127.0.0.1:8080".parse()?, &["glitch.droak.sh".into()], None);
