@@ -1,6 +1,7 @@
 //! Research metrics and statistical diagnostics.
 
 pub mod permutation;
+pub mod predictive_gate;
 pub mod scoring;
 mod sharpe;
 pub mod stability;

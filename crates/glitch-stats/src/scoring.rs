@@ -144,7 +144,7 @@ pub struct IsotonicBlock {
     pub count: usize,
 }
 
-fn probability(p: f64) -> Result<(), ScoreError> {
+pub(crate) fn probability(p: f64) -> Result<(), ScoreError> {
     if (0.0..=1.0).contains(&p) {
         Ok(())
     } else {
@@ -274,12 +274,20 @@ fn negative_log(mut p: f64) -> f64 {
     f64::from(shifts) * std::f64::consts::LN_2 - 2.0 * sum
 }
 
+pub(crate) fn brier(p: f64, outcome: bool) -> f64 {
+    square(p - f64::from(u8::from(outcome)))
+}
+
+pub(crate) fn log_loss(p: f64, outcome: bool) -> f64 {
+    let clipped = p.clamp(EPSILON, 1.0 - EPSILON);
+    negative_log(if outcome { clipped } else { 1.0 - clipped })
+}
+
 fn losses(pairs: impl Iterator<Item = (f64, bool)>, count: usize) -> Losses {
     let mut losses = Losses::default();
     for (p, outcome) in pairs {
-        losses.brier += square(p - f64::from(u8::from(outcome)));
-        let clipped = p.clamp(EPSILON, 1.0 - EPSILON);
-        losses.log_loss += negative_log(if outcome { clipped } else { 1.0 - clipped });
+        losses.brier += brier(p, outcome);
+        losses.log_loss += log_loss(p, outcome);
     }
     losses.brier /= count as f64;
     losses.log_loss /= count as f64;
