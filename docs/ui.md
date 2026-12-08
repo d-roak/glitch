@@ -49,3 +49,42 @@ the close of the newest bucket in that window. Repeated and older windows do
 not add dots. With earlier ledger evidence, the chart can show age at the start
 of the range, and it shows age at response time without inventing latency
 samples. Archive-only feeds with no fetch ledger have no chart history.
+
+## Markets
+
+Data → Markets reads the same-origin market catalog. A pair opens the venue
+comparison, and a venue opens its candle and liquidity view. The CLOB panel
+groups displayed price levels away from the raw top of book. Its mid and size
+imbalance use the ungrouped snapshot. Pool views consume quoted sizes and
+sampled depth. The frontend does not infer a pool curve.
+
+TradingView Lightweight Charts™ is bundled locally and loaded on demand
+(Apache-2.0). Copyright © 2025 [TradingView, Inc.](https://www.tradingview.com/).
+The candle panel displays the attribution. See the [upstream NOTICE](https://github.com/tradingview/lightweight-charts/blob/v5.0.9/NOTICE).
+
+### Market API integration
+
+The UI adapter in `web/src/markets/api.ts` defines the response shape used by
+the browser tests while the feeds API is developed in #606 and the AMM/pAMM
+adapters in #607. Verify the actual response shapes and units before claiming
+end-to-end integration. The dashboard has no fixture fallback.
+
+- `GET /api/markets` returns `{mock,pairs}`. A pair has `id,label,base,quote,venues`.
+  Each venue has `id,name,kind`. Route IDs use letters, digits, dot, underscore
+  and hyphen, start with a letter or digit and are at most 128 characters.
+- Other endpoints return `{mock,status,source_time_ms,data}`. Source times use
+  UTC epoch milliseconds. Status is `ok`, `stale`, `missing`, or
+  `not_supported`. Missing or unsupported responses carry null data. For
+  order-book levels, the enclosing snapshot supplies the common source time.
+- Venue `/stats` returns individual timestamped values or null. Funding is a
+  fraction, next funding an epoch timestamp, mark and oracle in quote currency
+  per base unit, and 24-hour volume and open interest in quote currency.
+  `/candles?interval=` returns timestamped OHLC and nullable base volume.
+  `/trades` returns timestamped prices, base sizes and buy/sell sides.
+  Venue `/book` returns bids and asks for a CLOB, and size/bid/ask quotes with
+  their source times for AMMs and pAMMs.
+- Pair `/quotes?size=&window=` takes quote-currency size and a window in seconds.
+  Each venue returns a fee label and timestamped samples with raw and
+  reference-relative bps prices. Unavailable samples break chart lines.
+  Ranking uses the latest sample only. Pair `/depth` returns cumulative
+  base size by bps offset, with a timed reference mid and per-venue status.

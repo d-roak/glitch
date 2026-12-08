@@ -37,5 +37,5 @@ export function containerRoute(path: string) {
 }
 
 export const dataTabs = [
-  ["feeds", "Feeds"], ["archive", "Archive"], ["jobs", "Jobs"], ["quality", "Quality"],
+  ["feeds", "Feeds"], ["markets", "Markets"], ["archive", "Archive"], ["jobs", "Jobs"], ["quality", "Quality"],
 ] as const
