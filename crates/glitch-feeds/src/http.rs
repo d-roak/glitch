@@ -243,6 +243,13 @@ impl Api {
                 body,
             ));
         }
+        if header.method == "GET" && header.target == "/api/connectors/evm/mock-quotes" {
+            return if self.mock {
+                crate::evm_quotes::mock_quotes()
+            } else {
+                error(404, "EVM quote fixture requires mock mode")
+            };
+        }
         let feed_path = path.strip_prefix("/api/feeds/");
         let dataset_path = path.strip_prefix("/api/datasets/");
         let result = match header.method {

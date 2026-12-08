@@ -1865,3 +1865,31 @@ fn create_feed_batch_rolls_back_invalid_conflicting_and_over_capacity_requests()
     assert_eq!(api.queue.user_feeds()?.len(), 16);
     Ok(())
 }
+
+#[test]
+fn evm_quote_fixture_requires_mock_mode_and_authorized_origin() -> Result<()> {
+    let mut api = Api {
+        registry: Registry::parse(REGISTRY)?,
+        root: PathBuf::new(),
+        queue: Queue::new(Connection::open_in_memory()?)?,
+        min_free_bytes: 0,
+        mock: false,
+    };
+    let get = |api: &Api, origin| {
+        api.respond(
+            &format!(
+                "GET /api/connectors/evm/mock-quotes HTTP/1.1\r\nHost: local\r\nOrigin: {origin}"
+            ),
+            b"",
+            "local",
+        )
+    };
+    assert_eq!(get(&api, "http://local").0, 404);
+    api.mock = true;
+    assert_eq!(get(&api, "https://other.invalid").0, 403);
+    let (code, response) = get(&api, "http://local");
+    assert_eq!(code, 200);
+    assert_eq!(response.get("mock"), Some(&serde_json::json!(true)));
+    assert_eq!(response.get("label"), Some(&serde_json::json!("MOCK DATA")));
+    Ok(())
+}

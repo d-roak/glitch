@@ -1,0 +1,91 @@
+#![allow(clippy::indexing_slicing, clippy::unwrap_used)]
+
+use super::*;
+
+#[test]
+fn mock_ladders_share_block_and_preserve_reverts() {
+    let (code, body) = mock_quotes();
+    assert_eq!(code, 200);
+    assert_eq!(body["label"], "MOCK DATA");
+    let rows = body["samples"].as_array().unwrap();
+    assert_eq!(rows.len(), 12);
+    for row in rows {
+        assert_eq!(row["block"], "0x1500000");
+        assert_eq!(row["source_time_ms"], 1_735_689_600_000_u64);
+    }
+    assert_eq!(rows[0]["amount_in"], "100000000000000000");
+    assert_eq!(rows[0]["sample"]["quote"]["amount_out"], "0xed77040");
+    assert_eq!(rows[3]["token_in"], USDC);
+    assert_eq!(
+        rows[8]["sample"],
+        json!({"status": "unavailable", "reason": "reverted"})
+    );
+    assert_eq!(rows[11]["sample"], rows[8]["sample"]);
+}
+
+#[test]
+fn rate_limit_stops_transport_and_preserves_ladder() {
+    let mut calls = 0;
+    let result = sample(
+        &mut |request| {
+            calls += 1;
+            if calls == 5 {
+                return Err(Failure::RateLimited);
+            }
+            mock_rpc(request)
+        },
+        1,
+        &MOCK_VENUES,
+        MOCK_DIRECTIONS,
+    )
+    .unwrap();
+    assert_eq!(calls, 5);
+    let rows = result["samples"].as_array().unwrap();
+    assert_eq!(rows[0]["sample"]["status"], "quoted");
+    for row in &rows[1..] {
+        assert_eq!(row["sample"]["reason"], "rate_limited");
+    }
+}
+
+#[test]
+fn rejects_mismatched_chain_and_malformed_wire_responses() {
+    assert_eq!(
+        sample(&mut mock_rpc, 2, &MOCK_VENUES, MOCK_DIRECTIONS),
+        Err(Failure::InvalidConfiguration)
+    );
+    assert_eq!(
+        read(
+            &mut |_| Ok(json!({"jsonrpc":"2.0","id":2,"result":"0x1"})),
+            Read::ChainId,
+            json!([])
+        ),
+        Err(Failure::InvalidResponse)
+    );
+    assert_eq!(reply_quote(&json!("0x01")), Err(Failure::InvalidResponse));
+    let noncanonical_padding = format!("0x{}{}{}", "f".repeat(64), "f".repeat(64), "0".repeat(128));
+    assert_eq!(
+        reply_quote(&json!(noncanonical_padding)),
+        Err(Failure::InvalidResponse)
+    );
+    let full_width = format!("0x{}{}{:064x}", "f".repeat(64), "0".repeat(128), 82_000);
+    assert_eq!(
+        reply_quote(&json!(full_width)).unwrap().amount_out,
+        format!("0x{}", "f".repeat(64))
+    );
+}
+
+#[test]
+fn encodes_exact_input_tuple_in_abi_order() {
+    let data = calldata(Abi::QuoterV2 { fee_pips: 500 }, ETH, USDC, 1000).unwrap();
+    assert_eq!(
+        data,
+        concat!(
+            "0xc6a5026a",
+            "000000000000000000000000c02aaa39b223fe8d0a0e5c4f27ead9083c756cc2",
+            "000000000000000000000000a0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
+            "00000000000000000000000000000000000000000000000000000000000003e8",
+            "00000000000000000000000000000000000000000000000000000000000001f4",
+            "0000000000000000000000000000000000000000000000000000000000000000",
+        )
+    );
+}
