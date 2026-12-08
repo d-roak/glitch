@@ -1,0 +1,45 @@
+use std::{fs, io, io::Write, path::Path};
+
+use glitch_store::Registry;
+
+const MARKER: &str = ".glitch-lab-mock";
+const VERSION: &[u8] = b"glitch-lab mock v1\n";
+pub(crate) const REGISTRY: &str = "registry.sqlite3";
+
+pub const USAGE: &str = "glitch-lab seed-mock <directory>";
+
+/// Create a separate mock registry and report inputs without opening an existing registry.
+pub fn seed(root: &Path) -> Result<(), crate::viewer::ViewerError> {
+    fs::create_dir_all(root)?;
+    if root.symlink_metadata()?.is_symlink() || fs::read_dir(root)?.next().is_some() {
+        return Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            "seed-mock requires a new or empty directory",
+        )
+        .into());
+    }
+    let mut marker = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(root.join(MARKER))?;
+    marker.write_all(VERSION)?;
+    crate::mock_reports::write(root)?;
+
+    // Reserve the path first so an existing file can never be opened for writes.
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(root.join(REGISTRY))?;
+    Registry::open_rw(&root.join(REGISTRY))?;
+    Ok(())
+}
+
+pub(crate) fn require_marker(root: &Path) -> io::Result<()> {
+    if fs::read(root.join(MARKER))? != VERSION {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "invalid Lab mock marker",
+        ));
+    }
+    Ok(())
+}

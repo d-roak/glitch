@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react"
 import type { LegacyColumnDef as ColumnDef } from "@tanstack/react-table/legacy"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
-import { Evidence, JsonBlock } from "./lab-report-ui"
+import { Evidence, JsonBlock, RawDetails } from "./lab-report-ui"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Progress } from "@/components/ui/progress"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -138,7 +138,16 @@ function Report({ result }: { result: Loaded }) {
     case "/series-quality":
       return <Card>
         <CardHeader><CardTitle><Evidence value={result.data.status.toUpperCase()} /></CardTitle></CardHeader>
-        <CardContent><JsonBlock text={result.raw} /></CardContent>
+        <CardContent className="grid gap-3 text-sm">
+          <p>Source SHA-256 <code className="break-all">{result.data.source_sha256}</code></p>
+          {result.data.status === "validated"
+            ? <p>Instruments in the validated census: {result.data.instrument_count}</p>
+            : <p>Reason: {result.data.reason.replaceAll("_", " ")}
+                {result.data.instrument !== null && ` · Instrument: ${result.data.instrument}`}
+                {result.data.row !== null && ` · Row index: ${result.data.row}`}
+              </p>}
+          <RawDetails title="Raw report" text={result.raw} />
+        </CardContent>
       </Card>
     case "/maker-competition":
       return <MakerCompetition report={result.data} />
@@ -164,6 +173,7 @@ export function LabPage({ path }: { path: LabPath }) {
   if (error) return <Alert variant="destructive"><AlertTitle>Lab request failed</AlertTitle><AlertDescription>{error}</AlertDescription></Alert>
   if (!result) return <Skeleton className="h-64 w-full" />
   return <>
+    {result.mock && <Alert><AlertTitle>MOCK DATA</AlertTitle><AlertDescription>Synthetic report inputs for dashboard testing.</AlertDescription></Alert>}
     {result.demo && <Alert><AlertTitle>DEMO DATA</AlertTitle><AlertDescription>The Lab API is unavailable. These examples are synthetic.</AlertDescription></Alert>}
     <Report result={result} />
   </>

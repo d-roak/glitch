@@ -1,0 +1,10 @@
+{
+  "study": "Synthetic archived comparison",
+  "metric": "Net return (%)",
+  "sample_unit": "round trips",
+  "rows": [
+    {"id": "Baseline", "n": 30, "score": "-1.08"},
+    {"id": "Candidate", "n": 24, "score": "0.42"},
+    {"id": "Unavailable trial", "n": 0, "score": null, "note": "No observations in the declared window"}
+  ]
+}

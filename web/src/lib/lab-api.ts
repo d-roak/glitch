@@ -60,6 +60,11 @@ export interface MakerReport {
   }[]
 }
 
+export type SeriesQuality = { source_sha256: string } & (
+  | { status: "validated"; instrument_count: number }
+  | { status: "quarantined"; reason: string; instrument: string | null; row: number | null }
+)
+
 export interface LabReports {
   [path: `/run/${string}`]: RunDetail
   "/funnel": FunnelReport
@@ -67,7 +72,7 @@ export interface LabReports {
   "/runs": { runs: RunSummary[] }
   "/ledger": { trials: LedgerEntry[]; inspections: LedgerEntry[] }
   "/compare": Comparison
-  "/series-quality": { status: string }
+  "/series-quality": SeriesQuality
   "/maker-competition": MakerReport
 }
 
@@ -79,30 +84,9 @@ const exampleRuns: RunSummary[] = [
 const demo: Partial<LabReports> = {
   "/funnel": demoFunnel,
   "/run/2": demoNativeRun,
-  "/studies": { runs: exampleRuns, series_quality: true, maker_competition: true },
+  "/studies": { runs: exampleRuns, series_quality: false, maker_competition: false },
   "/runs": { runs: [...exampleRuns].reverse() },
   "/ledger": { trials: [{ id: "1", created_at_ms: "1780000000000", payload_json: '{"example":true,"status":"unavailable"}' }], inspections: [] },
-  "/compare": {
-    study: "Example archived comparison", metric: "Net return (%)", sample_unit: "round trips",
-    selection_adjustment: "unadjusted",
-    rows: [
-      { id: "Example baseline", n: 30, score: "-1.08", note: null },
-      { id: "Example missing data", n: 0, score: null, note: "No data" },
-    ],
-  },
-  "/series-quality": { status: "quarantined" },
-  "/maker-competition": {
-    input_sha256: "Unavailable for demo data", engine_id: "Example maker model",
-    model: { seed: 1, intensity_bps: 1000, arrival_rate_ppm_per_second: 200000, competitor_lots: 2 },
-    strategies: [{
-      id: "Example candidate", quote_unit: "USDC", stress_gate_passed: false,
-      levels: [
-        { relative_intensity: "0x", net_profit: "10", fill_count: 7, blocked_loss_reserve: "1" },
-        { relative_intensity: "0.5x", net_profit: "-2", fill_count: 4, blocked_loss_reserve: "2" },
-        { relative_intensity: "1x", net_profit: "-5", fill_count: 1, blocked_loss_reserve: "3" },
-      ],
-    }],
-  },
 }
 
 export async function readLab<P extends LabPath>(path: P, signal: AbortSignal) {
@@ -111,9 +95,9 @@ export async function readLab<P extends LabPath>(path: P, signal: AbortSignal) {
   const json = response.headers.get("content-type")?.includes("application/json")
   if (!json && (response.ok || response.status === 404)) {
     const data = demo[path] ?? null
-    return { data, demo: true, raw: JSON.stringify(data, null, 2) }
+    return { data, demo: data !== null, mock: false, raw: JSON.stringify(data, null, 2) }
   }
-  if (response.status === 404 && json) return { data: null, demo: false, raw: "" }
+  if (response.status === 404 && json) return { data: null, demo: false, mock: false, raw: "" }
   if (!response.ok || !json) throw new Error(`Lab API returned HTTP ${response.status}.`)
   const raw = await response.text()
   // Keep archived integer labels exact when they exceed JavaScript's safe range.
@@ -121,6 +105,6 @@ export async function readLab<P extends LabPath>(path: P, signal: AbortSignal) {
     typeof value === "number" && Number.isInteger(value) && !Number.isSafeInteger(value)
       ? context?.source ?? value
       : value,
-  ) as LabReports[P]
-  return { data, demo: false, raw }
+  ) as LabReports[P] & { mock?: boolean }
+  return { data, demo: false, mock: data.mock === true, raw }
 }

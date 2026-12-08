@@ -40,3 +40,16 @@ serve the registry snapshot and optional reports. Run details live at
 `/run/:id` to fit the deployed router. Starting Lab without a web bundle
 serves JSON and redirects only. The standalone SPA shows labelled synthetic
 examples when the Lab API is absent and an unavailable state for missing reports.
+
+To exercise Compare, Series quality and Maker competition with deterministic
+inputs, seed a new or empty directory and serve it with the built dashboard:
+
+```sh
+glitch-lab seed-mock /tmp/glitch-lab-mock
+glitch-lab serve /tmp/glitch-lab-mock --web-dir web/dist
+```
+
+Open `/compare`, `/series-quality` or `/maker-competition` on the listener
+address. The seeded directory has its own registry and mock marker. Lab parses
+the input files through its regular report readers and labels the responses
+and dashboard as mock. Use a fresh directory to seed again.
