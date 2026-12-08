@@ -176,7 +176,7 @@ fn api_reads_archive_and_noop_cannot_create_coverage() -> Result<()> {
     assert_eq!(before.get("covered_count"), Some(&serde_json::json!(1)));
     let (code, filtered) = get("/api/feeds?venue=other&period=2024-02");
     assert_eq!(code, 200);
-    assert_eq!(filtered["feeds"], serde_json::json!([]));
+    assert_eq!(filtered.get("feeds"), Some(&serde_json::json!([])));
     assert_eq!(get("/api/feeds?period=2024-02&period=2024-03").0, 400);
 
     let period = Period::parse("2024-02")?;
@@ -1150,11 +1150,11 @@ fn mock_feeds_use_provider_parsers_and_read_api_over_inclusive_ranges() -> Resul
         b"",
     );
     assert_eq!(status, 200);
-    assert_eq!(list["mock"], true);
-    assert_eq!(list["range_start"], "2020-01-01");
-    assert_eq!(list["presets"][2]["from"], "2020-01-01");
-    assert_eq!(list["feeds"][0]["expected_count"], 48);
-    assert_eq!(list["feeds"][0]["live_eligible"], false);
+    assert_eq!(list.get("mock"), Some(&json!(true)));
+    assert_eq!(list.get("range_start"), Some(&json!("2020-01-01")));
+    assert_eq!(list.pointer("/presets/2/from"), Some(&json!("2020-01-01")));
+    assert_eq!(list.pointer("/feeds/0/expected_count"), Some(&json!(48)));
+    assert_eq!(list.pointer("/feeds/0/live_eligible"), Some(&json!(false)));
     assert_eq!(
         request("GET", "/api/feeds?period=2023-02-29..2023-03-01", b"").0,
         400
@@ -1164,9 +1164,11 @@ fn mock_feeds_use_provider_parsers_and_read_api_over_inclusive_ranges() -> Resul
         400
     );
 
-    let terms =
-        request("GET", "/api/connectors", b"").1["connectors"][1]["terms_notice"]["version"]
-            .clone();
+    let terms = request("GET", "/api/connectors", b"")
+        .1
+        .pointer("/connectors/1/terms_notice/version")
+        .ok_or("missing terms version")?
+        .clone();
     assert_eq!(
         request(
             "POST",
@@ -1191,27 +1193,35 @@ fn mock_feeds_use_provider_parsers_and_read_api_over_inclusive_ranges() -> Resul
         };
         let period = "2024-02-29..2024-03-01";
         let empty = detail(period);
-        assert_eq!(empty["gapRanges"].as_array().map(Vec::len), Some(1));
+        assert_eq!(
+            empty
+                .get("gapRanges")
+                .and_then(serde_json::Value::as_array)
+                .map(Vec::len),
+            Some(1)
+        );
         assert_eq!(sync("2024-01-01..2024-03-01")?, 400);
         assert_eq!(sync(period)?, 202);
         assert!(api.run_next()?);
         let done = detail(period);
-        assert_eq!(done["mock"], true);
-        assert_eq!(done["jobs"][0]["state"], "done");
-        assert_eq!(done["jobs"][0]["buckets_done"], 48);
+        assert_eq!(done.get("mock"), Some(&json!(true)));
+        assert_eq!(done.pointer("/jobs/0/state"), Some(&json!("done")));
+        assert_eq!(done.pointer("/jobs/0/buckets_done"), Some(&json!(48)));
         assert_eq!(
-            done["buckets"]["covered"].as_array().map(Vec::len),
+            done.pointer("/buckets/covered")
+                .and_then(serde_json::Value::as_array)
+                .map(Vec::len),
             Some(48)
         );
-        assert_eq!(done["gapRanges"], json!([]));
+        assert_eq!(done.get("gapRanges"), Some(&json!([])));
         assert!(
-            done["history"]
-                .as_array()
+            done.get("history")
+                .and_then(serde_json::Value::as_array)
                 .is_some_and(|points| !points.is_empty())
         );
     }
     for path in ["/api/jobs", "/api/health"] {
-        assert_eq!(request("GET", path, b"").1["mock"], true);
+        assert_eq!(request("GET", path, b"").1.get("mock"), Some(&json!(true)));
     }
     Ok(())
 }
@@ -1237,8 +1247,9 @@ fn running_cancellation_keeps_completed_page_and_prevents_next_fetch() -> Result
     })?;
     assert_eq!(attempts, 1);
     let jobs = api.queue.list()?;
-    assert_eq!(jobs[0].state, "cancelled");
-    assert_eq!(jobs[0].buckets_done, 300);
+    let job = jobs.first().ok_or("missing cancelled job")?;
+    assert_eq!(job.state, "cancelled");
+    assert_eq!(job.buckets_done, 300);
     assert_eq!(api.queue.windows("cb-test")?.len(), 1);
     Ok(())
 }
