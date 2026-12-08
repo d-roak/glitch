@@ -9,6 +9,8 @@ pub use glitch_canon::sha256_hex as digest;
 use glitch_store::{ArtifactStore, Registry, Table};
 use serde_json::{Value, json};
 
+mod counts;
+
 const BASELINES: &str = include_str!("committed-provenance.sha256");
 
 #[derive(Debug, thiserror::Error)]
@@ -252,8 +254,7 @@ fn changed_provenance(
     Ok(payload.get("sha256").and_then(Value::as_str) != Some(hash))
 }
 
-/// Import byte-addressed artifacts and append one immutable registry run per study snapshot.
-pub fn import(root: &Path, destination: &Path) -> Result<Vec<Value>, Error> {
+fn read_manifest(root: &Path) -> Result<Vec<u8>, Error> {
     for parent in ["docs", "provenance"] {
         let path = root.join(parent);
         match fs::symlink_metadata(&path) {
@@ -268,10 +269,51 @@ pub fn import(root: &Path, destination: &Path) -> Result<Vec<Value>, Error> {
             }
         }
     }
+    read(&root.join("provenance/python-initial.sha256"))
+}
+
+fn manifest_text(bytes: &[u8]) -> Result<&str, Error> {
+    std::str::from_utf8(bytes).map_err(|error| Error::Invalid(error.to_string()))
+}
+
+fn relative_source<'a>(root: &Path, path: &'a Path) -> Result<&'a str, Error> {
+    path.strip_prefix(root)
+        .map_err(|error| Error::Invalid(error.to_string()))?
+        .to_str()
+        .ok_or_else(|| Error::Invalid(format!("non-UTF-8 path: {}", path.display())))
+}
+
+/// Validate and inventory the available legacy input without opening a registry.
+pub fn preview(root: &Path) -> Result<Value, Error> {
+    let manifest = read_manifest(root)?;
+    parse_manifest(manifest_text(&manifest)?)?;
+    let mut verified_counts = BTreeMap::new();
+    let mut studies = Vec::new();
+    for (study, paths) in discover(root)? {
+        let mut files = Vec::new();
+        for path in paths {
+            let relative = relative_source(root, &path)?;
+            let bytes = read(&path)?;
+            if let Some((label, count)) = counts::check(relative, &bytes)? {
+                verified_counts.insert(label, count);
+            }
+            files.push(json!({"source_path": relative, "sha256": digest(&bytes)}));
+        }
+        studies.push(json!({"study_id": study, "artifacts": files}));
+    }
+    Ok(json!({
+        "dry_run": true,
+        "freeze_manifest_sha256": digest(&manifest),
+        "counts": verified_counts,
+        "studies": studies,
+    }))
+}
+
+/// Import byte-addressed artifacts and append one immutable registry run per study snapshot.
+pub fn import(root: &Path, destination: &Path) -> Result<Vec<Value>, Error> {
     // The original manifest is part of the imported run identity.
-    let manifest = read(&root.join("provenance/python-initial.sha256"))?;
-    let text = std::str::from_utf8(&manifest).map_err(|error| Error::Invalid(error.to_string()))?;
-    let frozen = parse_manifest(text)?;
+    let manifest = read_manifest(root)?;
+    let frozen = parse_manifest(manifest_text(&manifest)?)?;
     let baselines = parse_manifest(BASELINES)?;
     let studies = discover(root)?;
     let artifact_root = destination.join("artifacts");
@@ -285,12 +327,7 @@ pub fn import(root: &Path, destination: &Path) -> Result<Vec<Value>, Error> {
         let mut has_maps = false;
         let mut valid = true;
         for path in paths {
-            let relative = path
-                .strip_prefix(root)
-                .map_err(|error| Error::Invalid(error.to_string()))?;
-            let relative = relative
-                .to_str()
-                .ok_or_else(|| Error::Invalid(format!("non-UTF-8 path: {}", path.display())))?;
+            let relative = relative_source(root, &path)?;
             let bytes = read(&path)?;
             let hash = artifacts.put(&bytes)?;
             let mut maps = BTreeMap::new();

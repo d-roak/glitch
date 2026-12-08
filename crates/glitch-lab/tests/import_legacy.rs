@@ -147,6 +147,23 @@ fn archives_committed_studies_without_mutating_sources() {
         );
     }
 
+    let output = preview(&root);
+    assert!(output.status.success());
+    let inventory: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let inventory = inventory["studies"].as_array().unwrap();
+    assert_eq!(inventory.len(), report.len());
+    for (planned, recorded) in inventory.iter().zip(report) {
+        let recorded = &recorded["run"];
+        assert_eq!(planned["study_id"], recorded["study_id"]);
+        let planned_files = planned["artifacts"].as_array().unwrap();
+        let recorded_files = recorded["artifacts"].as_array().unwrap();
+        assert_eq!(planned_files.len(), recorded_files.len());
+        for (planned_file, recorded_file) in planned_files.iter().zip(recorded_files) {
+            assert_eq!(planned_file["source_path"], recorded_file["source_path"]);
+            assert_eq!(planned_file["sha256"], recorded_file["sha256"]);
+        }
+    }
+
     let edited = docs.join("ibs-001-provenance.json");
     let mut bytes = fs::read(&edited).unwrap();
     bytes.push(b'\n');
@@ -167,4 +184,84 @@ fn archives_committed_studies_without_mutating_sources() {
             .any(|artifact| { artifact["provenance_file_changed"] == true })
     );
     assert_eq!(fs::read(&edited).unwrap(), bytes);
+}
+
+fn preview(root: &Path) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_glitch-lab"))
+        .args(["import-legacy", "--dry-run"])
+        .arg(root)
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn previews_committed_counts_and_rejects_truncated_ledger_without_writes() {
+    let checkout = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let docs = root.join("docs/experiments");
+    fs::create_dir_all(&docs).unwrap();
+    fs::create_dir(root.join("provenance")).unwrap();
+    fs::copy(
+        checkout.join("provenance/python-initial.sha256"),
+        root.join("provenance/python-initial.sha256"),
+    )
+    .unwrap();
+    for entry in fs::read_dir(checkout.join("docs/experiments")).unwrap() {
+        let entry = entry.unwrap();
+        fs::copy(entry.path(), docs.join(entry.file_name())).unwrap();
+    }
+    let snapshot = || {
+        let mut files = fs::read_dir(&docs)
+            .unwrap()
+            .map(|entry| {
+                let path = entry.unwrap().path();
+                (path.clone(), fs::read(path).unwrap())
+            })
+            .collect::<Vec<_>>();
+        files.sort();
+        files
+    };
+    let before = snapshot();
+    let output = preview(root);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        report["counts"],
+        serde_json::json!({
+            "strategy_batch_comparisons": 140,
+            "replication_comparisons": 42,
+            "internet_research_comparisons": 47,
+            "ibs_daily_pairs": 198,
+            "tick_records": 328156
+        })
+    );
+    assert_eq!(report["dry_run"], true);
+    assert_eq!(root.read_dir().unwrap().count(), 2);
+    assert_eq!(before, snapshot());
+
+    let ledger = docs.join("strategy-batch-001-ledger.md");
+    let original = fs::read_to_string(&ledger).unwrap();
+    let first_btc = original
+        .lines()
+        .find(|line| line.starts_with("| BTC |"))
+        .unwrap();
+    let missing_row = original.replacen(&format!("{first_btc}\n"), "", 1);
+    fs::write(&ledger, &missing_row).unwrap();
+    let output = preview(root);
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("expected 140, found 139"));
+    assert_eq!(fs::read_to_string(&ledger).unwrap(), missing_row);
+
+    let unknown_column = original.replacen("| Net % |", "| Unknown % |", 1);
+    fs::write(&ledger, &unknown_column).unwrap();
+    let output = preview(root);
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("invalid table header"));
+    assert_eq!(fs::read_to_string(ledger).unwrap(), unknown_column);
+    assert_eq!(root.read_dir().unwrap().count(), 2);
 }
