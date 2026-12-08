@@ -1,3 +1,5 @@
+#![allow(clippy::unwrap_used, clippy::indexing_slicing)]
+
 use glitch_stats::adaptive_replay::{Error, Learner, Observation, Released, replay};
 use proptest::prelude::*;
 
@@ -79,6 +81,7 @@ proptest! {
             row(at, Some((at + delay, outcome)), feature)
         }).collect();
 
+        let baseline = replay(Counts::default(), &original).unwrap();
         for end in 1..=original.len() {
             let at = original[end - 1].decision_ms;
             let changed: Vec<_> = original.iter().cloned().map(|mut row| {
@@ -94,7 +97,6 @@ proptest! {
                 row
             }).collect();
 
-            let baseline = replay(Counts::default(), &original).unwrap();
             let perturbed = replay(Counts::default(), &changed).unwrap();
             let truncated = replay(Counts::default(), &original[..end]).unwrap();
             prop_assert_eq!(&baseline[..end], &perturbed[..end]);
