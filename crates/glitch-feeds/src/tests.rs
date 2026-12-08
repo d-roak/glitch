@@ -1412,6 +1412,7 @@ fn running_cancellation_keeps_completed_page_and_prevents_next_fetch() -> Result
 
 #[test]
 fn mock_connectors_parse_test_and_sync_through_the_dashboard_api() -> Result<()> {
+    use crate::freshness::MINUTE_MS;
     use serde_json::json;
 
     let root = tempfile::tempdir()?;
