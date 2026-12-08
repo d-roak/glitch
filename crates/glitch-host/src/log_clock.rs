@@ -91,6 +91,10 @@ impl Stamp {
         Self(self.0.saturating_sub(Duration::from_secs(seconds)))
     }
 
+    pub fn previous(self) -> Option<Self> {
+        self.0.checked_sub(Duration::from_nanos(1)).map(Self)
+    }
+
     pub fn as_seconds(self) -> u64 {
         self.0.as_secs()
     }
@@ -112,34 +116,26 @@ impl fmt::Display for Stamp {
 pub struct Cursor {
     pub stamp: Stamp,
     pub consumed: usize,
-    pub context: Option<Stamp>,
 }
 
 impl Cursor {
     pub fn at(stamp: Stamp) -> Self {
-        Self {
-            stamp,
-            consumed: 0,
-            context: None,
-        }
+        Self { stamp, consumed: 0 }
     }
 
     pub fn parse(value: &str) -> Option<Self> {
         let mut fields = value.split('~');
         let stamp = Stamp::parse(fields.next()?)?;
         let consumed = fields.next().unwrap_or("0").parse().ok()?;
-        let context = match fields.next() {
+        // Accept an old replay anchor so active viewers can resume across an upgrade.
+        let legacy_context = match fields.next() {
             Some(value) => Some(Stamp::parse(value)?),
             None => None,
         };
         (fields.next().is_none()
             && consumed <= 50_000
-            && context.is_none_or(|context| context <= stamp))
-        .then_some(Self {
-            stamp,
-            consumed,
-            context,
-        })
+            && legacy_context.is_none_or(|context| context <= stamp))
+        .then_some(Self { stamp, consumed })
     }
 
     pub fn advance(&mut self, stamp: Stamp) {
@@ -152,10 +148,6 @@ impl Cursor {
 
 impl fmt::Display for Cursor {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(out, "{}~{}", self.stamp, self.consumed)?;
-        if let Some(context) = self.context {
-            write!(out, "~{context}")?;
-        }
-        Ok(())
+        write!(out, "{}~{}", self.stamp, self.consumed)
     }
 }

@@ -210,10 +210,20 @@ fn serve_logs(config: &Config, stream: &mut TcpStream, raw: Option<&str>) -> io:
         Ok(None) => return error(stream, "404 Not Found"),
         Err(_) => return error(stream, "502 Bad Gateway"),
     };
+    let context = query
+        .context_window()
+        .map_or_else(logs::Context::default, |(start, end)| {
+            config
+                .docker
+                .logs(&id, start, end, Duration::from_secs(1))
+                .map(|response| logs::read_context(response, start, end))
+                .unwrap_or_else(|_| logs::Context::unavailable())
+        });
+    let context_limited = context.limited;
     let page = match config
         .docker
-        .logs(&id, &query)
-        .and_then(|upstream| logs::read(upstream, &query))
+        .logs(&id, query.cursor.stamp, query.until, Duration::from_secs(3))
+        .and_then(|upstream| logs::read(upstream, &query, context))
     {
         Ok(page) => page,
         Err(_) => return error(stream, "502 Bad Gateway"),
@@ -225,6 +235,7 @@ fn serve_logs(config: &Config, stream: &mut TcpStream, raw: Option<&str>) -> io:
         "lines": page.lines,
         "cursor": page.cursor.to_string(),
         "truncated": page.truncated,
+        "context_limited": context_limited,
         "status": if stalled { "limit" } else if page.more { "more" } else { "complete" },
     });
     if query.follow {

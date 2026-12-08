@@ -224,6 +224,7 @@ function LogOutput({ query, wrap, setWrap }: { query: LogQuery; wrap: boolean; s
     {lines && (lines.length
       ? <LogText lines={lines} wrap={wrap} output={output} />
       : <p className="text-sm text-muted-foreground">No lines matched these filters.</p>)}
+    {lines && <p className="text-sm text-muted-foreground">Search matches recognized log summaries. Other message text is redacted.</p>}
     {truncated && <p role="status" className="text-sm text-muted-foreground">Some logs fall outside the available window or reached a display limit.</p>}
     {lines && <p className="text-xs text-muted-foreground">Showing {lines.length} lines. The viewer keeps up to 500.</p>}
   </div>
