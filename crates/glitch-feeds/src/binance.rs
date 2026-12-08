@@ -8,7 +8,7 @@ use glitch_collect::{
 use crate::{
     Period, Result,
     coinbase::{archive_bytes, disk_guard},
-    coverage::{DAY, Feed, date},
+    coverage::{DAY, Feed, date, date_label},
     freshness::{FetchedWindow, MINUTE_MS},
     queue::{Capabilities, Fetcher, LiveCapability, Work},
 };
@@ -76,17 +76,16 @@ where
         let guard = fs::File::open(&directory)?;
         guard.try_lock()?;
         let limit = self.feed.byte_budget.ok_or("missing Binance byte budget")?;
-        let month = self.period.bounds().0;
-        let start = month.max(date(&self.feed.start)?);
+        let start = self.period.bounds().0.max(date(&self.feed.start)?);
         let days = work.job.buckets_total / (DAY / interval);
-        let first_day = (start - month) / DAY + 1;
         let mut allow_rest = true;
-        for day in (first_day..first_day + days).rev() {
+        for day in (0..days).rev() {
+            (work.check_cancel)()?;
             disk_guard(self.root, self.min_free_bytes.saturating_add(DAY_RESERVE))?;
             if archive_bytes(&directory)?.saturating_add(DAY_RESERVE) > limit {
                 return Err("Binance archive has insufficient space within its byte budget".into());
             }
-            let unit = Unit::new(spot.clone(), &format!("{}-{day:02}", self.period))?;
+            let unit = Unit::new(spot.clone(), &date_label(start + day * DAY)?)?;
             let windows = (self.collect)(&unit, &directory, allow_rest)?;
             // The archive download and REST fallback have distinct source windows.
             // Disable fallback for older days once a published archive is found.
@@ -104,7 +103,7 @@ where
                     last_candle_end_ms: Some(i64::try_from(window.end_ms)?),
                 })?;
             }
-            (work.progress)((first_day + days - day) * (DAY / interval))?;
+            (work.progress)((days - day) * (DAY / interval))?;
         }
         Ok(())
     }

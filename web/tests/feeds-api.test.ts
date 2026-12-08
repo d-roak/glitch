@@ -13,7 +13,7 @@ test("requests coverage and submits the actual sync request shape using same-ori
     return init?.method === "POST" ? json({ job_id: 7 }, 202) : json({ feeds: [] })
   }
   const client = createFeedsClient(fetcher)
-  assert.deepEqual(await client.list("2026-09"), { feeds: [], banner: null, rangeStart: null })
+  assert.deepEqual(await client.list("2026-09"), { feeds: [], mock: false, rangeStart: null, rangeEnd: null, presets: [] })
   assert.deepEqual(await client.sync("hl-btc-1h", "2026-09"), { job_id: 7 })
   assert.deepEqual(calls, [
     ["/api/feeds?period=2026-09", { redirect: "error", cache: "no-store" }],
@@ -29,34 +29,15 @@ test("requests coverage and submits the actual sync request shape using same-ori
   assert.equal(calls.length, 2)
 })
 
-test("404 on the list enables isolated demo fixtures, actions and transitions", async () => {
+test("a missing API route stays an error and does not change later requests", async () => {
   const calls: string[] = []
-  let now = Date.UTC(2026, 11, 8, 12)
   const client = createFeedsClient(async (input) => {
     calls.push(String(input))
-    return new Response(null, { status: 404 })
-  }, () => now)
-  const period = "2026-11"
-  const { feeds, banner } = await client.list(period)
-  assert.match(banner!, /Synthetic feed evidence/)
-  assert.deepEqual(feeds.map(({ status }) => status).sort(), [
-    "complete", "empty", "failed", "no-fetcher", "partial", "retention-limited", "syncing",
-  ])
-  const target = feeds.find(({ status }) => status === "empty")!
-  const { job_id } = await client.sync(target.feed.id, period)
-  assert.equal((await client.jobs()).jobs[0].state, "queued")
-  assert.equal((await client.detail(target.feed.id, period)).status, "syncing")
-  await client.cancel(job_id)
-  assert.equal((await client.jobs()).jobs[0].state, "cancelled")
-  assert.equal((await client.detail(target.feed.id, period)).status, "empty")
-  const retry = await client.sync(target.feed.id, period)
-  assert.notEqual(retry.job_id, job_id)
-  now += 60_000
-  assert.equal((await client.jobs()).jobs[0].state, "done")
-  assert.equal((await client.detail(target.feed.id, period)).status, "complete")
-  assert.equal((await client.detail(target.feed.id, "2026-10")).status, "empty")
-  assert.deepEqual((await client.health()).feeds.map((feed) => feed.follow_state).sort(), ["lagging", "stalled"])
-  assert.deepEqual(calls, ["/api/feeds?period=2026-11"])
+    return calls.length === 1 ? json({ error: "unknown route" }, 404) : json({ feeds: [] })
+  })
+  await assert.rejects(client.list("2026-11"), /unknown route/)
+  assert.deepEqual(await client.list("2026-11"), { feeds: [], mock: false, rangeStart: null, rangeEnd: null, presets: [] })
+  assert.equal(calls.length, 2)
 })
 
 test("job and detail route failures remain visible in API mode", async () => {
@@ -84,7 +65,7 @@ test("job and detail route failures remain visible in API mode", async () => {
   ])
 })
 
-test("invalid responses and a network or server error never load demo data", async () => {
+test("invalid responses and a network or server error surface as errors", async () => {
   const responses = [
     () => json({ error: "archive unavailable" }, 500),
     () => new Response("<html></html>", { status: 200 }),
@@ -100,32 +81,23 @@ test("invalid responses and a network or server error never load demo data", asy
   }
 })
 
-test("uses inclusive UTC date ranges only in demo mode and binds jobs and gaps to that range", async () => {
-  const calls: string[] = []
-  const client = createFeedsClient(async (input) => {
-    calls.push(String(input))
-    return new Response(null, { status: 404 })
-  }, () => Date.UTC(2026, 11, 8, 12))
+test("sends inclusive UTC ranges to the API and reads backend mock metadata", async () => {
   const period = "2024-02-28..2024-02-29"
-  await assert.rejects(client.list(period), /UTC month/)
-  assert.equal((await client.list("2026-12")).rangeStart, "2024-01-01")
-  const { feeds } = await client.list(period)
-  const feed = feeds.find(row => row.feed.id === "binance-doge-15m")!
-  assert.equal(feed.expected_count, 2 * 24 * 4)
-  assert.deepEqual((await client.detail(feed.feed.id, period)).gapRanges, [{
-    start: Date.UTC(2024, 1, 28) / 60_000,
-    end: Date.UTC(2024, 2, 1) / 60_000,
-  }])
-  await client.sync(feed.feed.id, period)
-  assert.equal((await client.jobs()).jobs[0].period, period)
-  assert.equal((await client.jobs()).jobs[0].buckets_total, 192)
-  await assert.rejects(client.list("2024-02-30..2024-03-01"), /date range/i)
-  await assert.rejects(client.list("2024-03-01..2024-02-29"), /date range/i)
-  await assert.rejects(client.list("2026-12-08..2026-12-09"), /date range/i)
-  assert.deepEqual(calls, ["/api/feeds?period=2026-12"])
+  const calls: string[] = []
+  const client = createFeedsClient(async (input, init) => {
+    calls.push(String(input))
+    if (init?.method === "POST") {
+      assert.deepEqual(JSON.parse(String(init.body)), { period })
+      return json({ job_id: 3 }, 202)
+    }
+    return json({ feeds: [], mock: true, range_start: "2024-01-01", range_end: "2026-12-08", presets: [{ label: "Since inception", from: "2024-01-01" }] })
+  })
+  assert.deepEqual(await client.list(period), { feeds: [], mock: true, rangeStart: "2024-01-01", rangeEnd: "2026-12-08", presets: [{ label: "Since inception", from: "2024-01-01" }] })
+  assert.deepEqual(await client.sync("cb-btc-1h", period), { job_id: 3 })
+  assert.deepEqual(calls, [`/api/feeds?period=${period}`, "/api/feeds/cb-btc-1h/sync"])
 })
 
-test("accepts a stale feed from the runner without loading demo data", async () => {
+test("accepts a stale feed reported by the API", async () => {
   const feed = {
     feed: {
       id: "cb-btc-1h", venue: "coinbase", instrument: "BTC-USD",
@@ -135,7 +107,7 @@ test("accepts a stale feed from the runner without loading demo data", async () 
     period: "2026-12", status: "stale", follow_state: "not following", live_eligible: false,
   }
   const client = createFeedsClient(async () => json({ feeds: [feed] }))
-  assert.deepEqual(await client.list("2026-12"), { feeds: [feed], banner: null, rangeStart: null })
+  assert.deepEqual(await client.list("2026-12"), { feeds: [feed], mock: false, rangeStart: null, rangeEnd: null, presets: [] })
 })
 
 test("uses measured history and rejects invalid chart samples", async () => {
@@ -179,22 +151,25 @@ test("reads connector terms and submits the accepted version with feed creation"
   await client.create(input)
 })
 
-test("cancels a queued job through the same-origin API and surfaces conflicts", async () => {
+test("cancels queued and running jobs through the same-origin API and surfaces conflicts", async () => {
   const calls: [string, RequestInit | undefined][] = []
   const client = createFeedsClient(async (input, init) => {
     calls.push([String(input), init])
     switch (String(input)) {
-      case "/api/jobs": return json({ jobs: [], cancel_queued: true })
+      case "/api/jobs": return json({ jobs: [], cancel_queued: true, cancel_running: true })
       case "/api/jobs/7/cancel": return json({ cancelled: true })
-      default: return json({ error: "only queued jobs can be cancelled" }, 409)
+      case "/api/jobs/9/cancel": return json({ cancel_requested: true }, 202)
+      default: return json({ error: "job has already finished" }, 409)
     }
   })
   assert.equal((await client.jobs()).cancelDisabledReason, null)
-  await client.cancel(7)
-  assert.deepEqual(calls[1], ["/api/jobs/7/cancel", { redirect: "error", cache: "no-store", method: "POST" }])
-  await assert.rejects(client.cancel(8), /only queued jobs/)
+  assert.equal((await client.jobs()).cancelRunning, true)
+  assert.equal(await client.cancel(7), "cancelled")
+  assert.deepEqual(calls[2], ["/api/jobs/7/cancel", { redirect: "error", cache: "no-store", method: "POST" }])
+  assert.equal(await client.cancel(9), "requested")
+  await assert.rejects(client.cancel(8), /job has already finished/)
   await assert.rejects(client.cancel(-1), /Invalid job ID/)
-  assert.equal(calls.length, 3)
+  assert.equal(calls.length, 5)
 })
 
 test("uses the backend mock flag for feed and job pages", async () => {

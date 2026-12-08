@@ -9,7 +9,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { DashboardTable } from "./dashboard-table"
 import { Meter, StatusBadge } from "./dashboard-status"
-import type { FeedSummary, Job } from "@/lib/feeds-api"
+import type { FeedList, FeedSummary, Job } from "@/lib/feeds-api"
 import { coveragePercent, formatAge, formatCoverage, formatLatency, formatUtc, isActiveJob, statusLabel } from "@/lib/feed-format"
 
 export function FeedTable({ feeds, jobs, pending, open, sync }: {
@@ -63,8 +63,8 @@ export function FeedTable({ feeds, jobs, pending, open, sync }: {
         <div className="text-xs text-muted-foreground">p50 / p95</div>
       </>
     ) },
-    { id: "sync", header: "Action", cell: ({ row: { original: { feed, status, enabled } } }) => {
-      const reason = enabled === false ? "Feed is disabled" : !feed.fetcher ? "No fetcher configured" : status === "syncing" ? "Sync already in progress" : null
+    { id: "sync", header: "Action", cell: ({ row: { original: { feed, status, enabled, sync_period_allowed } } }) => {
+      const reason = enabled === false ? "Feed is disabled" : !feed.fetcher ? "No fetcher configured" : status === "syncing" ? "Sync already in progress" : sync_period_allowed === false ? "Sync ranges are limited to 31 UTC days" : null
       const button = (
         <Button type="button" size="sm" variant="outline" aria-label={`Sync ${feed.id}`}
           disabled={reason !== null || pending !== null} onClick={() => sync(feed.id)}>
@@ -89,9 +89,8 @@ const filters = [
   { label: "Status", values: (feed: FeedSummary) => feed.follow_state === "stalled" ? [feed.status, "stale"] : [feed.status] },
 ]
 
-export function FeedsPage({ period, rangeStart, setPeriod, addFeed, ...table }: React.ComponentProps<typeof FeedTable> & {
+export function FeedsPage({ period, rangeStart, rangeEnd, presets, setPeriod, addFeed, ...table }: React.ComponentProps<typeof FeedTable> & Pick<FeedList, "rangeStart" | "rangeEnd" | "presets"> & {
   period: string
-  rangeStart: string | null
   setPeriod: (period: string) => void
   addFeed?: React.ReactNode
 }) {
@@ -104,7 +103,7 @@ export function FeedsPage({ period, rangeStart, setPeriod, addFeed, ...table }: 
           <CardTitle className="text-lg">Feed coverage</CardTitle>
           <div className="flex items-center gap-3"><span className="text-xs text-muted-foreground">{filtered.length} of {table.feeds.length} feeds</span>{addFeed}</div>
         </div>
-        <FeedPeriodPicker period={period} rangeStart={rangeStart} setPeriod={setPeriod} />
+        <FeedPeriodPicker period={period} rangeStart={rangeStart} rangeEnd={rangeEnd} presets={presets} setPeriod={setPeriod} />
         <div className="mt-3 flex flex-wrap items-end gap-3">
           {filters.map(({ label, values }) => {
             const options = [...new Set(table.feeds.flatMap(values))].sort()

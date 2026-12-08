@@ -176,7 +176,7 @@ fn api_reads_archive_and_noop_cannot_create_coverage() -> Result<()> {
     assert_eq!(before.get("covered_count"), Some(&serde_json::json!(1)));
     let (code, filtered) = get("/api/feeds?venue=other&period=2024-02");
     assert_eq!(code, 200);
-    assert_eq!(filtered, serde_json::json!({"feeds": []}));
+    assert_eq!(filtered.get("feeds"), Some(&serde_json::json!([])));
     assert_eq!(get("/api/feeds?period=2024-02&period=2024-03").0, 400);
 
     let period = Period::parse("2024-02")?;
@@ -1027,7 +1027,7 @@ fn binance_registry_migrates_and_preserves_sync_evidence() -> Result<()> {
 }
 
 #[test]
-fn cancel_api_only_cancels_queued_jobs() -> Result<()> {
+fn cancel_api_stops_queued_jobs_and_requests_running_cancellation() -> Result<()> {
     let api = Api {
         registry: Registry::parse(REGISTRY)?,
         root: PathBuf::new(),
@@ -1047,7 +1047,17 @@ fn cancel_api_only_cancels_queued_jobs() -> Result<()> {
         )
     };
     assert_eq!(cancel(queued, "http://other").0, 403);
-    assert_eq!(cancel(running, "http://localhost").0, 409);
+    api.queue.progress(running, 1)?;
+    assert_eq!(cancel(running, "http://localhost").0, 202);
+    assert_eq!(cancel(running, "http://localhost").0, 202);
+    assert!(api.queue.check_cancel(running).is_err());
+    assert!(api.queue.claim()?.is_none());
+    assert!(
+        api.queue
+            .list()?
+            .iter()
+            .any(|job| job.id == running && job.cancel_requested)
+    );
     assert_eq!(cancel(999, "http://localhost").0, 404);
     assert_eq!(
         cancel(queued, "http://localhost"),
@@ -1059,7 +1069,11 @@ fn cancel_api_only_cancels_queued_jobs() -> Result<()> {
         jobs.iter()
             .any(|job| job.id == queued && job.state == "cancelled")
     );
-    api.queue.finish(running, Some("fixture"))?;
+    api.queue.finish(running, None)?;
+    assert!(api.queue.list()?.iter().any(|job| job.id == running
+        && job.state == "cancelled"
+        && job.buckets_done == 1
+        && job.error.is_none()));
     assert!(api.queue.claim()?.is_none());
     assert_ne!(
         queued,
@@ -1100,5 +1114,142 @@ fn binance_symbol_migration_retains_existing_terms_and_tombstones() -> Result<()
     let active = feeds.first().ok_or("missing migrated Binance feed")?;
     assert_eq!(active.feed.id, "user-active");
     assert!(active.enabled);
+    Ok(())
+}
+
+#[test]
+fn mock_feeds_use_provider_parsers_and_read_api_over_inclusive_ranges() -> Result<()> {
+    use serde_json::json;
+
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let database = root.join("jobs.sqlite3");
+    let _archive_guard = mock::prepare(root, &database, true)?;
+    let mut registry = Registry::parse(include_str!("../../../config/data-feeds.toml"))?;
+    registry
+        .0
+        .values_mut()
+        .for_each(coverage::Feed::enable_mock);
+    let api = Api {
+        registry,
+        root: root.into(),
+        queue: Queue::new(Connection::open(&database)?)?,
+        min_free_bytes: 0,
+        mock: true,
+    };
+    let request = |method: &str, path: &str, body: &[u8]| {
+        api.respond(
+            &format!("{method} {path} HTTP/1.1\r\nHost: localhost\r\nOrigin: http://localhost\r\nContent-Type: application/json\r\nContent-Length: {}", body.len()),
+            body,
+            "localhost",
+        )
+    };
+    let (status, list) = request(
+        "GET",
+        "/api/feeds?period=2024-02-29..2024-03-01&venue=coinbase",
+        b"",
+    );
+    assert_eq!(status, 200);
+    assert_eq!(list.get("mock"), Some(&json!(true)));
+    assert_eq!(list.get("range_start"), Some(&json!("2020-01-01")));
+    assert_eq!(list.pointer("/presets/2/from"), Some(&json!("2020-01-01")));
+    assert_eq!(list.pointer("/feeds/0/expected_count"), Some(&json!(48)));
+    assert_eq!(list.pointer("/feeds/0/live_eligible"), Some(&json!(false)));
+    assert_eq!(
+        request("GET", "/api/feeds?period=2023-02-29..2023-03-01", b"").0,
+        400
+    );
+    assert_eq!(
+        request("GET", "/api/feeds?period=2024-03-02..2024-03-01", b"").0,
+        400
+    );
+
+    let terms = request("GET", "/api/connectors", b"")
+        .1
+        .pointer("/connectors/1/terms_notice/version")
+        .ok_or("missing terms version")?
+        .clone();
+    assert_eq!(
+        request(
+            "POST",
+            "/api/feeds",
+            &serde_json::to_vec(&json!({
+                "id": "user-spot", "connector": "binance_klines", "instrument": "ETHUSDT",
+                "interval_minutes": 60, "start": "2024-02-29", "terms_acceptance": terms
+            }))?
+        )
+        .0,
+        201
+    );
+    for id in ["cb-btc-1h", "user-spot"] {
+        let detail = |period| request("GET", &format!("/api/feeds/{id}?period={period}"), b"").1;
+        let sync = |period| -> Result<u16> {
+            Ok(request(
+                "POST",
+                &format!("/api/feeds/{id}/sync"),
+                &serde_json::to_vec(&json!({"period": period}))?,
+            )
+            .0)
+        };
+        let period = "2024-02-29..2024-03-01";
+        let empty = detail(period);
+        assert_eq!(
+            empty
+                .get("gapRanges")
+                .and_then(serde_json::Value::as_array)
+                .map(Vec::len),
+            Some(1)
+        );
+        assert_eq!(sync("2024-01-01..2024-03-01")?, 400);
+        assert_eq!(sync(period)?, 202);
+        assert!(api.run_next()?);
+        let done = detail(period);
+        assert_eq!(done.get("mock"), Some(&json!(true)));
+        assert_eq!(done.pointer("/jobs/0/state"), Some(&json!("done")));
+        assert_eq!(done.pointer("/jobs/0/buckets_done"), Some(&json!(48)));
+        assert_eq!(
+            done.pointer("/buckets/covered")
+                .and_then(serde_json::Value::as_array)
+                .map(Vec::len),
+            Some(48)
+        );
+        assert_eq!(done.get("gapRanges"), Some(&json!([])));
+        assert!(
+            done.get("history")
+                .and_then(serde_json::Value::as_array)
+                .is_some_and(|points| !points.is_empty())
+        );
+    }
+    for path in ["/api/jobs", "/api/health"] {
+        assert_eq!(request("GET", path, b"").1.get("mock"), Some(&json!(true)));
+    }
+    Ok(())
+}
+
+#[test]
+fn running_cancellation_keeps_completed_page_and_prevents_next_fetch() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let api = Api {
+        registry: Registry::parse(COINBASE_REGISTRY)?,
+        root: root.path().into(),
+        queue: Queue::new(Connection::open_in_memory()?)?,
+        min_free_bytes: 0,
+        mock: false,
+    };
+    let id = api
+        .queue
+        .enqueue("cb-test", Period::parse("2024-02")?, 1440)?;
+    let mut attempts = 0;
+    api.run_next_with(|request| {
+        attempts += 1;
+        assert!(matches!(api.queue.cancel(id), Ok(queue::Cancel::Requested)));
+        request.mock_response(request.window().end * 1_000 + 37)
+    })?;
+    assert_eq!(attempts, 1);
+    let jobs = api.queue.list()?;
+    let job = jobs.first().ok_or("missing cancelled job")?;
+    assert_eq!(job.state, "cancelled");
+    assert_eq!(job.buckets_done, 300);
+    assert_eq!(api.queue.windows("cb-test")?.len(), 1);
     Ok(())
 }

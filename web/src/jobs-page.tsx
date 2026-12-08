@@ -27,10 +27,11 @@ export function JobTable({ jobs, cancel }: { jobs: Job[]; cancel?: (job: Job) =>
   return <div className="overflow-hidden rounded-lg border"><DashboardTable data={jobs} columns={columns} empty="No jobs to show." /></div>
 }
 
-export function JobsPage({ jobs, cancel, cancelDisabledReason, pending }: {
+export function JobsPage({ jobs, cancel, cancelDisabledReason, cancelRunning, pending }: {
   jobs: Job[]
   cancel: (id: number) => void
   cancelDisabledReason: string | null
+  cancelRunning: boolean
   pending: boolean
 }) {
   const active = jobs.filter(isActiveJob)
@@ -44,10 +45,10 @@ export function JobsPage({ jobs, cancel, cancelDisabledReason, pending }: {
             <TabsTrigger value="recent">Recent ({jobs.length - active.length})</TabsTrigger>
           </TabsList>
           <TabsContent value="active" className="mt-2">
-            {active.length > 0 && <p className="mb-3 text-xs text-muted-foreground">{cancelDisabledReason ?? "Only queued jobs can be cancelled."}</p>}
+            {cancelDisabledReason && active.length > 0 && <p className="mb-3 text-xs text-muted-foreground">{cancelDisabledReason}</p>}
             <JobTable jobs={active} cancel={job => (
               <Button size="sm" variant="destructive" aria-label={`Cancel job ${job.id}`}
-                disabled={pending || cancelDisabledReason !== null || job.state !== "queued"} onClick={() => cancel(job.id)}>Cancel</Button>
+                disabled={pending || cancelDisabledReason !== null || job.cancel_requested || (job.state === "running" && !cancelRunning)} onClick={() => cancel(job.id)}>{job.cancel_requested ? "Cancelling…" : "Cancel"}</Button>
             )} />
           </TabsContent>
           <TabsContent value="recent" className="mt-2"><JobTable jobs={jobs.filter(job => !isActiveJob(job))} /></TabsContent>
