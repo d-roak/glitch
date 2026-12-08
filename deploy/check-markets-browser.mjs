@@ -7,12 +7,16 @@ export async function checkMarketBrowser({ base, execute, visit, until, assert }
     return Boolean(table?.textContent.includes("MOCK pool input fee")) && table.textContent.includes("MOCK pAMM quote")
       && [...table.querySelectorAll("tbody tr")].filter(row => row.textContent.includes("MOCK pAMM quote")).length === 2
       && table.textContent.includes("Tightest")
+      && document.body.innerText.includes("pre-fee marginal prices")
       && [...document.querySelectorAll("figure figcaption")].some(label => label.textContent.includes("Cumulative depth in ETH"))`),
     10000, "ETH/USDC matched-size pool quotes and depth did not render")
   await visit(`${base}/data/markets/ETH-USDC/mock-amm`)
-  await until(() => execute(`return Boolean(document.querySelector('[aria-label="Pool quote ladder"]'))
-    && document.body.innerText.includes("MOCK pool input fee") && document.body.innerText.includes("Pool depth")`),
-    10000, "AMM ladder and pool depth did not render")
+  await until(() => execute(`const reserves = document.querySelector('[aria-label="Constant-product reserves"]');
+    return Boolean(document.querySelector('[aria-label="Pool quote ladder"]'))
+      && reserves?.textContent.includes("1,000 ETH") && reserves.textContent.includes("USDC reserve")
+      && document.body.innerText.includes("Average swap prices") && document.body.innerText.includes("Reserve-ratio reference")`),
+    10000, "AMM reserves, ladder and pool depth did not render")
+  assert.equal(await execute('return document.documentElement.scrollWidth <= innerWidth'), true, "AMM view overflows on a phone")
   await visit(`${base}/data/markets/BTC-USD`)
   await until(() => execute('return document.body.innerText.includes("Tightest") && Boolean(document.querySelector(\'[aria-label="Ranked venue quotes"]\'))'),
     10000, "Cross-venue rankings did not load")

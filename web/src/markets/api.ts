@@ -55,6 +55,7 @@ export type Depth = {
 export type Ladder = {
   block: string | null
   feeLabel: string | null
+  reserves: { base: number; quote: number } | null
   quotes: { size: string; bid: QuoteSide; ask: QuoteSide; source_time_ms: number; gasUnits: string | null }[]
   failures: { tokenIn: string; amountInAtomic: string; source_time_ms: number; reason: string }[]
 }
@@ -259,6 +260,9 @@ function hexQuantity(value: unknown): string {
 export const readLadder = reader<Ladder>(value => ({
   block: value.block === undefined ? null : hexQuantity(value.block),
   feeLabel: value.fee === undefined ? null : text(object(value.fee).label),
+  reserves: value.curve === "constant_product"
+    ? { base: positive(value.base_reserve), quote: positive(value.quote_reserve) }
+    : null,
   quotes: list(value.quotes, row => {
     const size = text(row.size)
     positive(size)

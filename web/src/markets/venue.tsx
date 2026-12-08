@@ -94,19 +94,26 @@ function VenueLiquidity({ pair, venue, endpoint }: { pair: Pair; venue: Venue; e
     </>}</MarketResult>
       : venue.kind === "clob" ? <MarketResult result={book}>{data => <OrderBook book={data} base={pair.base} />}</MarketResult>
       : <>
-        <MarketResult result={ladder}>{data => <PoolLadder data={data} base={pair.base} />}</MarketResult>
+        <MarketResult result={ladder}>{data => <PoolLadder data={data} pair={pair} />}</MarketResult>
         <PoolDepth pair={pair} venue={venue} />
       </>}
   </MarketPanel>
 }
 
-function PoolLadder({ data, base }: { data: Ladder; base: string }) {
+function PoolLadder({ data, pair }: { data: Ladder; pair: Pair }) {
   const showGas = data.quotes.some(level => level.gasUnits !== null)
   return <>
+    {data.reserves && <dl className="flex flex-wrap gap-x-6 gap-y-2 text-xs" aria-label="Constant-product reserves">
+      <div><dt className="text-muted-foreground">{pair.base} reserve</dt>
+        <dd className="font-mono">{number(data.reserves.base)} {pair.base}</dd></div>
+      <div><dt className="text-muted-foreground">{pair.quote} reserve</dt>
+        <dd className="font-mono">{number(data.reserves.quote)} {pair.quote}</dd></div>
+    </dl>}
     {data.block && <p className="text-xs text-muted-foreground">Block {data.block}</p>}
     {data.feeLabel && <p className="text-xs text-muted-foreground">{data.feeLabel}</p>}
+    {data.reserves && <p className="text-xs text-muted-foreground">Average swap prices at each size, including the pool fee.</p>}
     {data.quotes.length ? <Table aria-label="Pool quote ladder">
-      <TableHeader><TableRow><TableHead>Size ({base})</TableHead><TableHead>Bid</TableHead><TableHead>Ask</TableHead><TableHead>Source (UTC)</TableHead>
+      <TableHeader><TableRow><TableHead>Size ({pair.base})</TableHead><TableHead>Bid ({pair.quote}/{pair.base})</TableHead><TableHead>Ask ({pair.quote}/{pair.base})</TableHead><TableHead>Source (UTC)</TableHead>
         {showGas && <TableHead>Quoter gas units</TableHead>}
       </TableRow></TableHeader>
       <TableBody>{[...data.quotes].sort((a, b) => Number(a.size) - Number(b.size)).map((level, i) =>
