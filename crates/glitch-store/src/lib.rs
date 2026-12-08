@@ -21,6 +21,8 @@ pub enum Error {
     ForeignRegistry(i32),
     #[error("unsupported registry schema version {0}")]
     UnsupportedVersion(i32),
+    #[error("SQLite schema does not match the lab registry")]
+    InvalidRegistrySchema,
     #[error("registry has SQLite sidecars; an immutable reader requires a settled snapshot")]
     UnsettledSnapshot,
     #[error("cannot represent this path as a SQLite file URI")]
