@@ -151,8 +151,7 @@ pub fn declare_study(
     evaluator_sha256: &str,
     cells: &[Cell],
 ) -> Result<i64, StudyError> {
-    let _writer = registry.try_lock_writer()?;
-    declare_locked(registry, declared_at_ms, evaluator_sha256, cells)
+    registry.with_writer_lock(|| declare_locked(registry, declared_at_ms, evaluator_sha256, cells))
 }
 
 fn declare_locked(
@@ -195,20 +194,21 @@ pub fn run_new_study(
         }
     }
     let registry = Registry::open_rw(registry_path)?;
-    let _writer = registry.try_lock_writer()?;
-    if !registry.records(Table::Runs)?.is_empty() {
-        return Err(StudyError::ExistingRegistry);
-    }
-    let id = declare_locked(&registry, declared_at_ms, evaluator_sha256, cells)?;
-    run_locked(&registry, id, evaluator_sha256, &catalog, files, evaluate)?;
-    let mut outcomes = Vec::new();
-    for row in registry.records(Table::RunEvents)? {
-        let payload: Value = serde_json::from_str(&row.payload_json)?;
-        if payload.get("kind").and_then(Value::as_str) == Some(CELL_EVENT) {
-            outcomes.push(row.payload_json);
+    registry.with_writer_lock(|| {
+        if !registry.records(Table::Runs)?.is_empty() {
+            return Err(StudyError::ExistingRegistry);
         }
-    }
-    Ok(outcomes)
+        let id = declare_locked(&registry, declared_at_ms, evaluator_sha256, cells)?;
+        run_locked(&registry, id, evaluator_sha256, &catalog, files, evaluate)?;
+        let mut outcomes = Vec::new();
+        for row in registry.records(Table::RunEvents)? {
+            let payload: Value = serde_json::from_str(&row.payload_json)?;
+            if payload.get("kind").and_then(Value::as_str) == Some(CELL_EVENT) {
+                outcomes.push(row.payload_json);
+            }
+        }
+        Ok(outcomes)
+    })
 }
 
 /// Run pending cells sequentially. The evaluator must be offline and deterministic,
@@ -222,15 +222,16 @@ pub fn run_study(
     files: &BTreeMap<String, DatasetFiles>,
     evaluate: impl FnMut(CellInput<'_>) -> Outcome,
 ) -> Result<(), StudyError> {
-    let _writer = registry.try_lock_writer()?;
-    run_locked(
-        registry,
-        study_id,
-        evaluator_sha256,
-        catalog,
-        files,
-        evaluate,
-    )
+    registry.with_writer_lock(|| {
+        run_locked(
+            registry,
+            study_id,
+            evaluator_sha256,
+            catalog,
+            files,
+            evaluate,
+        )
+    })
 }
 
 fn run_locked(

@@ -104,7 +104,7 @@ fn payloads(registry: &Registry) -> Vec<Value> {
 fn export(registry: &Registry) -> Vec<Value> {
     payloads(registry)
         .into_iter()
-        .filter(|event| event["kind"] == "study_cell_v1")
+        .filter(|event| event.get("kind").and_then(Value::as_str) == Some("study_cell_v1"))
         .collect()
 }
 
@@ -150,7 +150,7 @@ fn competing_runner_fixture() {
         HASH,
         &DatasetCatalog::default(),
         &Default::default(),
-        |_| panic!("competing evaluator ran"),
+        |_| unreachable!("competing evaluator ran"),
     ) {
         eprintln!("{error}");
         std::process::exit(1);
@@ -193,7 +193,7 @@ fn killed_runner_resumes_to_identical_canonical_rows() {
     assert_eq!(checkpoint.len(), 3);
     assert!(matches!(
         run_study(&resumed, 1, &"0".repeat(64), &catalog, &bindings, |_| {
-            panic!("stale evaluator ran")
+            unreachable!("stale evaluator ran")
         }),
         Err(glitch_lab::StudyError::EvaluatorMismatch)
     ));
@@ -215,11 +215,31 @@ fn killed_runner_resumes_to_identical_canonical_rows() {
     run_study(&clean, clean_id, HASH, &catalog, &bindings, evaluate).unwrap();
     let rows = resumed.records(Table::RunEvents).unwrap();
     assert!(rows.starts_with(&checkpoint));
-    assert_eq!(export(&resumed), export(&clean));
+    let canonical_outcomes = |registry: &Registry| -> Vec<_> {
+        registry
+            .records(Table::RunEvents)
+            .unwrap()
+            .into_iter()
+            .filter_map(|row| {
+                let payload: Value = serde_json::from_str(&row.payload_json).unwrap();
+                (payload.get("kind").and_then(Value::as_str) == Some("study_cell_v1"))
+                    .then_some(row.payload_json)
+            })
+            .collect()
+    };
+    assert_eq!(canonical_outcomes(&resumed), canonical_outcomes(&clean));
     let attempts: Vec<_> = payloads(&resumed)
         .into_iter()
-        .filter(|event| event["kind"] == "study_cell_attempt_v1" && event["cell_id"] == "second")
-        .map(|event| (event["state"].clone(), event["attempt"].clone()))
+        .filter(|event| {
+            event.get("kind").and_then(Value::as_str) == Some("study_cell_attempt_v1")
+                && event.get("cell_id").and_then(Value::as_str) == Some("second")
+        })
+        .map(|event| {
+            (
+                event.get("state").unwrap().clone(),
+                event.get("attempt").unwrap().clone(),
+            )
+        })
         .collect();
     assert_eq!(
         attempts,
@@ -259,7 +279,7 @@ fn rejects_changed_evaluator_and_concurrent_append_without_overwriting() {
     run_study(&registry, study, HASH, &catalog, &paths, |_| {
         let before = payloads(&registry);
         let conflict = run_study(&second_writer, study, HASH, &catalog, &paths, |_| {
-            panic!("competing evaluator ran");
+            unreachable!("competing evaluator ran");
         });
         let error = conflict.unwrap_err().to_string();
         assert!(error.contains("locked"), "{error}");
@@ -367,11 +387,11 @@ fn resumes_legacy_checkpoints_and_rejects_malformed_attempt_history() {
     let invalid = Registry::open_rw(&dir.path().join("invalid")).unwrap();
     let invalid_id = declare_study(&invalid, 30, HASH, &cells).unwrap();
     let mut event = payloads(&old).into_iter().next().unwrap();
-    event["attempt"] = json!(2);
+    *event.get_mut("attempt").unwrap() = json!(2);
     let id = invalid.append(Table::RunEvents, 30, &event).unwrap();
     assert!(matches!(
         run_study(&invalid, invalid_id, HASH, &catalog, &bindings, |_| {
-            panic!("invalid history reached evaluator")
+            unreachable!("invalid history reached evaluator")
         }),
         Err(glitch_lab::StudyError::InvalidCheckpoint(row)) if row == id
     ));
