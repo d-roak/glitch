@@ -33,6 +33,8 @@ export interface FeedSummary {
     fetcher: string | null
     parent: string | null
   }
+  builtin?: boolean
+  enabled?: boolean
   period: string
   status: FeedStatus
   live_eligible: false
@@ -85,6 +87,28 @@ interface JobList {
   cancelDisabledReason: string | null
 }
 
+export interface Connector {
+  kind: string
+  label: string
+  endpoint: string
+  params_schema: {
+    properties: {
+      id: { pattern: string }
+      instrument: { enum: string[] }
+      interval_minutes: { enum: number[] }
+      start: { minimum_date: string }
+    }
+  }
+}
+
+export interface CreateFeed {
+  id: string
+  connector: string
+  instrument: string
+  interval_minutes: number
+  start: string
+}
+
 interface SyncResult {
   job_id: number
 }
@@ -105,6 +129,17 @@ function isFeed(value: unknown): value is FeedSummary {
     && typeof period === "string" && live_eligible === false
     && ["complete", "partial", "syncing", "empty", "failed", "no-fetcher", "retention-limited", "stale"].includes(String(status))
     && ["live", "lagging", "stalled", "not following", "n/a"].includes(String(follow_state))
+}
+
+function isConnector(value: unknown): value is Connector {
+  if (!record(value) || typeof value.kind !== "string" || typeof value.label !== "string"
+    || typeof value.endpoint !== "string" || value.terms_notice !== null
+    || !record(value.params_schema) || !record(value.params_schema.properties)) return false
+  const { id, instrument, interval_minutes, start } = value.params_schema.properties
+  return record(id) && typeof id.pattern === "string"
+    && record(instrument) && Array.isArray(instrument.enum) && instrument.enum.every(item => typeof item === "string")
+    && record(interval_minutes) && Array.isArray(interval_minutes.enum) && interval_minutes.enum.every(Number.isSafeInteger)
+    && record(start) && typeof start.minimum_date === "string"
 }
 
 function isHistory(value: unknown): value is HistoryPoint[] {
@@ -151,7 +186,7 @@ async function body(response: Response): Promise<unknown> {
   })
 }
 
-function listOf<T>(value: unknown, key: "feeds" | "jobs", accepts: (entry: unknown) => entry is T): T[] {
+function listOf<T>(value: unknown, key: "feeds" | "jobs" | "connectors", accepts: (entry: unknown) => entry is T): T[] {
   if (!record(value) || !Array.isArray(value[key]) || !value[key].every(accepts)) {
     throw new Error(`Feed API returned an invalid ${key} list`)
   }
@@ -178,7 +213,20 @@ export function createFeedsClient(fetcher: typeof fetch = (...args) => fetch(...
   const request = (path: string, init?: RequestInit) =>
     fetcher(path, { redirect: "error", cache: "no-store", ...init })
 
+  async function write(path: string, method: "POST" | "PATCH" | "DELETE", input?: CreateFeed | { enabled: boolean }) {
+    if (demo) throw new Error("Connect to the feed API to manage feeds.")
+    await body(await request(path, typeof input === "undefined" ? { method } : {
+      method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(input),
+    }))
+  }
+
   return {
+    async connectors() {
+      return listOf(await body(await request("/api/connectors")), "connectors", isConnector)
+    },
+    create: (input: CreateFeed) => write("/api/feeds", "POST", input),
+    setEnabled: (id: string, enabled: boolean) => write(feedPath(id), "PATCH", { enabled }),
+    remove: (id: string) => write(feedPath(id), "DELETE"),
     async list(period: string): Promise<FeedList> {
       if (!demo) {
         const query = periodQuery(period)

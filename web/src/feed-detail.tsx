@@ -1,3 +1,5 @@
+import { useState } from "react"
+import { Button } from "@/components/ui/button"
 import { CartesianGrid, Line, LineChart, XAxis, YAxis } from "recharts"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { ChartContainer, ChartTooltip, ChartTooltipContent } from "@/components/ui/chart"
@@ -34,12 +36,48 @@ function GapList({ ranges }: { ranges: { start: number; end: number }[] }) {
   )
 }
 
-export function FeedDetail({ id, detail, loading, error, close }: {
+function FeedControls({ enabled, setEnabled, remove }: {
+  enabled: boolean
+  setEnabled: (enabled: boolean) => Promise<void>
+  remove: () => Promise<void>
+}) {
+  const [confirm, setConfirm] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState("")
+  async function run(action: () => Promise<void>) {
+    setBusy(true)
+    setError("")
+    try {
+      await action()
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : String(failure))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return <div className="grid gap-2">
+    {confirm && <p className="text-sm">Remove this feed from the dashboard? Its archive and job history are kept.</p>}
+    <div className="flex flex-wrap gap-2">
+      {confirm ? <>
+        <Button size="sm" variant="destructive" disabled={busy} onClick={() => void run(remove)}>Confirm remove</Button>
+        <Button size="sm" variant="outline" disabled={busy} onClick={() => setConfirm(false)}>Cancel</Button>
+      </> : <>
+        <Button size="sm" variant="outline" disabled={busy} onClick={() => void run(() => setEnabled(!enabled))}>{enabled ? "Disable feed" : "Enable feed"}</Button>
+        <Button size="sm" variant="outline" disabled={busy} onClick={() => setConfirm(true)}>Remove feed</Button>
+      </>}
+    </div>
+    {error && <p role="alert" className="text-sm text-red-300">{error}</p>}
+  </div>
+}
+
+export function FeedDetail({ id, detail, loading, error, close, setEnabled, remove }: {
   id: string | null
   detail: Detail | null
   loading: boolean
   error: string | null
   close: () => void
+  setEnabled: (enabled: boolean) => Promise<void>
+  remove: () => Promise<void>
 }) {
   return (
     <Sheet open={id !== null} onOpenChange={open => { if (!open) close() }}>
@@ -54,6 +92,7 @@ export function FeedDetail({ id, detail, loading, error, close }: {
           {detail && (
             <>
               <div className="flex flex-wrap gap-2"><StatusBadge state={detail.status} /><StatusBadge state={detail.follow_state} /></div>
+              {detail.builtin === false && <FeedControls key={detail.feed.id} enabled={detail.enabled !== false} setEnabled={setEnabled} remove={remove} />}
               <dl className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-3">
                 <div><dt className="text-muted-foreground">Coverage</dt><dd>{formatCoverage(detail.covered_fraction)}</dd></div>
                 <div><dt className="text-muted-foreground">Last data</dt><dd>{formatUtc(detail.last_bucket_end)}<br />{formatAge(detail.data_age_seconds)}</dd></div>

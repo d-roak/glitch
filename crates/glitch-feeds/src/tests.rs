@@ -721,3 +721,177 @@ fn venue_feeds_cannot_declare_keep_fresh_yet() {
     assert!(Registry::parse(COINBASE_REGISTRY).is_ok());
     assert!(Registry::parse(&scheduled).is_err());
 }
+
+#[test]
+fn user_feed_lifecycle_preserves_sync_evidence() -> Result<()> {
+    use serde_json::json;
+
+    let temp = tempfile::tempdir()?;
+    let database = temp.path().join("jobs.sqlite3");
+    let api = Api {
+        registry: Registry::parse(REGISTRY)?,
+        root: temp.path().into(),
+        queue: Queue::new(Connection::open(&database)?)?,
+        min_free_bytes: 0,
+    };
+    let request = |method: &str, path: &str, origin: &str, body: &[u8]| {
+        api.respond(
+            &format!("{method} {path} HTTP/1.1\r\nHost: localhost{origin}\r\nContent-Type: application/json\r\nContent-Length: {}", body.len()),
+            body,
+            "localhost",
+        )
+    };
+    let origin = "\r\nOrigin: http://localhost";
+    let feeds = "/api/feeds";
+    let item = "/api/feeds/user-fixture";
+    let sync = "/api/feeds/user-fixture/sync";
+    let detail = "/api/feeds/user-fixture?period=2024-02";
+    let period = br#"{"period":"2024-02"}"#;
+    let disable = br#"{"enabled":false}"#;
+    let enable = br#"{"enabled":true}"#;
+    let mut definition = json!({
+        "id": "user-fixture", "connector": "coinbase_candles", "instrument": "ETH-USD",
+        "interval_minutes": 60, "start": "2024-02-29"
+    })
+    .as_object()
+    .cloned()
+    .ok_or("expected definition object")?;
+    let descriptor = request("GET", "/api/connectors", "", b"");
+    assert_eq!(descriptor.0, 200);
+    assert_eq!(
+        descriptor.1.pointer("/connectors/0/kind"),
+        Some(&json!("coinbase_candles"))
+    );
+    for (field, invalid) in [
+        ("connector", json!("generic_rest_candles")),
+        ("id", json!("base")),
+        ("instrument", json!("SOL-USD")),
+        ("interval_minutes", json!(5)),
+        ("start", json!("2023-02-29")),
+        ("endpoint", json!("https://localhost")),
+    ] {
+        let mut bad = definition.clone();
+        drop(bad.insert(field.into(), invalid));
+        assert_eq!(
+            request(
+                "POST",
+                feeds,
+                origin,
+                serde_json::to_string(&bad)?.as_bytes()
+            )
+            .0,
+            400
+        );
+    }
+    let body = serde_json::to_string(&definition)?;
+    assert_eq!(request("POST", feeds, "", body.as_bytes()).0, 403);
+    assert_eq!(request("POST", feeds, origin, body.as_bytes()).0, 201);
+    assert_eq!(
+        request("GET", detail, "", b"").1.get("builtin"),
+        Some(&json!(false))
+    );
+    assert_eq!(request("PATCH", item, "", disable).0, 403);
+    assert_eq!(
+        request("DELETE", item, "\r\nOrigin: https://other.example", b"").0,
+        403
+    );
+    assert_eq!(request("DELETE", "/api/feeds/base", origin, b"").0, 409);
+
+    assert_eq!(request("POST", sync, origin, period).0, 202);
+    let running = api.queue.claim()?.ok_or("missing job")?;
+    assert_eq!(request("DELETE", item, origin, b"").0, 409);
+    api.queue.finish(running.id, Some("fixture failure"))?;
+    assert_eq!(request("POST", sync, origin, period).0, 202);
+    assert_eq!(request("PATCH", item, origin, disable).0, 200);
+    assert_eq!(
+        api.queue.list()?.first().map(|job| job.state.as_str()),
+        Some("cancelled")
+    );
+    assert_eq!(request("POST", sync, origin, period).0, 409);
+    assert_eq!(
+        request("GET", detail, "", b"").1.get("enabled"),
+        Some(&json!(false))
+    );
+    assert_eq!(request("PATCH", item, origin, enable).0, 200);
+    assert_eq!(request("POST", sync, origin, period).0, 202);
+
+    let received_ms = u64::try_from(date("2024-03-01")? * 60_000)?;
+    assert!(api.run_next_with(|_| {
+        Ok(PageResponse {
+            received_ms,
+            round_trip_ms: 11,
+            bytes: b"[]".to_vec(),
+        })
+    })?);
+    let completed = request("GET", detail, "", b"").1;
+    assert_eq!(completed.get("covered_count"), Some(&json!(24)));
+    assert_eq!(completed.get("source_rtt_ms"), Some(&json!(11)));
+    assert_eq!(request("POST", sync, origin, period).0, 202);
+    // The existing archive is replayed without a network read.
+    let mut replay_requests = 0;
+    assert!(api.run_next_with(|_| {
+        replay_requests += 1;
+        Err(CollectError::InvalidCoinbaseRequest)
+    })?);
+    assert_eq!(replay_requests, 0);
+    for month in ["2024-03", "2024-04"] {
+        assert_eq!(
+            request(
+                "POST",
+                sync,
+                origin,
+                json!({"period": month}).to_string().as_bytes()
+            )
+            .0,
+            202
+        );
+    }
+    let mut attempts = 0;
+    assert!(api.run_next_with(|_| {
+        attempts += 1;
+        Err(CollectError::RateLimited)
+    })?);
+    assert_eq!(attempts, 1);
+    assert_eq!(
+        api.queue.list()?.first().map(|job| job.state.as_str()),
+        Some("cancelled")
+    );
+    assert_eq!(
+        request("GET", detail, "", b"").1.get("follow_state"),
+        Some(&json!("stalled"))
+    );
+    assert_eq!(request("DELETE", item, origin, b"").0, 200);
+    assert_eq!(request("GET", detail, "", b"").0, 404);
+    assert_eq!(request("POST", feeds, origin, body.as_bytes()).0, 409);
+    assert!(
+        temp.path()
+            .join("feeds/coinbase/user-fixture")
+            .read_dir()?
+            .next()
+            .is_some()
+    );
+
+    drop(definition.insert("id".into(), json!("user-retained")));
+    assert_eq!(
+        request(
+            "POST",
+            feeds,
+            origin,
+            serde_json::to_string(&definition)?.as_bytes()
+        )
+        .0,
+        201
+    );
+    drop(api);
+    let reopened = Queue::new(Connection::open(database)?)?;
+    assert_eq!(
+        reopened
+            .user_feeds()?
+            .first()
+            .map(|user| user.feed.id.as_str()),
+        Some("user-retained")
+    );
+    assert_eq!(reopened.list()?.len(), 6);
+    assert_eq!(reopened.windows("user-fixture")?.len(), 1);
+    Ok(())
+}

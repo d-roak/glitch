@@ -3,6 +3,7 @@ mod coverage;
 mod freshness;
 mod http;
 mod queue;
+mod user_feeds;
 
 use std::{
     env, fs,
@@ -118,16 +119,9 @@ fn main() -> Result<()> {
         .map(glitch_web::WebBundle::load)
         .transpose()?;
     if registry.0.values().any(coverage::Feed::is_coinbase) {
-        let output = std::process::Command::new("ps")
-            .args(["-o", "ni=", "-p", &std::process::id().to_string()])
-            .output()?;
-        if !output.status.success()
-            || std::str::from_utf8(&output.stdout)?.trim().parse::<i8>()? < 10
-        {
-            return Err("start real feed workers with nice -n 10".into());
-        }
-        fs::create_dir_all(&root)?;
+        require_worker_priority()?;
     }
+    fs::create_dir_all(&root)?;
     let listener = TcpListener::bind(options.bind)?;
     let guard = fs::OpenOptions::new()
         .read(true)
@@ -178,6 +172,16 @@ fn main() -> Result<()> {
     http::serve(&api, listener, &options.allowed_hosts, bundle.as_ref())
 }
 
+fn require_worker_priority() -> Result<()> {
+    let output = Command::new("ps")
+        .args(["-o", "ni=", "-p", &std::process::id().to_string()])
+        .output()?;
+    if !output.status.success() || std::str::from_utf8(&output.stdout)?.trim().parse::<i8>()? < 10 {
+        return Err("start real feed workers with nice -n 10".into());
+    }
+    Ok(())
+}
+
 fn disk_available(path: &Path, floor_bytes: u64) -> Result<bool> {
     let output = Command::new("df")
         .args(["-k", "--output=avail", "--"])
@@ -225,23 +229,41 @@ impl Api {
         let mut client = None;
         let mut budget = RequestBudget::new(coinbase::REQUEST_BUDGET)?;
         let mut scope = budget.scope();
-        self.run_next_with(|request| {
-            let client = match &mut client {
-                Some(client) => client,
-                slot @ None => slot.insert(CoinbaseClient::new()?),
-            };
-            client.fetch_page(request, &mut scope)
-        })
+        self.run_next_checked(
+            |request| {
+                let client = match &mut client {
+                    Some(client) => client,
+                    slot @ None => slot.insert(CoinbaseClient::new()?),
+                };
+                client.fetch_page(request, &mut scope)
+            },
+            require_worker_priority,
+        )
     }
 
+    #[cfg(test)]
     fn run_next_with(
         &self,
         fetch: impl FnMut(Backfill) -> std::result::Result<PageResponse, CollectError>,
     ) -> Result<bool> {
+        self.run_next_checked(fetch, || Ok(()))
+    }
+
+    fn run_next_checked(
+        &self,
+        fetch: impl FnMut(Backfill) -> std::result::Result<PageResponse, CollectError>,
+        priority: impl FnOnce() -> Result<()>,
+    ) -> Result<bool> {
         let Some(job) = self.queue.claim()? else {
             return Ok(false);
         };
-        self.run_job(&job, fetch)?;
+        if job.feed.starts_with(user_feeds::PREFIX)
+            && let Err(error) = priority()
+        {
+            self.queue.finish(job.id, Some(&error.to_string()))?;
+        } else {
+            self.run_job(&job, fetch)?;
+        }
         Ok(true)
     }
 
@@ -252,17 +274,31 @@ impl Api {
     ) -> Result<()> {
         let period = Period::parse(&job.period)?;
         let now = now_ms()?;
-        let feed = self.registry.0.get(&job.feed).filter(|feed| {
-            job.scheduled_bucket_end_ms.is_some()
-                || feed.expected_at(period, now).is_ok_and(|buckets| {
-                    i64::try_from(buckets.len()).is_ok_and(|total| {
-                        job.buckets_total == total
-                            || (feed.is_coinbase()
-                                && job.buckets_total < total
-                                && job.buckets_total % (coverage::DAY / feed.interval_minutes) == 0)
+        let user = if job.feed.starts_with(user_feeds::PREFIX) {
+            self.queue
+                .user_feeds()?
+                .into_iter()
+                .find(|user| user.enabled && user.feed.id == job.feed)
+        } else {
+            None
+        };
+        let feed = self
+            .registry
+            .0
+            .get(&job.feed)
+            .or(user.as_ref().map(|user| &user.feed))
+            .filter(|feed| {
+                job.scheduled_bucket_end_ms.is_some()
+                    || feed.expected_at(period, now).is_ok_and(|buckets| {
+                        i64::try_from(buckets.len()).is_ok_and(|total| {
+                            job.buckets_total == total
+                                || (feed.is_coinbase()
+                                    && job.buckets_total < total
+                                    && job.buckets_total % (coverage::DAY / feed.interval_minutes)
+                                        == 0)
+                        })
                     })
-                })
-        });
+            });
         if let Some((feed, fetcher)) = feed.and_then(|feed| Some((feed, feed.fetcher?))) {
             let work = Work {
                 job,
@@ -282,8 +318,18 @@ impl Api {
                 }
                 .run(work),
             };
-            let error = result.err().map(|error| error.to_string());
-            self.queue.finish(job.id, error.as_deref())?;
+            let error = result.err();
+            if user.is_some()
+                && matches!(
+                    error.as_deref().and_then(|error| error.downcast_ref()),
+                    Some(CollectError::RateLimited)
+                )
+            {
+                self.queue.stop_rate_limited(job)?;
+            } else {
+                let message = error.map(|error| error.to_string());
+                self.queue.finish(job.id, message.as_deref())?;
+            }
         } else {
             self.queue.cancel_unavailable(job.id)?;
         }

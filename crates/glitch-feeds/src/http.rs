@@ -15,6 +15,7 @@ use crate::{
     coverage::{ArchiveCoverage, Buckets, Feed, FetcherName, valid_id},
     freshness::{FetchedWindow, Freshness, calculate, history},
     queue::{Job, Noop},
+    user_feeds::{self, Create, Edit, Mutation},
 };
 
 const HEADER_LIMIT: usize = 8192;
@@ -130,7 +131,7 @@ impl Access {
         };
         match header.header("origin") {
             Some(origin) => origin == format!("{scheme}://{}", host.to_ascii_lowercase()),
-            None => header.method != "POST",
+            None => matches!(header.method, "GET" | "HEAD"),
         }
     }
 }
@@ -161,6 +162,52 @@ impl Api {
         let (path, query) = header.target.split_once('?').unwrap_or((header.target, ""));
         let feed_path = path.strip_prefix("/api/feeds/");
         let result = match header.method {
+            "POST" if header.target == "/api/feeds" => {
+                if header.header("content-type") != Some("application/json") {
+                    return error(415, "expected application/json");
+                }
+                let Ok(input) = serde_json::from_slice::<Create>(body) else {
+                    return error(400, "invalid connector parameters");
+                };
+                if !input.valid() {
+                    return error(400, "invalid connector parameters");
+                }
+                self.queue
+                    .create_user_feed(&input)
+                    .map(|result| match result {
+                        Mutation::Applied => (201, json!({"created": true})),
+                        _ => error(409, "feed ID already used or registry capacity reached"),
+                    })
+            }
+            "PATCH" | "DELETE" if feed_path.is_some() && !header.target.contains('?') => {
+                let Some(id) = feed_path.filter(|id| valid_id(id)) else {
+                    return error(404, "unknown feed");
+                };
+                if self.registry.0.contains_key(id) {
+                    return error(409, "built-in feeds are read-only");
+                }
+                let enabled = if header.method == "PATCH" {
+                    if header.header("content-type") != Some("application/json") {
+                        return error(415, "expected application/json");
+                    }
+                    let Ok(edit) = serde_json::from_slice::<Edit>(body) else {
+                        return error(400, "expected enabled as a boolean");
+                    };
+                    Some(edit.enabled)
+                } else {
+                    if !body.is_empty() {
+                        return error(400, "unexpected body");
+                    }
+                    None
+                };
+                self.queue
+                    .change_user_feed(id, enabled)
+                    .map(|result| match result {
+                        Mutation::Applied => (200, json!({"updated": true})),
+                        Mutation::Conflict => error(409, "wait for the running sync to finish"),
+                        Mutation::Missing => error(404, "unknown feed"),
+                    })
+            }
             "POST" if query.is_empty() && !header.target.contains('?') => {
                 let Some(id) = feed_path.and_then(|tail| tail.strip_suffix("/sync")) else {
                     return error(404, "unknown route");
@@ -174,7 +221,20 @@ impl Api {
                 else {
                     return error(400, "expected a period in YYYY-MM");
                 };
-                let Some(feed) = self.registry.0.get(id) else {
+                let user = if id.starts_with(user_feeds::PREFIX) {
+                    match self.queue.user_feeds() {
+                        Ok(feeds) => feeds.into_iter().find(|user| user.feed.id == id),
+                        Err(error) => return internal(Err(error)),
+                    }
+                } else {
+                    None
+                };
+                let Some(feed) = self
+                    .registry
+                    .0
+                    .get(id)
+                    .or(user.as_ref().map(|user| &user.feed))
+                else {
                     return error(404, "unknown feed");
                 };
                 if feed.fetcher.is_none() {
@@ -188,11 +248,18 @@ impl Api {
                             "period has no completed UTC days within the feed history",
                         ));
                     }
-                    let job_id = self.queue.enqueue(id, period, buckets.len())?;
-                    Ok((202, json!({"job_id": job_id})))
+                    Ok(
+                        match self.queue.enqueue_enabled(id, period, buckets.len())? {
+                            Some(job_id) => (202, json!({"job_id": job_id})),
+                            None => error(409, "feed is disabled or removed"),
+                        },
+                    )
                 })
             }
             "GET" if body.is_empty() => {
+                if header.target == "/api/connectors" {
+                    return (200, user_feeds::connectors());
+                }
                 if header.target == "/api/health" {
                     return internal(self.health().map(|health| (200, health)));
                 }
@@ -235,22 +302,26 @@ impl Api {
     }
 
     fn feeds(&self, id: Option<&str>, period: Period, venue: Option<&str>) -> Result<Response> {
-        if id.is_some_and(|id| !self.registry.0.contains_key(id)) {
-            return Ok(error(404, "unknown feed"));
-        }
-        let jobs = self.queue.list()?;
-        let now = now_ms()?;
-        if let Some(id) = id {
-            return self
-                .feed(id, period, &jobs, true, now)
-                .map(|feed| (200, feed));
-        }
-        let feeds = self
+        let users = self.queue.user_feeds()?;
+        let entries = self
             .registry
             .0
             .values()
-            .filter(|feed| venue.is_none_or(|venue| feed.venue == venue))
-            .map(|feed| self.feed(&feed.id, period, &jobs, false, now))
+            .map(|feed| (feed, None))
+            .chain(users.iter().map(|user| (&user.feed, Some(user.enabled))));
+        let jobs = self.queue.list()?;
+        let now = now_ms()?;
+        if let Some(id) = id {
+            let Some((feed, enabled)) = entries.into_iter().find(|(feed, _)| feed.id == id) else {
+                return Ok(error(404, "unknown feed"));
+            };
+            return self
+                .feed(feed, enabled, period, &jobs, true, now)
+                .map(|feed| (200, feed));
+        }
+        let feeds = entries
+            .filter(|(feed, _)| venue.is_none_or(|venue| feed.venue == venue))
+            .map(|(feed, enabled)| self.feed(feed, enabled, period, &jobs, false, now))
             .collect::<Result<Vec<_>>>()?;
         Ok((200, json!({"feeds": feeds})))
     }
@@ -301,13 +372,14 @@ impl Api {
 
     fn feed(
         &self,
-        id: &str,
+        feed: &Feed,
+        enabled: Option<bool>,
         period: Period,
         job_history: &[Job],
         detail: bool,
         now: i64,
     ) -> Result<Value> {
-        let feed = self.registry.0.get(id).ok_or("unknown feed")?;
+        let id = feed.id.as_str();
         let jobs: Vec<_> = job_history.iter().filter(|job| job.feed == id).collect();
         let period_label = period.to_string();
         let latest = jobs
@@ -338,6 +410,8 @@ impl Api {
         };
         let mut value = serde_json::Map::from_iter([
             ("feed".into(), json!(feed)),
+            ("builtin".into(), json!(enabled.is_none())),
+            ("enabled".into(), json!(enabled.unwrap_or(true))),
             ("period".into(), json!(period_label)),
             ("status".into(), json!(state)),
             ("live_eligible".into(), json!(false)),
@@ -349,6 +423,15 @@ impl Api {
             FetcherName::Noop => Noop::capabilities(),
             FetcherName::CoinbaseCandles => coinbase::capabilities(feed),
         });
+        if enabled == Some(true)
+            && jobs
+                .iter()
+                .find(|job| matches!(job.state.as_str(), "done" | "failed"))
+                .and_then(|job| job.error.as_deref())
+                .is_some_and(|error| error == glitch_collect::Error::RateLimited.to_string())
+        {
+            drop(value.insert("follow_state".into(), json!("stalled")));
+        }
         drop(value.insert("fetcher_capabilities".into(), json!(capabilities)));
         match coverage {
             Ok(ArchiveCoverage { buckets, .. }) => {
@@ -558,6 +641,7 @@ fn dispatch(
 fn reply(mut output: impl Write, (code, body): Response) -> io::Result<()> {
     let reason = match code {
         200 => "OK",
+        201 => "Created",
         202 => "Accepted",
         400 => "Bad Request",
         403 => "Forbidden",
