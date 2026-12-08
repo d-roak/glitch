@@ -17,4 +17,3 @@ The checked runner returns an error for insolvency, mixed regime tags, invalid t
 ## Equivalence
 
 - Bitwise equivalence compares canonical report bytes from the same engine, spec and equivalent freshly initialized inputs. Use `check_conformance` for fixture-based adapter tests. For randomized algorithms, all randomness must come from the declared seed.
-- Accounting equivalence compares the wrapped engine and the legacy function across their shared accounting outputs and failure cases. Assert this against the legacy goldens in the adapter work tracked by #141. Preserve frozen declarations and results.
