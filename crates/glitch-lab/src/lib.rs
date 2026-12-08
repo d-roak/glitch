@@ -1,12 +1,12 @@
 //! Local dataset registration and immutable research snapshot manifests.
 
-use glitch_canon::{sha256_hex, sha256_reader};
+use glitch_canon::sha256_hex;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
 
+pub mod catalog;
 pub mod code_manifest;
 pub mod compare;
 pub mod evidence;
@@ -25,6 +25,8 @@ pub use runner::{
     Cell, CellInput, DatasetFiles, Outcome, StudyError, declare_study, run_new_study, run_study,
 };
 
+#[cfg(test)]
+mod catalog_test;
 #[cfg(test)]
 mod tests;
 
@@ -210,18 +212,7 @@ impl DatasetSnapshot {
 }
 
 fn verify_file(path: &Path, expected: &str) -> Result<(), CatalogError> {
-    let read_error = |source: io::Error| match source.kind() {
-        io::ErrorKind::NotFound => CatalogError::MissingFile(path.to_owned()),
-        _ => CatalogError::Read {
-            path: path.to_owned(),
-            source,
-        },
-    };
-    if !fs::metadata(path).map_err(read_error)?.is_file() {
-        return Err(CatalogError::NotRegularFile(path.to_owned()));
-    }
-    let file = File::open(path).map_err(read_error)?;
-    let (actual, _) = sha256_reader(file).map_err(read_error)?;
+    let (actual, _) = catalog::hash_file(path)?;
     if actual != expected {
         return Err(CatalogError::HashMismatch {
             path: path.to_owned(),
