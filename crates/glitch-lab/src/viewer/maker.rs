@@ -1,13 +1,16 @@
 use std::{fmt::Write as _, path::Path};
 
 use super::{ViewerError, html_text, page};
-use crate::maker_report::Input;
+use crate::maker_report::{Input, MakerReport};
 
 pub fn maker_competition_html(path: &Path) -> Result<String, ViewerError> {
     let input = Input::read(path)?;
-    let report = input.report()?;
-    let sensitivity = report.sensitivity;
-    let model = sensitivity.model;
+    render(&input.report()?)
+}
+
+pub(super) fn render(report: &MakerReport<'_>) -> Result<String, ViewerError> {
+    let sensitivity = &report.sensitivity;
+    let model = &sensitivity.model;
     let mut body = format!(
         "<p><strong class=\"badge\">HYPOTHETICAL</strong> · Live eligible: {}</p>\
          <p>Engine <code>{}</code> · Input SHA-256 <code>{}</code></p>\
@@ -21,7 +24,7 @@ pub fn maker_competition_html(path: &Path) -> Result<String, ViewerError> {
         model.arrival_rate_ppm_per_second,
         model.competitor_lots,
     );
-    for strategy in sensitivity.strategies {
+    for strategy in &sensitivity.strategies {
         let gate = match strategy.stress_gate_passed {
             Some(true) => "Pass",
             Some(false) => "Fail",
@@ -34,7 +37,7 @@ pub fn maker_competition_html(path: &Path) -> Result<String, ViewerError> {
             html_text(strategy.id),
             html_text(strategy.quote_unit)
         )?;
-        for level in strategy.levels {
+        for level in &strategy.levels {
             write!(
                 body,
                 "<tr><th scope=\"row\">{}</th><td>{}</td><td>{}</td><td>{}</td></tr>",

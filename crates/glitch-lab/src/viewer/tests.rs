@@ -55,6 +55,65 @@ fn routes_use_archive_and_never_mutate_registry() {
     drop(inspections);
     let before = std::fs::read(&path).unwrap();
     let viewer = Viewer::open(&path, Some(HASH), Some(&comparison)).unwrap();
+    let studies = api_json(&viewer, "studies");
+    assert_eq!(
+        studies.pointer("/runs/0").unwrap(),
+        &json!({
+            "id": id.to_string(), "study": null, "evidence": "EXPLORATORY",
+            "recorded_trials": 1, "declared_cells": 1, "inherited_trials": "unknown"
+        })
+    );
+    assert_eq!(
+        studies.pointer("/series_quality").unwrap().as_bool(),
+        Some(false)
+    );
+    assert_eq!(
+        api_json(&viewer, "runs").pointer("/runs").unwrap(),
+        studies.pointer("/runs").unwrap()
+    );
+    let evidence = api_json(&viewer, "ledger");
+    assert_eq!(
+        evidence.pointer("/live_eligible").unwrap().as_bool(),
+        Some(false)
+    );
+    assert_eq!(
+        evidence
+            .pointer("/inspections")
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .len(),
+        3
+    );
+    assert!(
+        evidence
+            .pointer("/inspections/2/payload_json")
+            .unwrap()
+            .as_str()
+            .unwrap()
+            .contains("holdout")
+    );
+    let comparison_api = api_json(&viewer, "compare");
+    assert_eq!(comparison_api.pointer("/rows/0/score").unwrap(), "-1.08");
+    assert_eq!(
+        comparison_api.pointer("/rows/0/n").unwrap().as_u64(),
+        Some(30)
+    );
+    assert_eq!(
+        comparison_api.pointer("/rows/1/score").unwrap(),
+        &serde_json::Value::Null
+    );
+    assert_eq!(
+        comparison_api.pointer("/rows/1/n").unwrap().as_u64(),
+        Some(0)
+    );
+    assert!(
+        response(&viewer, "GET", "/api/lab/maker-competition", HOST).starts_with("HTTP/1.1 404")
+    );
+    assert!(response(&viewer, "POST", "/api/lab/studies", HOST).starts_with("HTTP/1.1 405"));
+    assert!(
+        response(&viewer, "GET", "/api/lab/studies", "other.example").starts_with("HTTP/1.1 403")
+    );
     let detail = response(&viewer, "GET", &format!("/run/{id}"), HOST);
     for marker in [
         "200 OK",
@@ -335,6 +394,19 @@ fn series_quality_view_shows_quarantine_without_mutating_the_archive() {
     let report = response(&viewer, "GET", "/series-quality", HOST);
     assert!(report.starts_with("HTTP/1.1 200"));
     assert!(report.contains("malformed_archive"));
+    let data = api_json(&viewer, "series-quality");
+    assert_eq!(data.pointer("/status").unwrap(), "quarantined");
+    assert_eq!(
+        data.pointer("/live_eligible").unwrap().as_bool(),
+        Some(false)
+    );
+    assert_eq!(
+        api_json(&viewer, "studies")
+            .pointer("/series_quality")
+            .unwrap()
+            .as_bool(),
+        Some(true)
+    );
     assert!(report.contains("quarantined"));
     assert!(report.contains(&glitch_canon::sha256_hex(bytes)));
     assert_eq!(fs::read(archive).unwrap(), bytes);
@@ -351,6 +423,30 @@ fn maker_competition_route_renders_the_same_sensitivity_as_static_export() {
     let viewer = Viewer::open_with_archive(&db, None, None, None, Some(&path)).unwrap();
     assert!(response(&viewer, "GET", "/", HOST).contains("href=\"/studies/maker-competition\""));
     let html = response(&viewer, "GET", "/maker-competition", HOST);
+    let data = api_json(&viewer, "maker-competition");
+    assert_eq!(
+        data.pointer("/live_eligible").unwrap().as_bool(),
+        Some(false)
+    );
+    assert_eq!(data.pointer("/model/seed").unwrap().as_u64(), Some(437));
+    assert_eq!(data.pointer("/strategies/0/id").unwrap(), "<script>");
+    assert_eq!(
+        data.pointer("/strategies/0/levels/0/relative_intensity")
+            .unwrap(),
+        "0.5x"
+    );
+    assert_eq!(
+        data.pointer("/strategies/0/levels/1/blocked_loss_reserve")
+            .unwrap(),
+        "2.50"
+    );
+    assert_eq!(
+        api_json(&viewer, "studies")
+            .pointer("/maker_competition")
+            .unwrap()
+            .as_bool(),
+        Some(true)
+    );
     let hosted_export = maker_competition_html(&path).unwrap().replacen(
         HOST_MARKER,
         &format!("<span class=\"host\">{HOST}</span>"),
@@ -456,21 +552,34 @@ fn web_bundle_serves_spa_assets_and_canonical_study_routes() {
         );
     }
 
-    for (old, canonical, heading) in [
-        ("/studies", "/studies/", "Studies"),
-        ("/runs", "/studies/runs", "Runs"),
-        ("/ledger", "/studies/ledger", "Ledger"),
-        ("/funnel", "/studies/funnel", "Hypothesis funnel"),
+    for (old, canonical) in [
+        ("/studies/", "/studies"),
+        ("/studies/runs", "/runs"),
+        ("/studies/ledger", "/ledger"),
+        ("/studies/compare", "/compare"),
+        ("/studies/series-quality", "/series-quality"),
+        ("/studies/maker-competition", "/maker-competition"),
     ] {
         let redirect = response(&viewer, "GET", old, HOST);
         assert!(redirect.starts_with("HTTP/1.1 308"));
         assert!(redirect.contains(&format!("Location: {canonical}\r\n")));
         let rendered = response(&viewer, "GET", canonical, HOST);
         assert!(rendered.starts_with("HTTP/1.1 200"));
-        assert!(rendered.contains(&format!("<h1>{heading}</h1>")));
+        assert!(rendered.ends_with("<main>Dashboard app</main>"));
     }
+    assert!(
+        response(&viewer, "GET", "/studies/funnel", HOST).contains("<h1>Hypothesis funnel</h1>")
+    );
     assert!(
         response(&viewer, "POST", "/assets/index-Ab1-_XyZ.js", HOST).starts_with("HTTP/1.1 405")
     );
     assert!(response(&viewer, "GET", "/feeds", "other.example").starts_with("HTTP/1.1 403"));
+}
+
+fn api_json(viewer: &Viewer, endpoint: &str) -> serde_json::Value {
+    let output = response(viewer, "GET", &format!("/api/lab/{endpoint}"), HOST);
+    assert!(output.starts_with("HTTP/1.1 200"));
+    assert!(output.contains("Content-Type: application/json\r\n"));
+    assert!(output.contains("Cache-Control: no-store"));
+    serde_json::from_str(output.split_once("\r\n\r\n").unwrap().1).unwrap()
 }

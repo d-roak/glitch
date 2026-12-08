@@ -1,5 +1,6 @@
 //! Read-only HTTP views of a settled local lab registry snapshot.
 
+mod api;
 mod archive;
 mod funnel;
 mod http;
@@ -12,6 +13,9 @@ use std::{collections::BTreeMap, fmt::Write as _, fs, io, net::SocketAddr, path:
 
 use glitch_store::{ArtifactStore, Registry, Table};
 use glitch_web::WebBundle;
+use serde_json::json;
+
+use self::api::{LedgerEntry, RunSummary};
 
 use crate::{
     compare::{Comparison, ComparisonError},
@@ -98,6 +102,7 @@ pub enum ViewerError {
 
 pub struct Viewer {
     web: Option<WebBundle>,
+    api: BTreeMap<&'static str, String>,
     index: String,
     run_index: String,
     feeds_placeholder: String,
@@ -137,6 +142,7 @@ impl Viewer {
         let artifacts = ArtifactStore::new(path.with_file_name("artifacts"));
         let mut imported = BTreeMap::<String, Vec<(i64, &str)>>::new();
         let mut native = String::new();
+        let mut summaries = Vec::new();
         for row in registry.records(Table::Runs)? {
             let Some(declaration) = read_declaration(&row)? else {
                 let payload: serde_json::Value = serde_json::from_str(&row.payload_json)?;
@@ -156,6 +162,14 @@ impl Viewer {
                 {
                     let id = row.id;
                     const TRIALS: &str = "Trials: see archived ledger index. Inherited trials: unknown. Live eligible: false.";
+                    summaries.push(RunSummary {
+                        id: id.to_string(),
+                        study: Some(study.to_owned()),
+                        evidence: "STALE",
+                        recorded_trials: None,
+                        declared_cells: None,
+                        inherited_trials: "unknown",
+                    });
                     let study = html_text(study);
                     imported
                         .entry(study.clone())
@@ -188,11 +202,16 @@ impl Viewer {
             };
             let badge_class = badge.to_ascii_lowercase();
             let id = row.id;
-            let trials = format!(
-                "Trials: {} recorded / {} declared cells. Inherited trials: unknown. Live eligible: false.",
-                outcomes.len(),
-                declaration.cells.len()
-            );
+            let summary = RunSummary {
+                id: id.to_string(),
+                study: None,
+                evidence: badge,
+                recorded_trials: Some(outcomes.len()),
+                declared_cells: Some(declaration.cells.len()),
+                inherited_trials: "unknown",
+            };
+            let trials = summary.trial_label();
+            summaries.push(summary);
             write!(
                 native,
                 "<tr><th scope=\"row\"><a href=\"/studies/run/{id}\">Study run {id}</a></th><td><strong class=\"badge {badge_class}\">{badge}</strong></td><td>{trials}</td></tr>"
@@ -264,9 +283,10 @@ impl Viewer {
             "Hypothesis funnel",
             &funnel::render(&trial_records)?,
         );
+        let inspections = registry.records(Table::Inspections)?;
         for (records, heading) in [
-            (trial_records, "Trial ledger"),
-            (registry.records(Table::Inspections)?, "Inspection ledger"),
+            (&trial_records, "Trial ledger"),
+            (&inspections, "Inspection ledger"),
         ] {
             write!(ledger, "<h2>{heading}</h2>")?;
             if records.is_empty() {
@@ -282,18 +302,59 @@ impl Viewer {
                 )?;
             }
         }
-        let comparison = comparison_path
-            .map(|path| {
-                Ok::<_, ViewerError>(tearsheet::html(&Comparison::from_json(&fs::read(path)?)?))
-            })
+        let comparison_data = comparison_path
+            .map(|path| Ok::<_, ViewerError>(Comparison::from_json(&fs::read(path)?)?))
             .transpose()?;
-        let series_quality = archive_path.map(render_series_quality).transpose()?;
+        let comparison = comparison_data.as_ref().map(tearsheet::html);
+        let quality = archive_path.map(Report::read).transpose()?;
+        let series_quality = quality.as_ref().map(render_series_quality).transpose()?;
         if series_quality.is_some() {
             index.push_str(r#"<p><a href="/studies/series-quality">Series quality</a></p>"#);
         }
-        let maker_competition = competition_path.map(maker_competition_html).transpose()?;
+        let maker_input = competition_path
+            .map(crate::maker_report::Input::read)
+            .transpose()?;
+        let maker_report = maker_input
+            .as_ref()
+            .map(crate::maker_report::Input::report)
+            .transpose()?;
+        let maker_competition = maker_report.as_ref().map(maker::render).transpose()?;
         if maker_competition.is_some() {
             index.push_str(r#"<p><a href="/studies/maker-competition">Maker competition</a></p>"#);
+        }
+
+        let mut api = BTreeMap::from([
+            (
+                "studies",
+                serde_json::to_string(&json!({
+                    "runs": summaries,
+                    "series_quality": quality.is_some(),
+                    "maker_competition": maker_report.is_some(),
+                }))?,
+            ),
+            (
+                "runs",
+                serde_json::to_string(&json!({
+                    "runs": summaries.iter().rev().collect::<Vec<_>>(),
+                }))?,
+            ),
+            (
+                "ledger",
+                serde_json::to_string(&json!({
+                    "trials": trial_records.into_iter().map(LedgerEntry::from).collect::<Vec<_>>(),
+                    "inspections": inspections.into_iter().map(LedgerEntry::from).collect::<Vec<_>>(),
+                    "live_eligible": false,
+                }))?,
+            ),
+        ]);
+        if let Some(data) = comparison_data {
+            api.insert("compare", serde_json::to_string(&data)?);
+        }
+        if let Some(data) = quality {
+            api.insert("series-quality", serde_json::to_string_pretty(&data)?);
+        }
+        if let Some(data) = maker_report {
+            api.insert("maker-competition", serde_json::to_string(&data)?);
         }
         let mut run_index = String::new();
         if runs.is_empty() {
@@ -310,6 +371,7 @@ impl Viewer {
         }
         Ok(Self {
             web: None,
+            api,
             index: page("Studies", &index),
             run_index: page("Runs", &run_index),
             feeds_placeholder: page_in(
@@ -405,13 +467,12 @@ fn page_in(active: &str, title: &str, body: &str) -> String {
     )
 }
 
-fn render_series_quality(path: &Path) -> Result<String, ViewerError> {
-    let report = Report::read(path)?;
+fn render_series_quality(report: &Report) -> Result<String, ViewerError> {
     Ok(page(
         "Series quality",
         &format!(
             "<pre>{}</pre>",
-            html_text(&serde_json::to_string_pretty(&report)?)
+            html_text(&serde_json::to_string_pretty(report)?)
         ),
     ))
 }
