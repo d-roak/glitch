@@ -402,6 +402,35 @@ pub(crate) fn market_ladder(id: &str, now: i64) -> crate::Result<Value> {
     }))
 }
 
+/// Project validated block logs into the dashboard trade schema.
+pub(crate) fn market_trades(id: &str, now: i64) -> crate::Result<Value> {
+    let batch = mock_batch().map_err(|_| "invalid EVM mock quote fixture")?;
+    let logs = batch
+        .swap_logs
+        .into_iter()
+        .find(|logs| logs.venue == id)
+        .ok_or("unknown EVM venue")?;
+    let source = i64::try_from(logs.source_time_ms)?;
+    let swaps = match logs.observation {
+        swaps::Observation::Observed { swaps } => swaps,
+        swaps::Observation::Unavailable { reason } => {
+            return Ok(json!({"status": "missing", "source_time_ms": source, "reason": reason}));
+        }
+        swaps::Observation::NotSupported => return Ok(json!({"status": "not_supported"})),
+    };
+
+    let first = swaps.len().saturating_sub(50);
+    let trades = swaps
+        .into_iter()
+        .skip(first)
+        .map(|swap| swap.market_trade(source))
+        .collect::<crate::Result<Vec<_>>>()?;
+    Ok(json!({
+        "status": crate::markets::freshness(source, now), "source_time_ms": source,
+        "time_basis": "block", "block": logs.block, "block_hash": logs.block_hash, "trades": trades,
+    }))
+}
+
 fn mock_rpc(request: Value) -> RpcResult<Value> {
     let params = request
         .get("params")

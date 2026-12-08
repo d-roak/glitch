@@ -222,3 +222,33 @@ fn pamm_ladder_preserves_observed_sizes_and_block_time() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn pamm_trades_report_block_order_token_units_and_freshness() -> Result<()> {
+    let market = mock()?;
+    let path = "/api/markets/ETH-USDC/venues/mock-pamm-a/trades";
+    let source = 1_735_689_600_000_i64;
+    let (code, response) = market.route(path, "", NOW)?;
+    assert_eq!(code, 200);
+    assert_eq!(response["label"], "MOCK DATA");
+    assert_eq!(response["status"], "stale");
+    assert_eq!(response["source_time_ms"], source);
+    assert_eq!(response["time_basis"], "block");
+    assert_eq!(response["block"], "0x1500000");
+    let rows = response["trades"].as_array().ok_or("missing trades")?;
+    assert_eq!(rows.len(), 2);
+    for (row, (side, price, index)) in rows
+        .iter()
+        .zip([("buy", "2490.00000000", 1), ("sell", "2480.00000000", 2)])
+    {
+        assert_eq!(row["id"], format!("0x{index:064x}:{index}"));
+        assert_eq!(row["source_time_ms"], source);
+        assert_eq!(row["side"], side);
+        assert_eq!(row["price"], price);
+        assert_eq!(row["size"], "0.100000000000000000");
+    }
+    assert_eq!(market.route(path, "", source)?.1["status"], "ok");
+    assert_eq!(market.route(path, "", source - 1)?.1["status"], "missing");
+    assert_eq!(market.route(path, "limit=2", NOW)?.0, 400);
+    Ok(())
+}

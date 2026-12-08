@@ -83,13 +83,15 @@ function VenueLiquidity({ pair, venue, endpoint }: { pair: Pair; venue: Venue; e
     <Button size="sm" variant={showTrades ? "ghost" : "secondary"} aria-pressed={!showTrades} onClick={() => setShowTrades(false)}>{liquidity}</Button>
     <Button size="sm" variant={showTrades ? "secondary" : "ghost"} aria-pressed={showTrades} onClick={() => setShowTrades(true)}>Trades</Button>
   </div>}>
-    {showTrades ? <MarketResult result={trades}>{data => data.length ?
-      <Table aria-label="Recent trades">
-        <TableHeader><TableRow><TableHead>Source (UTC)</TableHead><TableHead>Side</TableHead><TableHead>Price</TableHead><TableHead>Size</TableHead></TableRow></TableHeader>
-        <TableBody>{[...data].sort((a, b) => b.source_time_ms - a.source_time_ms).slice(0, 40).map(trade =>
+    {showTrades ? <MarketResult result={trades}>{data => <>
+      {venue.kind !== "clob" && <p className="text-xs text-muted-foreground">Swap events from one observed block.</p>}
+      {data.length ? <Table aria-label="Recent trades">
+        <TableHeader><TableRow><TableHead>Source (UTC)</TableHead><TableHead>Side</TableHead><TableHead>Price ({pair.quote})</TableHead><TableHead>Size ({pair.base})</TableHead></TableRow></TableHeader>
+        <TableBody>{data.slice(-40).reverse().map(trade =>
           <TableRow key={trade.id} className="font-mono text-xs"><TableCell>{time(trade.source_time_ms).slice(0, 19)}</TableCell>
             <TableCell>{trade.side}</TableCell><TableCell>{number(trade.price)}</TableCell><TableCell>{number(trade.size)}</TableCell></TableRow>)}</TableBody>
-      </Table> : <p className="text-sm text-muted-foreground">No recent trades.</p>}</MarketResult>
+      </Table> : <p className="text-sm text-muted-foreground">No recent trades.</p>}
+    </>}</MarketResult>
       : venue.kind === "clob" ? <MarketResult result={book}>{data => <OrderBook book={data} base={pair.base} />}</MarketResult>
       : <>
         <MarketResult result={ladder}>{data => <PoolLadder data={data} base={pair.base} />}</MarketResult>

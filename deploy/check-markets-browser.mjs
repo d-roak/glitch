@@ -34,5 +34,19 @@ export async function checkMarketBrowser({ base, execute, visit, until, assert }
       await execute(`[...document.querySelectorAll('summary')].find(node => node.textContent.includes("Failed quote requests (2)")).click()`)
       assert.equal(await execute(`return document.querySelector('[aria-label="Failed pool quotes"]').innerText.includes("reverted")`), true)
     }
+    await execute(`[...document.querySelectorAll("button")].find(button => button.textContent.trim() === "Trades").click()`)
+    if (venue === "mock-pamm-a") {
+      await until(() => execute(`const table = document.querySelector('[aria-label="Recent trades"]');
+        const rows = table?.querySelectorAll('tbody tr');
+        return rows?.length === 2 && rows[0].textContent.includes("sell") && rows[1].textContent.includes("buy")
+          && document.body.innerText.includes("Swap events from one observed block.")
+          && document.body.innerText.includes("Stale")`),
+        5000, "Block-pinned trades did not render newest log first as a stale observation")
+      assert.equal(await execute('return document.documentElement.scrollWidth <= innerWidth'), true, "Pool trades overflow on a phone")
+    } else {
+      await until(() => execute(`const heading = [...document.querySelectorAll('[data-slot=card-title]')].find(node => node.textContent === "Recent trades");
+        return heading?.closest('[data-slot=card]')?.innerText.includes("Not supported")`),
+        5000, "Pool without a swap source did not report unsupported trades")
+    }
   }
 }

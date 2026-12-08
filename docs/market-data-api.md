@@ -70,5 +70,15 @@ pool-fee-inclusive quotes. Quoter gas units are separate and do not estimate
 a USDC cost. Reverts appear in `failures` with their original input token and
 atomic input amount.
 
-These venues have no public depth curve or candle, trade, stats or time-series
-quote data in the mock sampler. Those routes return `not_supported`.
+The `mock-pamm-a` trades endpoint maps validated swap logs from the same
+synthetic block into ETH size and USDC per ETH, with sides from the pool
+taker's perspective. The response includes the block number and hash, the
+block timestamp, and its freshness. Rows are ordered by log index, with IDs
+formed from transaction hash and log index. This single-block observation is
+available as a stale sample once its timestamp ages. `mock-pamm-b` has no
+configured swap source and its trades endpoint returns `not_supported`.
+
+ETH/USDC candle, stats, depth and time-series quote routes still return
+`not_supported`. A single observed block supplies neither complete candle
+intervals nor a rolling volume measure, and directional exact-input quotes
+do not establish a matched-size history or a public depth curve.

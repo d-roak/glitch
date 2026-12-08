@@ -123,7 +123,8 @@ impl MarketData {
             {
                 match *resource {
                     "book" if query.is_empty() => evm_quotes::market_ladder(venue, now)?,
-                    "trades" | "stats" if query.is_empty() => unsupported(),
+                    "trades" if query.is_empty() => evm_quotes::market_trades(venue, now)?,
+                    "stats" if query.is_empty() => unsupported(),
                     "candles"
                         if query
                             .strip_prefix("interval=")
