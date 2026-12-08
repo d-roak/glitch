@@ -87,6 +87,16 @@ test("backtest inputs serialize UTC hours and a saved content hash in the exact 
   }
 })
 
+test("backtest fees accept zero and fractional fees below the exclusive cap", () => {
+  const form = input()
+  for (const fee of ["0", "9999.999"]) {
+    form.set("fee_bps", fee)
+    assert.equal(parseBacktest(oldVersion, form, now).fee_bps, Number(fee))
+  }
+  form.set("fee_bps", "10000")
+  assert.throws(() => parseBacktest(oldVersion, form, now), /below 10,000/)
+})
+
 test("backtests accept numeric receipts, paginated trial metadata and actual cancellation responses", async () => {
   const request = parseBacktest(oldVersion, input(), now)
   const metadata = {

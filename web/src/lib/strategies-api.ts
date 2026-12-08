@@ -183,7 +183,7 @@ export function parseBacktest(savedVersion: string, form: FormData, now = Date.n
   if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end > now || end - start < 2 * hourMs || end - start > 512 * hourMs) {
     throw new Error("Choose 2 to 512 whole UTC hours from 1970 onward, ending in the past.")
   }
-  if (!fee || !Number.isFinite(fee_bps) || fee_bps < 0 || fee_bps > 10_000) throw new Error("Enter a fee between 0 and 10,000 basis points.")
+  if (!fee || !Number.isFinite(fee_bps) || fee_bps < 0 || fee_bps >= 10_000) throw new Error("Enter a fee of 0 or more and below 10,000 basis points.")
   let params: unknown
   try { params = JSON.parse(text("params")) } catch { throw new Error("Enter valid JSON for Python parameters.") }
   if (!record(params) && params !== null) throw new Error("Python parameters must be a JSON object or null.")
