@@ -1904,5 +1904,20 @@ fn evm_quote_fixture_requires_mock_mode_and_authorized_origin() -> Result<()> {
         .filter_map(|row| row.get("status").and_then(serde_json::Value::as_str))
         .collect();
     assert_eq!(statuses, ["observed", "not_supported"]);
+    let pool = &response["concentrated_pool"];
+    assert_eq!(pool["block"], response["block"]);
+    assert_eq!(pool["source_time_ms"], response["source_time_ms"]);
+    assert_eq!(pool["gas_status"], "not_supported");
+    let sides = pool["sides"].as_array().ok_or("missing pool sides")?;
+    assert_eq!(sides.len(), 2);
+    for side in sides {
+        let quotes = side["quotes"].as_array().ok_or("missing pool quotes")?;
+        let statuses: Vec<_> = quotes
+            .iter()
+            .filter_map(|row| row["sample"]["status"].as_str())
+            .collect();
+        assert_eq!(statuses, ["quoted", "quoted", "unavailable"]);
+        assert_eq!(side["depth"].as_array().map(Vec::len), Some(2));
+    }
     Ok(())
 }
