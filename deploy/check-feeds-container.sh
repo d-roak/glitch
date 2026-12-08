@@ -277,19 +277,19 @@ container = subprocess.check_output(
 ).strip()
 deadline = time.monotonic() + 14
 while time.monotonic() < deadline:
-    top = subprocess.run(["docker", "top", container, "-eo", "args"], capture_output=True, text=True)
+    top = subprocess.run(["docker", "top", container, "-eo", "pid,args"], capture_output=True, text=True)
     if "/app/worker.py" in top.stdout:
         break
     time.sleep(0.1)
 else:
-    raise AssertionError("strategy worker did not start")
+    raise AssertionError(("strategy worker did not start", top.stderr, request(path, 200)))
 request(f"{path}/cancel", 202, method="POST")
 result = await_trial(path)
 assert result["state"] == "cancelled" and result["summary"] is None, result
 deadline = time.monotonic() + 4
 while time.monotonic() < deadline:
-    top = subprocess.run(["docker", "top", container, "-eo", "args"], capture_output=True, text=True)
-    if "/app/worker.py" not in top.stdout:
+    top = subprocess.run(["docker", "top", container, "-eo", "pid,args"], capture_output=True, text=True)
+    if top.returncode == 0 and "/app/worker.py" not in top.stdout:
         break
     time.sleep(0.1)
 else:
