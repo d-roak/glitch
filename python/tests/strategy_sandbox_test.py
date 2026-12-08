@@ -98,7 +98,8 @@ def test_native_replay(bubblewrap: None) -> None:
     source = strategy("return array('b', [1] * len(batch.candles))")
     result = json.loads(backtest(source, BARS, [], None, cancel=Event(), **CONFIG))
     assert result["live_eligible"] is False
-    assert result["statistics"]
+    assert result["statistics"]["trades"] == 1
+    assert [Decimal(pnl) for pnl in result["statistics"]["closed_pnl"]] == [Decimal("-0.048")]
     assert result["fills"][0]["time_ms"] == HOUR_MS
     assert Decimal(result["fills"][0]["fee"]) == Decimal("0.024")
 

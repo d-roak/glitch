@@ -1,3 +1,5 @@
+mod performance;
+
 use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, OptionalExtension, Row, params};
@@ -129,6 +131,7 @@ pub(crate) struct Summary {
     pub max_drawdown: Number,
     pub trades: u64,
     pub sharpe: Option<Number>,
+    pub metrics: Vec<performance::Metric>,
 }
 
 #[derive(Serialize)]
@@ -143,6 +146,9 @@ pub(crate) struct Metrics {
     pub equity: Vec<Point>,
     pub drawdown: Vec<Point>,
     pub fills: Vec<Value>,
+    /// Net PnL per completed round trip, in replay order.
+    #[serde(skip)]
+    pub closed_pnl: Vec<Number>,
 }
 
 pub(crate) struct Outcome {
@@ -256,10 +262,11 @@ pub fn work_one(queue: &Queue, root: &Path, runner: &impl Runner) -> Result<bool
 fn finish(queue: &Queue, id: i64, outcome: Outcome) -> Result<()> {
     let data_sha256 = outcome.data_sha256.filter(|value| valid_sha256(value));
     let log = bounded(outcome.log);
-    let result = outcome.result.and_then(|metrics| {
+    let result = outcome.result.and_then(|mut metrics| {
         if data_sha256.is_none() {
             return Err("runner did not supply a valid data hash".into());
         }
+        metrics.summary.metrics = performance::calculate(&metrics);
         let serialized = serde_json::to_string(&metrics).map_err(|_| "invalid runner output")?;
         if serialized.len() > MAX_RESULT_BYTES {
             return Err("runner output exceeds storage limit".into());
@@ -548,6 +555,7 @@ mod tests {
                         max_drawdown: Number::from(0),
                         trades: 0,
                         sharpe: None,
+                        metrics: Vec::new(),
                     },
                     equity: vec![Point {
                         t: HOUR_MS,
@@ -555,6 +563,7 @@ mod tests {
                     }],
                     drawdown: Vec::new(),
                     fills: Vec::new(),
+                    closed_pnl: Vec::new(),
                 }),
             }
         }
@@ -668,6 +677,14 @@ mod tests {
             assert_eq!(entry["strategy_sha256"], first["version"]);
             if run == success {
                 assert_eq!(entry["summary"]["trades"], 0);
+                let metrics = entry["summary"]["metrics"]
+                    .as_array()
+                    .ok_or("missing metrics")?;
+                assert_eq!(metrics.len(), 8);
+                assert!(metrics.iter().all(|metric| metric["value"].is_null()
+                    && metric["score"].is_null()
+                    && metric["reason"].is_string()));
+                assert!(entry.get("closed_pnl").is_none());
                 assert_eq!(entry["equity"], json!([{"t": HOUR_MS, "v": 1}]));
                 assert_eq!(entry["data_sha256"], sha256(b"fixture data"));
             } else {
@@ -682,6 +699,12 @@ mod tests {
             true,
         );
         assert_eq!(history["backtests"].as_array().map(Vec::len), Some(3));
+        assert_eq!(
+            history["backtests"][2]["summary"]["metrics"]
+                .as_array()
+                .map(Vec::len),
+            Some(8)
+        );
         Ok(())
     }
 

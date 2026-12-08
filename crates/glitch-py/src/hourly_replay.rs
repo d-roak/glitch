@@ -139,6 +139,7 @@ fn summarize(replay: &Replay) -> Result<serde_json::Value, NumError> {
         .try_fold(zero, |total, fill| total.checked_add(&fill.fee))?;
     Ok(json!({
         "trades": replay.closed_pnl.len(),
+        "closed_pnl": replay.closed_pnl.iter().map(Dec::to_canonical_string).collect::<Vec<_>>(),
         "return_pct": percent(latest.checked_sub(&initial)?, initial)?.to_canonical_string(),
         "drawdown_pct": drawdown.to_canonical_string(),
         "profit_factor": profit_factor,

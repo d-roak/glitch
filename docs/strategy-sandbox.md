@@ -81,3 +81,35 @@ under the intended service hardening before enabling the runner.
 The feeds HTTP routes, job worker and trial journal need to call this
 boundary, limit concurrent trials, and persist outcomes. This module does not expose a server or
 take ownership of trial persistence.
+
+## Backtest radar metrics
+
+The feeds API reports eight axes in `summary.metrics` for newly completed trials.
+Each axis carries the raw value, its unit, fixed bounds, a score and an
+unavailability reason. Percent values and bounds are fractions (0.25 is 25%).
+Scores interpolate linearly from 0 to 1 and clip to that interval. Drawdown
+reverses this scale. The bounds are display choices independent of trial history
+and are not research gates.
+
+| Axis | Calculation | Raw bounds |
+| --- | --- | --- |
+| Net return | Final equity divided by initial equity, minus one | −25% to 25% |
+| Maximum drawdown | Largest positive peak-to-trough loss fraction in recorded equity | 0% to 30%, inverted |
+| Sharpe | Mean hourly simple return divided by sample standard deviation, scaled by √8760 | −1 to 3 |
+| Sortino | Mean hourly simple return divided by RMS of negative returns (zero for other hours), scaled by √8760 | −1 to 4 |
+| Calmar | Geometrically annualized net return divided by maximum drawdown | −1 to 3 |
+| Win rate | Strictly profitable completed round trips divided by all completed round trips | 0% to 100% |
+| Profit factor | Sum of winning net PnL divided by absolute sum of losing net PnL | 0 to 3 |
+| 2× fee return | Net return minus one additional copy of recorded fill fees divided by initial equity | −25% to 25% |
+
+Equity starts with initial cash and advances one point per completed UTC hour.
+Sharpe and Sortino use a zero hourly target. Sharpe, Sortino and Calmar need at
+least two hourly returns. Short-window annualizations can be extreme. Trade
+ratios use native closed PnL, including the entry and exit costs and any funding
+charged to the trade. A breakeven is included in the win-rate denominator. The
+2× fee scenario holds sizing, fills and funding fixed and measures the effect of
+fees alone. It does not resimulate fills or sizing under a new fee schedule.
+
+Undefined axes have null value and score with a reason. Older results without
+the array retain their original summary. The production feeds worker still
+needs the sandbox adapter tracked in #489 to generate completed results.
