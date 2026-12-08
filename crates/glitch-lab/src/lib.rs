@@ -12,6 +12,7 @@ pub mod evidence;
 pub mod gate;
 pub mod legacy;
 pub mod maker_report;
+mod mock_evidence;
 mod mock_reports;
 mod runner;
 pub mod seed_mock;

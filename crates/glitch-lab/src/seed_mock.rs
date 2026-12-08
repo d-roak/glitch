@@ -30,7 +30,9 @@ pub fn seed(root: &Path) -> Result<(), crate::viewer::ViewerError> {
         .write(true)
         .create_new(true)
         .open(root.join(REGISTRY))?;
-    Registry::open_rw(&root.join(REGISTRY))?;
+    let db = root.join(REGISTRY);
+    let mut registry = Registry::open_rw(&db)?;
+    crate::mock_evidence::populate(root, &db, &mut registry)?;
     Ok(())
 }
 
@@ -42,4 +44,16 @@ pub(crate) fn require_marker(root: &Path) -> io::Result<()> {
         ));
     }
     Ok(())
+}
+
+pub(crate) fn is_marked_registry(path: &Path) -> io::Result<bool> {
+    let path = path.canonicalize()?;
+    if path.file_name().is_none_or(|name| name != REGISTRY) {
+        return Ok(false);
+    }
+    match path.with_file_name(MARKER).symlink_metadata() {
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
+    }
 }

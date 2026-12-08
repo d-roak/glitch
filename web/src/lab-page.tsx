@@ -10,12 +10,12 @@ import { FunnelPage, RunPage } from "./evidence-pages"
 import { DashboardTable } from "./dashboard-table"
 import { readLab, type Comparison, type LabPath, type LedgerEntry, type MakerReport, type RunSummary } from "@/lib/lab-api"
 
-function RunsTable({ runs, studyIndex, demo }: { runs: RunSummary[]; studyIndex: boolean; demo: boolean }) {
+function RunsTable({ runs, studyIndex }: { runs: RunSummary[]; studyIndex: boolean }) {
   const columns: ColumnDef<RunSummary>[] = [
     { id: "run", header: "Run", cell: ({ row }) => {
       const run = row.original
       const label = `Run ${run.id}`
-      return demo && run.id !== "2" ? label : <a className="underline underline-offset-4" href={`/run/${encodeURIComponent(run.id)}`}>{label}</a>
+      return <a className="underline underline-offset-4" href={`/run/${encodeURIComponent(run.id)}`}>{label}</a>
     } },
     { id: "evidence", header: "Evidence", cell: ({ row }) => <Evidence value={row.original.evidence} /> },
     { id: "trials", header: "Trial record", cell: ({ row }) => {
@@ -30,7 +30,7 @@ function RunsTable({ runs, studyIndex, demo }: { runs: RunSummary[]; studyIndex:
   return <DashboardTable data={runs} columns={columns} empty="No supported runs in this snapshot." />
 }
 
-function Studies({ runs, quality, maker, demo }: { runs: RunSummary[]; quality: boolean; maker: boolean; demo: boolean }) {
+function Studies({ runs, quality, maker }: { runs: RunSummary[]; quality: boolean; maker: boolean }) {
   const native = runs.filter(run => run.study === null)
   const imported = new Map<string, RunSummary[]>()
   for (const run of runs) {
@@ -42,13 +42,13 @@ function Studies({ runs, quality, maker, demo }: { runs: RunSummary[]; quality: 
   return <>
     <Card>
       <CardHeader><CardTitle>Registry studies</CardTitle></CardHeader>
-      <CardContent><RunsTable runs={native} studyIndex demo={demo} /></CardContent>
+      <CardContent><RunsTable runs={native} studyIndex /></CardContent>
     </Card>
     {imported.size > 0 && <h2 className="text-lg font-semibold">Imported studies</h2>}
     {Array.from(imported).sort(([a], [b]) => a.localeCompare(b)).map(([study, versions]) => (
       <Card key={study}>
         <CardHeader><CardTitle>{study}</CardTitle></CardHeader>
-        <CardContent><RunsTable runs={[...versions].reverse()} studyIndex demo={demo} /></CardContent>
+        <CardContent><RunsTable runs={[...versions].reverse()} studyIndex /></CardContent>
       </Card>
     ))}
     <div className="flex flex-wrap gap-4 text-sm">
@@ -128,9 +128,9 @@ function Report({ result }: { result: Loaded }) {
   if (!result.data) return <Alert><AlertTitle>Report unavailable</AlertTitle><AlertDescription>This report is not configured in the Lab snapshot.</AlertDescription></Alert>
   switch (result.path) {
     case "/studies":
-      return <Studies runs={result.data.runs} quality={result.data.series_quality} maker={result.data.maker_competition} demo={result.demo} />
+      return <Studies runs={result.data.runs} quality={result.data.series_quality} maker={result.data.maker_competition} />
     case "/runs":
-      return <Card><CardContent><RunsTable runs={result.data.runs} demo={result.demo} studyIndex={false} /></CardContent></Card>
+      return <Card><CardContent><RunsTable runs={result.data.runs} studyIndex={false} /></CardContent></Card>
     case "/ledger":
       return <Ledger {...result.data} />
     case "/compare":
@@ -173,8 +173,7 @@ export function LabPage({ path }: { path: LabPath }) {
   if (error) return <Alert variant="destructive"><AlertTitle>Lab request failed</AlertTitle><AlertDescription>{error}</AlertDescription></Alert>
   if (!result) return <Skeleton className="h-64 w-full" />
   return <>
-    {result.mock && <Alert><AlertTitle>MOCK DATA</AlertTitle><AlertDescription>Synthetic report inputs for dashboard testing.</AlertDescription></Alert>}
-    {result.demo && <Alert><AlertTitle>DEMO DATA</AlertTitle><AlertDescription>The Lab API is unavailable. These examples are synthetic.</AlertDescription></Alert>}
+    {result.mock && <Alert><AlertTitle>MOCK DATA</AlertTitle><AlertDescription>Synthetic Lab records for offline review. Live eligibility is false.</AlertDescription></Alert>}
     <Report result={result} />
   </>
 }

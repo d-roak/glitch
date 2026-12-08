@@ -1,0 +1,37 @@
+id = "mock-depth-filter"
+declared_trials = 2
+splitter = "label_intervals"
+cost_cases = ["archived"]
+delays = ["next_open"]
+controls = ["shift_one_bar"]
+[grid]
+candidate = ["depth_filter", "missing_depth"]
+[layers]
+[validation]
+groups = 7
+test_groups = 1
+initial_train_groups = 1
+embargo_ms = 3
+max_label_horizon_ms = 3
+[thresholds]
+signal_shift_bars = "1"
+round_trips = "100"
+cost_multiplier = "2"
+holdout_percent = "30"
+holdout_sharpe = "0.5"
+walk_forward_windows = "6"
+profitable_windows = "5"
+t_statistic = "3.0"
+deflated_sharpe = "0.95"
+[gate]
+baseline_ladder = ["always_long", "sma_2_8", "sma_4_16", "momentum_4", "mean_reversion_8", "breakout_8", "random_direction"]
+ladder_margin = "0"
+author = "mock"
+proposer_model = "synthetic-proposer"
+knowledge_cutoff = 1038
+source = "mock-paper"
+first_open_ms = 1000
+bar_ms = 1
+bars = 400
+development_sha256 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+holdout_sha256 = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"

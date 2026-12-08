@@ -80,6 +80,7 @@ pub fn serve_command(
             comparison.map(Path::new),
             archive.map(Path::new),
             competition.map(Path::new),
+            false,
         )?
     };
     if let Some(web_dir) = web_dir {
@@ -106,11 +107,16 @@ pub enum ViewerError {
     Format(#[from] std::fmt::Error),
     #[error(transparent)]
     Maker(#[from] crate::maker_report::Error),
+    #[error(transparent)]
+    Evidence(#[from] crate::evidence::EvidenceError),
+    #[error(transparent)]
+    Catalog(#[from] crate::CatalogError),
 }
 
 pub struct Viewer {
     web: Option<WebBundle>,
     api: BTreeMap<String, String>,
+    mock: bool,
 }
 
 impl Viewer {
@@ -121,19 +127,21 @@ impl Viewer {
         current_code_hash: Option<&str>,
         comparison_path: Option<&Path>,
     ) -> Result<Self, ViewerError> {
-        Self::open_with_archive(path, current_code_hash, comparison_path, None, None)
+        Self::open_with_archive(path, current_code_hash, comparison_path, None, None, false)
     }
 
     fn open_mock(root: &Path, current_code_hash: Option<&str>) -> Result<Self, ViewerError> {
-        use crate::{mock_reports, seed_mock};
+        use crate::{mock_evidence, mock_reports, seed_mock};
 
         seed_mock::require_marker(root)?;
+        let mock_hash = mock_evidence::evaluator_hash();
         let mut viewer = Self::open_with_archive(
             &root.join(seed_mock::REGISTRY),
-            current_code_hash,
+            current_code_hash.or(Some(mock_hash.as_str())),
             Some(&root.join(mock_reports::COMPARISON)),
             Some(&root.join(mock_reports::SERIES_ARCHIVE)),
             Some(&root.join(mock_reports::MAKER_COMPETITION)),
+            true,
         )?;
         for body in viewer.api.values_mut() {
             let mut data: serde_json::Map<String, serde_json::Value> = serde_json::from_str(body)?;
@@ -149,9 +157,15 @@ impl Viewer {
         comparison_path: Option<&Path>,
         archive_path: Option<&Path>,
         competition_path: Option<&Path>,
+        mock: bool,
     ) -> Result<Self, ViewerError> {
         if let Some(hash) = current_code_hash {
             validate_evaluator_digest(hash)?;
+        }
+        if !mock && crate::seed_mock::is_marked_registry(path)? {
+            return Err(
+                io::Error::other("serve the mock directory instead of its registry file").into(),
+            );
         }
         let registry = Registry::open_ro(path)?;
         let events = registry.records(Table::RunEvents)?;
@@ -202,7 +216,7 @@ impl Viewer {
             let (badge, reason) = badge(
                 &declaration.evaluator_sha256,
                 current_code_hash.unwrap_or_default(),
-                false,
+                mock,
                 None,
                 0,
             );
@@ -308,7 +322,11 @@ impl Viewer {
         if let Some(data) = maker_report {
             api.insert("maker-competition".into(), serde_json::to_string(&data)?);
         }
-        Ok(Self { web: None, api })
+        Ok(Self {
+            web: None,
+            api,
+            mock,
+        })
     }
 
     /// Serve the immutable snapshot synchronously until the process is stopped.

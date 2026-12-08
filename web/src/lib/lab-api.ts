@@ -1,4 +1,4 @@
-import { demoFunnel, demoNativeRun, type FunnelReport, type RunDetail } from "./lab-evidence.ts"
+import type { FunnelReport, RunDetail } from "./lab-evidence.ts"
 
 export const labTitles = {
   "/studies": "Studies",
@@ -76,29 +76,13 @@ export interface LabReports {
   "/maker-competition": MakerReport
 }
 
-const exampleRuns: RunSummary[] = [
-  { id: "1", study: "Example archived study", evidence: "STALE", recorded_trials: null, declared_cells: null, inherited_trials: "unknown" },
-  { id: "2", study: null, evidence: "EXPLORATORY", recorded_trials: 1, declared_cells: 1, inherited_trials: "unknown" },
-]
-
-const demo: Partial<LabReports> = {
-  "/funnel": demoFunnel,
-  "/run/2": demoNativeRun,
-  "/studies": { runs: exampleRuns, series_quality: false, maker_competition: false },
-  "/runs": { runs: [...exampleRuns].reverse() },
-  "/ledger": { trials: [{ id: "1", created_at_ms: "1780000000000", payload_json: '{"example":true,"status":"unavailable"}' }], inspections: [] },
-}
-
 export async function readLab<P extends LabPath>(path: P, signal: AbortSignal) {
   const endpoint = isRunPath(path) ? `/runs/${path.slice("/run/".length)}` : path
   const response = await fetch(`/api/lab${endpoint}`, { signal })
   const json = response.headers.get("content-type")?.includes("application/json")
-  if (!json && (response.ok || response.status === 404)) {
-    const data = demo[path] ?? null
-    return { data, demo: data !== null, mock: false, raw: JSON.stringify(data, null, 2) }
+  if (!json || (!response.ok && response.status !== 404)) {
+    throw new Error(`Lab API returned HTTP ${response.status}.`)
   }
-  if (response.status === 404 && json) return { data: null, demo: false, mock: false, raw: "" }
-  if (!response.ok || !json) throw new Error(`Lab API returned HTTP ${response.status}.`)
   const raw = await response.text()
   // Keep archived integer labels exact when they exceed JavaScript's safe range.
   const data = JSON.parse(raw, (_key, value: unknown, context?: { source?: string }) =>
@@ -106,5 +90,6 @@ export async function readLab<P extends LabPath>(path: P, signal: AbortSignal) {
       ? context?.source ?? value
       : value,
   ) as LabReports[P] & { mock?: boolean }
-  return { data, demo: false, mock: data.mock === true, raw }
+  const mock = data.mock === true
+  return response.status === 404 ? { data: null, mock, raw: "" } : { data, mock, raw }
 }
