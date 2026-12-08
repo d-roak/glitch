@@ -36,6 +36,24 @@ previously inspected. Format validation and gap extraction belong to format
 adapters. The sequential study runner still accepts its existing in-memory
 catalog and verifies the exact bytes passed to each evaluator.
 
+## Installed registry commands
+
+```sh
+glitch-lab init --home reports/lab
+glitch-lab declare study.toml --home reports/lab --json
+glitch-lab plan my-study --home reports/lab --json
+glitch-lab ledger my-study --home reports/lab --export ledger.json
+glitch-lab verify --home reports/lab --json
+```
+
+The default home is `reports/lab`. Use a settled registry for inspection and
+stop writers before running `plan`, `ledger`, or `verify`. A declaration
+publishes the canonical study and its trial count before any execution.
+Planning reads the frozen declaration by study ID. The ledger includes every
+declared cell in order, including pending cells, and its optional JSON export
+requires a new path. Verification checks the registry schema and payload
+digests, plus the content and identity of published declaration artifacts.
+
 ## Rust source manifests
 
 Call `code_manifest::collect_rust` at a Git workspace root with the names of the

@@ -2,7 +2,7 @@ use std::fs;
 
 use glitch_lab::{
     compare::{Comparison, leaderboard::command as leaderboard},
-    tearsheet,
+    registry_command, tearsheet,
     viewer::{SERVE_USAGE, serve_command},
 };
 use pyo3::{exceptions::PyValueError, prelude::*};
@@ -12,8 +12,11 @@ const COMPARE_USAGE: &str = "glitch-lab compare INPUT [--json]";
 const REPORT_USAGE: &str = "glitch-lab report INPUT [--format html|markdown] [--json]";
 
 fn usage() -> String {
+    let registry = registry_command::usage_lines()
+        .collect::<Vec<_>>()
+        .join("\n       ");
     format!(
-        "Usage: {COMPARE_USAGE}\n       {REPORT_USAGE}\n       {}\n       {SERVE_USAGE}\n       {}\n",
+        "Usage: {COMPARE_USAGE}\n       {REPORT_USAGE}\n       {}\n       {SERVE_USAGE}\n       {}\n       {registry}\n",
         tearsheet::run::USAGE,
         leaderboard::USAGE
     )
@@ -46,6 +49,11 @@ pub(crate) fn lab_main(py: Python<'_>, argv: Vec<String>) -> PyResult<String> {
 }
 
 fn run(argv: &[String]) -> Result<String, Box<dyn std::error::Error>> {
+    if let Some((command, options)) = argv.split_first()
+        && let Some(result) = registry_command::dispatch(command, options)
+    {
+        return result;
+    }
     if let Some((command, options)) = argv.split_first()
         && command == "leaderboard"
     {
