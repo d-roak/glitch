@@ -1087,7 +1087,8 @@ fn binance_symbol_migration_retains_existing_terms_and_tombstones() -> Result<()
     let queue = Queue::new(db)?;
     let feeds = queue.user_feeds()?;
     assert_eq!(feeds.len(), 1);
-    assert_eq!(feeds[0].feed.id, "user-active");
-    assert!(feeds[0].enabled);
+    let active = feeds.first().ok_or("missing migrated Binance feed")?;
+    assert_eq!(active.feed.id, "user-active");
+    assert!(active.enabled);
     Ok(())
 }
