@@ -41,6 +41,7 @@ const stages = { analysed: "Analysed", filtered: "Filtered", passed: "Passed", e
 
 function Decisions({ rows }: { rows: Decision[] }) {
   const [stage, setStage] = useState("all")
+  const recordedStages = new Set(rows.map(row => row.stage))
   return <Card>
     <CardHeader className="flex flex-wrap items-center justify-between gap-2">
       <CardTitle>Decision log</CardTitle>
@@ -48,7 +49,7 @@ function Decisions({ rows }: { rows: Decision[] }) {
         <SelectTrigger aria-label="Filter by recorded stage"><SelectValue /></SelectTrigger>
         <SelectContent>
           <SelectItem value="all">All stages</SelectItem>
-          {Object.entries(stages).map(([key, label]) => <SelectItem key={key} value={key}>{label}</SelectItem>)}
+          {Array.from(recordedStages, key => <SelectItem key={key} value={key}>{stages[key]}</SelectItem>)}
         </SelectContent>
       </Select>
     </CardHeader>
