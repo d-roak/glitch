@@ -14,7 +14,7 @@ use crate::{
     Period, Queue, Registry, Result, coinbase,
     coverage::{ArchiveCoverage, Buckets, Feed, FetcherName, valid_id},
     freshness::{FetchedWindow, Freshness, calculate, history},
-    queue::{Job, Noop},
+    queue::{Cancel, Job, Noop},
     user_feeds::{self, Create, Edit, Mutation},
 };
 
@@ -208,6 +208,25 @@ impl Api {
                         Mutation::Missing => error(404, "unknown feed"),
                     })
             }
+            "POST" if !header.target.contains('?') && path.starts_with("/api/jobs/") => {
+                let Some(id) = path
+                    .strip_prefix("/api/jobs/")
+                    .and_then(|tail| tail.strip_suffix("/cancel"))
+                    .filter(|id| !id.is_empty() && id.bytes().all(|c| c.is_ascii_digit()))
+                    .and_then(|id| id.parse::<i64>().ok())
+                    .filter(|id| *id > 0)
+                else {
+                    return error(404, "unknown route");
+                };
+                if !body.is_empty() {
+                    return error(400, "unexpected body");
+                }
+                self.queue.cancel_queued(id).map(|result| match result {
+                    Cancel::Cancelled => (200, json!({"cancelled": true})),
+                    Cancel::NotQueued => error(409, "only queued jobs can be cancelled"),
+                    Cancel::Missing => error(404, "unknown job"),
+                })
+            }
             "POST" if query.is_empty() && !header.target.contains('?') => {
                 let Some(id) = feed_path.and_then(|tail| tail.strip_suffix("/sync")) else {
                     return error(404, "unknown route");
@@ -278,11 +297,12 @@ impl Api {
                             })
                         })
                         .collect();
-                    return internal(
-                        self.queue
-                            .list()
-                            .map(|jobs| (200, json!({"jobs": jobs, "schedules": schedules}))),
-                    );
+                    return internal(self.queue.list().map(|jobs| {
+                        (
+                            200,
+                            json!({"jobs": jobs, "schedules": schedules, "cancel_queued": true}),
+                        )
+                    }));
                 }
                 if path != "/api/feeds" && feed_path.is_none() {
                     return error(404, "unknown route");

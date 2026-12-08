@@ -86,7 +86,8 @@ candle closed during the last completed UTC day.
 | --- | --- |
 | `GET /api/feeds?period=2026-09` | Coverage summaries, optionally filtered with `&venue=hyperliquid`. |
 | `GET /api/feeds/hl-btc-1h?period=2026-09` | Coverage detail and feed job history. |
-| `GET /api/jobs` | Job history in descending ID order and declared keep-fresh schedules. |
+| `GET /api/jobs` | Job history in descending ID order, declared keep-fresh schedules and `cancel_queued: true`. |
+| `POST /api/jobs/{id}/cancel` | Cancel a queued job with an empty body. Returns HTTP 200 and `{"cancelled":true}` (also on repeat), 409 if the job is running or finished, or 404 for an unknown job. Uses the same Origin requirement as Sync. |
 | `GET /api/health` | Only lagging and stalled feeds, with IDs, follow states and ages. |
 | `POST /api/feeds/{id}/sync` | Enqueue for a declared feed with a fetcher. Send `Content-Type: application/json` and `{"period":"2026-09"}`. Returns HTTP 202 and the job ID, or 409 when the feed has no fetcher. |
 

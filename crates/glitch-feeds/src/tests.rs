@@ -1003,3 +1003,44 @@ fn binance_registry_migrates_and_preserves_sync_evidence() -> Result<()> {
     assert_eq!(api.queue.windows("user-spot")?.len(), 1);
     Ok(())
 }
+
+#[test]
+fn cancel_api_only_cancels_queued_jobs() -> Result<()> {
+    let api = Api {
+        registry: Registry::parse(REGISTRY)?,
+        root: PathBuf::new(),
+        queue: Queue::new(Connection::open_in_memory()?)?,
+        min_free_bytes: 0,
+    };
+    let period = Period::parse("2024-02")?;
+    let running = api.queue.enqueue("base", period, 2)?;
+    assert_eq!(api.queue.claim()?.map(|job| job.id), Some(running));
+    let queued = api.queue.enqueue("base", Period::parse("2024-03")?, 2)?;
+    let cancel = |id, origin| {
+        api.respond(
+            &format!("POST /api/jobs/{id}/cancel HTTP/1.1\r\nHost: localhost\r\nOrigin: {origin}"),
+            &[],
+            "localhost",
+        )
+    };
+    assert_eq!(cancel(queued, "http://other").0, 403);
+    assert_eq!(cancel(running, "http://localhost").0, 409);
+    assert_eq!(cancel(999, "http://localhost").0, 404);
+    assert_eq!(
+        cancel(queued, "http://localhost"),
+        (200, serde_json::json!({"cancelled": true}))
+    );
+    assert_eq!(cancel(queued, "http://localhost").0, 200);
+    let jobs = api.queue.list()?;
+    assert!(
+        jobs.iter()
+            .any(|job| job.id == queued && job.state == "cancelled")
+    );
+    api.queue.finish(running, Some("fixture"))?;
+    assert!(api.queue.claim()?.is_none());
+    assert_ne!(
+        queued,
+        api.queue.enqueue("base", Period::parse("2024-03")?, 2)?
+    );
+    Ok(())
+}

@@ -66,6 +66,7 @@ test("job and detail route failures remain visible in API mode", async () => {
     switch (String(input)) {
       case "/api/feeds?period=2026-11": return json({ feeds: [] })
       case "/api/jobs": return json({ jobs: [] })
+      case "/api/jobs/3/cancel": return json({ error: "unknown route" }, 404)
       case "/api/health": return json({ error: "health unavailable" }, 503)
       case "/api/feeds/missing?period=2026-11": return json({ error: "unknown feed" }, 404)
       default: return json({ error: "feed has no fetcher" }, 409)
@@ -73,12 +74,12 @@ test("job and detail route failures remain visible in API mode", async () => {
   })
   await client.list("2026-11")
   assert.match((await client.jobs()).cancelDisabledReason!, /unavailable/)
-  await assert.rejects(client.cancel(3), /unavailable/)
+  await assert.rejects(client.cancel(3), /unknown route/)
   await assert.rejects(client.health(), /health unavailable/)
   await assert.rejects(client.detail("missing", "2026-11"), /unknown feed/)
   await assert.rejects(client.sync("missing", "2026-11"), /feed has no fetcher/)
   assert.deepEqual(calls, [
-    "/api/feeds?period=2026-11", "/api/jobs", "/api/health",
+    "/api/feeds?period=2026-11", "/api/jobs", "/api/jobs/3/cancel", "/api/health",
     "/api/feeds/missing?period=2026-11", "/api/feeds/missing/sync",
   ])
 })
@@ -176,4 +177,22 @@ test("reads connector terms and submits the accepted version with feed creation"
   })
   assert.deepEqual(await client.connectors(), [connector])
   await client.create(input)
+})
+
+test("cancels a queued job through the same-origin API and surfaces conflicts", async () => {
+  const calls: [string, RequestInit | undefined][] = []
+  const client = createFeedsClient(async (input, init) => {
+    calls.push([String(input), init])
+    switch (String(input)) {
+      case "/api/jobs": return json({ jobs: [], cancel_queued: true })
+      case "/api/jobs/7/cancel": return json({ cancelled: true })
+      default: return json({ error: "only queued jobs can be cancelled" }, 409)
+    }
+  })
+  assert.equal((await client.jobs()).cancelDisabledReason, null)
+  await client.cancel(7)
+  assert.deepEqual(calls[1], ["/api/jobs/7/cancel", { redirect: "error", cache: "no-store", method: "POST" }])
+  await assert.rejects(client.cancel(8), /only queued jobs/)
+  await assert.rejects(client.cancel(-1), /Invalid job ID/)
+  assert.equal(calls.length, 3)
 })

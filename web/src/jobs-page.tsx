@@ -44,10 +44,10 @@ export function JobsPage({ jobs, cancel, cancelDisabledReason, pending }: {
             <TabsTrigger value="recent">Recent ({jobs.length - active.length})</TabsTrigger>
           </TabsList>
           <TabsContent value="active" className="mt-2">
-            {cancelDisabledReason && active.length > 0 && <p className="mb-3 text-xs text-muted-foreground">{cancelDisabledReason}</p>}
+            {active.length > 0 && <p className="mb-3 text-xs text-muted-foreground">{cancelDisabledReason ?? "Only queued jobs can be cancelled."}</p>}
             <JobTable jobs={active} cancel={job => (
               <Button size="sm" variant="destructive" aria-label={`Cancel job ${job.id}`}
-                disabled={pending || cancelDisabledReason !== null} onClick={() => cancel(job.id)}>Cancel</Button>
+                disabled={pending || cancelDisabledReason !== null || job.state !== "queued"} onClick={() => cancel(job.id)}>Cancel</Button>
             )} />
           </TabsContent>
           <TabsContent value="recent" className="mt-2"><JobTable jobs={jobs.filter(job => !isActiveJob(job))} /></TabsContent>
