@@ -53,6 +53,72 @@ impl ProbabilityBounds {
     }
 }
 
+/// Minimum violation of Up-event ordering implied by two probability intervals.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HorizonCoherenceDiagnostic {
+    pub gap: Decimal,
+    pub exceeds_cost: bool,
+}
+
+/// Compare simultaneous Up bounds for different horizons with a shared closing TWAP.
+///
+/// The caller independently verifies the strikes and the common settlement definition.
+/// `cost_per_share` is an explicit tolerance in collateral units per unit payout.
+/// The result describes interval coherence for research, with no executable price implied.
+pub fn horizon_coherence(
+    (left, a): (&Market, &ProbabilityBounds),
+    (right, b): (&Market, &ProbabilityBounds),
+    cost_per_share: Decimal,
+) -> Result<HorizonCoherenceDiagnostic> {
+    let (x, y) = (left.spec(), right.spec());
+    if x.condition_id == y.condition_id
+        || [&x.up_token, &x.down_token]
+            .iter()
+            .any(|token| **token == y.up_token || **token == y.down_token)
+    {
+        return Err(Error::Identity);
+    }
+    if x.asset != y.asset
+        || x.oracle != "chainlink_twap60"
+        || x.oracle != y.oracle
+        || x.twap_seconds != y.twap_seconds
+        || x.up_inclusive != y.up_inclusive
+        || x.end_ms != y.end_ms
+        || x.start_ms == y.start_ms
+    {
+        return Err(Error::Rules);
+    }
+    for (market, bounds) in [(left, a), (right, b)] {
+        let spec = market.spec();
+        if bounds.condition != spec.condition_id || bounds.rule_hash != spec.rule_hash {
+            return Err(Error::Identity);
+        }
+        market.check_open(bounds.as_of_ms)?;
+    }
+    if a.as_of_ms != b.as_of_ms {
+        return Err(Error::Timing);
+    }
+    validate_decimal(cost_per_share, false)?;
+    if cost_per_share > one() {
+        return Err(Error::Buffer);
+    }
+
+    // With a shared close and tie rule, Up at a higher strike implies Up at
+    // a lower strike. For equal strikes the events coincide.
+    let mut gap = Decimal::from(0u8);
+    if x.strike <= y.strike && b.lower > a.upper {
+        gap = b.lower;
+        context(60).sub(&mut gap, &a.upper);
+    } else if y.strike <= x.strike && a.lower > b.upper {
+        gap = a.lower;
+        context(60).sub(&mut gap, &b.upper);
+    }
+    Ok(HorizonCoherenceDiagnostic {
+        gap,
+        exceeds_cost: gap > cost_per_share,
+    })
+}
+
 #[derive(Debug, Clone)]
 pub struct PaperEntry {
     condition: String,

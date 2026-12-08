@@ -174,3 +174,29 @@ The fixtures exercise accounting with synthetic inputs. They contain no
 measured redemption delays or market results. Historical survival counts,
 Python bindings, and frozen study declarations and trial-ledger integration
 remain separate work. Any replay of inspected history is exploratory.
+
+### Same-close horizon coherence
+
+The offline Rust `horizon_coherence` diagnostic compares simultaneous Up
+probability intervals for different 5m, 15m, or 4h contracts with the same
+asset, terminal Chainlink TWAP window, and tie rule. The caller must independently
+verify both opening strikes and the settlement definitions. Each interval must
+match its own condition and rule hash, and both must describe the same instant
+while the contracts are open.
+
+For a common terminal value X and strikes K_low < K_high, the event
+X >= K_high is a subset of X >= K_low (the same implication holds with strict
+ties). Therefore P(Up at K_high) <= P(Up at K_low). If even the lower bound
+for the higher strike exceeds the upper bound for the lower strike, their
+difference is the smallest forced violation. Equal strikes require a common
+probability, so either direction of interval separation counts. Arithmetic is
+decimal throughout, and the diagnostic flags a gap only when it strictly
+exceeds the caller's explicit cost tolerance per unit payout.
+
+This ordering follows from the payoff definitions. The
+[deadline ladder study](https://arxiv.org/abs/2610.36639) uses different
+events with a common occurrence and ordered deadlines. Contracts with different
+closing windows do not inherit that ordering. This diagnostic is an offline
+API for supplied intervals. Conditional TWAP forecasts, a declared walk-forward
+trial ledger, and comparison with independently verified simultaneous books
+require separate validation.

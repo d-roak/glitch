@@ -7,8 +7,8 @@ mod paper;
 pub use costs::{COST_GRID_ENGINE_ID, CostGrid, CostMetrics, CostReport, CostRole, CostRow};
 mod settlement;
 pub use paper::{
-    PaperEntry, PaperPortfolio, ProbabilityBounds, incremental_entry, net_buy_edge,
-    settlement_entry,
+    HorizonCoherenceDiagnostic, PaperEntry, PaperPortfolio, ProbabilityBounds, horizon_coherence,
+    incremental_entry, net_buy_edge, settlement_entry,
 };
 pub use settlement::{
     LiabilityStatus, OpenLiability, SettlementEdge, SettlementEvent, SettlementPolicy,
