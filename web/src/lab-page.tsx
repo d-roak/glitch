@@ -52,6 +52,7 @@ function Studies({ runs, maker }: { runs: RunSummary[]; maker: boolean }) {
       </Card>
     ))}
     <div className="flex flex-wrap gap-4 text-sm">
+      <a className="underline underline-offset-4" href="/coverage">Dataset coverage</a>
       <a className="underline underline-offset-4" href="/strategies/lab/ledger">Lab trial and inspection ledger</a>
       {maker && <a className="underline underline-offset-4" href="/strategies/lab/maker-competition">Maker competition study · Read-only</a>}
     </div>

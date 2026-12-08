@@ -2,6 +2,7 @@
 
 mod api;
 mod archive;
+mod coverage;
 mod funnel;
 mod http;
 mod maker;
@@ -136,6 +137,7 @@ pub struct Viewer {
     web: Option<WebBundle>,
     api: BTreeMap<String, String>,
     mock: bool,
+    coverage_html: String,
 }
 
 impl Viewer {
@@ -313,8 +315,13 @@ impl Viewer {
                         }
                         _ => None,
                     };
+                    let coverage_href = datasets
+                        .get(cell.dataset.id())
+                        .filter(|entry| entry.record() == &cell.dataset)
+                        .map(|entry| format!("/coverage#{}", entry.record().id()));
                     Ok::<_, serde_json::Error>(json!({
                         "id": cell.id,
+                        "coverage_href": coverage_href,
                         "inputs_json": serde_json::to_string_pretty(cell)?,
                         "outcome_json": outcome.map(serde_json::to_string_pretty).transpose()?,
                         "diagnostics": diagnostics,
@@ -392,6 +399,7 @@ impl Viewer {
             web: None,
             api,
             mock,
+            coverage_html: coverage::page(datasets.values(), mock)?,
         })
     }
 
