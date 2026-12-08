@@ -1,0 +1,30 @@
+{
+	admin off
+	auto_https disable_redirects
+}
+
+https://{$TERMINAL_HOST}:8443 {
+	bind 0.0.0.0
+	tls internal
+	basic_auth {
+		operator {$TERMINAL_PASSWORD_HASH}
+	}
+	header {
+		Cache-Control "no-store"
+		Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' {$TERMINAL_WS_ORIGIN}; frame-ancestors 'none'; base-uri 'none'"
+		Referrer-Policy "no-referrer"
+		X-Content-Type-Options "nosniff"
+	}
+	@broker path /api/containers /api/exec
+	handle @broker {
+		reverse_proxy terminal-broker:8080 {
+			header_up -Authorization
+			header_up X-Terminal-Key {env.TERMINAL_SHARED_KEY}
+			header_up X-Terminal-User {http.auth.user.id}
+		}
+	}
+	handle {
+		root * /srv
+		file_server
+	}
+}
