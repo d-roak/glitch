@@ -12,12 +12,20 @@ const TIMEOUT: Duration = Duration::from_secs(2);
 
 pub use glitch_web::parse_bind;
 
+pub(super) struct Proxy<'a> {
+    pub host: &'a str,
+    pub token: String,
+}
+
 pub(super) fn serve(
     viewer: &Viewer,
     bind: SocketAddr,
+    proxy: Option<&Proxy<'_>>,
     mut keep_running: impl FnMut() -> bool,
 ) -> io::Result<()> {
-    if !glitch_web::allowed_ip(bind.ip()) {
+    if !(glitch_web::allowed_ip(bind.ip())
+        || proxy.is_some() && bind.ip() == std::net::Ipv4Addr::UNSPECIFIED)
+    {
         return Err(io::Error::other(
             "bind must be loopback or a chosen Tailscale IP",
         ));
@@ -36,14 +44,19 @@ pub(super) fn serve(
             Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
             Err(error) => return Err(error),
         };
-        if let Err(error) = handle(viewer, stream, &host) {
+        if let Err(error) = handle(viewer, stream, &host, proxy) {
             eprintln!("Glitch Lab request ended: {error}");
         }
     }
     Ok(())
 }
 
-fn handle(viewer: &Viewer, mut stream: TcpStream, host: &str) -> io::Result<()> {
+fn handle(
+    viewer: &Viewer,
+    mut stream: TcpStream,
+    host: &str,
+    proxy: Option<&Proxy<'_>>,
+) -> io::Result<()> {
     let deadline = Instant::now() + TIMEOUT;
     stream.set_write_timeout(Some(TIMEOUT))?;
     let mut buffer = [0; LIMIT];
@@ -64,7 +77,7 @@ fn handle(viewer: &Viewer, mut stream: TcpStream, host: &str) -> io::Result<()> 
         used += count;
         let (bytes, _) = buffer.split_at(used);
         if let Some(end) = bytes.windows(4).position(|part| part == b"\r\n\r\n") {
-            return viewer.respond(buffer.split_at(end + 4).0, host, stream);
+            return viewer.respond(buffer.split_at(end + 4).0, host, proxy, stream);
         }
     }
     reply(
@@ -79,7 +92,8 @@ impl Viewer {
     pub(super) fn respond(
         &self,
         request: &[u8],
-        expected_host: &str,
+        listener_host: &str,
+        proxy: Option<&Proxy<'_>>,
         output: impl Write,
     ) -> io::Result<()> {
         let Ok(text) = std::str::from_utf8(request) else {
@@ -100,12 +114,16 @@ impl Viewer {
                 "Only GET is supported",
             );
         }
-        let mut hosts = lines
+        let headers = lines
             .take_while(|line| !line.is_empty())
             .filter_map(|line| {
                 let (name, value) = line.split_once(':')?;
-                name.eq_ignore_ascii_case("host").then_some(value.trim())
+                Some((name, value.trim()))
             });
+        let mut hosts = headers
+            .clone()
+            .filter_map(|(name, value)| name.eq_ignore_ascii_case("host").then_some(value));
+        let expected_host = proxy.map_or(listener_host, |access| access.host);
         if hosts.next() != Some(expected_host) || hosts.next().is_some() {
             return reply(
                 output,
@@ -113,6 +131,19 @@ impl Viewer {
                 "",
                 "Use the listener address shown by glitch-lab",
             );
+        }
+        if let Some(access) = proxy {
+            let mut tokens = headers.filter_map(|(name, value)| {
+                name.eq_ignore_ascii_case("x-glitch-proxy-token")
+                    .then_some(value)
+            });
+            if !tokens
+                .next()
+                .is_some_and(|value| glitch_web::proxy_token_matches(&access.token, value))
+                || tokens.next().is_some()
+            {
+                return reply(output, "403 Forbidden", "", "Proxy authorization required");
+            }
         }
         let (route, _) = path.split_once('?').unwrap_or((path, ""));
         if let Some(endpoint) = route.strip_prefix("/api/lab/") {

@@ -145,7 +145,7 @@ impl Access {
         if let Some(expected) = &self.proxy_token
             && !header
                 .header("x-glitch-proxy-token")
-                .is_some_and(|token| proxy_token_matches(expected, token))
+                .is_some_and(|token| glitch_web::proxy_token_matches(expected, token))
         {
             return false;
         }
@@ -168,15 +168,6 @@ impl Access {
             None => matches!(header.method, "GET" | "HEAD"),
         }
     }
-}
-
-fn proxy_token_matches(expected: &str, supplied: &str) -> bool {
-    expected.len() == supplied.len()
-        && expected
-            .bytes()
-            .zip(supplied.bytes())
-            .fold(0, |difference, (left, right)| difference | (left ^ right))
-            == 0
 }
 
 impl Api {

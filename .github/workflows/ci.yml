@@ -18,11 +18,12 @@ jobs:
           persist-credentials: false
       - name: Validate reverse-proxy overlay
         env:
+          COMPOSE_PROFILES: lab
           GLITCH_PROXY_NETWORK: test-proxy
           GLITCH_FEEDS_HOST: glitch.test
           GLITCH_FEEDS_PROXY_TOKEN_FILE: /dev/null
         run: docker compose -f compose.yaml -f deploy/proxy.compose.yaml config --quiet
-      - name: Build and check the feeds container
+      - name: Build and check the feeds and Lab containers
         run: bash deploy/check-feeds-container.sh
 
   strategy-sandbox:

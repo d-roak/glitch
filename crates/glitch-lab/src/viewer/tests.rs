@@ -12,9 +12,40 @@ fn response(viewer: &Viewer, method: &str, path: &str, host: &str) -> String {
     let request = format!("{method} {path} HTTP/1.1\r\nHost: {host}\r\n\r\n");
     let mut output = Vec::new();
     viewer
-        .respond(request.as_bytes(), HOST, &mut output)
+        .respond(request.as_bytes(), HOST, None, &mut output)
         .unwrap();
     String::from_utf8(output).unwrap()
+}
+
+#[test]
+fn proxy_listener_requires_one_matching_host_and_token() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("registry.db");
+    drop(Registry::open_rw(&db).unwrap());
+    let viewer = Viewer::open(&db, None, None).unwrap();
+    let proxy = http::Proxy {
+        host: "lab.test",
+        token: HASH.into(),
+    };
+    let token = format!("X-Glitch-Proxy-Token: {HASH}\r\n");
+    for (host, headers, expected) in [
+        ("lab.test", token.clone(), "200"),
+        ("wrong.test", token.clone(), "403"),
+        ("lab.test", String::new(), "403"),
+        ("lab.test", format!("{token}{token}"), "403"),
+        ("lab.test", format!("Host: lab.test\r\n{token}"), "403"),
+    ] {
+        let request = format!("GET /api/lab/studies HTTP/1.1\r\nHost: {host}\r\n{headers}\r\n");
+        let mut output = Vec::new();
+        viewer
+            .respond(request.as_bytes(), HOST, Some(&proxy), &mut output)
+            .unwrap();
+        assert!(
+            String::from_utf8(output)
+                .unwrap()
+                .starts_with(&format!("HTTP/1.1 {expected}"))
+        );
+    }
 }
 
 #[test]

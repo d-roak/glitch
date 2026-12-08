@@ -1,8 +1,8 @@
-# Feeds dashboard in Compose
+# Glitch dashboards in Compose
 
-This deployment covers the Rust feeds service and its bundled dashboard. Lab,
-container inventory and its socket proxy, and the isolated strategy runner still
-need their own container deployment. The dashboard can accept drafts and queue
+This deployment covers the feeds dashboard and the optional Lab viewer.
+Container inventory, its socket proxy, and the isolated strategy runner still
+need container deployments. The dashboard can accept drafts and queue
 trials. Its worker records a failed trial when no strategy runner is available.
 
 ## Deploy through a private HTTPS proxy
@@ -70,3 +70,43 @@ CI builds the image and checks the mock dashboard, proxy-token and Host/Origin
 enforcement, runtime restrictions, mock Binance sync, and draft-to-failed-trial
 behavior. Successful strategy execution and runner isolation are outside this
 deployment.
+
+## Enable the Lab viewer
+
+Lab is part of the same Compose project under the opt-in `lab` profile. The
+read-only viewer uses a separate DNS name and token. Provision the Lab token
+using the same file format and permissions as the feeds token.
+
+```sh
+export GLITCH_LAB_HOST=lab.example.net
+export GLITCH_LAB_PROXY_TOKEN_FILE=/absolute/private-directory/lab-proxy-token
+export GLITCH_LAB_MODE=mock
+docker compose -f compose.yaml -f deploy/proxy.compose.yaml --profile lab up --build -d --wait
+```
+
+Set the Lab upstream to `http://glitch-lab:8080` on the same trusted proxy network.
+Authenticate and authorize all users at the HTTPS proxy. Preserve the Lab Host
+without a port, strip any incoming `X-Glitch-Proxy-Token` header and inject the
+Lab token upstream. Lab checks both the Host and token on every GET and rejects
+other methods. Open `/studies` on the Lab hostname. Neither service publishes
+host ports. Lab joins only the reverse-proxy network when the overlay is used.
+
+Lab mock mode serves a synthetic snapshot seeded during the image build.
+The feeds archive and jobs database are never mounted into Lab. For
+`GLITCH_LAB_MODE=real`, provision the project's `lab-data` volume with a settled,
+checkpointed `registry.sqlite3` and its sibling `artifacts/` directory, readable
+by UID 10001. Stop the viewer before replacing the snapshot. The viewer mounts
+the volume read-only, loads it at startup and requires a restart to show updates.
+A missing or invalid real snapshot fails startup. There is no automatic
+snapshot import or mock fallback. The host CLI still binds only to loopback
+or a chosen tailnet IP by default.
+
+Lab carries the same container restrictions as feeds, with a 1 CPU, 512 MiB
+and 64 PID limit. A compromised viewer could read its snapshot and Lab token
+and reach permitted network peers. The Docker daemon and host kernel are
+trusted as described above. To roll back Lab, stop its service with the same
+project and overlay and preserve `lab-data`. Feeds can continue operating.
+
+CI builds both images in mock mode and checks that Lab serves the dashboard and
+study data with the Lab token, rejects unauthorized requests and write methods,
+and runs with the intended filesystem and resource restrictions.
