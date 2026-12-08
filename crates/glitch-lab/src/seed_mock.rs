@@ -46,7 +46,8 @@ pub(crate) fn require_marker(root: &Path) -> io::Result<()> {
     Ok(())
 }
 
-pub(crate) fn is_marked_registry(path: &Path) -> io::Result<bool> {
+/// Identify a seeded mock registry through its directory marker.
+pub fn is_marked_registry(path: &Path) -> io::Result<bool> {
     let path = path.canonicalize()?;
     if path.file_name().is_none_or(|name| name != REGISTRY) {
         return Ok(false);

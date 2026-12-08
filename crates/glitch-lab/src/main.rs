@@ -15,8 +15,48 @@ mod idea_command;
 mod polymarket_costs;
 mod solana_fills;
 
+const SNAPSHOT_USAGE: &str = "glitch-lab export-snapshot <registry.sqlite3> <new-snapshot-file>";
+
+fn export_snapshot(
+    source: &std::path::Path,
+    destination: &std::path::Path,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let source = source.canonicalize()?;
+    if source
+        .file_name()
+        .is_some_and(|name| name == "mock-research.sqlite3")
+        || glitch_lab::seed_mock::is_marked_registry(&source)?
+    {
+        return Err("mock registries cannot be exported as real Lab snapshots".into());
+    }
+    glitch_store::Registry::export_snapshot(&source, destination)?;
+    Ok(())
+}
+
 fn main() -> ExitCode {
     let mut args = std::env::args_os().skip(1).peekable();
+    if args
+        .peek()
+        .is_some_and(|command| command == "export-snapshot")
+    {
+        let paths: Vec<_> = args.skip(1).map(PathBuf::from).collect();
+        if matches!(paths.as_slice(), [flag] if flag == std::path::Path::new("--help") || flag == std::path::Path::new("-h"))
+        {
+            println!("Usage: {SNAPSHOT_USAGE}");
+            return ExitCode::SUCCESS;
+        }
+        let [source, destination] = paths.as_slice() else {
+            eprintln!("Usage: {SNAPSHOT_USAGE}");
+            return ExitCode::FAILURE;
+        };
+        return match export_snapshot(source, destination) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("glitch-lab: {error}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     if args.peek().is_some_and(|command| command == "report") {
         let options: Result<Vec<_>, _> = args.skip(1).map(|arg| arg.into_string()).collect();
         return match options {
@@ -270,6 +310,7 @@ fn main() -> ExitCode {
     eprintln!("       {}", polymarket_costs::USAGE);
     eprintln!("       glitch-lab validate-series <archive.json>");
     eprintln!("       {SERVE_USAGE}");
+    eprintln!("       {SNAPSHOT_USAGE}");
     eprintln!("       {}", glitch_lab::tearsheet::run::USAGE);
     eprintln!("       {}", glitch_lab::seed_mock::USAGE);
     eprintln!("       {MAKER_USAGE}");

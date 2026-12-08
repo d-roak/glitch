@@ -23,6 +23,10 @@ pub enum Error {
     UnsupportedVersion(i32),
     #[error("SQLite schema does not match the lab registry")]
     InvalidRegistrySchema,
+    #[error("registry snapshot source and destination must be in separate directories")]
+    SnapshotDirectory,
+    #[error("registry is busy; retry the snapshot export")]
+    SnapshotBusy,
     #[error("registry has SQLite sidecars; an immutable reader requires a settled snapshot")]
     UnsettledSnapshot,
     #[error("cannot represent this path as a SQLite file URI")]
