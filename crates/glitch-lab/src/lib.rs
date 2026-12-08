@@ -7,6 +7,7 @@ use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
 
+pub mod code_manifest;
 pub mod compare;
 pub mod evidence;
 pub mod gate;

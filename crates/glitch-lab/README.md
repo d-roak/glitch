@@ -18,6 +18,27 @@ retain the manifest and source bytes for replay since the current catalog
 lives in memory. A snapshot provides no evidence of prospective collection,
 an untouched holdout, or eligibility for live execution.
 
+## Rust source manifests
+
+Call `code_manifest::collect_rust` at a Git workspace root with the names of the
+local packages used by a run. It resolves Cargo's locked, offline all-features
+graph, including build and dev dependencies across targets. The manifest hashes
+tracked Rust files and package manifests in that graph, plus the workspace
+manifest, Cargo lockfile and tracked Rust toolchain pin. It records the active
+compiler version separately. Files are read as raw bytes. Symlinks, external
+path dependencies and files larger than 16 MiB fail collection.
+
+Run collection against a stable checkout. Relevant staged, unstaged and
+non-ignored untracked changes mark the manifest dirty. Untracked files are not
+included in the file map. Generated files and other non-Rust build inputs are
+outside this collector's coverage. Use `digest` for the combined versioned digest
+and `staleness` to compare two manifests and list added, removed and changed paths.
+Metadata-only changes also produce a stale result.
+
+This API collects the Rust portion on demand. Study declaration and execution
+still use a caller-supplied digest. Build-time embedding, combining the Python
+technique closure and publishing frozen source artifacts remain separate work.
+
 ## Sequential study runner
 
 Call `declare_study` to append an ordered list of explicitly enumerated cells and
