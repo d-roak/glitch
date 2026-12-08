@@ -636,3 +636,47 @@ fn funnel_api_keeps_nested_failure_and_trial_counts() {
         Some(&json!("Prior inspection"))
     );
 }
+
+#[test]
+fn mock_seed_uses_real_report_readers_and_marks_their_responses() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("mock");
+    crate::seed_mock::seed(&root).unwrap();
+
+    let viewer = Viewer::open_mock(&root, None).unwrap();
+    for endpoint in ["compare", "series-quality", "maker-competition"] {
+        let report = api_json(&viewer, endpoint);
+        assert_eq!(report["mock"], true);
+        assert_eq!(report["live_eligible"], false);
+    }
+    let comparison = api_json(&viewer, "compare");
+    assert_eq!(comparison["rows"][0]["id"], "Candidate");
+    assert_eq!(comparison["rows"][2]["score"], serde_json::Value::Null);
+    let quality = api_json(&viewer, "series-quality");
+    assert_eq!(quality["status"], "validated");
+    assert_eq!(quality["instrument_count"], 4);
+    let maker = api_json(&viewer, "maker-competition");
+    assert_eq!(
+        maker["strategies"][0]["levels"][2]["blocked_loss_reserve"],
+        "2.50"
+    );
+
+    // The marker is mandatory even if all the expected report files exist.
+    fs::remove_file(root.join(".glitch-lab-mock")).unwrap();
+    assert!(Viewer::open_mock(&root, None).is_err());
+}
+
+#[test]
+fn mock_seed_refuses_existing_evidence_and_reseeding() {
+    let dir = tempfile::tempdir().unwrap();
+    let registry = dir.path().join(crate::seed_mock::REGISTRY);
+    drop(Registry::open_rw(&registry).unwrap());
+    let before = fs::read(&registry).unwrap();
+    assert!(crate::seed_mock::seed(dir.path()).is_err());
+    assert_eq!(fs::read(&registry).unwrap(), before);
+    assert!(!dir.path().join(".glitch-lab-mock").exists());
+
+    let root = dir.path().join("mock");
+    crate::seed_mock::seed(&root).unwrap();
+    assert!(crate::seed_mock::seed(&root).is_err());
+}

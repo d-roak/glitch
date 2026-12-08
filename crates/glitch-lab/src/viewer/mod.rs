@@ -28,7 +28,7 @@ pub use funnel::funnel_html;
 pub use http::parse_bind;
 pub use maker::maker_competition_html;
 
-pub const SERVE_USAGE: &str = "glitch-lab serve REGISTRY [--bind IP:PORT] [--code-sha256 HASH] [--comparison INPUT] [--series-archive INPUT] [--maker-competition INPUT] [--web-dir DIR]";
+pub const SERVE_USAGE: &str = "glitch-lab serve REGISTRY_OR_MOCK_DIRECTORY [--bind IP:PORT] [--code-sha256 HASH] [--comparison INPUT] [--series-archive INPUT] [--maker-competition INPUT] [--web-dir DIR]";
 
 pub fn serve_command(
     args: &[String],
@@ -67,13 +67,21 @@ pub fn serve_command(
         }
     }
     let bind = parse_bind(bind.unwrap_or("127.0.0.1:8080"))?;
-    let mut viewer = Viewer::open_with_archive(
-        Path::new(registry),
-        code,
-        comparison.map(Path::new),
-        archive.map(Path::new),
-        competition.map(Path::new),
-    )?;
+    let path = Path::new(registry);
+    let mut viewer = if path.is_dir() {
+        if comparison.is_some() || archive.is_some() || competition.is_some() {
+            return Err(ViewerError::Usage);
+        }
+        Viewer::open_mock(path, code)?
+    } else {
+        Viewer::open_with_archive(
+            path,
+            code,
+            comparison.map(Path::new),
+            archive.map(Path::new),
+            competition.map(Path::new),
+        )?
+    };
     if let Some(web_dir) = web_dir {
         viewer.enable_web(Path::new(web_dir))?;
     }
@@ -114,6 +122,25 @@ impl Viewer {
         comparison_path: Option<&Path>,
     ) -> Result<Self, ViewerError> {
         Self::open_with_archive(path, current_code_hash, comparison_path, None, None)
+    }
+
+    fn open_mock(root: &Path, current_code_hash: Option<&str>) -> Result<Self, ViewerError> {
+        use crate::{mock_reports, seed_mock};
+
+        seed_mock::require_marker(root)?;
+        let mut viewer = Self::open_with_archive(
+            &root.join(seed_mock::REGISTRY),
+            current_code_hash,
+            Some(&root.join(mock_reports::COMPARISON)),
+            Some(&root.join(mock_reports::SERIES_ARCHIVE)),
+            Some(&root.join(mock_reports::MAKER_COMPETITION)),
+        )?;
+        for body in viewer.api.values_mut() {
+            let mut data: serde_json::Map<String, serde_json::Value> = serde_json::from_str(body)?;
+            data.insert("mock".into(), json!(true));
+            *body = serde_json::to_string(&data)?;
+        }
+        Ok(viewer)
     }
 
     fn open_with_archive(

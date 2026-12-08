@@ -13,6 +13,20 @@ mod solana_fills;
 
 fn main() -> ExitCode {
     let mut args = std::env::args_os().skip(1).peekable();
+    if args.peek().is_some_and(|command| command == "seed-mock") {
+        let paths: Vec<_> = args.skip(1).map(PathBuf::from).collect();
+        let [root] = paths.as_slice() else {
+            eprintln!("Usage: {}", glitch_lab::seed_mock::USAGE);
+            return ExitCode::FAILURE;
+        };
+        return match glitch_lab::seed_mock::seed(root) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("glitch-lab: {error}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     if args.peek().is_some_and(|command| command == "gate") {
         let options: Vec<_> = args.skip(1).map(PathBuf::from).collect();
         return match gate_command::run(&options) {
@@ -136,6 +150,7 @@ fn main() -> ExitCode {
     eprintln!("       {}", solana_fills::USAGE);
     eprintln!("       glitch-lab validate-series <archive.json>");
     eprintln!("       {SERVE_USAGE}");
+    eprintln!("       {}", glitch_lab::seed_mock::USAGE);
     eprintln!("       {MAKER_USAGE}");
     eprintln!("       {}", gate_command::USAGE);
     eprintln!("       {}", idea_command::USAGE);
