@@ -3,10 +3,11 @@ import socket
 import struct
 import subprocess
 import sys
+from pathlib import Path
 from time import monotonic
 
 import pytest
-from glitch.sandbox._container import InvalidSignals, _exchange, _job
+from glitch.sandbox._container import InvalidSignals, _exchange, _job, _verify_runtime
 from glitch.sandbox._protocol import read_frame
 
 
@@ -37,3 +38,53 @@ def test_exchange_rejects_extra_worker_bytes() -> None:
     ) as worker:
         with pytest.raises(InvalidSignals):
             _exchange(worker, b"input", 2, check)
+
+
+@pytest.fixture
+def runner_paths(tmp_path: Path) -> tuple[Path, Path, Path]:
+    cgroup, interfaces, queues = (tmp_path / name for name in ("cgroup", "interfaces", "mqueue"))
+    cgroup.mkdir()
+    interfaces.mkdir()
+    (interfaces / "lo").touch()
+    for name, value in {
+        "memory.max": "134217728",
+        "memory.swap.max": "0",
+        "pids.max": "16",
+        "cpu.max": "100000 100000",
+    }.items():
+        (cgroup / name).write_text(value + "\n")
+    return cgroup, interfaces, queues
+
+
+@pytest.mark.parametrize(
+    ("limit", "value"),
+    [
+        ("memory.max", "max"),
+        ("memory.swap.max", "4096"),
+        ("pids.max", "17"),
+        ("cpu.max", "max 100000"),
+    ],
+)
+def test_runner_rejects_unverified_limit(runner_paths: tuple[Path, Path, Path], limit: str, value: str) -> None:
+    _verify_runtime(*runner_paths)
+    (runner_paths[0] / limit).write_text(value)
+    with pytest.raises(RuntimeError, match=rf"configured {limit} limit"):
+        _verify_runtime(*runner_paths)
+
+
+def test_runner_rejects_missing_limit(runner_paths: tuple[Path, Path, Path]) -> None:
+    (runner_paths[0] / "memory.max").unlink()
+    with pytest.raises(FileNotFoundError):
+        _verify_runtime(*runner_paths)
+
+
+def test_runner_rejects_other_network_interfaces(runner_paths: tuple[Path, Path, Path]) -> None:
+    (runner_paths[1] / "eth0").touch()
+    with pytest.raises(RuntimeError, match="loopback-only"):
+        _verify_runtime(*runner_paths)
+
+
+def test_runner_rejects_writable_queue_mount(runner_paths: tuple[Path, Path, Path]) -> None:
+    runner_paths[2].mkdir()
+    with pytest.raises(RuntimeError, match="read-only /dev/mqueue"):
+        _verify_runtime(*runner_paths)

@@ -19,6 +19,8 @@ trap cleanup EXIT
 openssl rand -hex 32 > "$GLITCH_FEEDS_PROXY_TOKEN_FILE"
 openssl rand -hex 32 > "$GLITCH_LAB_PROXY_TOKEN_FILE"
 chmod 0444 "$GLITCH_FEEDS_PROXY_TOKEN_FILE" "$GLITCH_LAB_PROXY_TOKEN_FILE"
+export GLITCH_SMOKE_HOST_PATH="$token_directory/host-only"
+touch "$GLITCH_SMOKE_HOST_PATH"
 
 docker compose up --build --wait --wait-timeout 180
 docker compose exec -T feeds sh -eu -c '
@@ -72,7 +74,12 @@ services:
     image: ${COMPOSE_PROJECT_NAME}-feeds-test
     build:
       target: feeds-test
+  strategy-runner:
+    tmpfs:
+      - /landlock-probe:rw,noexec,nosuid,nodev,size=4k,mode=0777
 YAML
+docker compose -f compose.yaml -f "$token_directory/test.compose.yaml" run --no-deps --rm -T \
+    --entrypoint python3 strategy-runner -I -S -B - < deploy/check-runner-filesystem.py
 docker compose -f compose.yaml -f "$token_directory/test.compose.yaml" run --build --no-deps --rm -T \
     --entrypoint /usr/local/bin/glitch-feeds-tests -e GLITCH_BACKTEST_PYTHON=/usr/local/bin/python3 \
     feeds breakout_trial_runs_in_sandbox --ignored
@@ -188,6 +195,9 @@ before = wait_for_restart(before)
 result = run_source("Isolation and limits", """
 import errno, os, socket, ctypes
 assert not os.environ
+assert not os.path.exists(HOST_CANARY)
+assert not os.path.exists('/var/lib/glitch-lab')
+assert not os.path.exists('/var/lib/glitch/mock/jobs.sqlite3')
 assert not os.path.exists('/var/lib/glitch')
 assert not os.path.exists('/run/secrets')
 assert not os.path.exists('/var/run/docker.sock')
@@ -254,7 +264,7 @@ except OSError as error:
 else:
  raise AssertionError('file size limit did not apply')
 return array('b', [0] * len(batch.candles))
-""")
+""".replace("HOST_CANARY", repr(os.environ["GLITCH_SMOKE_HOST_PATH"])))
 assert result["state"] == "done", result
 before = wait_for_restart(before)
 result = run_source("Fresh lifetime", """
@@ -264,6 +274,33 @@ return array('b', [0] * len(batch.candles))
 """)
 assert result["state"] == "done", result
 before = wait_for_restart(before)
+result = run_source("Fresh prefix scratch", """
+import os
+paths = [
+ '/tmp', '/', '/app', '/dev', '/dev/mqueue', '/dev/shm', '/dev/pts',
+ '/run', '/run/glitch-runner', '/var/tmp', '/proc', '/sys', '/home',
+]
+with open('/proc/self/mountinfo') as mounts:
+ paths.extend(line.split()[4] for line in mounts)
+for directory in sorted(set(paths)):
+ if not os.path.isdir(directory):
+  continue
+ marker = os.path.join(directory, 'glitch-prefix-marker')
+ if len(batch.candles) == 48:
+  if directory == '/tmp':
+   with open(marker, 'x') as stream:
+    stream.write('full-run state')
+  else:
+   try:
+    with open(marker, 'x') as stream:
+     stream.write('full-run state')
+   except OSError:
+    pass
+ else:
+  assert not os.path.exists(marker), marker
+return array('b', [0] * len(batch.candles))
+""")
+assert result["state"] == "done", result
 result = run_source("Causal funding cutoffs", """
 assert all(event.time_ms < batch.candles[-1].end_ms for event in batch.funding)
 return array('b', [0] * len(batch.candles))

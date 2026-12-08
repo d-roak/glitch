@@ -40,6 +40,51 @@ class _ArgCompare(ctypes.Structure):
     ]
 
 
+class _PathBeneath(ctypes.Structure):
+    _pack_ = 1  # Linux UAPI struct landlock_path_beneath_attr is packed.
+    _fields_ = [("allowed_access", ctypes.c_uint64), ("parent_fd", ctypes.c_int32)]
+
+
+def _restrict_writes(seccomp: ctypes.CDLL) -> None:
+    libc = ctypes.CDLL(None, use_errno=True)
+    libc.syscall.restype = ctypes.c_long
+
+    def syscall(name: bytes) -> int:
+        number = int(seccomp.seccomp_syscall_resolve_name(name))
+        if number < 0:
+            raise RuntimeError(f"Could not resolve {name.decode()}")
+        return number
+
+    create = syscall(b"landlock_create_ruleset")
+    add_rule = syscall(b"landlock_add_rule")
+    restrict_self = syscall(b"landlock_restrict_self")
+    if libc.syscall(create, None, 0, 1) < 3:  # LANDLOCK_CREATE_RULESET_VERSION
+        raise RuntimeError("Strategy worker requires Landlock ABI 3 or later")
+
+    # Handle all ABI 3 filesystem changes. Leave execute/read policy to the
+    # container and seccomp. Permit ordinary files and directories in scratch.
+    write_file = 1 << 1
+    remove_dir, remove_file, make_dir, make_reg = 1 << 4, 1 << 5, 1 << 7, 1 << 8
+    refer, truncate = 1 << 13, 1 << 14
+    scratch_access = write_file | remove_dir | remove_file | make_dir | make_reg | refer | truncate
+    handled = ctypes.c_uint64(write_file | (((1 << 15) - 1) & ~((1 << 4) - 1)))
+    ruleset = libc.syscall(create, ctypes.byref(handled), ctypes.sizeof(handled), 0)
+    if ruleset < 0:
+        raise OSError(ctypes.get_errno(), "Could not create the strategy write ruleset")
+    try:
+        scratch = os.open("/tmp", os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            rule = _PathBeneath(scratch_access, scratch)
+            if libc.syscall(add_rule, ruleset, 1, ctypes.byref(rule), 0) != 0:  # LANDLOCK_RULE_PATH_BENEATH
+                raise OSError(ctypes.get_errno(), "Could not authorize strategy scratch")
+        finally:
+            os.close(scratch)
+        if libc.syscall(restrict_self, ruleset, 0) != 0:
+            raise OSError(ctypes.get_errno(), "Could not enforce the strategy write ruleset")
+    finally:
+        os.close(ruleset)
+
+
 def _restrict() -> None:
     for kind, limit in (
         (resource.RLIMIT_CPU, 2),
@@ -64,6 +109,8 @@ def _restrict() -> None:
     ]
     seccomp.seccomp_rule_add_array.restype = ctypes.c_int
     seccomp.seccomp_syscall_resolve_name.argtypes = [ctypes.c_char_p]
+    seccomp.seccomp_syscall_resolve_name.restype = ctypes.c_int
+    _restrict_writes(seccomp)
     seccomp.seccomp_load.argtypes = [ctypes.c_void_p]
     seccomp.seccomp_release.argtypes = [ctypes.c_void_p]
     seccomp.seccomp_release.restype = None
@@ -86,7 +133,7 @@ def _restrict() -> None:
             getrandom getpid gettid getppid getuid geteuid getgid getegid uname
             exit exit_group
         """.split():
-            number = seccomp.seccomp_syscall_resolve_name(name)
+            number = int(seccomp.seccomp_syscall_resolve_name(name))
             if number < 0 or seccomp.seccomp_rule_add(context, allow, number, 0):
                 raise RuntimeError("Could not configure sandbox syscall filter")
         # Descriptor queries are enough for the worker. Mutating commands can

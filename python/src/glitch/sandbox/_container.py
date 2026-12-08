@@ -10,6 +10,7 @@ import selectors
 import shutil
 import signal
 import socket
+import stat
 import struct
 import subprocess
 import sys
@@ -129,6 +130,25 @@ def _job(conn: socket.socket) -> None:
     write_frame(conn, output, check_time)
 
 
+def _verify_runtime(cgroup: Path, interfaces: Path, queues: Path) -> None:
+    for name, expected in {
+        "memory.max": ("134217728",),
+        "memory.swap.max": ("0",),
+        "pids.max": ("16",),
+        "cpu.max": ("100000", "100000"),
+    }.items():
+        if tuple((cgroup / name).read_text().split()) != expected:
+            raise RuntimeError(f"Strategy runner requires the configured {name} limit")
+    if {entry.name for entry in interfaces.iterdir()} != {"lo"}:
+        raise RuntimeError("Strategy runner requires loopback-only networking")
+    try:
+        mount = queues.stat()
+    except FileNotFoundError:
+        return
+    if not stat.S_ISDIR(mount.st_mode) or not os.statvfs(queues).f_flag & os.ST_RDONLY:
+        raise RuntimeError("Strategy runner requires a read-only /dev/mqueue")
+
+
 def _stop(signum: int, frame: FrameType | None) -> None:
     raise SystemExit(0)
 
@@ -140,6 +160,7 @@ def main() -> None:
     signal.signal(signal.SIGTERM, _stop)
     signal.signal(signal.SIGINT, _stop)
     started = monotonic()
+    _verify_runtime(Path("/sys/fs/cgroup"), Path("/sys/class/net"), Path("/dev/mqueue"))
     if any(Path("/tmp").iterdir()):
         raise RuntimeError("Strategy runner requires fresh scratch storage")
     # Workers run as the same non-root UID. Hide the trusted parent's memory

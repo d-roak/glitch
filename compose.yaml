@@ -78,6 +78,7 @@ services:
     network_mode: none
     ipc: none
     cgroup: private
+    init: false
     read_only: true
     user: "10001:10001"
     cap_drop: [ALL]
@@ -88,6 +89,7 @@ services:
     pids_limit: 16
     tmpfs:
       - /tmp:rw,noexec,nosuid,nodev,size=8m,nr_inodes=256,mode=0700,uid=10001,gid=10001
+      - /dev/mqueue:ro,noexec,nosuid,nodev,size=4k,mode=0555
     volumes:
       - strategy-socket:/run/glitch-runner:ro
     logging:

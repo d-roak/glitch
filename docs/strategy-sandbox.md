@@ -31,13 +31,17 @@ other processes into a runner that can accept strategies. An allowlist
 seccomp filter denies sockets, process creation and IPC before authored code
 runs. Only read-only descriptor queries are allowed through `fcntl`, which
 prevents the worker from using inherited pipes to direct asynchronous signals
-at PID 1. The runner clears
-scratch between evaluations of the same job. A closed socket cancels active
+at PID 1. Each worker installs a Landlock filesystem policy before loading
+the draft. It requires Landlock ABI 3 or later and allows only ordinary file
+and directory changes under `/tmp`. The runner masks `/dev/mqueue` with a
+read-only mount and clears scratch between evaluations of the same job. A closed socket cancels active
 work. The runner has a 12-second job budget, and each worker has a two CPU
 second limit. The Compose cgroup limits memory to 128 MiB with no swap, CPU
 to one core, and PID count to 16. The root filesystem is read-only and private
 scratch has an 8 MiB limit. Per-worker limits also cap virtual address space,
-file size and descriptors.
+file size and descriptors. Before accepting a job, the supervisor checks
+the actual cgroup v2 memory, swap, CPU and PID limits, verifies loopback is
+the only interface, and rejects a writable message-queue mount.
 
 Inputs are limited to 4 MiB, 10,000 hourly candles and 65,536 source characters.
 The runner accepts only exact-length signal vectors. It checks prefixes at
@@ -71,6 +75,8 @@ CI builds both images and exercises the deployed mock HTTP path from draft to
 persisted result. The same check asserts the actual runner cgroup limits, lack
 of network and sensitive mounts, the restart boundary, seccomp and worker limits,
 lookahead rejection, bounded output, timeout and missing-runner behavior.
+CI also attempts to pass markers from the full evaluation to its prefixes
+and verifies Landlock denies writes to an otherwise writable test mount.
 
 ## Backtest radar metrics
 
