@@ -1,0 +1,15 @@
+[package]
+name = "glitch-host"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+reqwest = { version = "0.13.5", default-features = false, features = ["blocking", "rustls"] }
+serde_json = "1.0"
+sha2 = "0.11.3"
+
+[lints]
+workspace = true

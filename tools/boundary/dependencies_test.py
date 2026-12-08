@@ -9,7 +9,7 @@ from typing import TypedDict
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
-NETWORK_OWNERS = {"glitch-collect", "glitch-feeds"}
+NETWORK_OWNERS = {"glitch-collect", "glitch-feeds", "glitch-host"}
 
 
 class Package(TypedDict):
