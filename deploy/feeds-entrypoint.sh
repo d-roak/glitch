@@ -8,9 +8,7 @@ case "${GLITCH_FEEDS_MODE:?set GLITCH_FEEDS_MODE to mock or real}" in
 esac
 : "${GLITCH_FEEDS_HOST:?set GLITCH_FEEDS_HOST to the reverse-proxy DNS name}"
 
-# Compose runs a single feeds instance. Clear a socket left by a hard stop.
 if [ -d /run/glitch-runner ]; then
-    rm -f /run/glitch-runner/runner.sock
     export GLITCH_BACKTEST_PYTHON=/usr/local/bin/python3
 fi
 archive="/var/lib/glitch/$GLITCH_FEEDS_MODE"

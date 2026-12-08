@@ -3,9 +3,14 @@
 from __future__ import annotations
 
 import json
+import os
 import select
 import socket
+import stat
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
+from fcntl import LOCK_EX, LOCK_NB, flock
 from pathlib import Path
 from threading import Event
 from time import monotonic
@@ -21,6 +26,8 @@ from ._protocol import MAX_BARS, MAX_INPUT, SOCKET_PATH, START_SECONDS, WALL_SEC
 type Bar = tuple[int, str, str, str, str]
 type Funding = tuple[int, str]
 type Json = None | bool | int | float | str | list[Json] | dict[str, Json]
+
+_LISTENER_LOCK = Path("/var/lib/glitch/strategy-runner.lock")
 
 
 class SandboxError(RuntimeError):
@@ -63,8 +70,40 @@ def _decode(output: bytes, count: int) -> list[int]:
     return [-1 if value == 255 else value for value in output[1:]]
 
 
+@contextmanager
+def _listener_lease(socket_path: Path, lock_path: Path = _LISTENER_LOCK) -> Iterator[None]:
+    # Keep a stable inode in the feeds-only volume. Read-only mounts still
+    # permit flock, so the shared socket volume cannot hold this lease.
+    lock = os.open(lock_path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    try:
+        if not stat.S_ISREG(os.fstat(lock).st_mode):
+            raise SandboxError("Strategy runner unavailable: unexpected listener lock")
+        try:
+            flock(lock, LOCK_EX | LOCK_NB)
+        except BlockingIOError as error:
+            raise SandboxError("Strategy runner unavailable: another evaluation owns the listener") from error
+        try:
+            mode = socket_path.lstat().st_mode
+        except FileNotFoundError:
+            pass
+        else:
+            if not stat.S_ISSOCK(mode):
+                raise SandboxError("Strategy runner unavailable: unexpected listener path")
+            socket_path.unlink()
+        yield
+    finally:
+        os.close(lock)
+
+
 def _run(
-    source: str, bars: list[Bar], funding: list[Funding], params: Json, cancel: Event, socket_path: Path
+    source: str,
+    bars: list[Bar],
+    funding: list[Funding],
+    params: Json,
+    cancel: Event,
+    socket_path: Path,
+    *,
+    lock_path: Path = _LISTENER_LOCK,
 ) -> list[int]:
     if cancel.is_set():
         raise SandboxCancelled("Strategy run cancelled")
@@ -76,8 +115,7 @@ def _run(
         raise SandboxError("Strategy exceeded its input budget")
 
     try:
-        with socket.socket(socket.AF_UNIX) as listener:
-            # One feeds worker owns this listener. Never unlink an existing socket here.
+        with _listener_lease(socket_path, lock_path), socket.socket(socket.AF_UNIX) as listener:
             listener.bind(str(socket_path))
             bound = True
             try:
