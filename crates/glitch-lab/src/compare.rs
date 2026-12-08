@@ -1,5 +1,7 @@
 //! Descriptive comparisons of archived results with an explicit sample count.
 
+pub mod leaderboard;
+
 use std::{cmp::Ordering, collections::BTreeSet};
 
 use glitch_num::Dec;

@@ -415,3 +415,31 @@ Supplemental cells remain available in the legacy explicit-grid format.
 The factorial declaration checks the structure and freezes technique names.
 Technique catalog metadata, dataset requirements, and staged selection links
 are still tracked in #138.
+
+### Declared-study leaderboard
+
+```sh
+glitch-lab leaderboard study.toml registry.sqlite3 scores.json
+glitch-lab leaderboard study.toml registry.sqlite3 scores.json --sort metric --top 5 --format html
+```
+
+The leaderboard uses the declaration's canonical cell order and reads recorded
+outcomes from the registry. The score archive is a JSON object with
+`declaration_sha256`, `metric`, and `scores`. Each score has a `cell` object
+mapping axis names to options, a decimal-string `value`, and an optional
+`interval` object with decimal-string `low` and `high`. Only passed or rejected
+cells can carry scores. The score archive must use a single metric and cost
+basis, with higher values preferred for sorting. Score and interval provenance
+are unverified.
+
+Completed counts cover passed and rejected outcomes. Failed, unavailable,
+untestable, and pending counts are reported separately. A study remains
+`INCOMPLETE` while a declared cell has no recorded outcome. Sorted output
+includes the full declared-plus-inherited trial count, even when truncated.
+An unknown inherited count prevents sorting. Results are marked unadjusted.
+Markdown is the default output, with HTML and JSON also available.
+
+The Rust `Leaderboard::ablation(axis)` API requires a complete, fully scored
+declaration. It reports exact decimal differences of matched cells that share
+all other axis values. The difference is the later cell's score minus the
+earlier cell's score in canonical declaration order.

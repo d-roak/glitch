@@ -242,6 +242,18 @@ impl<'a> TrialLedger<'a> {
         })
     }
 
+    pub(crate) fn recorded_outcomes(&self) -> Result<BTreeMap<Cell, TrialOutcome>, EvidenceError> {
+        let entries = entries(
+            self.registry.records(Table::LedgerEntries)?,
+            self.study.sha256(),
+        )
+        .map_err(glitch_store::Error::from)?;
+        Ok(outcomes(&entries)
+            .into_iter()
+            .map(|(cell, outcome)| (cell.clone(), outcome))
+            .collect())
+    }
+
     fn append(
         &mut self,
         at_ms: i64,

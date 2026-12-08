@@ -71,12 +71,16 @@ def test_lab_entrypoint_offline(tmp_path: Path) -> None:
     commands = {
         line.split("glitch-lab ", 1)[1].split()[0] for line in root_help.stdout.splitlines() if "glitch-lab " in line
     }
-    assert commands == {"compare", "report", "serve", "research-polymarket"}
+    assert commands == {"compare", "leaderboard", "report", "serve", "research-polymarket"}
     for command in sorted(commands):
         help_args = (command, "--help")
         result = invoke(*help_args)
         assert result.returncode == 0, result.stderr
         assert "usage: glitch-lab" in result.stdout.lower()
+
+    reject_top = invoke("leaderboard", "study.toml", "registry.sqlite3", "scores.json", "--top", "1")
+    assert reject_top.returncode == 2
+    assert "--top requires --sort metric" in reject_top.stderr
 
     output = tmp_path / "synthetic.json"
     args = ("research-polymarket", "--output", str(output))
