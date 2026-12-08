@@ -33,6 +33,8 @@ export interface FeedSummary {
     fetcher: string | null
     parent: string | null
     endpoint?: string
+    archive?: string | null
+    format?: string | null
   }
   builtin?: boolean
   enabled?: boolean
@@ -336,4 +338,12 @@ export function createFeedsClient(fetcher: typeof fetch = (...args) => fetch(...
       throw new Error("Feed API returned an invalid cancellation receipt")
     },
   }
+}
+
+export async function loadBacktestArchives(client: Pick<ReturnType<typeof createFeedsClient>, "list">, period: string) {
+  const result = await client.list(period)
+  return result.datasets.filter(({ feed, enabled }) =>
+    enabled !== false && feed.dataset === "candles" && feed.interval_minutes === 60
+      && feed.format === "hyperliquid_candles" && typeof feed.archive === "string" && feed.archive.length > 0,
+  )
 }

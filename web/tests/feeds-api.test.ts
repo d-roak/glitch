@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 
-import { createFeedsClient } from "../src/lib/feeds-api.ts"
+import { createFeedsClient, loadBacktestArchives } from "../src/lib/feeds-api.ts"
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } })
@@ -233,4 +233,35 @@ test("loads live feeds without a historical period", async () => {
     return json({ feeds: [], mock: true })
   })
   assert.deepEqual(await client.live(), { feeds: [], mock: true })
+})
+
+test("backtest picker takes only eligible hourly archives from /api/datasets", async () => {
+  const period = "2026-12"
+  const feed = {
+    venue: "hyperliquid", instrument: "BTC", source: "hyperliquid-mainnet",
+    dataset: "candles", start: "2026-02-27", interval_minutes: 60, fetcher: null,
+    archive: "datasets/btc-initial-4800h.json", format: "hyperliquid_candles",
+  }
+  function entry(id: string, override: Partial<typeof feed> = {}, enabled = true) {
+    return {
+      dataset_id: id, feed: { ...feed, ...override, id }, enabled, period,
+      status: "empty", follow_state: "n/a", live_eligible: false,
+    }
+  }
+  const eligible = entry("hl-btc-1h")
+  const second = entry("hl-eth-1h", { instrument: "ETH" })
+  const client = createFeedsClient(async path => {
+    assert.equal(path, `/api/datasets?period=${period}`)
+    return json({ datasets: [
+      eligible,
+      entry("disabled", {}, false),
+      entry("hl-btc-5m", { interval_minutes: 5 }),
+      entry("hl-ticks", { dataset: "ticks" }),
+      entry("other-format", { format: "timestamp_rows" }),
+      entry("no-archive", { archive: "" }),
+      second,
+    ] })
+  })
+
+  assert.deepEqual(await loadBacktestArchives(client, period), [eligible, second])
 })
