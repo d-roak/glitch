@@ -2,8 +2,10 @@ use std::io;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use glitch_lab::viewer::{SERVE_USAGE, serve_command};
-use glitch_lab::{evidence::TrialLedger, series_quality::Report, study::StudyDeclaration};
+use glitch_lab::viewer::{SERVE_USAGE, maker_competition_html, serve_command};
+use glitch_lab::{
+    evidence::TrialLedger, maker_report, series_quality::Report, study::StudyDeclaration,
+};
 
 mod gate_command;
 mod idea_command;
@@ -45,6 +47,19 @@ fn main() -> ExitCode {
                 println!("{output}");
                 ExitCode::SUCCESS
             }
+            Err(error) => {
+                eprintln!("glitch-lab: {error}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    if args
+        .peek()
+        .is_some_and(|command| command == "maker-competition")
+    {
+        let paths: Vec<_> = args.skip(1).map(PathBuf::from).collect();
+        return match maker_competition(&paths) {
+            Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("glitch-lab: {error}");
                 ExitCode::FAILURE
@@ -121,6 +136,7 @@ fn main() -> ExitCode {
     eprintln!("       {}", solana_fills::USAGE);
     eprintln!("       glitch-lab validate-series <archive.json>");
     eprintln!("       {SERVE_USAGE}");
+    eprintln!("       {MAKER_USAGE}");
     eprintln!("       {}", gate_command::USAGE);
     eprintln!("       {}", idea_command::USAGE);
     ExitCode::FAILURE
@@ -142,4 +158,21 @@ fn validate_series(paths: &[PathBuf]) -> Result<bool, Box<dyn std::error::Error>
     serde_json::to_writer_pretty(io::stdout().lock(), &report)?;
     println!();
     Ok(report.is_quarantined())
+}
+
+const MAKER_USAGE: &str = "glitch-lab maker-competition INPUT [--html]";
+
+fn maker_competition(paths: &[PathBuf]) -> Result<(), Box<dyn std::error::Error>> {
+    match paths {
+        [path] => {
+            let input = maker_report::Input::read(path)?;
+            serde_json::to_writer_pretty(io::stdout().lock(), &input.report()?)?;
+            println!();
+        }
+        [path, flag] if flag.as_os_str() == "--html" => {
+            println!("{}", maker_competition_html(path)?);
+        }
+        _ => return Err(format!("Usage: {MAKER_USAGE}").into()),
+    }
+    Ok(())
 }
