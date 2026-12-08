@@ -1,7 +1,7 @@
 use super::{
     Book, BuyEstimate, Decimal, Error, HorizonCoherenceDiagnostic, MAX_TIME, Market,
     ProbabilityBounds, QuoteTime, Result, Side, context, estimate_buy, horizon_coherence, literal,
-    one, round_up,
+    one, round_up, validate_decimal,
 };
 
 /// An archived Up and Down ask snapshot and the caller's fee evidence.
@@ -28,6 +28,114 @@ pub struct HorizonBookDiagnostic<'a> {
     pub right_up: BuyEstimate,
     pub right_down: BuyEstimate,
     pub diagnostic: HorizonCoherenceDiagnostic,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TwapForecastSource {
+    Synthetic,
+    CallerVerifiedChainlink,
+}
+
+/// A point estimate supplied by the offline TWAP benchmark.
+#[derive(Debug, Clone, Copy)]
+pub struct TwapForecast<'a> {
+    pub market: &'a Market,
+    pub source: TwapForecastSource,
+    pub as_of_ms: u64,
+    pub available_ms: u64,
+    pub probability: Decimal,
+}
+
+#[derive(Debug)]
+pub struct TwapModelBookDiagnostic<'a> {
+    pub label: &'static str,
+    pub forecast: TwapForecast<'a>,
+    pub decision_ms: u64,
+    pub additional_cost_per_share: Decimal,
+    pub fee_evidence_id: &'a str,
+    pub up: BuyEstimate,
+    pub down: BuyEstimate,
+    pub book_lower: Decimal,
+    pub book_upper: Decimal,
+    pub diagnostic: HorizonCoherenceDiagnostic,
+}
+
+/// Compare a conditional TWAP point estimate with a synchronized archived book interval.
+/// The caller verifies the forecast and books share a clock and binds their original evidence
+/// to the supplied markets. The difference is descriptive and implies no executable price.
+pub fn horizon_model_book_gap<'a>(
+    books: DatedHorizonBooks<'a>,
+    forecast: TwapForecast<'a>,
+    shares: Decimal,
+    time: QuoteTime,
+    additional_cost_per_share: Decimal,
+) -> Result<TwapModelBookDiagnostic<'a>> {
+    let book = books.market.spec();
+    let model = forecast.market.spec();
+    if book.condition_id != model.condition_id
+        || book.rule_hash != model.rule_hash
+        || book.up_token != model.up_token
+        || book.down_token != model.down_token
+    {
+        return Err(Error::Identity);
+    }
+    if book.oracle != "chainlink_twap60"
+        || (book.asset.as_str(), book.oracle.as_str(), book.twap_seconds)
+            != (
+                model.asset.as_str(),
+                model.oracle.as_str(),
+                model.twap_seconds,
+            )
+        || (book.start_ms, book.end_ms, book.strike, book.up_inclusive)
+            != (
+                model.start_ms,
+                model.end_ms,
+                model.strike,
+                model.up_inclusive,
+            )
+    {
+        return Err(Error::Rules);
+    }
+    if forecast.as_of_ms != books.up.source_ms
+        || !(forecast.as_of_ms..=time.now_ms).contains(&forecast.available_ms)
+    {
+        return Err(Error::Timing);
+    }
+    validate_decimal(forecast.probability, false)?;
+    if forecast.probability > one() {
+        return Err(Error::Probability);
+    }
+    validate_decimal(additional_cost_per_share, false)?;
+    if additional_cost_per_share > one() {
+        return Err(Error::Buffer);
+    }
+    let (interval, up, down) = book_bounds(books, shares, time, forecast.as_of_ms)?;
+    let gap = if forecast.probability < interval.lower {
+        let mut gap = interval.lower;
+        context(60).sub(&mut gap, &forecast.probability);
+        gap
+    } else if forecast.probability > interval.upper {
+        let mut gap = forecast.probability;
+        context(60).sub(&mut gap, &interval.upper);
+        gap
+    } else {
+        Decimal::from(0u8)
+    };
+    Ok(TwapModelBookDiagnostic {
+        label: "twap_model_book_diagnostic",
+        forecast,
+        decision_ms: time.now_ms,
+        additional_cost_per_share,
+        fee_evidence_id: books.fee_evidence_id,
+        up,
+        down,
+        book_lower: interval.lower,
+        book_upper: interval.upper,
+        diagnostic: HorizonCoherenceDiagnostic {
+            gap,
+            exceeds_cost: gap > additional_cost_per_share,
+        },
+    })
 }
 
 /// Compare two same-close horizons at a common clip using archived ask depth.

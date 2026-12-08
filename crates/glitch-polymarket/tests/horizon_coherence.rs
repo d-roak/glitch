@@ -182,6 +182,135 @@ mod archived_books {
     }
 
     #[test]
+    fn compares_a_synchronized_twap_point_to_the_fee_adjusted_interval() {
+        use glitch_polymarket::{TwapForecast, TwapForecastSource, horizon_model_book_gap};
+
+        let market = Market::new(spec(900_000, 2, "101")).unwrap();
+        let up = ask(&market, true, NOW, "0.65", "5");
+        let down = ask(&market, false, NOW, "0.4", "5");
+        let books = dated(&market, &up, &down);
+        let time = QuoteTime {
+            now_ms: NOW + 1,
+            max_age_ms: 1,
+        };
+        let forecast = TwapForecast {
+            market: &market,
+            source: TwapForecastSource::Synthetic,
+            as_of_ms: NOW,
+            available_ms: NOW + 1,
+            probability: d("0.5"),
+        };
+        for (probability, gap) in [("0.5", "0.0832"), ("0.6", "0"), ("0.7", "0.034074")] {
+            let forecast = TwapForecast {
+                probability: d(probability),
+                ..forecast
+            };
+            let result = horizon_model_book_gap(books, forecast, d("5"), time, d(gap)).unwrap();
+            assert_eq!(result.label, "twap_model_book_diagnostic");
+            assert_eq!(result.forecast.source, TwapForecastSource::Synthetic);
+            assert_eq!(result.fee_evidence_id, "fixture:dated-fees");
+            assert_eq!(result.book_lower, d("0.5832"));
+            assert_eq!(result.book_upper, d("0.665926"));
+            assert_eq!(result.up.fee, d("0.07963"));
+            assert_eq!(result.down.fee, d("0.084"));
+            assert_eq!(result.diagnostic.gap, d(gap));
+            assert!(!result.diagnostic.exceeds_cost);
+        }
+        let result =
+            horizon_model_book_gap(books, forecast, d("5"), time, d("0.083199999999999999"))
+                .unwrap();
+        assert!(result.diagnostic.exceeds_cost);
+    }
+
+    #[test]
+    fn rejects_mismatched_payoffs_and_unavailable_forecasts() {
+        use glitch_polymarket::{TwapForecast, TwapForecastSource, horizon_model_book_gap};
+
+        let original = spec(900_000, 2, "101");
+        let market = Market::new(original.clone()).unwrap();
+        let up = ask(&market, true, NOW, "0.65", "5");
+        let down = ask(&market, false, NOW, "0.4", "5");
+        let books = dated(&market, &up, &down);
+        let time = QuoteTime {
+            now_ms: NOW + 1,
+            max_age_ms: 1,
+        };
+        let forecast = TwapForecast {
+            market: &market,
+            source: TwapForecastSource::CallerVerifiedChainlink,
+            as_of_ms: NOW,
+            available_ms: NOW,
+            probability: d("0.5"),
+        };
+        let mut strike = original.clone();
+        strike.strike = d("102");
+        let mut window = original.clone();
+        window.start_ms += 1;
+        window.end_ms += 1;
+        let mut wrong_condition = original.clone();
+        wrong_condition.condition_id = format!("0x{:064x}", 19);
+        let mut wrong_rule = original;
+        wrong_rule.rule_hash = format!("{:064x}", 19);
+        for (invalid, error) in [
+            (strike, Error::Rules),
+            (window, Error::Rules),
+            (wrong_condition, Error::Identity),
+            (wrong_rule, Error::Identity),
+        ] {
+            let other = Market::new(invalid).unwrap();
+            assert_eq!(
+                horizon_model_book_gap(
+                    books,
+                    TwapForecast {
+                        market: &other,
+                        ..forecast
+                    },
+                    d("5"),
+                    time,
+                    d("0")
+                )
+                .unwrap_err(),
+                error,
+            );
+        }
+        for (invalid, error) in [
+            (
+                TwapForecast {
+                    as_of_ms: NOW - 1,
+                    ..forecast
+                },
+                Error::Timing,
+            ),
+            (
+                TwapForecast {
+                    available_ms: NOW - 1,
+                    ..forecast
+                },
+                Error::Timing,
+            ),
+            (
+                TwapForecast {
+                    available_ms: NOW + 2,
+                    ..forecast
+                },
+                Error::Timing,
+            ),
+            (
+                TwapForecast {
+                    probability: d("1.01"),
+                    ..forecast
+                },
+                Error::Probability,
+            ),
+        ] {
+            assert_eq!(
+                horizon_model_book_gap(books, invalid, d("5"), time, d("0")).unwrap_err(),
+                error,
+            );
+        }
+    }
+
+    #[test]
     fn rejects_thin_future_misbound_and_out_of_regime_books() {
         let short = Market::new(spec(300_000, 1, "100")).unwrap();
         let medium = Market::new(spec(900_000, 2, "101")).unwrap();
