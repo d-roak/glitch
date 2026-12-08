@@ -16,6 +16,7 @@ pub fn capture(
     directory: &Path,
     empty: bool,
 ) -> Result<(), CaptureError> {
+    // Built-in archive fixtures can cover markets outside the managed feed census.
     let feed = Feed { market, interval };
     feed.check_window(window, received_ms)?;
     let start = window.start_ms();
@@ -60,10 +61,18 @@ pub fn candle_sample(
     interval: Interval,
     start_ms: u64,
 ) -> Result<Page, CaptureError> {
-    let feed = Feed::candles(market, interval)?;
-    let end_ms = start_ms.saturating_add(interval.step_ms());
+    sample(Feed::candles(market, interval)?, start_ms)
+}
+
+/// Parse an hourly funding example without creating archive evidence.
+pub fn funding_sample(market: &str, start_ms: u64) -> Result<Page, CaptureError> {
+    sample(Feed::funding(market)?, start_ms)
+}
+
+fn sample(feed: Feed<'_>, start_ms: u64) -> Result<Page, CaptureError> {
+    let end_ms = start_ms.saturating_add(feed.step_ms());
     let window = Window::new(start_ms, end_ms)?;
-    let bytes = payload(market, Some(interval), window, false)?;
+    let bytes = payload(feed.market, feed.interval, window, false)?;
     Ok(feed.decode(window, end_ms, &bytes, &glitch_canon::sha256_hex(&bytes))?)
 }
 

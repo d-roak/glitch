@@ -16,6 +16,7 @@ pub(crate) const BINANCE: &str = "binance_klines";
 const BINANCE_USD_M: &str = "binance_usd_m_klines";
 pub(crate) const UNISWAP: &str = "uniswap_v3";
 const HYPERLIQUID: &str = "hyperliquid_candles";
+const HL_FUNDING: &str = "hyperliquid_funding";
 const REST: &str = "rest_candles";
 const PAIR_PATTERN: &str = r"^[A-Z0-9]{1,16}[\-\/][A-Z0-9]{1,16}$";
 const POOL_PATTERN: &str = "^0x[0-9a-f]{40}$";
@@ -154,6 +155,18 @@ const CONNECTORS: &[Connector] = &[
         earliest: "2023-01-01",
         terms: None,
     },
+    Connector {
+        kind: HL_FUNDING,
+        fetcher: FetcherName::MockHyperliquidFunding,
+        label: "Hyperliquid perpetual funding",
+        endpoint: "https://api.hyperliquid.xyz/info",
+        mock_only: true,
+        custom: None,
+        instrument: Instrument::Listed(MARKETS),
+        intervals: &[60],
+        earliest: "2023-01-01",
+        terms: None,
+    },
 ];
 
 #[derive(Deserialize)]
@@ -203,6 +216,7 @@ impl Create {
             HYPERLIQUID => {
                 crate::mock::hyperliquid_sample(&self.instrument, self.interval_minutes, start)
             }
+            HL_FUNDING => crate::mock::hyperliquid_funding_sample(&self.instrument, start),
             COINBASE => {
                 use glitch_collect::coinbase::{Backfill, normalize};
                 let product = self.instrument.parse()?;
@@ -278,7 +292,7 @@ pub(crate) fn connectors(mock: bool) -> Value {
             "kind": connector.kind,
             "label": connector.label,
             "endpoint": connector.endpoint,
-            "dataset": "candles",
+            "dataset": connector.fetcher.managed_dataset(),
             "terms_notice": terms_notice,
             "params_schema": {
                 "type": "object",
@@ -294,7 +308,7 @@ pub(crate) fn connectors(mock: bool) -> Value {
 pub(crate) fn migrate(db: &mut rusqlite::Connection) -> Result<()> {
     let tx = db.transaction()?;
     let version: i64 = tx.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    if version >= 5 {
+    if version >= 6 {
         tx.commit()?;
         return Ok(());
     }
@@ -328,9 +342,11 @@ pub(crate) fn migrate(db: &mut rusqlite::Connection) -> Result<()> {
                        AND interval_minutes IN (1,5,15,60,240,1440)
                        AND terms_acceptance IS 'binance-vision-v1')
                     OR
-                    (connector='hyperliquid_candles' AND endpoint IS NULL
+                    (connector IN ('hyperliquid_candles','hyperliquid_funding') AND endpoint IS NULL
                        AND instrument IN ('BTC','ETH','SOL','HYPE','xyz:GOLD','xyz:CL','xyz:XYZ100','xyz:NVDA')
-                       AND interval_minutes IN (1,5,15,60,240,1440) AND terms_acceptance IS NULL)
+                       AND ((connector='hyperliquid_candles' AND interval_minutes IN (1,5,15,60,240,1440))
+                            OR (connector='hyperliquid_funding' AND interval_minutes=60))
+                       AND terms_acceptance IS NULL)
                     OR
                     (connector='uniswap_v3' AND substr(instrument, 1, 2)='0x' AND length(instrument)=42
                        AND substr(instrument, 3) NOT GLOB '*[^a-f0-9]*' AND interval_minutes=1440
@@ -356,7 +372,7 @@ pub(crate) fn migrate(db: &mut rusqlite::Connection) -> Result<()> {
          DROP TABLE user_feeds;
          ALTER TABLE user_feeds_next RENAME TO user_feeds;"
     ))?;
-    tx.pragma_update(None, "user_version", 5)?;
+    tx.pragma_update(None, "user_version", 6)?;
     tx.commit()?;
     Ok(())
 }
@@ -392,7 +408,7 @@ impl Queue {
                 .find(|connector| connector.kind == kind)
                 .ok_or(rusqlite::Error::InvalidQuery)?;
             Ok(UserFeed {
-                feed: Feed::managed_candles(
+                feed: Feed::managed(
                     row.get(0)?,
                     row.get(1)?,
                     row.get(2)?,

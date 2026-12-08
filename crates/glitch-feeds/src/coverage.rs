@@ -171,8 +171,9 @@ pub(crate) fn date(input: &str) -> Result<i64> {
 
 #[derive(Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
-enum Dataset {
+pub(crate) enum Dataset {
     Candles,
+    Funding,
     Ticks,
     Snapshots,
 }
@@ -200,8 +201,22 @@ pub(crate) enum FetcherName {
     BinanceKlines,
     BinanceUsdMKlines,
     MockHyperliquid,
+    MockHyperliquidFunding,
     UniswapV3,
     RestCandles,
+}
+
+impl FetcherName {
+    pub fn is_mock_hyperliquid(self) -> bool {
+        matches!(self, Self::MockHyperliquid | Self::MockHyperliquidFunding)
+    }
+
+    pub fn managed_dataset(self) -> Dataset {
+        match self {
+            Self::MockHyperliquidFunding => Dataset::Funding,
+            _ => Dataset::Candles,
+        }
+    }
 }
 
 #[derive(Deserialize, Serialize)]
@@ -240,7 +255,7 @@ const fn default_stall() -> i64 {
 }
 
 impl Feed {
-    pub fn managed_candles(
+    pub fn managed(
         id: String,
         instrument: String,
         interval_minutes: i64,
@@ -254,7 +269,9 @@ impl Feed {
             FetcherName::CoinbaseCandles => ("coinbase-exchange", "coinbase"),
             FetcherName::UniswapV3 => ("uniswap-v3", "uniswap"),
             FetcherName::RestCandles => ("rest-candles", "rest"),
-            FetcherName::MockHyperliquid => ("hyperliquid-info", "hyperliquid"),
+            FetcherName::MockHyperliquid | FetcherName::MockHyperliquidFunding => {
+                ("hyperliquid-info", "hyperliquid")
+            }
             FetcherName::Noop => {
                 unreachable!("not a managed connector")
             }
@@ -266,7 +283,7 @@ impl Feed {
             instrument,
             interval_minutes,
             start,
-            dataset: Dataset::Candles,
+            dataset: fetcher.managed_dataset(),
             max_lag_intervals: default_lag(),
             stall_intervals: default_stall(),
             timezone: "UTC".into(),
@@ -300,7 +317,7 @@ impl Feed {
     }
 
     pub fn expected_at(&self, period: Period, now_ms: i64) -> Result<Vec<i64>> {
-        let limit = if matches!(self.fetcher, Some(FetcherName::MockHyperliquid)) {
+        let limit = if self.fetcher.is_some_and(FetcherName::is_mock_hyperliquid) {
             now_ms / MINUTE_MS / self.interval_minutes * self.interval_minutes
         } else if self.uses_daily_sync() {
             now_ms / MINUTE_MS / DAY * DAY
@@ -324,7 +341,7 @@ impl Feed {
     }
 
     pub fn uses_ledger_coverage(&self) -> bool {
-        self.uses_daily_sync() || matches!(self.fetcher, Some(FetcherName::MockHyperliquid))
+        self.uses_daily_sync() || self.fetcher.is_some_and(FetcherName::is_mock_hyperliquid)
     }
 
     pub fn enable_mock(&mut self) {
@@ -538,7 +555,7 @@ impl Registry {
             {
                 return Err(format!("invalid feed: {}", feed.id).into());
             }
-            if matches!(feed.fetcher, Some(FetcherName::MockHyperliquid)) {
+            if feed.fetcher.is_some_and(FetcherName::is_mock_hyperliquid) {
                 return Err(
                     "mock Hyperliquid requires the --mock flag and a built-in archive declaration"
                         .into(),
