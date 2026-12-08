@@ -1,0 +1,21 @@
+{
+  "positions": [
+    {"pseudonymous_address":"0xdddddddddddddddddddddddddddddddddddddddd","up_delta":"0","down_delta":"10.123456"},
+    {"pseudonymous_address":"0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee","up_delta":"8.123456","down_delta":"0"}
+  ],
+  "turnover": {
+    "naive_leg_shares":"20.246912",
+    "direct_shares":"7.123456",
+    "minted_sets":"2",
+    "merged_sets":"1",
+    "exchange_equivalent_shares":"9.123456"
+  },
+  "sign_accuracy": {
+    "prints":3,
+    "unmatched_prints":1,
+    "matched_prints":2,
+    "agreeing_prints":1,
+    "matched_shares":"9.123456",
+    "agreeing_shares":"7.123456"
+  }
+}
