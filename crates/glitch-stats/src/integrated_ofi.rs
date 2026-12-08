@@ -63,8 +63,9 @@ impl IntegratedOfi {
             .last()
             .is_some_and(|row| row.decision_ms >= evaluation_start_ms)
             || !training
-                .windows(2)
-                .all(|pair| pair[0].decision_ms < pair[1].decision_ms)
+                .iter()
+                .zip(training.iter().skip(1))
+                .all(|(earlier, later)| earlier.decision_ms < later.decision_ms)
         {
             return Err(Error::Chronology);
         }
@@ -133,6 +134,7 @@ fn normalized_levels(flow: &OrderFlow<RANKS>) -> Result<Vector, Error> {
     Ok(levels)
 }
 
+#[allow(clippy::indexing_slicing)] // All rank indices come from the fixed matrix dimensions.
 fn covariance(rows: &[Vector]) -> Result<Matrix, Error> {
     // A common scale keeps products in range and preserves the eigenvectors.
     let scale = rows
@@ -143,7 +145,10 @@ fn covariance(rows: &[Vector]) -> Result<Matrix, Error> {
     if scale == 0.0 {
         return Err(Error::DegenerateCovariance);
     }
-    let base = rows[0].map(|value| value / scale);
+    let base = rows
+        .first()
+        .ok_or(Error::InsufficientTraining)?
+        .map(|value| value / scale);
     // Subtract a reference before averaging so constant levels stay exactly zero.
     let offsets =
         |row: &Vector| std::array::from_fn::<_, RANKS, _>(|rank| row[rank] / scale - base[rank]);
@@ -168,6 +173,7 @@ fn covariance(rows: &[Vector]) -> Result<Matrix, Error> {
     Ok(covariance)
 }
 
+#[allow(clippy::indexing_slicing)] // Pivots, sorted ranks and axes share the fixed matrix dimensions.
 fn principal_weights(mut covariance: Matrix) -> Result<Vector, Error> {
     let trace: f64 = (0..RANKS).map(|rank| covariance[rank][rank]).sum();
     if trace <= 0.0 {
@@ -193,6 +199,7 @@ fn principal_weights(mut covariance: Matrix) -> Result<Vector, Error> {
     Err(Error::NonConvergence)
 }
 
+#[allow(clippy::indexing_slicing)] // Pivots are initialized in bounds and then drawn from matrix indices.
 fn largest_off_diagonal(matrix: &Matrix) -> (usize, usize) {
     let mut pivot = (0, 1);
     for (left, row) in matrix.iter().enumerate() {
@@ -205,6 +212,7 @@ fn largest_off_diagonal(matrix: &Matrix) -> (usize, usize) {
     pivot
 }
 
+#[allow(clippy::indexing_slicing)] // Pivots come from the same five-by-five matrix as the axes.
 fn jacobi_rotate(matrix: &mut Matrix, axes: &mut Matrix, left: usize, right: usize) {
     let off = matrix[left][right];
     let half_difference = (matrix[right][right] - matrix[left][left]) / 2.0;

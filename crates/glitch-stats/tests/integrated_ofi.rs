@@ -1,4 +1,9 @@
-#![allow(clippy::disallowed_types, clippy::float_arithmetic)]
+#![allow(
+    clippy::disallowed_types,
+    clippy::float_arithmetic,
+    clippy::indexing_slicing,
+    clippy::unwrap_used
+)]
 
 use glitch_data::tick::order_flow::OrderFlow;
 use glitch_stats::integrated_ofi::{Error, IntegratedOfi, Observation};
