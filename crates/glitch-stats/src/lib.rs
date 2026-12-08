@@ -1,5 +1,6 @@
 //! Research metrics and statistical diagnostics.
 
+pub mod calibration;
 pub mod multitest;
 pub mod permutation;
 pub mod predictive_gate;
