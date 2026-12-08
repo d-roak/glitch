@@ -433,10 +433,15 @@ with _listener_lease(Path(SOCKET_PATH)), socket.socket(socket.AF_UNIX) as listen
     text=True,
     check=True,
 )
+subprocess.run(
+    ["docker", "compose", "exec", "-T", "feeds", "test", "-S", "/run/glitch-runner/runner.sock"],
+    check=True,
+)
 subprocess.run(["docker", "compose", "start", "strategy-runner"], check=True)
 recovered = run_trial(draft)
 assert recovered["state"] == "done", recovered
 assert recovered["data_sha256"] == initial_data_hash, recovered
+print("Orphaned runner socket recovered without restarting feeds.", flush=True)
 
 lab_token = Path(os.environ["GLITCH_LAB_PROXY_TOKEN_FILE"]).read_text().strip()
 lab = {"service": "lab", "host": "lab.test", "credential": lab_token}

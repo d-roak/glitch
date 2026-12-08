@@ -75,12 +75,16 @@ host or VM to limit the scope of a kernel escape.
 
 From the same Compose project, `docker compose stop strategy-runner` disables
 backtest execution while leaving feeds available. Restart it with
-`docker compose up -d strategy-runner`. A feeds supervisor holds an exclusive
-lock on the socket directory during each evaluation. If it dies before
-accepting the runner connection, the kernel releases the lock and the next
-evaluation removes the orphaned socket. A busy lock or an unexpected file
-at the listener path fails the trial. Keep the volume dedicated to these
-two services, with feeds as its sole writer. Keep the archive volume on rollback.
+`docker compose up -d strategy-runner`. During each evaluation, the feeds
+supervisor holds an exclusive lock on `/var/lib/glitch/strategy-runner.lock`
+in the feeds data volume. Keep this lock file in place while feeds runs.
+The runner cannot access it, even though read-only mounts permit file
+locking on the shared socket volume. If the supervisor dies before accepting
+the runner connection, the kernel releases the lock and the next evaluation
+removes the orphaned socket. A busy lock, an unavailable lock file or an
+unexpected file at the listener path fails the trial. Keep the socket volume
+dedicated to these two services, with feeds as its sole writer. Keep the archive
+volume on rollback.
 
 CI builds both images and exercises the deployed mock HTTP path from draft to
 persisted result. The same check asserts the actual runner cgroup limits, lack
