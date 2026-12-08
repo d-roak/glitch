@@ -23,6 +23,11 @@ jobs:
           GLITCH_FEEDS_HOST: glitch.test
           GLITCH_FEEDS_PROXY_TOKEN_FILE: /dev/null
         run: docker compose -f compose.yaml -f deploy/proxy.compose.yaml config --quiet
+      - name: Install Chromium for the dashboard smoke test
+        run: |
+          npm install --prefix "$RUNNER_TEMP/glitch-browser" --no-save playwright@1.58.2
+          "$RUNNER_TEMP/glitch-browser/node_modules/.bin/playwright" install chromium
+          echo "GLITCH_PLAYWRIGHT_MODULE=$RUNNER_TEMP/glitch-browser/node_modules/playwright/index.mjs" >> "$GITHUB_ENV"
       - name: Build and check the feeds, Lab and strategy runner containers
         run: bash deploy/check-feeds-container.sh
 

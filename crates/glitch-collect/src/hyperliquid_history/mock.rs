@@ -89,10 +89,14 @@ fn payload(
         .step_by(step as usize)
         .take_while(|_| !empty)
         .map(|time| match interval {
-            Some(interval) => json!({
-                "t": time, "T": time+step-1, "s": market, "i": interval.as_str(),
-                "o": "100", "h": "103", "l": "99", "c": "102", "v": "12", "n": 5
-            }),
+            Some(interval) => {
+                let [open, high, low, close] = crate::mock_candles::prices(time, step);
+                json!({
+                    "t": time, "T": time+step-1, "s": market, "i": interval.as_str(),
+                    "o": open.to_string(), "h": high.to_string(), "l": low.to_string(),
+                    "c": close.to_string(), "v": "12", "n": 5
+                })
+            }
             None => {
                 json!({"coin": market, "time": time, "fundingRate": "0.0001", "premium": "0.0002"})
             }

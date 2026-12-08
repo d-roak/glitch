@@ -156,9 +156,6 @@ fn main() -> Result<()> {
     }
     fs::create_dir_all(&root)?;
     let _archive_guard = mock::prepare(&root, Path::new(&database), options.mock)?;
-    if options.mock {
-        mock::prepare_backtests(&root, &registry)?;
-    }
     let listener = TcpListener::bind(options.bind)?;
     let guard = fs::OpenOptions::new()
         .read(true)
@@ -181,13 +178,32 @@ fn main() -> Result<()> {
         Connection::open(&database)?,
         Some(glitch_store::Registry::open_rw(&evidence_path)?),
     )?;
-    if options.mock && queue.list()?.is_empty() {
+    if options.mock {
         let now = now_ms()?;
-        let period = Period::containing(now / freshness::MINUTE_MS)?;
-        for feed in registry.0.values().filter(|feed| feed.fetcher.is_some()) {
-            let count = feed.expected_at(period, now)?.len();
-            if count > 0 {
-                let _job = queue.enqueue_enabled(&feed.id, period, count)?;
+        let current = Period::containing(now / freshness::MINUTE_MS)?;
+        let (month_start, _) = current.bounds();
+        let jobs = queue.list()?;
+        let periods = [current, Period::containing(month_start - 1)?];
+        // Early in a month, seed the previous month for a full warm-up window.
+        let count = if now / freshness::MINUTE_MS - month_start < 3 * coverage::DAY {
+            2
+        } else {
+            1
+        };
+        for period in periods.into_iter().take(count) {
+            let label = period.to_string();
+            for feed in registry.0.values().filter(|feed| feed.fetcher.is_some()) {
+                if jobs.iter().any(|job| {
+                    job.feed == feed.id
+                        && job.period == label
+                        && matches!(job.state.as_str(), "queued" | "running" | "done")
+                }) {
+                    continue;
+                }
+                let buckets = feed.expected_at(period, now)?.len();
+                if buckets > 0 {
+                    let _job = queue.enqueue_enabled(&feed.id, period, buckets)?;
+                }
             }
         }
     }

@@ -170,3 +170,17 @@ test("radar metrics distinguish missing values from a valid zero", async () => {
   summary.metrics = [zero, zero]
   await assert.rejects(client.run(1), /invalid backtest response/)
 })
+
+test("uses the server's contiguous archive ranges and defaults", async () => {
+  const end = now
+  const start = end - 48 * 3_600_000
+  const catalog = { mock: true, archives: [
+    { id: "cb-btc-1h", start, end, ranges: [[start - 3_600_000, end]] },
+  ] }
+  const client = createStrategiesClient(async (path, request) => {
+    assert.equal(path, "/api/backtests/archives")
+    assert.equal(request?.method, "GET")
+    return Response.json(catalog)
+  })
+  assert.deepEqual(await client.archives(), catalog)
+})

@@ -13,6 +13,13 @@ export interface StrategyDetail extends Strategy {
   source: string
 }
 
+export interface BacktestArchive {
+  id: string
+  start: number
+  end: number
+  ranges: [number, number][]
+}
+
 export interface BacktestInput {
   version: string
   feed_id: string
@@ -220,6 +227,17 @@ export function createStrategiesClient(fetcher: typeof fetch = (...args) => fetc
     async remove(id: string) {
       const result = await request(`/strategies/${segment(id)}`, "DELETE")
       if (!record(result) || result.deleted !== true) invalid("archive receipt")
+    },
+    async archives() {
+      const result = await request("/backtests/archives")
+      if (!record(result) || typeof result.mock !== "boolean") invalid("backtest archives")
+      const archives = entries(result, "archives")
+      if (!archives.every((archive): archive is BacktestArchive =>
+        record(archive) && strategyId(archive.id) && Number.isSafeInteger(archive.start)
+        && Number.isSafeInteger(archive.end) && Array.isArray(archive.ranges)
+        && archive.ranges.every(range => Array.isArray(range) && range.length === 2 && range.every(Number.isSafeInteger)),
+      )) invalid("backtest archives")
+      return { mock: result.mock, archives }
     },
     async start(id: string, input: BacktestInput) {
       const result = await request(`/strategies/${segment(id)}/backtests`, "POST", input)
