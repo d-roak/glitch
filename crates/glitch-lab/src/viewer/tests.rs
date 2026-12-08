@@ -781,3 +781,50 @@ fn mock_seed_populates_every_lab_evidence_view() {
     let second = Viewer::open_mock(&other, None).unwrap();
     assert_eq!(viewer.api, second.api);
 }
+
+#[test]
+fn registered_pre_twap_provenance_appears_in_run_view() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("registry.sqlite");
+    let payload_path = dir.path().join("archive.json");
+    let manifest_path = dir.path().join("manifest.json");
+    let (payload, manifest, pin) = crate::catalog_test::pinned_fixture();
+    fs::write(&payload_path, payload).unwrap();
+    fs::write(&manifest_path, manifest).unwrap();
+    let mut registry = Registry::open_rw(&db).unwrap();
+    let entry = crate::catalog::Catalog::register_archive(
+        &mut registry,
+        123,
+        &payload_path,
+        &manifest_path,
+        1,
+        &pin,
+    )
+    .unwrap();
+    let id = declare_study(
+        &registry,
+        1,
+        HASH,
+        &[Cell {
+            id: "archive".into(),
+            dataset: entry.record().clone(),
+            config: json!({}),
+        }],
+    )
+    .unwrap();
+    let body = api_json(
+        &Viewer::open(&db, Some(HASH), None).unwrap(),
+        &format!("runs/{id}"),
+    );
+    assert_eq!(
+        body.pointer("/summary/evidence"),
+        Some(&json!("EXPLORATORY"))
+    );
+    assert_eq!(
+        body.pointer("/evidence_reason"),
+        Some(&json!(
+            "archive predates the current settlement/delay regime"
+        ))
+    );
+    assert_eq!(body.pointer("/live_eligible"), Some(&json!(false)));
+}

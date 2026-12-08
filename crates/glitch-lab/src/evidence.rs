@@ -6,8 +6,8 @@ mod inspection;
 mod sharpe;
 pub(crate) mod trials;
 
-pub(crate) use classification::unverified;
 pub use classification::{Badge, DatasetEvidence, Evidence, RunEvidence, classify};
+pub(crate) use classification::{archive_unverified, unverified};
 pub use ideas::Idea;
 pub use inspection::{Access, InspectionLedger, Window};
 pub use trials::{TrialLedger, TrialOutcome};
