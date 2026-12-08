@@ -1,5 +1,6 @@
 import { once } from 'node:events'
 import http from 'node:http'
+import { Transform } from 'node:stream'
 import { setTimeout as delay } from 'node:timers/promises'
 
 const socketPath = '/var/run/docker.sock'
@@ -70,10 +71,14 @@ const securityOptions = value => empty(value) || (Array.isArray(value)
 
 function nonRootUser(value) {
   if (typeof value !== 'string' || value.trim() !== value
-      || !/^[1-9][0-9]{0,9}(?::(?:0|[1-9][0-9]{0,9}))?$/.test(value)) return false
+      || !/^[1-9][0-9]{0,9}:[1-9][0-9]{0,9}$/.test(value)) return false
   // Linux reserves the all-ones UID and GID.
   return value.split(':').every(id => Number(id) < 0xffffffff)
 }
+
+// Docker can omit Tmpfs when there are no tmpfs mounts.
+const noTmpfs = value => value == null
+  || (typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length === 0)
 
 export function eligible(info, name) {
   const host = info?.HostConfig
@@ -83,15 +88,55 @@ export function eligible(info, name) {
     && labels?.['io.glitch.terminal'] === 'allow'
     && !['terminal', 'terminal-broker', 'terminal-proxy', 'socket-proxy'].includes(labels['com.docker.compose.service'])
     && host.Privileged === false && host.ReadonlyRootfs === true && nonRootUser(info.Config?.User)
-    && Array.isArray(info.Mounts) && info.Mounts.length === 0
+    && Array.isArray(info.Mounts) && info.Mounts.length === 0 && noTmpfs(host.Tmpfs)
     && typeof host.NetworkMode === 'string' && host.NetworkMode.length > 0
     && host.NetworkMode !== 'host' && !host.NetworkMode.startsWith('container:')
     && host.PidMode === '' && ['private', 'none'].includes(host.IpcMode)
     && host.UsernsMode === '' && host.UTSMode === '' && host.CgroupnsMode === 'private'
-    && [host.CapAdd, host.Devices, host.DeviceRequests, host.DeviceCgroupRules].every(empty)
+    && [host.GroupAdd, host.CapAdd, host.Devices, host.DeviceRequests, host.DeviceCgroupRules].every(empty)
     && paths(host.MaskedPaths, ['/proc/kcore', '/sys/firmware'])
     && paths(host.ReadonlyPaths, ['/proc/sys', '/proc/sysrq-trigger'])
     && securityOptions(host.SecurityOpt))
+}
+
+// With Tty disabled, Docker prefixes stdout and stderr frames with an
+// eight-byte header. Stream stdout and drop diagnostics, even across chunks.
+function outputStream(socket) {
+  const header = Buffer.alloc(8)
+  let headerBytes = 0
+  let remaining = 0
+  const output = new Transform({
+    transform(chunk, _encoding, callback) {
+      let offset = 0
+      while (offset < chunk.length) {
+        if (!remaining) {
+          const count = chunk.copy(header, headerBytes, offset, offset + 8 - headerBytes)
+          headerBytes += count
+          offset += count
+          if (headerBytes < 8) break
+          if (![1, 2].includes(header[0]) || header[1] || header[2] || header[3]) {
+            return callback(new Error('Invalid Docker stream header'))
+          }
+          remaining = header.readUInt32BE(4)
+          headerBytes = 0
+          continue
+        }
+        const count = Math.min(remaining, chunk.length - offset)
+        if (header[0] === 1) this.push(chunk.subarray(offset, offset + count))
+        offset += count
+        remaining -= count
+      }
+      callback()
+    },
+    flush(callback) {
+      callback(remaining || headerBytes ? new Error('Truncated Docker stream frame') : undefined)
+    },
+  })
+  output.on('error', () => socket.destroy())
+  socket.once('close', () => {
+    if (!socket.readableEnded) output.destroy()
+  })
+  return socket.pipe(output)
 }
 
 async function ready(stream) {
@@ -99,7 +144,7 @@ async function ready(stream) {
   while (stream.readable && !signal.aborted) {
     const byte = stream.read(1)
     if (byte) {
-      if (byte[0] !== 2) throw new Error('Target supervisor did not initialize with signal isolation')
+      if (byte[0] !== 3) throw new Error('Target supervisor did not initialize with pipe isolation')
       return
     }
     // A close without readable activity also expires at the setup deadline.
@@ -112,12 +157,11 @@ async function waitForExit(id) {
   const deadline = performance.now() + 14_000
   do {
     const state = await request('GET', `/exec/${id}/json`)
-    if (state === null) return
-    if (state.Running === false) {
+    if (state?.Running === false) {
       if (state.ExitCode === 0) return
       break
     }
-    if (state.Running !== true) break
+    if (state?.Running !== true) break
     await delay(100)
   } while (performance.now() < deadline)
   throw new Error('Target supervisor exit unconfirmed')
@@ -143,16 +187,18 @@ export const docker = {
     if (!idPattern.test(id)) throw new Error('Invalid container ID')
     // Command, privilege and attachment options are owned entirely by the broker.
     const exec = await request('POST', `/containers/${id}/exec`, {
-      Cmd: ['/usr/local/bin/glitch-terminal-session-v2'], Privileged: false, Tty: true,
+      Cmd: ['/usr/local/bin/glitch-terminal-session-v3'], Privileged: false, Tty: false,
       AttachStdin: true, AttachStdout: true, AttachStderr: true,
     })
     if (!idPattern.test(exec?.Id)) throw new Error('Invalid exec ID')
+    let socket
     let stream
     try {
-      stream = await request('POST', `/exec/${exec.Id}/start`, { Detach: false, Tty: true }, true)
+      socket = await request('POST', `/exec/${exec.Id}/start`, { Detach: false, Tty: false }, true)
+      stream = outputStream(socket)
       await ready(stream)
     } catch (error) {
-      stream?.destroy()
+      socket?.destroy()
       try {
         await waitForExit(exec.Id)
       } catch {
@@ -161,22 +207,29 @@ export const docker = {
       throw error
     }
     const keepalive = setInterval(() => {
-      if (!stream.destroyed && !stream.writableNeedDrain) stream.write(heartbeat)
+      if (!socket.destroyed && !socket.writableNeedDrain) socket.write(heartbeat)
     }, 1000)
+    const send = bytes => new Promise((resolve, reject) =>
+      socket.write(bytes, error => error ? reject(error) : resolve()))
     return {
       stream,
-      input: bytes => new Promise((resolve, reject) =>
-        stream.write(encodeInput(bytes), error => error ? reject(error) : resolve())),
-      resize: (cols, rows) => request('POST', `/exec/${exec.Id}/resize?w=${cols}&h=${rows}`),
+      input: bytes => send(encodeInput(bytes)),
+      resize(cols, rows) {
+        const frame = Buffer.from([0, 3, 0, 0, 0, 0])
+        frame.writeUInt16BE(cols, 2)
+        frame.writeUInt16BE(rows, 4)
+        return send(frame)
+      },
       async stop() {
         clearInterval(keepalive)
-        if (!stream.destroyed) {
+        if (!socket.destroyed) {
           stream.resume()
-          stream.write(terminate)
+          socket.write(terminate)
         }
         try {
           await waitForExit(exec.Id)
         } finally {
+          socket.destroy()
           stream.destroy()
         }
       },

@@ -16,7 +16,7 @@ const info = {
   HostConfig: {
     Privileged: false, ReadonlyRootfs: true, NetworkMode: 'none', PidMode: '', IpcMode: 'private',
     UsernsMode: '', UTSMode: '', CgroupnsMode: 'private', CapAdd: null, Devices: [],
-    DeviceRequests: null, DeviceCgroupRules: null, SecurityOpt: null,
+    DeviceRequests: null, DeviceCgroupRules: null, SecurityOpt: null, GroupAdd: null,
     MaskedPaths: ['/proc/kcore', '/sys/firmware'],
     ReadonlyPaths: ['/proc/sys', '/proc/sysrq-trigger'],
   },
@@ -54,11 +54,14 @@ test('infrastructure, mounts, and host namespaces are ineligible even with the o
 
 test('eligible targets require a numeric non-root user and a read-only root filesystem', () => {
   for (const User of [undefined, null, '', '0', '00', 'root', '0:65534', 'root:65534',
-    '0:root', 'root:root', 'operator', '65534:root', ' 0', '4294967295:42']) {
+    '0:root', 'root:root', 'operator', '65534', '65534:root', '65534:0', ' 0', '4294967295:42']) {
     assert(!eligible({ ...info, Config: { ...info.Config, User } }, 'sandbox'), String(User))
   }
-  assert(eligible({ ...info, Config: { ...info.Config, User: '65534' } }, 'sandbox'))
+  assert(eligible(info, 'sandbox'))
   assert(!eligible({ ...info, HostConfig: { ...info.HostConfig, ReadonlyRootfs: false } }, 'sandbox'))
+  assert(!eligible({ ...info, HostConfig: { ...info.HostConfig, GroupAdd: ['0'] } }, 'sandbox'))
+  assert(eligible({ ...info, HostConfig: { ...info.HostConfig, Tmpfs: {} } }, 'sandbox'))
+  assert(!eligible({ ...info, HostConfig: { ...info.HostConfig, Tmpfs: { '/tmp': 'rw' } } }, 'sandbox'))
 })
 
 test('broker gates upgrades, binds sessions to inspected IDs and validates resize', async t => {

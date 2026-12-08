@@ -22,10 +22,10 @@ TERMINAL_SHARED_KEY=$(openssl rand -hex 32)
 export TERMINAL_PASSWORD_HASH
 TERMINAL_PASSWORD_HASH=$(docker run --rm caddy:2.11-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0 caddy hash-password --plaintext terminal-smoke-test)
 export TERMINAL_ALLOWLIST="glitch-smoke-target-$suffix"
-export TERMINAL_IDLE_SECONDS=2 TERMINAL_MAX_SECONDS=5
+export TERMINAL_IDLE_SECONDS=3 TERMINAL_MAX_SECONDS=7
 export TERMINAL_TEST_CA="$test_dir/root.crt"
 
-docker build -f target.Dockerfile --tag "$target_image" .
+docker build -f target.Dockerfile --target smoke-target --tag "$target_image" .
 target_id=$(docker run -d --name "$TERMINAL_ALLOWLIST" --network none --cgroupns private --read-only --pids-limit 32 "$target_image")
 "${compose[@]}" up -d --build
 export TERMINAL_TEST_BROKER

@@ -83,6 +83,18 @@ async function teardown(mode) {
     ws.send(Buffer.from("if kill -9 \"$PPID\" || kill -STOP \"$PPID\"; then printf '\\nsignal %s\\n' escaped; "
       + "else printf '\\nsignal %s\\n' denied; fi\n"))
     await expect(/\r?\nsignal denied\r?\n/)
+    ws.send(Buffer.from("if prlimit --nofile >/dev/null && ! prlimit --pid \"$PPID\" --nofile=0:0; "
+      + "then printf '\\nlimit %s\\n' denied; fi\n"))
+    await expect(/Operation not permitted/)
+    await expect(/\r?\nlimit denied\r?\n/)
+    ws.send(Buffer.from("own=$(tty); outer=0; for device in /dev/pts/[0-9]*; do "
+      + "if [ -c \"$device\" ] && [ \"$device\" != \"$own\" ]; then "
+      + "outer=1; stty -F \"$device\" isig; fi; done; "
+      + "printf '\\nouter %s supervisor tty %s\\n' \"$outer\" \"$(awk '{print $7}' /proc/$PPID/stat)\"\n"))
+    await expect(/\r?\nouter 0 supervisor tty 0\r?\n/)
+    ws.send(Buffer.from([0x1c]))
+    ws.send(Buffer.from("printf '\\ntransport %s\\n' alive\n"))
+    await expect(/\r?\ntransport alive\r?\n/)
   }
   let keepTyping
   if (mode === 'disconnect') ws.terminate()
