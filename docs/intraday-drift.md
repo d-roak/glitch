@@ -1,4 +1,6 @@
-# UTC-hour drift challenger
+# Intraday drift challengers
+
+## UTC-hour drift
 
 Baur, Cahill, Godfrey and Liu (2019) report time-specific Bitcoin return
 anomalies that did not persist across time. De Nicola (2021), §3, studies
@@ -31,7 +33,32 @@ study. Input log returns, sample moments and feature values are dimensionless
 If a future caller uses Hyperliquid inputs, its declaration must identify
 the series as a proxy for the relevant Chainlink or Binance settlement source.
 
-Remaining work includes the other feature families, funding-clock indicators,
+## BTC/ETH/SOL relative drift
+
+[Liu, Tsyvinski and Wu, §3.2](https://economics.yale.edu/sites/default/files/2022-10/LiuTsyvinskiWu2019%20COMMON%20RISK%20FACTORS.pdf#page=11)
+sort cryptocurrencies into portfolios each week and measure momentum as
+the return spread between high and low quintiles. To adapt that ordering
+to three assets, compute each asset's trailing log return
+`r_i = ln(close_end / close_start)` at a common five-minute boundary.
+Rank the three returns from lowest to highest, averaging tied ranks.
+For a continuous measure with zero cross-sectional mean, use
+`x_i = r_i − (r_BTC + r_ETH + r_SOL) / 3`. The challenger feature is
+`+x_i` or `−x_i`. This is a Glitch adaptation of the ranking idea. The
+paper's portfolio evidence concerns a different universe and horizon.
+
+The fixed grid contains both signs at 1, 3, 6 and 12 five-minute bars, for
+eight distinct trials. A caller supplies three completed, contiguous
+return windows from the same source and records their availability.
+The feature rejects stale boundaries, mixed windows, missing assets and
+data that arrived after the decision. It accepts a feed delay within the
+current five-minute interval if every input is already observable.
+Log returns, centered values and ranks are dimensionless `f64`
+statistics. Prices and financial amounts are outside the feature API.
+Hyperliquid inputs must be labeled as proxies for Chainlink or Binance
+settlement in any downstream study.
+
+Remaining work includes time-series momentum/reversal, bar-return
+logistic features with liquidity interactions, funding-clock indicators,
 study declarations, integration with the purged evaluator and UTC-day
 permutation, and durable ledger entries including failed trials. Any run on
 previously inspected history is exploratory.

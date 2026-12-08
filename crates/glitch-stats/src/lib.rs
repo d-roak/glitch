@@ -6,6 +6,7 @@ pub mod lead_lag;
 pub mod multitest;
 pub mod permutation;
 pub mod predictive_gate;
+pub mod relative_drift;
 pub mod scoring;
 mod sharpe;
 pub mod stability;
