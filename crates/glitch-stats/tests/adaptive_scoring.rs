@@ -105,3 +105,136 @@ fn schemas_reject_unknown_fields() {
         .insert("future".into(), true.into());
     assert!(serde_json::from_value::<glitch_stats::adaptive_scoring::Report>(actual).is_err());
 }
+
+mod archived {
+    use super::*;
+    use glitch_stats::{
+        adaptive_scoring::{ArchivedRow, KnownProbability, MarketBaselines, evaluate_archived},
+        scoring::LabelSource,
+    };
+
+    fn archived_row(
+        decision: i64,
+        settlement: i64,
+        release: Option<(i64, bool)>,
+    ) -> ArchivedRow<()> {
+        ArchivedRow {
+            observation: row(decision, release),
+            settles_at_ms: settlement,
+            label_source: LabelSource::PolymarketSettlement,
+            market: Some(MarketBaselines {
+                mid: KnownProbability {
+                    value: 0.5,
+                    known_at_ms: decision - 1,
+                },
+                ask: KnownProbability {
+                    value: 0.6,
+                    known_at_ms: decision,
+                },
+            }),
+        }
+    }
+
+    #[test]
+    fn actual_release_controls_training_and_cutoff_even_after_settlement() {
+        let rows = [
+            archived_row(1, 2, Some((4, true))),
+            archived_row(3, 5, Some((6, true))),
+            archived_row(4, 5, Some((7, true))),
+            archived_row(5, 6, Some((8, true))),
+            archived_row(6, 8, Some((10, false))),
+            archived_row(7, 9, None),
+        ];
+        let report = evaluate_archived(
+            &config(),
+            LabelSource::PolymarketSettlement,
+            LastLabel(0.5),
+            &rows,
+        )
+        .unwrap();
+        assert_eq!(
+            report.scoring.label_source,
+            LabelSource::PolymarketSettlement
+        );
+        assert_eq!(report.scoring.row_count, 4);
+        assert_eq!(report.scoring.model.brier, (3.0 * 0.25 + 0.0625) / 4.0);
+        assert_eq!(report.scoring.baselines.market_mid.unwrap().brier, 0.25);
+        assert_eq!(report.released_at_or_after_cutoff, 1);
+        assert_eq!(report.unresolved, 1);
+    }
+
+    #[test]
+    fn rejects_inconsistent_archives_before_replay() {
+        let evaluate = |row| {
+            evaluate_archived(
+                &config(),
+                LabelSource::PolymarketSettlement,
+                LastLabel(f64::NAN),
+                &[row],
+            )
+        };
+        assert!(matches!(
+            evaluate(archived_row(1, 4, Some((3, true)))),
+            Err(Error::SettlementChronology { row: 0 })
+        ));
+        assert!(matches!(
+            evaluate(archived_row(2, 2, None)),
+            Err(Error::SettlementChronology { row: 0 })
+        ));
+        let mut archive = archived_row(1, 3, None);
+        archive.market.as_mut().unwrap().ask.known_at_ms = 2;
+        assert!(matches!(
+            evaluate(archive),
+            Err(Error::MarketBaseline { row: 0 })
+        ));
+        let mut archive = archived_row(1, 3, None);
+        archive.label_source = LabelSource::HyperliquidProxy;
+        assert!(matches!(
+            evaluate(archive),
+            Err(Error::Scoring(ScoreError::LabelSource))
+        ));
+        let mut archive = archived_row(1, 3, Some((3, true)));
+        archive.market = None;
+        assert!(matches!(
+            evaluate(archive),
+            Err(Error::MarketBaseline { row: 0 })
+        ));
+    }
+
+    #[test]
+    fn archive_rejects_unknown_fields_at_each_timing_boundary() {
+        let archive = serde_json::to_value(archived_row(1, 3, Some((4, true)))).unwrap();
+        for path in [
+            "",
+            "/observation",
+            "/observation/released",
+            "/market",
+            "/market/mid",
+        ] {
+            let mut changed = archive.clone();
+            changed
+                .pointer_mut(path)
+                .unwrap()
+                .as_object_mut()
+                .unwrap()
+                .insert("unexpected".into(), true.into());
+            assert!(serde_json::from_value::<ArchivedRow<()>>(changed).is_err());
+        }
+    }
+
+    #[test]
+    fn proxy_source_survives_scoring_without_market_baselines() {
+        let mut archive = archived_row(1, 3, Some((3, true)));
+        archive.label_source = LabelSource::HyperliquidProxy;
+        archive.market = None;
+        let report = evaluate_archived(
+            &config(),
+            LabelSource::HyperliquidProxy,
+            LastLabel(0.5),
+            &[archive],
+        )
+        .unwrap();
+        assert_eq!(report.scoring.label_source, LabelSource::HyperliquidProxy);
+        assert!(report.scoring.baselines.market_mid.is_none());
+    }
+}
