@@ -1,0 +1,56 @@
+services:
+  terminal:
+    restart: unless-stopped
+    mem_limit: 128m
+    cpus: 0.5
+    pids_limit: 64
+    build:
+      context: ${GLITCH_TERMINAL_BUILD_CONTEXT:-.}
+      target: terminal
+    # TERMINAL_HOST is the hostname component of TERMINAL_ORIGIN.
+    environment:
+      TERMINAL_HOST: ${TERMINAL_HOST:?Set the dedicated terminal hostname}
+      TERMINAL_WS_ORIGIN: ${TERMINAL_WS_ORIGIN:?Set the terminal wss origin}
+      TERMINAL_ORIGIN: ${TERMINAL_ORIGIN:?Set the dedicated HTTPS terminal origin}
+      TERMINAL_SHARED_KEY: ${TERMINAL_SHARED_KEY:?Set the broker shared key}
+      TERMINAL_PASSWORD_HASH: ${TERMINAL_PASSWORD_HASH:?Set the terminal password hash}
+    ports:
+      - "${TERMINAL_BIND:-127.0.0.1}:${TERMINAL_PORT:-8443}:8443"
+    volumes:
+      - terminal-tls:/data
+    networks: [terminal-edge, terminal-internal]
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    depends_on: [terminal-broker]
+  terminal-broker:
+    restart: unless-stopped
+    mem_limit: 128m
+    cpus: 0.5
+    pids_limit: 64
+    stop_grace_period: 30s
+    build:
+      context: ${GLITCH_TERMINAL_BUILD_CONTEXT:-.}
+      target: broker
+    environment:
+      TERMINAL_ORIGIN: ${TERMINAL_ORIGIN:?Set the dedicated HTTPS terminal origin}
+      TERMINAL_SHARED_KEY: ${TERMINAL_SHARED_KEY:?Set the broker shared key}
+      TERMINAL_ALLOWLIST: ${TERMINAL_ALLOWLIST:-}
+      TERMINAL_IDLE_SECONDS: ${TERMINAL_IDLE_SECONDS:-300}
+      TERMINAL_MAX_SECONDS: ${TERMINAL_MAX_SECONDS:-1800}
+    volumes:
+      - type: bind
+        source: /var/run/docker.sock
+        target: /var/run/docker.sock
+        read_only: true
+        bind:
+          create_host_path: false
+    networks: [terminal-internal]
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    read_only: true
+networks:
+  terminal-edge:
+  terminal-internal:
+    internal: true
+volumes:
+  terminal-tls:
