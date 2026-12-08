@@ -200,6 +200,7 @@ pub(crate) enum FetcherName {
     BinanceKlines,
     MockHyperliquid,
     UniswapV3,
+    RestCandles,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -250,6 +251,7 @@ impl Feed {
             FetcherName::BinanceKlines => ("binance-spot", "binance"),
             FetcherName::CoinbaseCandles => ("coinbase-exchange", "coinbase"),
             FetcherName::UniswapV3 => ("uniswap-v3", "uniswap"),
+            FetcherName::RestCandles => ("rest-candles", "rest"),
             FetcherName::Noop | FetcherName::MockHyperliquid => {
                 unreachable!("not a managed connector")
             }
@@ -309,7 +311,10 @@ impl Feed {
         matches!(
             self.fetcher,
             Some(
-                FetcherName::CoinbaseCandles | FetcherName::BinanceKlines | FetcherName::UniswapV3
+                FetcherName::CoinbaseCandles
+                    | FetcherName::BinanceKlines
+                    | FetcherName::UniswapV3
+                    | FetcherName::RestCandles
             )
         )
     }
@@ -538,10 +543,14 @@ impl Registry {
             if feed.endpoint.is_some()
                 || matches!(
                     feed.fetcher,
-                    Some(FetcherName::BinanceKlines | FetcherName::UniswapV3)
+                    Some(
+                        FetcherName::BinanceKlines
+                            | FetcherName::UniswapV3
+                            | FetcherName::RestCandles
+                    )
                 )
             {
-                return Err("custom endpoints, Binance and Uniswap require managed feeds".into());
+                return Err("custom endpoints and Binance require managed feeds".into());
             }
             if feed.is_coinbase() {
                 let product = feed

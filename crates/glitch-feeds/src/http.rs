@@ -276,7 +276,7 @@ impl Api {
                                     Mutation::Applied => (200, json!({"updated": true})),
                                     _ => error(
                                         409,
-                                        "only unsynced mock Uniswap endpoints can be edited",
+                                        "only unsynced mock feed endpoints can be edited",
                                     ),
                                 },
                             ));
@@ -667,7 +667,9 @@ impl Api {
             FetcherName::Noop => Noop::capabilities(),
             FetcherName::CoinbaseCandles => coinbase::capabilities(feed),
             FetcherName::BinanceKlines => crate::binance::capabilities(feed),
-            FetcherName::UniswapV3 => crate::uniswap::capabilities(feed),
+            FetcherName::UniswapV3 | FetcherName::RestCandles => {
+                crate::custom_candles::capabilities(feed)
+            }
         });
         if enabled == Some(true) && rate_limited(jobs.iter().copied()) {
             drop(value.insert("follow_state".into(), json!("stalled")));

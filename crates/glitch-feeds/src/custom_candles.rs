@@ -1,0 +1,306 @@
+use std::{fs, path::Path};
+
+use glitch_num::Dec;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::{
+    Period, Result,
+    coverage::{DAY, Feed, date},
+    freshness::{FetchedWindow, MINUTE_MS},
+    queue::{Capabilities, Fetcher, LiveCapability, Work},
+};
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PoolResponse {
+    data: PoolData,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct PoolData {
+    pool_day_datas: Vec<PoolDay>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PoolDay {
+    date: i64,
+    pool: Pool,
+    open: String,
+    high: String,
+    low: String,
+    close: String,
+    #[serde(rename = "volumeUSD")]
+    volume_usd: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Pool {
+    id: String,
+}
+
+#[derive(Serialize)]
+struct Candle {
+    start_ms: i64,
+    end_ms: i64,
+    open: String,
+    high: String,
+    low: String,
+    close: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    volume_usd: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    volume: Option<String>,
+}
+
+fn pool_payload(pool: &str, start: i64, end: i64) -> Result<Vec<u8>> {
+    let rows: Vec<_> = (start..end)
+        .step_by(DAY as usize)
+        .map(|minute| {
+            json!({
+                "date": minute * 60, "pool": {"id": pool},
+                "open": "100", "high": "102", "low": "99", "close": "101", "volumeUSD": "404",
+            })
+        })
+        .collect();
+    Ok(serde_json::to_vec(&json!({"data":{"poolDayDatas":rows}}))?)
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum WireFormat {
+    Uniswap,
+    Rest,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RestResponse {
+    symbol: String,
+    interval_minutes: i64,
+    candles: Vec<RestCandle>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RestCandle {
+    start_ms: i64,
+    open: String,
+    high: String,
+    low: String,
+    close: String,
+    volume: String,
+}
+
+impl WireFormat {
+    fn directory(self) -> &'static str {
+        match self {
+            Self::Uniswap => "feeds/uniswap",
+            Self::Rest => "feeds/rest",
+        }
+    }
+
+    fn payload(self, instrument: &str, interval: i64, start: i64, end: i64) -> Result<Vec<u8>> {
+        match self {
+            Self::Uniswap => pool_payload(instrument, start, end),
+            Self::Rest => {
+                let rows: Vec<_> = (start..end)
+                    .step_by(usize::try_from(interval)?)
+                    .map(|minute| json!({
+                        "start_ms": minute * MINUTE_MS,
+                        "open": "200", "high": "202", "low": "199", "close": "201", "volume": "50",
+                    }))
+                    .collect();
+                Ok(serde_json::to_vec(&json!({
+                    "symbol": instrument, "interval_minutes": interval, "candles": rows,
+                }))?)
+            }
+        }
+    }
+
+    fn rows(
+        self,
+        bytes: &[u8],
+        instrument: &str,
+        interval: i64,
+        start: i64,
+        end: i64,
+    ) -> Result<Vec<Candle>> {
+        let start_ms = start * MINUTE_MS;
+        let end_ms = end * MINUTE_MS;
+        let step_ms = interval * MINUTE_MS;
+        let rows = match self {
+            Self::Uniswap => {
+                let response: PoolResponse = serde_json::from_slice(bytes)?;
+                response
+                    .data
+                    .pool_day_datas
+                    .into_iter()
+                    .map(|row| {
+                        if row.pool.id != instrument {
+                            return Err("unexpected pool identifier".into());
+                        }
+                        Ok(Candle {
+                            start_ms: row
+                                .date
+                                .checked_mul(1000)
+                                .ok_or("pool timestamp overflow")?,
+                            end_ms: 0,
+                            open: row.open,
+                            high: row.high,
+                            low: row.low,
+                            close: row.close,
+                            volume_usd: Some(row.volume_usd),
+                            volume: None,
+                        })
+                    })
+                    .collect::<Result<Vec<_>>>()?
+            }
+            Self::Rest => {
+                let response: RestResponse = serde_json::from_slice(bytes)?;
+                if response.symbol != instrument || response.interval_minutes != interval {
+                    return Err("unexpected REST candle symbol or interval".into());
+                }
+                response
+                    .candles
+                    .into_iter()
+                    .map(|row| Candle {
+                        start_ms: row.start_ms,
+                        end_ms: 0,
+                        open: row.open,
+                        high: row.high,
+                        low: row.low,
+                        close: row.close,
+                        volume_usd: None,
+                        volume: Some(row.volume),
+                    })
+                    .collect()
+            }
+        };
+        validate(rows, start_ms, end_ms, step_ms)
+    }
+
+    pub fn sample(self, instrument: &str, interval: i64, start: i64) -> Result<Value> {
+        let end = start + interval;
+        let bytes = self.payload(instrument, interval, start, end)?;
+        Ok(serde_json::to_value(
+            self.rows(&bytes, instrument, interval, start, end)?,
+        )?)
+    }
+}
+
+fn validate(rows: Vec<Candle>, start_ms: i64, end_ms: i64, step_ms: i64) -> Result<Vec<Candle>> {
+    let mut previous = None;
+    rows.into_iter()
+        .map(|mut row| {
+            if row.start_ms % step_ms != 0
+                || !(start_ms..end_ms).contains(&row.start_ms)
+                || previous.is_some_and(|last| row.start_ms <= last)
+            {
+                return Err("unexpected candle timestamp or row order".into());
+            }
+            previous = Some(row.start_ms);
+            let open = Dec::parse(&row.open)?;
+            let high = Dec::parse(&row.high)?;
+            let low = Dec::parse(&row.low)?;
+            let close = Dec::parse(&row.close)?;
+            let volume = Dec::parse(
+                row.volume_usd
+                    .as_deref()
+                    .or(row.volume.as_deref())
+                    .ok_or("missing candle volume")?,
+            )?;
+            let zero = Dec::parse("0")?;
+            if !low.compare(&zero).is_gt()
+                || volume.compare(&zero).is_lt()
+                || [open, close]
+                    .iter()
+                    .any(|price| price.compare(&low).is_lt() || price.compare(&high).is_gt())
+            {
+                return Err("invalid candle prices or volume".into());
+            }
+            row.end_ms = row.start_ms + step_ms;
+            Ok(row)
+        })
+        .collect()
+}
+
+pub(crate) fn capabilities(feed: &Feed) -> Capabilities {
+    Capabilities {
+        live: LiveCapability::None,
+        poll_offset_ms: None,
+        history_start: Some(feed.start.clone()),
+        page_size: Some(31),
+        request_budget: Some(1),
+        empty_windows: false,
+    }
+}
+
+pub(crate) struct CustomCandles<'a> {
+    pub format: WireFormat,
+    pub feed: &'a Feed,
+    pub root: &'a Path,
+    pub period: Period,
+    pub min_free_bytes: u64,
+}
+
+impl Fetcher for CustomCandles<'_> {
+    fn run(&mut self, work: Work<'_>) -> Result<()> {
+        use std::io::Write;
+
+        (work.check_cancel)()?;
+        let start = self.period.bounds().0.max(date(&self.feed.start)?);
+        let interval = self.feed.interval_minutes;
+        let end = start + work.job.buckets_total * interval;
+        let instrument = self.feed.instrument.as_str();
+        let directory = self.root.join(self.format.directory()).join(&self.feed.id);
+        crate::coinbase::disk_guard(self.root, self.min_free_bytes)?;
+        fs::create_dir_all(&directory)?;
+        let lock = fs::File::open(&directory)?;
+        lock.try_lock()?;
+        let archive = directory.join(format!("{start}-{end}.json"));
+        let (bytes, publish) = match fs::read(&archive) {
+            Ok(bytes) => (bytes, false),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                (self.format.payload(instrument, interval, start, end)?, true)
+            }
+            Err(error) => return Err(error.into()),
+        };
+        let rows = self.format.rows(&bytes, instrument, interval, start, end)?;
+        if publish {
+            let total =
+                crate::coinbase::archive_bytes(&directory)?.saturating_add(bytes.len() as u64);
+            if total
+                > self
+                    .feed
+                    .byte_budget
+                    .ok_or("missing candle archive budget")?
+            {
+                return Err("candle archive exceeds the feed byte budget".into());
+            }
+            let mut file = tempfile::NamedTempFile::new_in(&directory)?;
+            file.write_all(&bytes)?;
+            file.as_file().sync_all()?;
+            file.persist_noclobber(archive)?;
+            lock.sync_all()?;
+        }
+        for (index, row) in rows.into_iter().enumerate() {
+            (work.check_cancel)()?;
+            (work.record_window)(FetchedWindow {
+                start: row.start_ms / MINUTE_MS,
+                end: row.end_ms / MINUTE_MS,
+                retrieved_at_ms: end * MINUTE_MS + 1000,
+                source_rtt_ms: 10,
+                last_candle_end_ms: Some(row.end_ms),
+            })?;
+            (work.progress)(i64::try_from(index + 1)?)?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+#[path = "custom_candles_test.rs"]
+mod tests;
