@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{Period, Result, freshness::FetchedWindow};
 
-const COLUMNS: &str = "id, feed, period, state, buckets_done, buckets_total, error, created_at, started_at, finished_at";
+const JOB_FIELDS: &str = "id, feed, period, state, buckets_done, buckets_total, error, created_at, started_at, finished_at";
 
 #[derive(Serialize)]
 pub(crate) struct Job {
@@ -19,6 +19,8 @@ pub(crate) struct Job {
     created_at: i64,
     started_at: Option<i64>,
     finished_at: Option<i64>,
+    pub scheduled_bucket_end_ms: Option<i64>,
+    pub scheduled_due_ms: Option<i64>,
 }
 
 fn job(row: &rusqlite::Row<'_>) -> rusqlite::Result<Job> {
@@ -33,6 +35,8 @@ fn job(row: &rusqlite::Row<'_>) -> rusqlite::Result<Job> {
         created_at: row.get(7)?,
         started_at: row.get(8)?,
         finished_at: row.get(9)?,
+        scheduled_bucket_end_ms: row.get(10)?,
+        scheduled_due_ms: row.get(11)?,
     })
 }
 
@@ -55,6 +59,13 @@ impl Queue {
             ) STRICT;
             CREATE UNIQUE INDEX IF NOT EXISTS active_feed_jobs ON feed_jobs(feed, period)
                 WHERE state IN ('queued', 'running');
+            CREATE TABLE IF NOT EXISTS scheduled_feed_jobs (
+                job_id INTEGER PRIMARY KEY REFERENCES feed_jobs(id),
+                feed TEXT NOT NULL,
+                bucket_end_ms INTEGER NOT NULL CHECK(bucket_end_ms > 0),
+                due_ms INTEGER NOT NULL CHECK(due_ms >= bucket_end_ms),
+                UNIQUE(feed, bucket_end_ms)
+            ) STRICT;
             CREATE TABLE IF NOT EXISTS fetched_windows (
                 id INTEGER PRIMARY KEY,
                 job_id INTEGER NOT NULL REFERENCES feed_jobs(id),
@@ -112,12 +123,71 @@ impl Queue {
              WHERE id=(SELECT q.id FROM feed_jobs q WHERE q.state='queued'
                 AND NOT EXISTS (SELECT 1 FROM feed_jobs r WHERE r.feed=q.feed AND r.state='running')
                 ORDER BY q.id LIMIT 1)
-             RETURNING {COLUMNS}"
+             RETURNING {JOB_FIELDS}, NULL, NULL"
                 ),
                 [],
                 job,
             )
             .optional()?)
+    }
+
+    pub fn scheduled_candidate(&self, feed: &str, close: i64) -> Result<bool> {
+        Ok(self.db()?.query_row(
+            "SELECT NOT EXISTS(SELECT 1 FROM scheduled_feed_jobs
+                               WHERE feed=?1 AND bucket_end_ms>=?2)
+                AND NOT EXISTS(SELECT 1 FROM feed_jobs
+                               WHERE feed=?1 AND state IN ('queued','running'))",
+            params![feed, close],
+            |row| row.get(0),
+        )?)
+    }
+
+    pub fn claim_scheduled(
+        &self,
+        feed: &str,
+        period: Period,
+        close: i64,
+        due: i64,
+    ) -> Result<Option<Job>> {
+        let mut db = self.db()?;
+        let tx = db.transaction()?;
+        let claimed = tx
+            .query_row(
+                &format!(
+                    "INSERT INTO feed_jobs (feed, period, state, buckets_total, started_at)
+                SELECT ?1, ?2, 'running', 1, unixepoch()
+                WHERE NOT EXISTS(SELECT 1 FROM scheduled_feed_jobs
+                                 WHERE feed=?1 AND bucket_end_ms>=?3)
+                  AND NOT EXISTS(SELECT 1 FROM feed_jobs
+                                 WHERE feed=?1 AND state IN ('queued','running'))
+                RETURNING {JOB_FIELDS}, ?3, ?4"
+                ),
+                params![feed, period.to_string(), close, due],
+                job,
+            )
+            .optional()?;
+        if let Some(job) = &claimed {
+            tx.execute(
+                "INSERT INTO scheduled_feed_jobs (job_id, feed, bucket_end_ms, due_ms)
+                 VALUES (?1, ?2, ?3, ?4)",
+                params![job.id, feed, close, due],
+            )?;
+        }
+        tx.commit()?;
+        Ok(claimed)
+    }
+
+    pub fn last_scheduled_success(&self, feed: &str, now: i64) -> Result<Option<i64>> {
+        Ok(self.db()?.query_row(
+            "SELECT max(w.retrieved_at_ms)
+             FROM scheduled_feed_jobs s
+             JOIN feed_jobs j ON j.id=s.job_id
+             JOIN fetched_windows w ON w.job_id=s.job_id
+             WHERE s.feed=?1 AND j.state='done' AND w.end_minute * 60000=s.bucket_end_ms
+               AND w.retrieved_at_ms BETWEEN s.due_ms AND ?2",
+            params![feed, now],
+            |row| row.get(0),
+        )?)
     }
 
     pub fn progress(&self, id: i64, done: i64) -> Result<()> {
@@ -148,6 +218,10 @@ impl Queue {
     pub fn record_window(&self, job: &Job, interval: i64, window: FetchedWindow) -> Result<()> {
         let (start, end) = Period::parse(&job.period)?.bounds();
         if interval <= 0
+            || job.scheduled_bucket_end_ms.is_some_and(|close| {
+                window.end.checked_mul(crate::freshness::MINUTE_MS) != Some(close)
+                    || window.end.checked_sub(interval) != Some(window.start)
+            })
             || window.start < start
             || window.end > end
             || window.start >= window.end
@@ -167,6 +241,7 @@ impl Queue {
         let db = self.db()?;
         // Reusing a validated page can restore evidence after a crash between
         // the file commit and the SQLite write. Keep one row per observation.
+        // A scheduled job keeps its own row: follow state is derived from it.
         db.execute(
             "INSERT INTO fetched_windows (job_id, start_minute, end_minute, retrieved_at_ms,
                                            source_rtt_ms, last_candle_end_ms)
@@ -175,6 +250,7 @@ impl Queue {
                  SELECT 1 FROM fetched_windows w JOIN feed_jobs previous ON previous.id=w.job_id
                  WHERE previous.feed=j.feed AND w.start_minute=?2 AND w.end_minute=?3
                    AND w.retrieved_at_ms=?4 AND w.source_rtt_ms=?5 AND w.last_candle_end_ms IS ?6
+                   AND (?7 IS NULL OR previous.id=j.id)
              )",
             params![
                 job.id,
@@ -182,7 +258,8 @@ impl Queue {
                 window.end,
                 window.retrieved_at_ms,
                 window.source_rtt_ms,
-                window.last_candle_end_ms
+                window.last_candle_end_ms,
+                job.scheduled_bucket_end_ms
             ],
         )
         .and_then(|changed| {
@@ -221,7 +298,10 @@ impl Queue {
 
     pub fn list(&self) -> Result<Vec<Job>> {
         let db = self.db()?;
-        let mut query = db.prepare(&format!("SELECT {COLUMNS} FROM feed_jobs ORDER BY id DESC"))?;
+        let mut query = db.prepare(&format!(
+            "SELECT {JOB_FIELDS}, s.bucket_end_ms, s.due_ms FROM feed_jobs
+             LEFT JOIN (SELECT job_id, bucket_end_ms, due_ms FROM scheduled_feed_jobs) s ON s.job_id=feed_jobs.id ORDER BY id DESC"
+        ))?;
         Ok(query.query_map([], job)?.collect::<rusqlite::Result<_>>()?)
     }
 }

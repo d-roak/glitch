@@ -25,6 +25,7 @@ pub(crate) struct Policy {
 #[derive(Serialize)]
 pub(crate) struct Freshness {
     pub follow_state: &'static str,
+    pub last_scheduled_success_ms: Option<i64>,
     pub last_bucket_end: Option<i64>,
     pub data_age_seconds: Option<i64>,
     pub lag_intervals: Option<i64>,
@@ -121,6 +122,7 @@ pub(crate) fn calculate(
     latency.sort_unstable();
     Freshness {
         follow_state,
+        last_scheduled_success_ms: last_follow_success.filter(|last| *last <= now),
         last_bucket_end: end,
         data_age_seconds: age.map(|age| age / 1000),
         lag_intervals: age.map(|age| age / step),

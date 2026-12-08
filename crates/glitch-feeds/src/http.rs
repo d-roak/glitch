@@ -197,7 +197,25 @@ impl Api {
                     return internal(self.health().map(|health| (200, health)));
                 }
                 if header.target == "/api/jobs" {
-                    return internal(self.queue.list().map(|jobs| (200, json!({"jobs": jobs}))));
+                    let schedules: Vec<_> = self
+                        .registry
+                        .0
+                        .values()
+                        .filter_map(|feed| {
+                            feed.keep_fresh.map(|schedule| {
+                                json!({
+                                    "feed": feed.id,
+                                    "interval_minutes": schedule.interval_minutes,
+                                    "poll_offset_ms": schedule.poll_offset_ms,
+                                })
+                            })
+                        })
+                        .collect();
+                    return internal(
+                        self.queue
+                            .list()
+                            .map(|jobs| (200, json!({"jobs": jobs, "schedules": schedules}))),
+                    );
                 }
                 if path != "/api/feeds" && feed_path.is_none() {
                     return error(404, "unknown route");
@@ -252,27 +270,33 @@ impl Api {
                 .coverage(&feed.id, period, now, |archive| archive.read(&self.root))
                 .ok();
             let windows = self.queue.windows(&feed.id)?;
-            let freshness = Self::freshness(feed, now, archive.as_ref(), &windows);
+            let freshness = self.freshness(feed, now, archive.as_ref(), &windows)?;
             feeds.extend(health_entry(&feed.id, &freshness));
         }
         Ok(json!({"feeds": feeds}))
     }
 
     fn freshness(
+        &self,
         feed: &Feed,
         now: i64,
         archive: Option<&ArchiveCoverage>,
         windows: &[FetchedWindow],
-    ) -> Freshness {
+    ) -> Result<Freshness> {
+        let last_success = if feed.keep_fresh.is_some() {
+            self.queue.last_scheduled_success(&feed.id, now)?
+        } else {
+            None
+        };
         let mut freshness = calculate(
             feed.policy(),
             now,
             archive.and_then(|data| data.latest),
-            None,
+            last_success,
             windows,
         );
         freshness.clock_skew |= archive.is_some_and(|data| data.clock_skew);
-        freshness
+        Ok(freshness)
     }
 
     fn feed(
@@ -297,7 +321,7 @@ impl Api {
             self.registry
                 .coverage(id, period, now, |archive| archive.read(&self.root))
         };
-        let freshness = Self::freshness(feed, now, coverage.as_ref().ok(), &windows);
+        let freshness = self.freshness(feed, now, coverage.as_ref().ok(), &windows)?;
         let (start, end) = period.bounds();
         let stale = feed.is_coinbase()
             && (start..end).contains(&(now / crate::freshness::MINUTE_MS))

@@ -7,10 +7,11 @@ mod queue;
 use std::{
     env, fs,
     net::{Ipv4Addr, SocketAddr, TcpListener},
-    path::PathBuf,
+    path::{Path, PathBuf},
+    process::Command,
     sync::Arc,
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use coinbase::Coinbase;
@@ -20,7 +21,7 @@ use glitch_collect::{
     coinbase::{Backfill, CoinbaseClient, PageResponse},
 };
 use http::{Api, now_ms};
-use queue::{Fetcher, Noop, Queue, Work};
+use queue::{Fetcher, Job, Noop, Queue, Work};
 use rusqlite::Connection;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
@@ -135,7 +136,7 @@ fn main() -> Result<()> {
         .truncate(false)
         .open(&database)?;
     guard.try_lock()?;
-    let queue = Queue::new(Connection::open(database)?)?;
+    let queue = Queue::new(Connection::open(&database)?)?;
     let api = Arc::new(Api {
         registry,
         root,
@@ -144,11 +145,26 @@ fn main() -> Result<()> {
     });
     for index in 0..options.workers {
         let api = Arc::clone(&api);
+        let database = PathBuf::from(&database);
         drop(
             thread::Builder::new()
                 .name(format!("feed-worker-{index}"))
                 .spawn(move || {
+                    let mut next_schedule_check = Instant::now();
                     loop {
+                        if index == 0 && Instant::now() >= next_schedule_check {
+                            next_schedule_check = Instant::now() + Duration::from_secs(1);
+                            let result = http::now_ms().and_then(|now| {
+                                api.run_scheduled(now, || {
+                                    let floor = api.registry.disk_floor_bytes();
+                                    Ok(disk_available(&api.root, floor)?
+                                        && disk_available(&database, floor)?)
+                                })
+                            });
+                            if let Err(error) = result {
+                                eprintln!("feed scheduler error: {error}");
+                            }
+                        }
                         match api.run_next() {
                             Ok(true) => continue,
                             Ok(false) => {}
@@ -162,7 +178,49 @@ fn main() -> Result<()> {
     http::serve(&api, listener, &options.allowed_hosts, bundle.as_ref())
 }
 
+fn disk_available(path: &Path, floor_bytes: u64) -> Result<bool> {
+    let output = Command::new("df")
+        .args(["-k", "--output=avail", "--"])
+        .arg(path)
+        .env("LC_ALL", "C")
+        .output()?;
+    if !output.status.success() {
+        return Err("cannot check free disk space".into());
+    }
+    let report = std::str::from_utf8(&output.stdout)?;
+    let available_kib = report
+        .lines()
+        .nth(1)
+        .map(str::trim)
+        .ok_or("missing available disk space")?
+        .parse::<u64>()?;
+    Ok(available_kib >= floor_bytes.div_ceil(1024))
+}
+
 impl Api {
+    fn run_scheduled(&self, now: i64, disk_ok: impl Fn() -> Result<bool>) -> Result<()> {
+        for feed in self.registry.0.values() {
+            let Some(schedule) = feed.keep_fresh else {
+                continue;
+            };
+            let (close, due) = schedule.latest_due(now);
+            let Some(period) = feed.scheduled_bucket(close)? else {
+                continue;
+            };
+            if !self.queue.scheduled_candidate(&feed.id, close)? {
+                continue;
+            }
+            if !disk_ok()? {
+                break;
+            }
+            if let Some(job) = self.queue.claim_scheduled(&feed.id, period, close, due)? {
+                // The registry accepts schedules on `noop` feeds only, so no venue request exists.
+                self.run_job(&job, |_| Err(CollectError::InvalidCoinbaseRequest))?;
+            }
+        }
+        Ok(())
+    }
+
     fn run_next(&self) -> Result<bool> {
         let mut client = None;
         let mut budget = RequestBudget::new(coinbase::REQUEST_BUDGET)?;
@@ -183,25 +241,34 @@ impl Api {
         let Some(job) = self.queue.claim()? else {
             return Ok(false);
         };
+        self.run_job(&job, fetch)?;
+        Ok(true)
+    }
+
+    fn run_job(
+        &self,
+        job: &Job,
+        fetch: impl FnMut(Backfill) -> std::result::Result<PageResponse, CollectError>,
+    ) -> Result<()> {
         let period = Period::parse(&job.period)?;
         let now = now_ms()?;
         let feed = self.registry.0.get(&job.feed).filter(|feed| {
-            feed.expected_at(period, now).is_ok_and(|buckets| {
-                i64::try_from(buckets.len()).is_ok_and(|total| {
-                    job.buckets_total == total
-                        || (feed.is_coinbase()
-                            && job.buckets_total < total
-                            && job.buckets_total % (coverage::DAY / feed.interval_minutes) == 0)
+            job.scheduled_bucket_end_ms.is_some()
+                || feed.expected_at(period, now).is_ok_and(|buckets| {
+                    i64::try_from(buckets.len()).is_ok_and(|total| {
+                        job.buckets_total == total
+                            || (feed.is_coinbase()
+                                && job.buckets_total < total
+                                && job.buckets_total % (coverage::DAY / feed.interval_minutes) == 0)
+                    })
                 })
-            })
         });
         if let Some((feed, fetcher)) = feed.and_then(|feed| Some((feed, feed.fetcher?))) {
             let work = Work {
-                job: &job,
+                job,
                 progress: &|done| self.queue.progress(job.id, done),
                 record_window: &|window| {
-                    self.queue
-                        .record_window(&job, feed.interval_minutes, window)
+                    self.queue.record_window(job, feed.interval_minutes, window)
                 },
             };
             let result = match fetcher {
@@ -220,7 +287,7 @@ impl Api {
         } else {
             self.queue.cancel_unavailable(job.id)?;
         }
-        Ok(true)
+        Ok(())
     }
 }
 

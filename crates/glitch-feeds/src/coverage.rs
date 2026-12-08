@@ -12,6 +12,29 @@ use crate::{
 };
 
 pub(crate) const DAY: i64 = 1440;
+const MAX_SCHEDULES: usize = 16;
+
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Schedule {
+    pub interval_minutes: i64,
+    pub poll_offset_ms: i64,
+}
+
+impl Schedule {
+    fn valid(self, bucket_minutes: i64) -> bool {
+        (bucket_minutes..=DAY).contains(&self.interval_minutes)
+            && self.interval_minutes % bucket_minutes == 0
+            && DAY % self.interval_minutes == 0
+            && (0..bucket_minutes * MINUTE_MS).contains(&self.poll_offset_ms)
+    }
+
+    pub fn latest_due(self, now: i64) -> (i64, i64) {
+        let step = self.interval_minutes * MINUTE_MS;
+        let close = (now - self.poll_offset_ms).div_euclid(step) * step;
+        (close, close + self.poll_offset_ms)
+    }
+}
 
 #[derive(Clone, Copy)]
 pub(crate) struct Period {
@@ -33,6 +56,27 @@ impl Period {
             return Err("period out of range".into());
         }
         Ok(Self { year, month })
+    }
+
+    pub fn containing(minute: i64) -> Result<Self> {
+        if !(0..month_start(10_000, 1)).contains(&minute) {
+            return Err("period out of range".into());
+        }
+        let mut low = 1970;
+        let mut high = 10_000;
+        while high - low > 1 {
+            let year = (low + high) / 2;
+            if month_start(year, 1) <= minute {
+                low = year;
+            } else {
+                high = year;
+            }
+        }
+        let mut month = 12;
+        while month_start(low, month) > minute {
+            month -= 1;
+        }
+        Ok(Self { year: low, month })
     }
 
     pub fn bounds(self) -> (i64, i64) {
@@ -127,6 +171,7 @@ pub(crate) struct Feed {
     pub fetcher: Option<FetcherName>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub byte_budget: Option<u64>,
+    pub keep_fresh: Option<Schedule>,
     parent: Option<String>,
 }
 
@@ -142,7 +187,7 @@ impl Feed {
         Policy {
             interval: self.interval_minutes,
             static_archive: self.fetcher.is_none(),
-            follows: false,
+            follows: self.keep_fresh.is_some(),
             max_lag_intervals: self.max_lag_intervals,
             stall_intervals: self.stall_intervals,
         }
@@ -159,6 +204,14 @@ impl Feed {
 
     pub fn is_coinbase(&self) -> bool {
         matches!(self.fetcher, Some(FetcherName::CoinbaseCandles))
+    }
+
+    pub fn scheduled_bucket(&self, close_ms: i64) -> Result<Option<Period>> {
+        let start = close_ms / MINUTE_MS - self.interval_minutes;
+        if start < date(&self.start)? || !self.in_session(start) {
+            return Ok(None);
+        }
+        Period::containing(start).map(Some)
     }
 
     pub fn expected(&self, period: Period) -> Result<Vec<i64>> {
@@ -181,18 +234,22 @@ impl Feed {
             })
     }
 
-    pub fn read(&self, root: &std::path::Path) -> Result<BTreeSet<i64>> {
+    pub fn read(&self, root: &std::path::Path) -> Result<ArchiveEvidence> {
         let path = root.join(self.archive.as_ref().ok_or("missing archive")?);
         let file = match fs::File::open(path) {
             Ok(file) => file,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(BTreeSet::new()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                return Ok(ArchiveEvidence::default());
+            }
             Err(error) => return Err(error.into()),
         };
         let reader = io::BufReader::new(file);
         match self.format.ok_or("missing archive format")? {
             Format::TimestampRows => {
                 let rows: Vec<TimestampRow> = serde_json::from_reader(reader)?;
-                rows.into_iter()
+                let latest_timestamp_ms = rows.iter().map(|row| row.timestamp_ms).max();
+                let buckets = rows
+                    .into_iter()
                     .map(|row| {
                         let minute = row.timestamp_ms / MINUTE_MS;
                         if row.timestamp_ms < 0
@@ -203,7 +260,11 @@ impl Feed {
                         }
                         Ok(minute - minute % self.interval_minutes)
                     })
-                    .collect()
+                    .collect::<Result<_>>()?;
+                Ok(ArchiveEvidence {
+                    buckets,
+                    latest_timestamp_ms,
+                })
             }
             Format::HyperliquidCandles => {
                 let archive: CandleArchive = serde_json::from_reader(reader)?;
@@ -221,7 +282,7 @@ impl Feed {
                     return Err("candle archive identity mismatch".into());
                 }
                 let step = self.interval_minutes * MINUTE_MS;
-                archive
+                let buckets = archive
                     .candles
                     .into_iter()
                     .map(|row| {
@@ -233,10 +294,20 @@ impl Feed {
                         }
                         Ok(row.start_ms / MINUTE_MS)
                     })
-                    .collect()
+                    .collect::<Result<_>>()?;
+                Ok(ArchiveEvidence {
+                    buckets,
+                    latest_timestamp_ms: None,
+                })
             }
         }
     }
+}
+
+#[derive(Default)]
+pub(crate) struct ArchiveEvidence {
+    pub buckets: BTreeSet<i64>,
+    pub latest_timestamp_ms: Option<i64>,
 }
 
 #[derive(Deserialize)]
@@ -264,6 +335,8 @@ struct CandleBounds {
 #[serde(deny_unknown_fields)]
 struct Declaration {
     feeds: Vec<Feed>,
+    #[serde(default = "default_disk_floor")]
+    disk_floor_bytes: u64,
 }
 
 pub(crate) fn valid_id(value: &str) -> bool {
@@ -274,12 +347,28 @@ pub(crate) fn valid_id(value: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
-pub(crate) struct Registry(pub BTreeMap<String, Feed>);
+const fn default_disk_floor() -> u64 {
+    1024 * 1024 * 1024
+}
+
+pub(crate) struct Registry(pub BTreeMap<String, Feed>, u64);
 
 impl Registry {
+    pub fn disk_floor_bytes(&self) -> u64 {
+        self.1
+    }
+
     pub fn parse(raw: &str) -> Result<Self> {
         let mut registry = BTreeMap::new();
-        for feed in toml::from_str::<Declaration>(raw)?.feeds {
+        let Declaration {
+            feeds,
+            disk_floor_bytes,
+        } = toml::from_str(raw)?;
+        if disk_floor_bytes == 0 {
+            return Err("disk floor must be positive".into());
+        }
+        let mut schedules = 0;
+        for feed in feeds {
             date(&feed.start)?;
             if !valid_id(&feed.id)
                 || feed.source.is_empty()
@@ -320,6 +409,15 @@ impl Registry {
             } else if feed.byte_budget.is_some() {
                 return Err("byte_budget requires a real fetcher".into());
             }
+            if let Some(schedule) = feed.keep_fresh {
+                schedules += 1;
+                if schedules > MAX_SCHEDULES
+                    || !matches!(feed.fetcher, Some(FetcherName::Noop))
+                    || !schedule.valid(feed.interval_minutes)
+                {
+                    return Err(format!("invalid keep-fresh schedule: {}", feed.id).into());
+                }
+            }
             match (&feed.parent, &feed.archive, feed.format, feed.fetcher) {
                 (Some(_), None, None, None)
                 | (None, None, None, Some(FetcherName::CoinbaseCandles)) => {}
@@ -354,7 +452,7 @@ impl Registry {
                 }
             }
         }
-        Ok(Self(registry))
+        Ok(Self(registry, disk_floor_bytes))
     }
 
     pub fn coverage(
@@ -362,7 +460,7 @@ impl Registry {
         id: &str,
         period: Period,
         now_ms: i64,
-        read: impl FnOnce(&Feed) -> Result<BTreeSet<i64>>,
+        read: impl FnOnce(&Feed) -> Result<ArchiveEvidence>,
     ) -> Result<ArchiveCoverage> {
         let feed = self.0.get(id).ok_or("unknown feed")?;
         let expected = feed.expected(period)?;
@@ -370,7 +468,10 @@ impl Registry {
         while let Some(parent) = &archive.parent {
             archive = self.0.get(parent).ok_or("unknown parent")?;
         }
-        let evidence = read(archive)?;
+        let ArchiveEvidence {
+            buckets: evidence,
+            latest_timestamp_ms,
+        } = read(archive)?;
         let step = usize::try_from(archive.interval_minutes)?;
         let complete = |minute| {
             (minute..minute + feed.interval_minutes)
@@ -382,7 +483,7 @@ impl Registry {
             .copied()
             .partition(|minute| complete(*minute));
         let since = date(&feed.start)?;
-        let mut clock_skew = false;
+        let mut clock_skew = latest_timestamp_ms.is_some_and(|timestamp| timestamp > now_ms);
         let mut latest = None;
         let mut previous = None;
         for minute in evidence.iter().rev() {

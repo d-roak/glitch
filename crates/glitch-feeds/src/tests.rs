@@ -1,5 +1,5 @@
 use super::*;
-use crate::coverage::date;
+use crate::coverage::{ArchiveEvidence, date};
 
 pub(crate) const REGISTRY: &str = r#"
 [[feeds]]
@@ -36,7 +36,10 @@ fn month_edges_sessions_and_derived_gaps() -> Result<()> {
     let (start, end) = period.bounds();
     let buckets = registry
         .coverage("base", period, i64::MAX, |_| {
-            Ok([start - 5, start, start + 5, start + 10, end].into())
+            Ok(ArchiveEvidence {
+                buckets: [start - 5, start, start + 5, start + 10, end].into(),
+                latest_timestamp_ms: None,
+            })
         })?
         .buckets;
     assert_eq!(buckets.expected.len(), 20);
@@ -44,7 +47,10 @@ fn month_edges_sessions_and_derived_gaps() -> Result<()> {
     assert_eq!(buckets.gaps.first(), Some(&(start + 15)));
     let derived = registry
         .coverage("derived", period, i64::MAX, |_| {
-            Ok([start, start + 5, start + 10].into())
+            Ok(ArchiveEvidence {
+                buckets: [start, start + 5, start + 10].into(),
+                latest_timestamp_ms: None,
+            })
         })?
         .buckets;
     assert_eq!(derived.expected.len(), 10);
@@ -455,4 +461,194 @@ fn coinbase_stale_uses_the_most_recent_completed_day() {
     assert!(stale(now, None));
     assert!(stale(now, Some(completed_day_end - DAY * MINUTE_MS)));
     assert!(!stale(now, Some(completed_day_end - MINUTE_MS)));
+}
+
+fn scheduled_registry() -> String {
+    REGISTRY.replace(
+        "fetcher = \"noop\"",
+        "fetcher = \"noop\"\nkeep_fresh = { interval_minutes = 5, poll_offset_ms = 2000 }",
+    )
+}
+
+#[test]
+fn schedule_caps_and_offset_validation() -> Result<()> {
+    let raw = scheduled_registry();
+    assert!(Registry::parse(&raw).is_ok());
+    assert!(
+        Registry::parse(&raw.replace("poll_offset_ms = 2000", "poll_offset_ms = 300000")).is_err()
+    );
+    assert!(
+        Registry::parse(&raw.replace(
+            "interval_minutes = 5, poll_offset",
+            "interval_minutes = 1, poll_offset"
+        ))
+        .is_err()
+    );
+    let base = raw
+        .split("[[feeds]]")
+        .nth(1)
+        .ok_or("missing base declaration")?;
+    let many: String = (0..17)
+        .map(|index| {
+            format!(
+                "[[feeds]]{}",
+                base.replace("id = \"base\"", &format!("id = \"base-{index}\""))
+            )
+        })
+        .collect();
+    assert!(Registry::parse(&many).is_err());
+    Ok(())
+}
+
+#[test]
+fn scheduled_jobs_respect_offset_disk_and_session_and_list_metadata() -> Result<()> {
+    let api = Api {
+        registry: Registry::parse(&scheduled_registry())?,
+        root: PathBuf::new(),
+        queue: Queue::new(Connection::open_in_memory()?)?,
+        min_free_bytes: 0,
+    };
+    let close = (date("2024-02-01")? + 5) * 60_000;
+    api.run_scheduled(close + 1999, || Ok(true))?;
+    api.run_scheduled(close + 2000, || Ok(false))?;
+    assert!(api.queue.list()?.is_empty());
+    api.run_scheduled(close + 2200, || Ok(true))?;
+    api.run_scheduled(close + 3000, || Ok(true))?;
+    api.run_scheduled(close + 86_400_000 + 2200, || Ok(true))?;
+    assert_eq!(api.queue.list()?.len(), 1);
+    let get = |path| api.respond(&format!("GET {path} HTTP/1.1\r\nHost: local"), b"", "local");
+    let (code, jobs) = get("/api/jobs");
+    assert_eq!(code, 200);
+    assert_eq!(
+        jobs.pointer("/schedules/0/poll_offset_ms"),
+        Some(&serde_json::json!(2000))
+    );
+    assert_eq!(
+        jobs.pointer("/jobs/0/scheduled_bucket_end_ms"),
+        Some(&serde_json::json!(close))
+    );
+    assert_eq!(
+        api.queue.last_scheduled_success("base", close + 3000)?,
+        None
+    );
+    assert_eq!(
+        get("/api/health"),
+        (
+            200,
+            serde_json::json!({"feeds": [
+                {"id": "base", "follow_state": "stalled", "data_age_seconds": null}
+            ]})
+        )
+    );
+    Ok(())
+}
+
+#[test]
+fn only_completed_scheduled_target_evidence_can_refresh_follow_state() -> Result<()> {
+    use crate::freshness::FetchedWindow;
+
+    let period = Period::parse("2024-02")?;
+    let (start, _) = period.bounds();
+    let end = start + 5;
+    let close = end * 60_000;
+    let due = close + 2000;
+    let queue = Queue::new(Connection::open_in_memory()?)?;
+    let window = FetchedWindow {
+        start,
+        end,
+        retrieved_at_ms: due + 200,
+        source_rtt_ms: 12,
+        last_candle_end_ms: None,
+    };
+
+    let manual_id = queue.enqueue("base", period, 1)?;
+    let manual = queue.claim()?.ok_or("missing manual job")?;
+    queue.record_window(&manual, 5, window)?;
+    queue.progress(manual_id, 1)?;
+    queue.finish(manual_id, None)?;
+    assert_eq!(queue.last_scheduled_success("base", due + 300)?, None);
+
+    let scheduled = queue
+        .claim_scheduled("base", period, close, due)?
+        .ok_or("missing scheduled job")?;
+    queue.record_window(&scheduled, 5, window)?;
+    assert_eq!(queue.last_scheduled_success("base", due + 300)?, None);
+    queue.progress(scheduled.id, 1)?;
+    queue.finish(scheduled.id, None)?;
+    assert_eq!(queue.last_scheduled_success("base", due + 100)?, None);
+    assert_eq!(
+        queue.last_scheduled_success("base", due + 300)?,
+        Some(due + 200)
+    );
+    assert!(queue.claim_scheduled("base", period, close, due)?.is_none());
+    assert!(
+        queue
+            .claim_scheduled(
+                "base",
+                Period::parse("2024-01")?,
+                close - 300_000,
+                due - 300_000
+            )?
+            .is_none()
+    );
+    Ok(())
+}
+
+#[test]
+fn disk_guard_reads_actual_available_space_and_fails_closed() -> Result<()> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    assert!(disk_available(root, 1)?);
+    assert!(!disk_available(root, u64::MAX)?);
+    assert!(disk_available(&root.join("nonexistent-volume-path"), 1).is_err());
+    Ok(())
+}
+
+#[test]
+fn midnight_close_is_attributed_to_the_previous_month() -> Result<()> {
+    let registry = Registry::parse(&scheduled_registry())?;
+    let feed = registry.0.get("base").ok_or("missing feed")?;
+    let close = date("2024-02-01")? * 60_000;
+    // The test feed has a Thursday session, but this bucket starts Wednesday.
+    assert!(feed.scheduled_bucket(close)?.is_none());
+    let registry = Registry::parse(
+        &scheduled_registry()
+            .replace("weekdays = [4]", "weekdays = [3]")
+            .replace(
+                "open_minute = 0, close_minute = 20",
+                "open_minute = 1420, close_minute = 1440",
+            ),
+    )?;
+    let feed = registry.0.get("base").ok_or("missing feed")?;
+    assert_eq!(
+        feed.scheduled_bucket(close)?
+            .map(|period| period.to_string()),
+        Some(String::from("2024-01"))
+    );
+    Ok(())
+}
+
+#[test]
+fn archive_flags_future_tick_within_current_minute() -> Result<()> {
+    let registry = Registry::parse(
+        &REGISTRY
+            .replace("dataset = \"candles\"", "dataset = \"ticks\"")
+            .replace("archive = \"base.json\"", "archive = \"subminute.json\""),
+    )?;
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("fixtures");
+    let now = 1706745900500;
+    let archive = registry.coverage("base", Period::parse("2024-02")?, now, |feed| {
+        feed.read(&root)
+    })?;
+    assert!(archive.clock_skew);
+    assert_eq!(archive.latest, Some(1706745900000));
+    Ok(())
+}
+
+#[test]
+fn venue_feeds_cannot_declare_keep_fresh_yet() {
+    let scheduled = format!(
+        "{COINBASE_REGISTRY}keep_fresh = {{ interval_minutes = 1, poll_offset_ms = 2000 }}\n"
+    );
+    assert!(Registry::parse(COINBASE_REGISTRY).is_ok());
+    assert!(Registry::parse(&scheduled).is_err());
 }
