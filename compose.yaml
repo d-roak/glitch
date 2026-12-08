@@ -3,6 +3,7 @@ services:
     build:
       context: .
       dockerfile: deploy/feeds.Dockerfile
+      target: feeds
     environment:
       GLITCH_FEEDS_MODE: ${GLITCH_FEEDS_MODE:-mock}
       GLITCH_FEEDS_HOST: ${GLITCH_FEEDS_HOST:-glitch.test}
@@ -32,9 +33,47 @@ services:
       start_period: 30s
     restart: unless-stopped
 
+  lab:
+    profiles: [lab]
+    build:
+      context: .
+      dockerfile: deploy/feeds.Dockerfile
+      target: lab
+    environment:
+      GLITCH_LAB_MODE: ${GLITCH_LAB_MODE:-mock}
+      GLITCH_LAB_HOST: ${GLITCH_LAB_HOST:-lab.test}
+    secrets:
+      - lab-proxy-token
+    read_only: true
+    init: true
+    user: "10001:10001"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    cpus: 1
+    mem_limit: 512m
+    pids_limit: 64
+    volumes:
+      - lab-data:/var/lib/glitch-lab:ro
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          token=$$(cat /run/secrets/lab-proxy-token) &&
+          printf 'X-Glitch-Proxy-Token: %s\n' "$$token" |
+          curl -fsS --noproxy '*' --max-time 5 -H "Host: $$GLITCH_LAB_HOST"
+          -H @- http://127.0.0.1:8080/api/lab/studies >/dev/null
+      interval: 10s
+      timeout: 6s
+      retries: 6
+      start_period: 30s
+    restart: unless-stopped
+
 volumes:
   feeds-data:
+  lab-data:
 
 secrets:
   feeds-proxy-token:
     file: ${GLITCH_FEEDS_PROXY_TOKEN_FILE:?set GLITCH_FEEDS_PROXY_TOKEN_FILE to the proxy token file}
+  lab-proxy-token:
+    file: ${GLITCH_LAB_PROXY_TOKEN_FILE:-/dev/null}

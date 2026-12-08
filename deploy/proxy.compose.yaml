@@ -8,6 +8,14 @@ services:
         aliases:
           - glitch-feeds
 
+  lab:
+    environment:
+      GLITCH_LAB_HOST: ${GLITCH_LAB_HOST:-lab.test}
+    networks:
+      reverse-proxy:
+        aliases:
+          - glitch-lab
+
 networks:
   reverse-proxy:
     external: true

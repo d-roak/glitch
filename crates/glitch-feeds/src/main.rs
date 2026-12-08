@@ -59,7 +59,7 @@ impl ServeOptions {
             match arg.as_str() {
                 "--allowed-host" => {
                     let host = args.next().ok_or("missing --allowed-host value")?;
-                    if !valid_proxy_host(&host) {
+                    if !glitch_web::valid_proxy_host(&host) {
                         return Err(
                             "--allowed-host requires a DNS name without a scheme or port".into(),
                         );
@@ -93,16 +93,7 @@ impl ServeOptions {
                 );
             }
             let path = proxy_token_file.ok_or("--allow-wildcard requires --proxy-token-file")?;
-            let token = fs::read_to_string(path).map_err(|_| "cannot read proxy token file")?;
-            let token = token.strip_suffix('\n').unwrap_or(&token);
-            if token.len() != 64
-                || !token
-                    .bytes()
-                    .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
-            {
-                return Err("proxy token must be 64 lowercase hexadecimal characters".into());
-            }
-            (addr, Some(token.to_owned()))
+            (addr, Some(glitch_web::read_proxy_token(Path::new(&path))?))
         } else {
             if proxy_token_file.is_some() {
                 return Err("--proxy-token-file requires --allow-wildcard".into());
@@ -124,19 +115,6 @@ impl ServeOptions {
             mock,
         })
     }
-}
-
-fn valid_proxy_host(host: &str) -> bool {
-    host.len() <= 253
-        && host.split('.').all(|label| {
-            !label.is_empty()
-                && label.len() <= 63
-                && !label.starts_with('-')
-                && !label.ends_with('-')
-                && label
-                    .bytes()
-                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
-        })
 }
 
 fn main() -> Result<()> {

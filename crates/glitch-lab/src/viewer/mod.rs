@@ -28,7 +28,7 @@ pub use funnel::funnel_html;
 pub use http::parse_bind;
 pub use maker::maker_competition_html;
 
-pub const SERVE_USAGE: &str = "glitch-lab serve REGISTRY_OR_MOCK_DIRECTORY [--bind IP:PORT] [--code-sha256 HASH] [--comparison INPUT] [--series-archive INPUT] [--maker-competition INPUT] [--web-dir DIR]";
+pub const SERVE_USAGE: &str = "glitch-lab serve REGISTRY_OR_MOCK_DIRECTORY [--bind IP:PORT] [--code-sha256 HASH] [--comparison INPUT] [--series-archive INPUT] [--maker-competition INPUT] [--web-dir DIR] [--proxy-host DNS --proxy-token-file FILE]";
 
 pub fn serve_command(
     args: &[String],
@@ -46,6 +46,8 @@ pub fn serve_command(
     let mut archive = None;
     let mut competition = None;
     let mut web_dir = None;
+    let mut proxy_host = None;
+    let mut proxy_token_file = None;
     for option in options.chunks(2) {
         let [key, value] = option else {
             return Err(ViewerError::Usage);
@@ -60,13 +62,27 @@ pub fn serve_command(
             "--series-archive" => &mut archive,
             "--maker-competition" => &mut competition,
             "--web-dir" => &mut web_dir,
+            "--proxy-host" => &mut proxy_host,
+            "--proxy-token-file" => &mut proxy_token_file,
             _ => return Err(ViewerError::Usage),
         };
         if slot.replace(value.as_str()).is_some() {
             return Err(ViewerError::Usage);
         }
     }
-    let bind = parse_bind(bind.unwrap_or("127.0.0.1:8080"))?;
+    let bind = bind.unwrap_or("127.0.0.1:8080");
+    let (bind, proxy) = match (proxy_host, proxy_token_file) {
+        (None, None) => (parse_bind(bind)?, None),
+        (Some(host), Some(file)) if glitch_web::valid_proxy_host(host) => {
+            let addr: SocketAddr = bind.parse().map_err(|_| ViewerError::Usage)?;
+            if addr.ip() != std::net::Ipv4Addr::UNSPECIFIED {
+                return Err(ViewerError::Usage);
+            }
+            let token = glitch_web::read_proxy_token(Path::new(file))?;
+            (addr, Some(http::Proxy { host, token }))
+        }
+        _ => return Err(ViewerError::Usage),
+    };
     let path = Path::new(registry);
     let mut viewer = if path.is_dir() {
         if comparison.is_some() || archive.is_some() || competition.is_some() {
@@ -86,7 +102,7 @@ pub fn serve_command(
     if let Some(web_dir) = web_dir {
         viewer.enable_web(Path::new(web_dir))?;
     }
-    Ok(viewer.serve(bind, keep_running)?)
+    Ok(http::serve(&viewer, bind, proxy.as_ref(), keep_running)?)
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -325,7 +341,7 @@ impl Viewer {
 
     /// Serve the immutable snapshot synchronously until the process is stopped.
     pub fn serve(&self, bind: SocketAddr, keep_running: impl FnMut() -> bool) -> io::Result<()> {
-        http::serve(self, bind, keep_running)
+        http::serve(self, bind, None, keep_running)
     }
 
     fn enable_web(&mut self, path: &Path) -> io::Result<()> {

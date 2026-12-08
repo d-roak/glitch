@@ -156,6 +156,44 @@ fn content_type(name: &str) -> Option<&'static str> {
 
 pub const DASHBOARD_CSP: &str = "default-src 'none'; script-src 'self'; connect-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 
+pub fn valid_proxy_host(host: &str) -> bool {
+    host.len() <= 253
+        && host.split('.').all(|label| {
+            !label.is_empty()
+                && label.len() <= 63
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+        })
+}
+
+pub fn read_proxy_token(path: &Path) -> io::Result<String> {
+    let token =
+        fs::read_to_string(path).map_err(|_| io::Error::other("cannot read proxy token file"))?;
+    let token = token.strip_suffix('\n').unwrap_or(&token);
+    if token.len() != 64
+        || !token
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+    {
+        return Err(io::Error::other(
+            "proxy token must be 64 lowercase hexadecimal characters",
+        ));
+    }
+    Ok(token.to_owned())
+}
+
+pub fn proxy_token_matches(expected: &str, supplied: &str) -> bool {
+    expected.len() == supplied.len()
+        && expected
+            .bytes()
+            .zip(supplied.bytes())
+            .fold(0, |difference, (left, right)| difference | (left ^ right))
+            == 0
+}
+
 pub fn parse_bind(value: &str) -> io::Result<std::net::SocketAddr> {
     let addr: std::net::SocketAddr = value
         .parse()
