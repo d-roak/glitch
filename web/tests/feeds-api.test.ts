@@ -127,6 +127,23 @@ test("uses measured history and rejects invalid chart samples", async () => {
   }
 })
 
+test("accepts quarantine reason text and rejects malformed detail reasons", async () => {
+  const detail = {
+    feed: { id: "base", venue: "spot", instrument: "BTC", source: "fixture",
+      dataset: "candles", start: "2024-02-01", interval_minutes: 1, fetcher: null },
+    period: "2024-02", status: "failed", follow_state: "n/a", live_eligible: false,
+    jobs: [],
+  }
+  const clientFor = (quarantine_reasons: unknown) =>
+    createFeedsClient(async () => json({ ...detail, quarantine_reasons }))
+  const reasons = ["Invalid timestamp"]
+  assert.deepEqual((await clientFor(reasons).detail("base", "2024-02")).quarantine_reasons, reasons)
+  assert.equal((await clientFor(undefined).detail("base", "2024-02")).quarantine_reasons, undefined)
+  for (const invalid of [null, "<img>", [{ reason: "Invalid timestamp" }]]) {
+    await assert.rejects(clientFor(invalid).detail("base", "2024-02"), /invalid quarantine reasons/)
+  }
+})
+
 test("reads connector terms and submits the accepted version with feed creation", async () => {
   const connector = {
     kind: "binance_klines", label: "Binance Spot", endpoint: "https://data.binance.vision",

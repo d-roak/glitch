@@ -219,6 +219,13 @@ retrieval. Missing evidence yields null. Future archive timestamps or closes and
 retrieval timestamps set `clock_skew` and are excluded from the freshness
 metrics.
 
+Feed detail reports `quarantine_reasons` for the selected period. The service
+records typed collector quarantine failures when finishing a job and returns
+distinct reasons from jobs with those same UTC boundaries, including after a
+retry. Other failures
+appear in job history. Existing jobs retain their recorded errors without
+inferring quarantine from historical error text.
+
 ## Rules for future fetchers
 
 Collection is read-only public market data. Before adding a fetcher, document

@@ -67,6 +67,7 @@ export interface FeedDetail extends FeedSummary {
   buckets?: { expected: number[]; covered: number[]; gaps: number[] }
   jobs: Job[]
   history?: HistoryPoint[]
+  quarantine_reasons?: string[]
 }
 
 export interface HealthEntry {
@@ -254,11 +255,15 @@ export function createFeedsClient(fetcher: typeof fetch = (...args) => fetch(...
       if (!isFeed(result)) {
         throw new Error("Feed API returned invalid feed detail")
       }
-      const { history } = result as FeedSummary & { history?: unknown }
+      const { history, quarantine_reasons } = result as FeedSummary & { history?: unknown; quarantine_reasons?: unknown }
       if (history !== undefined && !isHistory(history)) {
         throw new Error("Feed API returned invalid feed history")
       }
-      return { ...result, history, jobs: listOf(result, "jobs", isJob) }
+      if (quarantine_reasons !== undefined && (!Array.isArray(quarantine_reasons)
+        || !quarantine_reasons.every(reason => typeof reason === "string"))) {
+        throw new Error("Feed API returned invalid quarantine reasons")
+      }
+      return { ...result, history, quarantine_reasons, jobs: listOf(result, "jobs", isJob) }
     },
     async jobs(): Promise<JobList> {
       const result = await body(await request("/api/jobs"))

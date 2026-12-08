@@ -122,11 +122,14 @@ export function FeedDetail({ id, detail, loading, error, close, setEnabled, remo
               </Card>
               <Separator />
               <Tabs defaultValue="gaps">
-                <TabsList><TabsTrigger value="gaps">Gaps</TabsTrigger><TabsTrigger value="jobs">Job history</TabsTrigger></TabsList>
+                <TabsList><TabsTrigger value="gaps">Gaps</TabsTrigger><TabsTrigger value="jobs">Job history</TabsTrigger><TabsTrigger value="quarantine">Quarantine</TabsTrigger></TabsList>
                 <TabsContent value="gaps" className="mt-2">
                   {detail.gapRanges || detail.buckets ? <GapList ranges={detail.gapRanges ?? gapRanges(detail.buckets?.gaps ?? [], detail.feed.interval_minutes)} /> : <p className="text-sm text-muted-foreground">{detail.error ?? "Gap data unavailable."}</p>}
                 </TabsContent>
                 <TabsContent value="jobs" className="mt-2"><JobTable jobs={detail.jobs} /></TabsContent>
+                <TabsContent value="quarantine" className="mt-2">
+                  {detail.quarantine_reasons?.length ? <ul className="list-disc space-y-2 pl-5 text-sm">{detail.quarantine_reasons.map(reason => <li key={reason}>{reason}</li>)}</ul> : <p className="text-sm text-muted-foreground">No quarantine reasons recorded for this period.</p>}
+                </TabsContent>
               </Tabs>
             </>
           )}

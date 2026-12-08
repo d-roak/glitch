@@ -73,7 +73,7 @@ fn jobs_enforce_transitions_and_deduplicate() -> Result<()> {
     queue.progress(first, 1)?;
     assert!(queue.progress(first, 0).is_err());
     assert!(queue.progress(first, 3).is_err());
-    queue.finish(first, Some("fixture failure"))?;
+    queue.finish(first, Some("fixture failure"), false)?;
     let job = queue.list()?.pop().ok_or("missing job")?;
     assert_eq!(
         (job.state.as_str(), job.buckets_done, job.error.as_deref()),
@@ -231,7 +231,7 @@ fn fetched_window_metrics_are_durable_and_report_measured_values() -> Result<()>
     };
     queue.record_window(&job, 5, window)?;
     queue.progress(job.id, 20)?;
-    queue.finish(job.id, None)?;
+    queue.finish(job.id, None, false)?;
     assert!(queue.record_window(&job, 5, window).is_err());
     let api = Api {
         registry,
@@ -479,10 +479,11 @@ fn coinbase_runner_rejects_bad_rows_and_enforces_storage_limits() -> Result<()> 
     ] {
         let root = tempfile::tempdir()?;
         let registry = Registry::parse(&COINBASE_REGISTRY.replace("4194304", &budget.to_string()))?;
+        let database = root.path().join("jobs.sqlite3");
         let api = Api {
             registry,
             root: root.path().into(),
-            queue: Queue::new(Connection::open_in_memory()?)?,
+            queue: Queue::new(Connection::open(&database)?)?,
             min_free_bytes: floor,
             mock: false,
         };
@@ -505,6 +506,36 @@ fn coinbase_runner_rejects_bad_rows_and_enforces_storage_limits() -> Result<()> 
                 .as_deref()
                 .is_some_and(|error| error.contains(expected_error))
         );
+        let api = Api {
+            queue: Queue::new(Connection::open(&database)?)?,
+            ..api
+        };
+        let detail = |month| {
+            api.respond(
+                &format!("GET /api/feeds/cb-test?period={month} HTTP/1.1\r\nHost: localhost"),
+                b"",
+                "localhost",
+            )
+            .1
+        };
+        let matching = detail("2024-02");
+        let reasons = matching
+            .get("quarantine_reasons")
+            .and_then(serde_json::Value::as_array)
+            .ok_or("missing quarantine reasons")?;
+        if expected_error == "was quarantined" {
+            assert_eq!(reasons, &[serde_json::json!(job.error)]);
+        } else {
+            assert!(reasons.is_empty());
+        }
+        assert_eq!(
+            detail("2024-02-01..2024-02-29").get("quarantine_reasons"),
+            matching.get("quarantine_reasons"),
+        );
+        assert_eq!(
+            detail("2024-03").get("quarantine_reasons"),
+            Some(&serde_json::json!([]))
+        );
         assert!(api.queue.windows("cb-test")?.is_empty());
         assert_eq!(requests, usize::from(floor == 0));
     }
@@ -522,7 +553,7 @@ fn same_feed_months_do_not_run_concurrently() -> Result<()> {
     assert_eq!(queue.claim()?.map(|job| job.id), Some(first));
     assert_eq!(queue.claim()?.map(|job| job.id), Some(other));
     assert!(queue.claim()?.is_none());
-    queue.finish(first, Some("interrupted"))?;
+    queue.finish(first, Some("interrupted"), false)?;
     assert_eq!(queue.claim()?.map(|job| job.id), Some(second));
     Ok(())
 }
@@ -641,7 +672,7 @@ fn only_completed_scheduled_target_evidence_can_refresh_follow_state() -> Result
     let manual = queue.claim()?.ok_or("missing manual job")?;
     queue.record_window(&manual, 5, window)?;
     queue.progress(manual_id, 1)?;
-    queue.finish(manual_id, None)?;
+    queue.finish(manual_id, None, false)?;
     assert_eq!(queue.last_scheduled_success("base", due + 300)?, None);
 
     let scheduled = queue
@@ -650,7 +681,7 @@ fn only_completed_scheduled_target_evidence_can_refresh_follow_state() -> Result
     queue.record_window(&scheduled, 5, window)?;
     assert_eq!(queue.last_scheduled_success("base", due + 300)?, None);
     queue.progress(scheduled.id, 1)?;
-    queue.finish(scheduled.id, None)?;
+    queue.finish(scheduled.id, None, false)?;
     assert_eq!(queue.last_scheduled_success("base", due + 100)?, None);
     assert_eq!(
         queue.last_scheduled_success("base", due + 300)?,
@@ -808,7 +839,8 @@ fn user_feed_lifecycle_preserves_sync_evidence() -> Result<()> {
     assert_eq!(request("POST", sync, origin, period).0, 202);
     let running = api.queue.claim()?.ok_or("missing job")?;
     assert_eq!(request("DELETE", item, origin, b"").0, 409);
-    api.queue.finish(running.id, Some("fixture failure"))?;
+    api.queue
+        .finish(running.id, Some("fixture failure"), false)?;
     assert_eq!(request("POST", sync, origin, period).0, 202);
     assert_eq!(request("PATCH", item, origin, disable).0, 200);
     assert_eq!(
@@ -1069,16 +1101,22 @@ fn cancel_api_stops_queued_jobs_and_requests_running_cancellation() -> Result<()
         jobs.iter()
             .any(|job| job.id == queued && job.state == "cancelled")
     );
-    api.queue.finish(running, None)?;
+    api.queue.finish(running, None, false)?;
     assert!(api.queue.list()?.iter().any(|job| job.id == running
         && job.state == "cancelled"
         && job.buckets_done == 1
         && job.error.is_none()));
     assert!(api.queue.claim()?.is_none());
-    assert_ne!(
-        queued,
-        api.queue.enqueue("base", Period::parse("2024-03")?, 2)?
-    );
+
+    let retry = api.queue.enqueue("base", Period::parse("2024-03")?, 2)?;
+    assert_ne!(queued, retry);
+    assert_eq!(api.queue.claim()?.map(|job| job.id), Some(retry));
+    assert_eq!(cancel(retry, "http://localhost").0, 202);
+    api.queue.finish(retry, Some("invalid candle"), true)?;
+    assert!(api.queue.list()?.iter().any(|job| job.id == retry
+        && job.state == "cancelled"
+        && job.quarantined
+        && job.error.as_deref() == Some("invalid candle")));
     Ok(())
 }
 

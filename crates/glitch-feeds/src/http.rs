@@ -542,6 +542,16 @@ impl Api {
             }
         }
         if detail {
+            let quarantine_reasons: std::collections::BTreeSet<_> = jobs
+                .iter()
+                .filter(|job| {
+                    job.quarantined
+                        && Period::selection(&job.period)
+                            .is_ok_and(|period| period.bounds() == (start, end))
+                })
+                .filter_map(|job| job.error.as_deref())
+                .collect();
+            drop(value.insert("quarantine_reasons".into(), json!(quarantine_reasons)));
             drop(value.insert("jobs".into(), json!(jobs)));
             drop(value.insert("history".into(), json!(history(now, &windows))));
         }

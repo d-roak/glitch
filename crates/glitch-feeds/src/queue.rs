@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{Period, Result, freshness::FetchedWindow};
 
-const JOB_FIELDS: &str = "id, feed, period, state, buckets_done, buckets_total, error, created_at, started_at, finished_at";
+const JOB_FIELDS: &str = "id, feed, period, state, buckets_done, buckets_total, error, created_at, started_at, finished_at, quarantined";
 
 #[derive(Serialize)]
 pub(crate) struct Job {
@@ -16,6 +16,8 @@ pub(crate) struct Job {
     pub buckets_done: i64,
     pub buckets_total: i64,
     pub error: Option<String>,
+    #[serde(skip)]
+    pub quarantined: bool,
     pub cancel_requested: bool,
     created_at: i64,
     started_at: Option<i64>,
@@ -36,9 +38,10 @@ fn job(row: &rusqlite::Row<'_>) -> rusqlite::Result<Job> {
         created_at: row.get(7)?,
         started_at: row.get(8)?,
         finished_at: row.get(9)?,
-        scheduled_bucket_end_ms: row.get(10)?,
-        scheduled_due_ms: row.get(11)?,
-        cancel_requested: row.get(12)?,
+        quarantined: row.get(10)?,
+        scheduled_bucket_end_ms: row.get(11)?,
+        scheduled_due_ms: row.get(12)?,
+        cancel_requested: row.get(13)?,
     })
 }
 
@@ -112,6 +115,19 @@ impl Queue {
         if !has_close {
             db.execute(
                 "ALTER TABLE fetched_windows ADD COLUMN last_candle_end_ms INTEGER",
+                [],
+            )?;
+        }
+        let has_quarantine: bool = db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('feed_jobs')
+             WHERE name='quarantined')",
+            [],
+            |row| row.get(0),
+        )?;
+        if !has_quarantine {
+            db.execute(
+                "ALTER TABLE feed_jobs ADD COLUMN quarantined INTEGER NOT NULL DEFAULT 0
+                 CHECK(quarantined IN (0, 1))",
                 [],
             )?;
         }
@@ -237,16 +253,18 @@ impl Queue {
         )?)
     }
 
-    pub fn finish(&self, id: i64, error: Option<&str>) -> Result<()> {
+    pub fn finish(&self, id: i64, error: Option<&str>, quarantined: bool) -> Result<()> {
         transition(self.db()?.execute(
             "UPDATE feed_jobs SET state=CASE
                  WHEN id IN (SELECT job_id FROM feed_job_cancellations) THEN 'cancelled'
                  WHEN ?2 IS NULL THEN 'done' ELSE 'failed' END,
-             error=CASE WHEN id IN (SELECT job_id FROM feed_job_cancellations) THEN NULL ELSE ?2 END,
+             error=CASE WHEN NOT ?3 AND id IN (SELECT job_id FROM feed_job_cancellations)
+                 THEN NULL ELSE ?2 END,
+             quarantined=?3,
              finished_at=unixepoch() WHERE id=?1 AND state='running'
              AND (?2 IS NOT NULL OR buckets_done=buckets_total
                   OR id IN (SELECT job_id FROM feed_job_cancellations))",
-            params![id, error],
+            params![id, error, quarantined],
         )?)
     }
 
@@ -486,7 +504,7 @@ mod tests {
         let running = queue.enqueue("running", period, 2)?;
         assert_eq!(queue.claim()?.map(|job| job.id), Some(running));
         queue.progress(running, 1)?;
-        assert!(queue.finish(running, None).is_err());
+        assert!(queue.finish(running, None, false).is_err());
         let queued = queue.enqueue("queued", period, 1)?;
         let db = queue.0.into_inner().map_err(|_| "poisoned queue")?;
         let recovered = Queue::new(db)?;
