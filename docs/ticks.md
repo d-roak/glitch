@@ -80,3 +80,37 @@ verification. Check `complete` and `continuous_connection` in the report.
 The Python quality report and delayed-imbalance probe remain the tools for
 coverage metrics and diagnostic replay. The standalone
 `verify-tick-archive` binary remains available in `glitch-collect`.
+
+## Offline queue-imbalance readouts (#80)
+
+`glitch_collect::ticks::imbalance` accepts archived BBO and fast L2 frame JSON
+through the public tick schema. Both inputs use the best bid and ask queues
+only. A caller supplies the observation and receipt times, freshness limit,
+and a continuous segment ID. Use a new segment across every coverage gap and
+pass no segment for an uncovered instant. Archive-to-segment construction and
+as-of quote selection are responsibilities of the study runner.
+
+Gould and Bonart divide the difference in best-queue sizes by their sum.
+Stoikov writes weighted mid as `P_bid * (1 - w) + P_ask * w`, where
+`w = Q_bid / (Q_bid + Q_ask)`. Expanding gives
+`(P_bid * Q_ask + P_ask * Q_bid) / (Q_bid + Q_ask)`.
+The relationship between Stoikov's queue fraction and the signed imbalance
+is `I = 2w - 1`.
+[Gould and Bonart, §2](https://arxiv.org/pdf/1512.03492),
+[Stoikov's author notebook](https://github.com/sstoikov/microprice/blob/master/Microprice%20-%20Big%20Data%20Conference.ipynb).
+
+For a declared horizon from 30 seconds to 5 minutes, the estimator averages
+`end_mid - start_mid` for prior pairs in each declared imbalance/spread bin.
+Adding the conditional mean to the current midpoint gives the finite-horizon
+readout. This adaptation replaces the paper's sequence of price-change
+stopping times and Markov recursion with a single elapsed-time markout.
+A label ending at the cutoff is purged. An empty bin has no estimate. Price,
+size, differences and fitted values use decimal arithmetic with explicit
+28-significant-digit, half-even rounding for products and division. There
+are no float features in this slice.
+[Stoikov's paper](https://doi.org/10.1080/14697688.2018.1489139).
+
+The [frozen ticks-001 probe](experiments/ticks-001.md) remains the documented
+negative control. The fixture tests exercise feature accounting and rejection.
+The fitted readout describes a Hyperliquid midpoint, which would be a proxy
+if used for Chainlink or Binance settlement research.
