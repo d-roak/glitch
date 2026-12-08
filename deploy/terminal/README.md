@@ -100,6 +100,12 @@ after an unconfirmed cleanup, inspect the target and stop it if needed.
 The supervisor governs its descendants. Work delegated to an already-running
 service runs under that service's own lifetime.
 
+Known limit: cleanup is not guaranteed against a deliberate terminal user.
+One who kills or hangs the supervisor can leave processes running in the
+target container until that container restarts. If the broker cannot confirm
+exit it refuses new sessions, but restarting the broker clears the refusal
+without removing those processes.
+
 Audit records pair a start event with an end event by session ID. They
 include operator, container, timestamps, termination reason and cleanup
 status. Keystrokes and output are excluded. Graceful shutdown drains active
