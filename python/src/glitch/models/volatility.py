@@ -9,7 +9,7 @@ from decimal import Context, Decimal
 from enum import StrEnum
 from itertools import pairwise
 from math import erfc, fsum, log, pi, sqrt
-from statistics import mean
+from statistics import mean, median
 
 MINUTE_MS = 60_000
 WINDOW = 60
@@ -34,6 +34,8 @@ class Estimator(StrEnum):
     TRAILING = "trailing_rv_60@1"
     EWMA = "ewma_094_seed_60@1"
     BIPOWER = "bipower_60@1"
+    MINRV = "minrv_60@1"
+    MEDRV = "medrv_60@1"
 
 
 @dataclass(frozen=True)
@@ -127,6 +129,16 @@ def bipower_forecasts(closes: Sequence[MinuteClose]) -> tuple[tuple[Forecast, Fo
     return _forecasts(closes, Estimator.BIPOWER)
 
 
+def minrv_forecasts(closes: Sequence[MinuteClose]) -> tuple[tuple[Forecast, Forecast], ...]:
+    """Emit the trailing RV control and MinRV after 60 changes."""
+    return _forecasts(closes, Estimator.MINRV)
+
+
+def medrv_forecasts(closes: Sequence[MinuteClose]) -> tuple[tuple[Forecast, Forecast], ...]:
+    """Emit the trailing RV control and MedRV after 60 changes."""
+    return _forecasts(closes, Estimator.MEDRV)
+
+
 def _forecasts(closes: Sequence[MinuteClose], estimator: Estimator) -> tuple[tuple[Forecast, Forecast], ...]:
     window: deque[float] = deque(maxlen=WINDOW)
     result: list[tuple[Forecast, Forecast]] = []
@@ -138,6 +150,14 @@ def _forecasts(closes: Sequence[MinuteClose], estimator: Estimator) -> tuple[tup
         trailing = fsum(value * value for value in window) / WINDOW
         if estimator is Estimator.BIPOWER:
             candidate = (pi / 2) * (fsum(abs(left * right) for left, right in pairwise(window)) / (WINDOW - 1))
+        elif estimator is Estimator.MINRV:
+            minimum_squares = (min(abs(left), abs(right)) ** 2 for left, right in pairwise(window))
+            candidate = (pi / (pi - 2)) * (fsum(minimum_squares) / (WINDOW - 1))
+        elif estimator is Estimator.MEDRV:
+            magnitudes = list(map(abs, window))
+            triples = zip(magnitudes[:-2], magnitudes[1:-1], magnitudes[2:], strict=True)
+            median_squares = (median(block) ** 2 for block in triples)
+            candidate = (pi / (6 - 4 * sqrt(3) + pi)) * (fsum(median_squares) / (WINDOW - 2))
         else:
             candidate = trailing if candidate is None else DECAY * candidate + (1 - DECAY) * (change * change)
         result.append((Forecast(timestamp, Estimator.TRAILING, trailing), Forecast(timestamp, estimator, candidate)))
@@ -152,6 +172,16 @@ def benchmark(asset: Asset, source: Source, closes: Sequence[MinuteClose]) -> Be
 def benchmark_bipower(asset: Asset, source: Source, closes: Sequence[MinuteClose]) -> Benchmark:
     """Compare bipower to trailing RV on the squared price change in the following minute."""
     return _benchmark(asset, source, closes, Estimator.BIPOWER)
+
+
+def benchmark_minrv(asset: Asset, source: Source, closes: Sequence[MinuteClose]) -> Benchmark:
+    """Compare MinRV to trailing RV on the next squared minute change."""
+    return _benchmark(asset, source, closes, Estimator.MINRV)
+
+
+def benchmark_medrv(asset: Asset, source: Source, closes: Sequence[MinuteClose]) -> Benchmark:
+    """Compare MedRV to trailing RV on the next squared minute change."""
+    return _benchmark(asset, source, closes, Estimator.MEDRV)
 
 
 def _benchmark(asset: Asset, source: Source, closes: Sequence[MinuteClose], estimator: Estimator) -> Benchmark:
