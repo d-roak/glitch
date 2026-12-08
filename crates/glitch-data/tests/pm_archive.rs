@@ -369,10 +369,8 @@ fn fill_ledger_reconciles_roles_and_reports_turnover_and_sign_coverage() {
     let report = evaluate_fill_ledger(&archive, fill_ledger_input(&payload)).expect("ledger");
     assert_eq!(
         report["accounting"],
-        serde_json::from_str::<Value>(include_str!(
-            "../../../golden/polymarket/fill-ledger-v1.json"
-        ))
-        .expect("expected synthetic balances and turnover")
+        serde_json::from_str::<Value>(include_str!("fixtures/pm-fill-ledger-v1.json"))
+            .expect("expected synthetic balances and turnover")
     );
     for (index, route, side, maker_token, maker_side) in [
         (0, "direct", "buy", "1", "sell"),
