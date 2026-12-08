@@ -7,6 +7,7 @@ mod maker;
 mod paper;
 #[cfg(test)]
 mod tests;
+mod web;
 
 use std::{collections::BTreeMap, fmt::Write as _, fs, io, net::SocketAddr, path::Path};
 
@@ -23,7 +24,7 @@ use crate::{
 pub use http::parse_bind;
 pub use maker::maker_competition_html;
 
-pub const SERVE_USAGE: &str = "glitch-lab serve REGISTRY [--bind IP:PORT] [--code-sha256 HASH] [--comparison INPUT] [--series-archive INPUT] [--maker-competition INPUT]";
+pub const SERVE_USAGE: &str = "glitch-lab serve REGISTRY [--bind IP:PORT] [--code-sha256 HASH] [--comparison INPUT] [--series-archive INPUT] [--maker-competition INPUT] [--web-dir DIRECTORY]";
 
 pub fn serve_command(
     args: &[String],
@@ -40,6 +41,7 @@ pub fn serve_command(
     let mut comparison = None;
     let mut archive = None;
     let mut competition = None;
+    let mut web_dir = None;
     for option in options.chunks(2) {
         let [key, value] = option else {
             return Err(ViewerError::Usage);
@@ -53,6 +55,7 @@ pub fn serve_command(
             "--comparison" => &mut comparison,
             "--series-archive" => &mut archive,
             "--maker-competition" => &mut competition,
+            "--web-dir" => &mut web_dir,
             _ => return Err(ViewerError::Usage),
         };
         if slot.replace(value.as_str()).is_some() {
@@ -60,13 +63,16 @@ pub fn serve_command(
         }
     }
     let bind = parse_bind(bind.unwrap_or("127.0.0.1:8080"))?;
-    let viewer = Viewer::open_with_archive(
+    let mut viewer = Viewer::open_with_archive(
         Path::new(registry),
         code,
         comparison.map(Path::new),
         archive.map(Path::new),
         competition.map(Path::new),
     )?;
+    viewer.web = web_dir
+        .map(|dir| web::Web::open(Path::new(dir)))
+        .transpose()?;
     Ok(viewer.serve(bind, keep_running)?)
 }
 
@@ -91,6 +97,7 @@ pub enum ViewerError {
 }
 
 pub struct Viewer {
+    web: Option<web::Web>,
     index: String,
     run_index: String,
     feeds_placeholder: String,
@@ -302,6 +309,7 @@ impl Viewer {
             run_index.push_str("</tbody></table></div>");
         }
         Ok(Self {
+            web: None,
             index: page("Studies", &index),
             run_index: page("Runs", &run_index),
             feeds_placeholder: page_in(

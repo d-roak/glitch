@@ -5,7 +5,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use super::{HOST_MARKER, Viewer, html_text};
+use super::{HOST_MARKER, Viewer, html_text, web};
 
 const LIMIT: usize = 8192;
 const TIMEOUT: Duration = Duration::from_secs(2);
@@ -138,11 +138,95 @@ impl Viewer {
                 "Use the listener address shown by glitch-lab",
             );
         }
+        let legacy = path.strip_prefix("/studies/").map(|tail| {
+            if tail.is_empty() {
+                "/".to_owned()
+            } else {
+                format!("/{tail}")
+            }
+        });
+        if let Some(legacy) = legacy {
+            return match self.get(&legacy) {
+                Some(body) => html_reply(output, expected_host, body),
+                None => reply(output, "404 Not Found", "", "Page not found"),
+            };
+        }
+        if let Some(web) = &self.web {
+            if let Some(location) = legacy_redirect(path) {
+                return reply(
+                    output,
+                    "308 Permanent Redirect",
+                    &format!("Location: {location}\r\n"),
+                    "",
+                );
+            }
+            let path = path.split_once('?').map_or(path, |(path, _)| path);
+            if path == "/api" || path.starts_with("/api/") {
+                return reply_web(
+                    output,
+                    "404 Not Found",
+                    "application/json",
+                    "no-store",
+                    br#"{"error":"Feed API is not mounted here"}"#,
+                );
+            }
+            return match web.response(path) {
+                Ok(web::Response::Index(data)) => reply_web(
+                    output,
+                    "200 OK",
+                    "text/html; charset=utf-8",
+                    "no-cache",
+                    data,
+                ),
+                Ok(web::Response::Asset {
+                    data,
+                    content_type,
+                    cache_control,
+                }) => reply_web(output, "200 OK", content_type, cache_control, &data),
+                Ok(web::Response::InvalidPath) => {
+                    reply(output, "400 Bad Request", "", "Invalid path")
+                }
+                Ok(web::Response::Missing) => reply(output, "404 Not Found", "", "Page not found"),
+                Err(error) => {
+                    eprintln!("Glitch Lab asset read failed: {error}");
+                    reply(output, "500 Internal Server Error", "", "Asset unavailable")
+                }
+            };
+        }
         match self.get(path) {
             Some(body) => html_reply(output, expected_host, body),
             None => reply(output, "404 Not Found", "", "Page not found"),
         }
     }
+}
+
+fn legacy_redirect(path: &str) -> Option<String> {
+    match path {
+        "/studies" => Some("/studies/".into()),
+        "/runs" | "/ledger" | "/funnel" | "/compare" | "/series-quality" | "/maker-competition" => {
+            Some(format!("/studies{path}"))
+        }
+        _ if path.strip_prefix("/run/")?.parse::<i64>().is_ok() => Some(format!("/studies{path}")),
+        _ => None,
+    }
+}
+
+fn reply_web(
+    mut output: impl Write,
+    status: &str,
+    content_type: &str,
+    cache_control: &str,
+    body: &[u8],
+) -> io::Result<()> {
+    write!(
+        output,
+        "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\n\
+         Connection: close\r\nCache-Control: {cache_control}\r\n\
+         Content-Security-Policy: default-src 'self'; connect-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'\r\n\
+         X-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\n\r\n",
+        body.len()
+    )?;
+    output.write_all(body)
 }
 
 fn html_reply(output: impl Write, host: &str, body: &str) -> io::Result<()> {

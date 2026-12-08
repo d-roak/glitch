@@ -392,3 +392,67 @@ fn dashboard_shell_preserves_study_routes_and_shows_unconfigured_feeds() {
     assert!(html.contains("Feed coverage is not configured"));
     assert!(!html.contains("<script>"));
 }
+#[test]
+fn web_dir_serves_only_spa_routes_and_safe_assets() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("registry.db");
+    drop(Registry::open_rw(&db).unwrap());
+    let web = dir.path().join("dist");
+    fs::create_dir_all(web.join("assets")).unwrap();
+    fs::write(web.join("index.html"), "<html>Dashboard</html>").unwrap();
+    fs::write(web.join("assets/index-AB-CD123.js"), "export {};").unwrap();
+    fs::write(web.join("favicon.svg"), "<svg/>").unwrap();
+    fs::write(dir.path().join("private.js"), "private").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(dir.path().join("private.js"), web.join("escape.js")).unwrap();
+    // Non-assets are excluded even if accidentally copied into dist.
+    fs::write(web.join("data.json"), "private").unwrap();
+
+    let mut viewer = Viewer::open(&db, None, None).unwrap();
+    viewer.web = Some(web::Web::open(&web).unwrap());
+
+    let get = |path| response(&viewer, "GET", path, HOST);
+    for route in ["/", "/feeds", "/feeds/btc-candles", "/jobs", "/jobs/"] {
+        let html = get(route);
+        assert!(html.starts_with("HTTP/1.1 200"));
+        assert!(html.ends_with("<html>Dashboard</html>"));
+        assert!(html.contains("Referrer-Policy: no-referrer"));
+        assert!(html.contains("X-Content-Type-Options: nosniff"));
+        assert!(html.contains("connect-src 'self'"));
+        assert!(html.contains("script-src 'self'"));
+        assert!(html.contains("frame-ancestors 'none'"));
+        assert!(html.contains("Cache-Control: no-cache"));
+    }
+    let script = get("/assets/index-AB-CD123.js?v=1");
+    assert!(script.contains("Content-Type: text/javascript; charset=utf-8"));
+    assert!(script.contains("Cache-Control: public, max-age=31536000, immutable"));
+    assert!(script.ends_with("export {};"));
+    assert!(get("/favicon.svg").contains("Cache-Control: no-cache"));
+
+    for route in [
+        "/assets/absent.js",
+        "/escape.js",
+        "/data.json",
+        "/api/feeds?period=2026-09",
+    ] {
+        let missing = get(route);
+        assert!(missing.starts_with("HTTP/1.1 404"));
+        assert!(!missing.contains("Dashboard"));
+        assert!(!missing.contains("private"));
+    }
+    for route in [
+        "/../private.js",
+        "/%2e%2e/private.js",
+        "/assets//index.js",
+        "/assets\\index.js",
+    ] {
+        assert!(get(route).starts_with("HTTP/1.1 400"), "{route}");
+    }
+    assert!(get("/ledger").contains("Location: /studies/ledger\r\n"));
+    assert!(get("/run/2").contains("Location: /studies/run/2\r\n"));
+    let legacy = get("/studies/ledger");
+    assert!(legacy.contains("Inspection ledger"));
+    assert!(!legacy.contains("script-src 'self'"));
+    assert!(response(&viewer, "POST", "/jobs", HOST).starts_with("HTTP/1.1 405"));
+    assert!(response(&viewer, "GET", "/jobs", "wrong.example").starts_with("HTTP/1.1 403"));
+}

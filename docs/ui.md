@@ -33,3 +33,11 @@ The sidebar's primary colour is white, not shadcn's default blue.
 | shadcn | MIT | Tailwind layer (`shadcn/tailwind.css`) and the CLI |
 | @fontsource-variable/geist | OFL-1.1 | bundled font |
 | vite, @vitejs/plugin-react, typescript, oxlint, @types/* | MIT, Apache-2.0 | build, type check, lint |
+
+## Serving
+
+Build with `pnpm run build` and pass `--web-dir web/dist` to `glitch-lab serve`
+to serve the dashboard. The legacy viewer is available under `/studies/`.
+Mount the feed service under `/api/` at the same origin when connecting a
+registry. Without that mount, the dashboard enters demo mode. The feed
+service currently accepts calendar months and has no cancel endpoint.
