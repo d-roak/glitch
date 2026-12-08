@@ -1,4 +1,4 @@
-use super::{Backfill, Candle, Error, Product, RawResponse, Window, normalize};
+use super::{Backfill, Candle, Error, Product, Window, normalize};
 use serde::{Deserialize, Serialize};
 use std::fs::{File, OpenOptions, create_dir_all, rename};
 use std::io::{ErrorKind, Read, Write};
@@ -43,11 +43,9 @@ pub struct Summary {
     pub live_eligible: bool,
 }
 
-pub(super) fn run(
-    directory: &Path,
-    request: Backfill,
-    mut fetch: impl FnMut(Window) -> Result<RawResponse, Error>,
-) -> Result<Summary, Error> {
+const MAX_RECORD_BYTES: u64 = 4 * 1024 * 1024;
+
+fn lock_directory(directory: &Path) -> Result<(File, File), Error> {
     create_dir_all(directory)?;
     let dir = File::open(directory)?;
     // Serialize runs sharing an output directory, including across processes.
@@ -59,87 +57,134 @@ pub(super) fn run(
         .custom_flags(libc::O_NOFOLLOW)
         .open(directory.join(".coinbase.lock"))?;
     lock.lock()?;
+    Ok((dir, lock))
+}
+
+pub(super) fn run(
+    directory: &Path,
+    request: Backfill,
+    mut fetch: impl FnMut(Window) -> Result<super::PageResponse, Error>,
+) -> Result<Summary, Error> {
+    let (dir, _lock) = lock_directory(directory)?;
     let mut summary = Summary::default();
     for window in request.windows() {
-        let path = directory.join(format!(
-            "{}-{}-{}-{}.json",
-            request.product.id(),
-            request.granularity,
-            window.start,
-            window.end
-        ));
-        let record = match File::open(&path) {
-            Ok(file) => {
-                let mut bytes = Vec::new();
-                file.take(4 * 1024 * 1024 + 1).read_to_end(&mut bytes)?;
-                if bytes.len() > 4 * 1024 * 1024 {
-                    return Err(Error::CoinbaseLedger);
-                }
-                let record: Record =
-                    serde_json::from_slice(&bytes).map_err(|_| Error::CoinbaseLedger)?;
-                if record.schema_version != 1
-                    || record.product != request.product
-                    || record.granularity != request.granularity
-                    || record.window != window
-                    || record.digest()? != record.sha256
-                    || normalize(
-                        record.product,
-                        window,
-                        record.granularity,
-                        record.retrieved_at_ms,
-                        record.response.as_bytes(),
-                    )? != record.candles
-                {
-                    return Err(Error::CoinbaseLedger);
-                }
-                summary.reused_windows += 1;
-                record
-            }
-            Err(error) if error.kind() == ErrorKind::NotFound => {
-                let RawResponse {
-                    received_ms,
-                    round_trip_ms,
-                    bytes,
-                    ..
-                } = fetch(window)?;
-                let candles = normalize(
-                    request.product,
-                    window,
-                    request.granularity,
-                    received_ms,
-                    &bytes,
-                )?;
-                let response = String::from_utf8(bytes).map_err(|_| Error::CoinbaseLedger)?;
-                let mut record = Record {
-                    schema_version: 1,
-                    product: request.product,
-                    granularity: request.granularity,
-                    window,
-                    retrieved_at_ms: received_ms,
-                    round_trip_ms,
-                    sha256: String::new(),
-                    response,
-                    candles,
-                };
-                record.sha256 = record.digest()?;
-                let staging = directory.join(".coinbase-window.tmp");
-                let mut file = OpenOptions::new()
-                    .write(true)
-                    .create(true)
-                    .truncate(true)
-                    .mode(0o600)
-                    .custom_flags(libc::O_NOFOLLOW)
-                    .open(&staging)?;
-                file.write_all(&serde_json::to_vec(&record)?)?;
-                file.sync_all()?;
-                rename(staging, path)?;
-                dir.sync_all()?;
-                summary.fetched_windows += 1;
-                record
-            }
-            Err(error) => return Err(error.into()),
-        };
+        let (record, written) = page(directory, &dir, request, window, MAX_RECORD_BYTES, || {
+            fetch(window)
+        })?;
+        if written == 0 {
+            summary.reused_windows += 1;
+        } else {
+            summary.fetched_windows += 1;
+        }
         summary.candles += record.candles.len() as u64;
     }
     Ok(summary)
+}
+
+pub(super) fn one_page(
+    directory: &Path,
+    request: Backfill,
+    remaining_bytes: u64,
+    fetch: impl FnOnce() -> Result<super::PageResponse, Error>,
+) -> Result<(Record, u64), Error> {
+    request.check_page()?;
+    let (dir, _lock) = lock_directory(directory)?;
+    page(
+        directory,
+        &dir,
+        request,
+        request.window,
+        remaining_bytes,
+        fetch,
+    )
+}
+
+fn page(
+    directory: &Path,
+    dir: &File,
+    request: Backfill,
+    window: Window,
+    remaining_bytes: u64,
+    fetch: impl FnOnce() -> Result<super::PageResponse, Error>,
+) -> Result<(Record, u64), Error> {
+    let path = directory.join(format!(
+        "{}-{}-{}-{}.json",
+        request.product.id(),
+        request.granularity,
+        window.start,
+        window.end
+    ));
+    match File::open(&path) {
+        Ok(file) => {
+            let mut bytes = Vec::new();
+            file.take(MAX_RECORD_BYTES + 1).read_to_end(&mut bytes)?;
+            if bytes.len() as u64 > MAX_RECORD_BYTES {
+                return Err(Error::CoinbaseLedger);
+            }
+            let record: Record =
+                serde_json::from_slice(&bytes).map_err(|_| Error::CoinbaseLedger)?;
+            if record.schema_version != 1
+                || record.product != request.product
+                || record.granularity != request.granularity
+                || record.window != window
+                || record.digest()? != record.sha256
+                || normalize(
+                    record.product,
+                    window,
+                    record.granularity,
+                    record.retrieved_at_ms,
+                    record.response.as_bytes(),
+                )? != record.candles
+            {
+                return Err(Error::CoinbaseLedger);
+            }
+            Ok((record, 0))
+        }
+        Err(error) if error.kind() == ErrorKind::NotFound => {
+            let super::PageResponse {
+                received_ms,
+                round_trip_ms,
+                bytes,
+            } = fetch()?;
+            let candles = normalize(
+                request.product,
+                window,
+                request.granularity,
+                received_ms,
+                &bytes,
+            )?;
+            let response = String::from_utf8(bytes).map_err(|_| Error::CoinbaseLedger)?;
+            let mut record = Record {
+                schema_version: 1,
+                product: request.product,
+                granularity: request.granularity,
+                window,
+                retrieved_at_ms: received_ms,
+                round_trip_ms,
+                sha256: String::new(),
+                response,
+                candles,
+            };
+            record.sha256 = record.digest()?;
+            let encoded = serde_json::to_vec(&record)?;
+            let written = encoded.len() as u64;
+            if written > remaining_bytes.min(MAX_RECORD_BYTES) {
+                return Err(Error::CoinbaseArchiveBudget);
+            }
+            let staging = directory.join(".coinbase-window.tmp");
+            let mut file = OpenOptions::new()
+                .write(true)
+                .create(true)
+                .truncate(true)
+                .mode(0o600)
+                .custom_flags(libc::O_NOFOLLOW)
+                .open(&staging)?;
+            file.write_all(&encoded)?;
+            file.sync_all()?;
+            rename(staging, path)?;
+            dir.sync_all()?;
+            Ok((record, written))
+        }
+        Err(error) => Err(error.into()),
+    }
 }

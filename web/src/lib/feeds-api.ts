@@ -1,6 +1,6 @@
 import { createDemoFeeds } from "./feeds-demo.ts"
 
-export type FeedStatus = "complete" | "partial" | "syncing" | "empty" | "failed" | "no-fetcher" | "retention-limited"
+export type FeedStatus = "complete" | "partial" | "syncing" | "empty" | "failed" | "no-fetcher" | "retention-limited" | "stale"
 export type FollowState = "live" | "lagging" | "stalled" | "not following" | "n/a"
 
 export interface Fraction {
@@ -97,7 +97,7 @@ function isFeed(value: unknown): value is FeedSummary {
     && typeof feed.interval_minutes === "number" && feed.interval_minutes > 0
     && (feed.fetcher === null || typeof feed.fetcher === "string")
     && typeof period === "string" && live_eligible === false
-    && ["complete", "partial", "syncing", "empty", "failed", "no-fetcher", "retention-limited"].includes(String(status))
+    && ["complete", "partial", "syncing", "empty", "failed", "no-fetcher", "retention-limited", "stale"].includes(String(status))
     && ["live", "lagging", "stalled", "not following", "n/a"].includes(String(follow_state))
 }
 

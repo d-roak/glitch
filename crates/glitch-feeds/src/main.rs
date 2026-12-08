@@ -1,3 +1,4 @@
+mod coinbase;
 mod coverage;
 mod freshness;
 mod http;
@@ -12,18 +13,24 @@ use std::{
     time::Duration,
 };
 
+use coinbase::Coinbase;
 use coverage::{FetcherName, Period, Registry};
-use http::Api;
+use glitch_collect::{
+    Error as CollectError, RequestBudget,
+    coinbase::{Backfill, CoinbaseClient, PageResponse},
+};
+use http::{Api, now_ms};
 use queue::{Fetcher, Noop, Queue, Work};
 use rusqlite::Connection;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
-const USAGE: &str = "usage: glitch-feeds serve REGISTRY ARCHIVE_ROOT JOBS.sqlite3 [BIND] [WORKERS] [--allowed-host HOST]... [--web-dir DIR] [--allow-wildcard]";
+const USAGE: &str = "usage: glitch-feeds serve REGISTRY ARCHIVE_ROOT JOBS.sqlite3 [BIND] [WORKERS] [MIN_FREE_BYTES] [--allowed-host HOST]... [--web-dir DIR] [--allow-wildcard]";
 
 struct ServeOptions {
     bind: SocketAddr,
     workers: usize,
+    min_free_bytes: u64,
     allowed_hosts: Vec<String>,
     web_dir: Option<PathBuf>,
 }
@@ -68,12 +75,14 @@ impl ServeOptions {
             glitch_web::parse_bind(value)?
         };
         let workers = positional.next().unwrap_or("2").parse()?;
+        let min_free_bytes = positional.next().unwrap_or("1073741824").parse()?;
         if !(1..=16).contains(&workers) || positional.next().is_some() {
             return Err(USAGE.into());
         }
         Ok(Self {
             bind,
             workers,
+            min_free_bytes,
             allowed_hosts,
             web_dir,
         })
@@ -107,6 +116,17 @@ fn main() -> Result<()> {
         .as_deref()
         .map(glitch_web::WebBundle::load)
         .transpose()?;
+    if registry.0.values().any(coverage::Feed::is_coinbase) {
+        let output = std::process::Command::new("ps")
+            .args(["-o", "ni=", "-p", &std::process::id().to_string()])
+            .output()?;
+        if !output.status.success()
+            || std::str::from_utf8(&output.stdout)?.trim().parse::<i8>()? < 10
+        {
+            return Err("start real feed workers with nice -n 10".into());
+        }
+        fs::create_dir_all(&root)?;
+    }
     let listener = TcpListener::bind(options.bind)?;
     let guard = fs::OpenOptions::new()
         .read(true)
@@ -120,6 +140,7 @@ fn main() -> Result<()> {
         registry,
         root,
         queue,
+        min_free_bytes: options.min_free_bytes,
     });
     for index in 0..options.workers {
         let api = Arc::clone(&api);
@@ -143,26 +164,58 @@ fn main() -> Result<()> {
 
 impl Api {
     fn run_next(&self) -> Result<bool> {
+        let mut client = None;
+        let mut budget = RequestBudget::new(coinbase::REQUEST_BUDGET)?;
+        let mut scope = budget.scope();
+        self.run_next_with(|request| {
+            let client = match &mut client {
+                Some(client) => client,
+                slot @ None => slot.insert(CoinbaseClient::new()?),
+            };
+            client.fetch_page(request, &mut scope)
+        })
+    }
+
+    fn run_next_with(
+        &self,
+        fetch: impl FnMut(Backfill) -> std::result::Result<PageResponse, CollectError>,
+    ) -> Result<bool> {
         let Some(job) = self.queue.claim()? else {
             return Ok(false);
         };
         let period = Period::parse(&job.period)?;
+        let now = now_ms()?;
         let feed = self.registry.0.get(&job.feed).filter(|feed| {
-            feed.expected(period)
-                .is_ok_and(|buckets| i64::try_from(buckets.len()) == Ok(job.buckets_total))
-        });
-        if let Some((feed, FetcherName::Noop)) = feed.and_then(|feed| Some((feed, feed.fetcher?))) {
-            let error = Noop
-                .run(Work {
-                    job: &job,
-                    progress: &|done| self.queue.progress(job.id, done),
-                    record_window: &|window| {
-                        self.queue
-                            .record_window(&job, feed.interval_minutes, window)
-                    },
+            feed.expected_at(period, now).is_ok_and(|buckets| {
+                i64::try_from(buckets.len()).is_ok_and(|total| {
+                    job.buckets_total == total
+                        || (feed.is_coinbase()
+                            && job.buckets_total < total
+                            && job.buckets_total % (coverage::DAY / feed.interval_minutes) == 0)
                 })
-                .err()
-                .map(|error| error.to_string());
+            })
+        });
+        if let Some((feed, fetcher)) = feed.and_then(|feed| Some((feed, feed.fetcher?))) {
+            let work = Work {
+                job: &job,
+                progress: &|done| self.queue.progress(job.id, done),
+                record_window: &|window| {
+                    self.queue
+                        .record_window(&job, feed.interval_minutes, window)
+                },
+            };
+            let result = match fetcher {
+                FetcherName::Noop => Noop.run(work),
+                FetcherName::CoinbaseCandles => Coinbase {
+                    feed,
+                    root: &self.root,
+                    period,
+                    min_free_bytes: self.min_free_bytes,
+                    fetch,
+                }
+                .run(work),
+            };
+            let error = result.err().map(|error| error.to_string());
             self.queue.finish(job.id, error.as_deref())?;
         } else {
             self.queue.cancel_unavailable(job.id)?;

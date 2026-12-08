@@ -11,10 +11,10 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::{
-    Period, Queue, Registry, Result,
-    coverage::{ArchiveCoverage, Feed, valid_id},
-    freshness::{Freshness, calculate},
-    queue::{Fetcher, Job, Noop},
+    Period, Queue, Registry, Result, coinbase,
+    coverage::{ArchiveCoverage, Buckets, Feed, FetcherName, valid_id},
+    freshness::{FetchedWindow, Freshness, calculate},
+    queue::{Job, Noop},
 };
 
 const HEADER_LIMIT: usize = 8192;
@@ -25,6 +25,7 @@ pub(crate) struct Api {
     pub registry: Registry,
     pub root: PathBuf,
     pub queue: Queue,
+    pub min_free_bytes: u64,
 }
 
 type Response = (u16, Value);
@@ -179,9 +180,17 @@ impl Api {
                 if feed.fetcher.is_none() {
                     return error(409, "feed has no fetcher");
                 }
-                feed.expected(period)
-                    .and_then(|buckets| self.queue.enqueue(id, period, buckets.len()))
-                    .map(|job_id| (202, json!({"job_id": job_id})))
+                now_ms().and_then(|now| {
+                    let buckets = feed.expected_at(period, now)?;
+                    if feed.is_coinbase() && buckets.is_empty() {
+                        return Ok(error(
+                            409,
+                            "period has no completed UTC days within the feed history",
+                        ));
+                    }
+                    let job_id = self.queue.enqueue(id, period, buckets.len())?;
+                    Ok((202, json!({"job_id": job_id})))
+                })
             }
             "GET" if body.is_empty() => {
                 if header.target == "/api/health" {
@@ -242,28 +251,28 @@ impl Api {
                 .registry
                 .coverage(&feed.id, period, now, |archive| archive.read(&self.root))
                 .ok();
-            let freshness = self.freshness(feed, now, archive.as_ref())?;
+            let windows = self.queue.windows(&feed.id)?;
+            let freshness = Self::freshness(feed, now, archive.as_ref(), &windows);
             feeds.extend(health_entry(&feed.id, &freshness));
         }
         Ok(json!({"feeds": feeds}))
     }
 
     fn freshness(
-        &self,
         feed: &Feed,
         now: i64,
         archive: Option<&ArchiveCoverage>,
-    ) -> Result<Freshness> {
-        let windows = self.queue.windows(&feed.id)?;
+        windows: &[FetchedWindow],
+    ) -> Freshness {
         let mut freshness = calculate(
             feed.policy(),
             now,
             archive.and_then(|data| data.latest),
             None,
-            &windows,
+            windows,
         );
         freshness.clock_skew |= archive.is_some_and(|data| data.clock_skew);
-        Ok(freshness)
+        freshness
     }
 
     fn feed(
@@ -281,15 +290,23 @@ impl Api {
             .iter()
             .find(|job| job.period == period_label)
             .map(|job| job.state.as_str());
-        // Coverage always comes from the current archive, including after a no-op job.
-        let coverage = self
-            .registry
-            .coverage(id, period, now, |archive| archive.read(&self.root));
+        let windows = self.queue.windows(id)?;
+        let coverage = if feed.is_coinbase() {
+            ledger_coverage(feed, period, now, &windows)
+        } else {
+            self.registry
+                .coverage(id, period, now, |archive| archive.read(&self.root))
+        };
+        let freshness = Self::freshness(feed, now, coverage.as_ref().ok(), &windows);
+        let (start, end) = period.bounds();
+        let stale = feed.is_coinbase()
+            && (start..end).contains(&(now / crate::freshness::MINUTE_MS))
+            && coinbase::stale(now, freshness.last_bucket_end);
         let state = match (latest, coverage.as_ref().map(|data| &data.buckets)) {
             (Some("queued" | "running"), _) => "syncing",
             (Some("failed"), _) | (_, Err(_)) => "failed",
             (_, Ok(buckets)) if !buckets.expected.is_empty() && buckets.gaps.is_empty() => {
-                "complete"
+                if stale { "stale" } else { "complete" }
             }
             (_, Ok(buckets)) if !buckets.covered.is_empty() => "partial",
             (_, Ok(_)) if feed.fetcher.is_none() => "no-fetcher",
@@ -301,11 +318,13 @@ impl Api {
             ("status".into(), json!(state)),
             ("live_eligible".into(), json!(false)),
         ]);
-        let freshness = self.freshness(feed, now, coverage.as_ref().ok())?;
         if let Value::Object(metrics) = serde_json::to_value(freshness)? {
             value.extend(metrics);
         }
-        let capabilities = feed.fetcher.map(|_| Noop.capabilities());
+        let capabilities = feed.fetcher.map(|fetcher| match fetcher {
+            FetcherName::Noop => Noop::capabilities(),
+            FetcherName::CoinbaseCandles => coinbase::capabilities(feed),
+        });
         drop(value.insert("fetcher_capabilities".into(), json!(capabilities)));
         match coverage {
             Ok(ArchiveCoverage { buckets, .. }) => {
@@ -337,7 +356,36 @@ impl Api {
     }
 }
 
-fn now_ms() -> Result<i64> {
+fn ledger_coverage(
+    feed: &Feed,
+    period: Period,
+    now: i64,
+    windows: &[FetchedWindow],
+) -> Result<ArchiveCoverage> {
+    let expected = feed.expected_at(period, now)?;
+    let (start, end) = period.bounds();
+    let step = usize::try_from(feed.interval_minutes)?;
+    let evidence: std::collections::BTreeSet<_> = windows
+        .iter()
+        .filter(|window| window.last_candle_end_ms.is_some())
+        .flat_map(|window| (window.start.max(start)..window.end.min(end)).step_by(step))
+        .collect();
+    let (covered, gaps) = expected
+        .iter()
+        .copied()
+        .partition(|minute| evidence.contains(minute));
+    Ok(ArchiveCoverage {
+        buckets: Buckets {
+            expected,
+            covered,
+            gaps,
+        },
+        latest: None,
+        clock_skew: false,
+    })
+}
+
+pub(crate) fn now_ms() -> Result<i64> {
     Ok(i64::try_from(
         SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis(),
     )?)
@@ -586,6 +634,7 @@ mod serving_tests {
             registry: Registry::parse(crate::tests::REGISTRY)?,
             root: PathBuf::new(),
             queue: Queue::new(rusqlite::Connection::open_in_memory()?)?,
+            min_free_bytes: 0,
         };
         let access = Access::new("127.0.0.1:8080".parse()?, &["glitch.droak.sh".into()]);
         let body = br#"{"period":"2024-02"}"#;
@@ -622,6 +671,7 @@ mod serving_tests {
             registry: Registry::parse(include_str!("../../../config/data-feeds.toml"))?,
             root: root.path().into(),
             queue: Queue::new(rusqlite::Connection::open_in_memory()?)?,
+            min_free_bytes: 0,
         };
         let access = Access::new("127.0.0.1:8080".parse()?, &["glitch.droak.sh".into()]);
         let request = |target, host| -> Result<String> {

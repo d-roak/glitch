@@ -9,6 +9,8 @@ pub(crate) struct FetchedWindow {
     pub end: i64,
     pub retrieved_at_ms: i64,
     pub source_rtt_ms: i64,
+    // None is legacy dense evidence. Zero means no candle was observed.
+    pub last_candle_end_ms: Option<i64>,
 }
 
 #[derive(Clone, Copy)]
@@ -50,7 +52,12 @@ pub(crate) fn calculate(
             clock_skew = true;
             continue;
         }
-        end = end.max(Some(close));
+        end = end.max(
+            window
+                .last_candle_end_ms
+                .or(Some(close))
+                .filter(|end| *end > 0),
+        );
         valid.push(window);
     }
     let age = end.map(|end| now - end);
@@ -71,9 +78,26 @@ pub(crate) fn calculate(
     // Keep at most N distinct close times, with the earliest measured retrieval per close.
     let mut observations = std::collections::BTreeMap::new();
     for window in valid.iter() {
+        let close = match window.last_candle_end_ms {
+            Some(0) => continue,
+            Some(close) => {
+                let minute = close / MINUTE_MS;
+                observations
+                    .entry(minute)
+                    .and_modify(|first: &mut i64| {
+                        *first = (*first).min(window.retrieved_at_ms - close)
+                    })
+                    .or_insert(window.retrieved_at_ms - close);
+                if observations.len() > LATENCY_SAMPLES {
+                    let _oldest = observations.pop_first();
+                }
+                continue;
+            }
+            None => window.end,
+        };
         let lower = (window.start + policy.interval)
             .max(window.end - (LATENCY_SAMPLES as i64 - 1) * policy.interval);
-        let mut close = window.end;
+        let mut close = close;
         while close >= lower {
             if observations.len() == LATENCY_SAMPLES
                 && observations
@@ -168,18 +192,21 @@ mod tests {
                 end: 7,
                 retrieved_at_ms: 420_100,
                 source_rtt_ms: 17,
+                last_candle_end_ms: None,
             },
             FetchedWindow {
                 start: 6,
                 end: 7,
                 retrieved_at_ms: 420_200,
                 source_rtt_ms: 22,
+                last_candle_end_ms: None,
             },
             FetchedWindow {
                 start: 7,
                 end: 8,
                 retrieved_at_ms: 510_000,
                 source_rtt_ms: 999,
+                last_candle_end_ms: None,
             },
         ];
         let result = calculate(policy, 490_000, Some(500_000), None, &windows);

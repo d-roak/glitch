@@ -70,8 +70,7 @@ fn sparse_empty_windows_resume_and_checksums_fail_closed() -> Result<(), Error> 
         if window.start == 0 {
             return Err(Error::RateLimited);
         }
-        Ok(RawResponse {
-            status: 200,
+        Ok(PageResponse {
             received_ms: 18_060_000,
             round_trip_ms: 125,
             bytes: EMPTY.to_vec(),
@@ -91,8 +90,7 @@ fn sparse_empty_windows_resume_and_checksums_fail_closed() -> Result<(), Error> 
 
     let summary = run(dir.path(), request, |window| {
         assert_eq!(window, Window { start: 0, end: 60 });
-        Ok(RawResponse {
-            status: 200,
+        Ok(PageResponse {
             received_ms: 18_060_000,
             round_trip_ms: 125,
             bytes: EMPTY.to_vec(),

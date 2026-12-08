@@ -203,3 +203,53 @@ timezone = "UTC"
 start = "2026-09-02"
 archive = "reports/pairs-001/xyz-SILVER-dataset.json"
 format = "hyperliquid_candles"
+
+# Conservative starting bounds for Coinbase Exchange research collection.
+
+[[feeds]]
+id = "cb-btc-1m"
+venue = "coinbase"
+source = "coinbase-exchange"
+instrument = "BTC-USD"
+dataset = "candles"
+interval_minutes = 1
+timezone = "UTC"
+start = "2020-01-01"
+fetcher = "coinbase_candles"
+byte_budget = 2147483648
+
+[[feeds]]
+id = "cb-btc-1h"
+venue = "coinbase"
+source = "coinbase-exchange"
+instrument = "BTC-USD"
+dataset = "candles"
+interval_minutes = 60
+timezone = "UTC"
+start = "2020-01-01"
+fetcher = "coinbase_candles"
+byte_budget = 2147483648
+
+[[feeds]]
+id = "cb-eth-1m"
+venue = "coinbase"
+source = "coinbase-exchange"
+instrument = "ETH-USD"
+dataset = "candles"
+interval_minutes = 1
+timezone = "UTC"
+start = "2020-01-01"
+fetcher = "coinbase_candles"
+byte_budget = 2147483648
+
+[[feeds]]
+id = "cb-eth-1h"
+venue = "coinbase"
+source = "coinbase-exchange"
+instrument = "ETH-USD"
+dataset = "candles"
+interval_minutes = 60
+timezone = "UTC"
+start = "2020-01-01"
+fetcher = "coinbase_candles"
+byte_budget = 2147483648

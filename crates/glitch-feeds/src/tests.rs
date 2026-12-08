@@ -85,6 +85,7 @@ fn requests_reject_cross_origin_and_unknown_fields() -> Result<()> {
         registry,
         root: PathBuf::new(),
         queue,
+        min_free_bytes: 0,
     };
     let request = |origin: &str, body: &str| {
         let header = format!(
@@ -152,6 +153,7 @@ fn api_reads_archive_and_noop_cannot_create_coverage() -> Result<()> {
         registry,
         root,
         queue,
+        min_free_bytes: 0,
     };
     let get = |path| {
         api.respond(
@@ -217,6 +219,7 @@ fn fetched_window_metrics_are_durable_and_report_measured_values() -> Result<()>
         end,
         retrieved_at_ms: end * 60_000 + 2200,
         source_rtt_ms: 77,
+        last_candle_end_ms: None,
     };
     queue.record_window(&job, 5, window)?;
     queue.progress(job.id, 20)?;
@@ -226,6 +229,7 @@ fn fetched_window_metrics_are_durable_and_report_measured_values() -> Result<()>
         registry,
         root: PathBuf::new(),
         queue,
+        min_free_bytes: 0,
     };
     let (code, body) = api.respond(
         "GET /api/feeds/base?period=2024-02 HTTP/1.1\r\nHost: 127.0.0.1:8080",
@@ -284,4 +288,171 @@ fn serve_options_require_numeric_loopback_or_tailnet() {
     assert!(
         ServeOptions::parse(["--allowed-host".into(), "https://glitch.droak.sh".into()]).is_err()
     );
+}
+
+const COINBASE_REGISTRY: &str = r#"
+[[feeds]]
+id = "cb-test"
+venue = "coinbase"
+source = "coinbase-exchange"
+instrument = "BTC-USD"
+dataset = "candles"
+interval_minutes = 1
+timezone = "UTC"
+start = "2024-02-29"
+fetcher = "coinbase_candles"
+byte_budget = 4194304
+"#;
+
+#[test]
+fn coinbase_runner_resumes_and_counts_empty_windows_without_inventing_candles() -> Result<()> {
+    use glitch_collect::{Error, coinbase::PageResponse};
+
+    let root = tempfile::tempdir()?;
+    let registry = Registry::parse(COINBASE_REGISTRY)?;
+    let api = Api {
+        registry,
+        root: root.path().into(),
+        queue: Queue::new(Connection::open_in_memory()?)?,
+        min_free_bytes: 0,
+    };
+    let period = Period::parse("2024-02")?;
+    let empty = include_bytes!("../../glitch-collect/tests/fixtures/coinbase/empty.json");
+    let archived_end = u64::try_from(period.bounds().1)? * 60_000;
+    let mut attempts = 0;
+    let body = br#"{"period":"2024-02"}"#;
+    let (status_code, _) = api.respond(
+        &format!("POST /api/feeds/cb-test/sync HTTP/1.1\r\nHost: localhost\r\nOrigin: http://localhost\r\nContent-Type: application/json\r\nContent-Length: {}", body.len()),
+        body,
+        "localhost",
+    );
+    assert_eq!(status_code, 202);
+    api.run_next_with(|_| {
+        attempts += 1;
+        if attempts == 2 {
+            return Err(Error::RateLimited);
+        }
+        Ok(PageResponse {
+            received_ms: archived_end + 5_000,
+            round_trip_ms: 17,
+            bytes: empty.to_vec(),
+        })
+    })?;
+    assert_eq!(attempts, 2);
+    let status = || {
+        api.respond(
+            "GET /api/feeds/cb-test?period=2024-02 HTTP/1.1\r\nHost: localhost",
+            b"",
+            "localhost",
+        )
+        .1
+    };
+    let first = status();
+    assert_eq!(first.get("status"), Some(&serde_json::json!("failed")));
+    assert_eq!(first.get("covered_count"), Some(&serde_json::json!(300)));
+    assert_eq!(first.get("last_bucket_end"), Some(&serde_json::json!(null)));
+    assert_eq!(
+        first.pointer("/jobs/0/buckets_done"),
+        Some(&serde_json::json!(300))
+    );
+
+    api.queue.enqueue("cb-test", period, 1440)?;
+    attempts = 0;
+    api.run_next_with(|_| {
+        attempts += 1;
+        Ok(PageResponse {
+            received_ms: archived_end + 5_000,
+            round_trip_ms: 17,
+            bytes: empty.to_vec(),
+        })
+    })?;
+    assert_eq!(attempts, 4);
+    let done = status();
+    assert_eq!(done.get("status"), Some(&serde_json::json!("complete")));
+    assert_eq!(done.get("covered_count"), Some(&serde_json::json!(1440)));
+    assert_eq!(done.get("last_bucket_end"), Some(&serde_json::json!(null)));
+    assert_eq!(done.get("source_rtt_ms"), Some(&serde_json::json!(17)));
+
+    api.queue.enqueue("cb-test", period, 1440)?;
+    api.run_next_with(|_| Err(Error::BudgetExhausted))?;
+    assert_eq!(
+        status().pointer("/jobs/0/state"),
+        Some(&serde_json::json!("done"))
+    );
+    assert_eq!(api.queue.windows("cb-test")?.len(), 5);
+    Ok(())
+}
+
+#[test]
+fn coinbase_runner_rejects_bad_rows_and_enforces_storage_limits() -> Result<()> {
+    use glitch_collect::coinbase::PageResponse;
+
+    for (floor, budget, fixture, expected_error) in [
+        (u64::MAX, 4194304, "[]", "below the declared floor"),
+        (0, 1, "[]", "remaining archive byte budget"),
+        (
+            0,
+            4194304,
+            include_str!("../../glitch-collect/tests/fixtures/coinbase/malformed.json"),
+            "was quarantined",
+        ),
+    ] {
+        let root = tempfile::tempdir()?;
+        let registry = Registry::parse(&COINBASE_REGISTRY.replace("4194304", &budget.to_string()))?;
+        let api = Api {
+            registry,
+            root: root.path().into(),
+            queue: Queue::new(Connection::open_in_memory()?)?,
+            min_free_bytes: floor,
+        };
+        let period = Period::parse("2024-02")?;
+        api.queue.enqueue("cb-test", period, 1440)?;
+        let mut requests = 0;
+        api.run_next_with(|page| {
+            requests += 1;
+            Ok(PageResponse {
+                received_ms: page.window().end * 1_000,
+                round_trip_ms: 20,
+                bytes: fixture.as_bytes().to_vec(),
+            })
+        })?;
+        let job = api.queue.list()?.pop().ok_or("missing job")?;
+        assert_eq!(job.state, "failed");
+        assert_eq!(job.buckets_done, 0);
+        assert!(
+            job.error
+                .as_deref()
+                .is_some_and(|error| error.contains(expected_error))
+        );
+        assert!(api.queue.windows("cb-test")?.is_empty());
+        assert_eq!(requests, usize::from(floor == 0));
+    }
+    Ok(())
+}
+
+#[test]
+fn same_feed_months_do_not_run_concurrently() -> Result<()> {
+    let queue = Queue::new(Connection::open_in_memory()?)?;
+    let january = Period::parse("2024-01")?;
+    let february = Period::parse("2024-02")?;
+    let first = queue.enqueue("coinbase", january, 1)?;
+    let second = queue.enqueue("coinbase", february, 1)?;
+    let other = queue.enqueue("other", january, 1)?;
+    assert_eq!(queue.claim()?.map(|job| job.id), Some(first));
+    assert_eq!(queue.claim()?.map(|job| job.id), Some(other));
+    assert!(queue.claim()?.is_none());
+    queue.finish(first, Some("interrupted"))?;
+    assert_eq!(queue.claim()?.map(|job| job.id), Some(second));
+    Ok(())
+}
+
+#[test]
+fn coinbase_stale_uses_the_most_recent_completed_day() {
+    use crate::{coinbase::stale, coverage::DAY, freshness::MINUTE_MS};
+
+    let completed_day_end = 10 * DAY * MINUTE_MS;
+    let now = completed_day_end + 300 * MINUTE_MS;
+    assert!(stale(now, None));
+    assert!(stale(now, Some(completed_day_end - DAY * MINUTE_MS)));
+    assert!(!stale(now, Some(completed_day_end - MINUTE_MS)));
 }

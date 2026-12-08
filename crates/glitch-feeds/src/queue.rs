@@ -67,6 +67,19 @@ impl Queue {
             UPDATE feed_jobs SET state='failed', error='worker interrupted', finished_at=unixepoch()
                 WHERE state='running';
         ")?;
+        // A NULL close preserves the original dense-window semantics.
+        let has_close: bool = db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('fetched_windows')
+             WHERE name='last_candle_end_ms')",
+            [],
+            |row| row.get(0),
+        )?;
+        if !has_close {
+            db.execute(
+                "ALTER TABLE fetched_windows ADD COLUMN last_candle_end_ms INTEGER",
+                [],
+            )?;
+        }
         Ok(Self(Mutex::new(db)))
     }
 
@@ -96,7 +109,9 @@ impl Queue {
             .query_row(
                 &format!(
                     "UPDATE feed_jobs SET state='running', started_at=unixepoch()
-             WHERE id=(SELECT id FROM feed_jobs WHERE state='queued' ORDER BY id LIMIT 1)
+             WHERE id=(SELECT q.id FROM feed_jobs q WHERE q.state='queued'
+                AND NOT EXISTS (SELECT 1 FROM feed_jobs r WHERE r.feed=q.feed AND r.state='running')
+                ORDER BY q.id LIMIT 1)
              RETURNING {COLUMNS}"
                 ),
                 [],
@@ -140,21 +155,54 @@ impl Queue {
             || window.end % interval != 0
             || window.retrieved_at_ms < 0
             || window.source_rtt_ms < 0
+            || window.last_candle_end_ms.is_some_and(|close| {
+                close != 0
+                    && (close <= window.start * crate::freshness::MINUTE_MS
+                        || close > window.end * crate::freshness::MINUTE_MS
+                        || close % (interval * crate::freshness::MINUTE_MS) != 0)
+            })
         {
             return Err("invalid fetched window".into());
         }
-        // Keep the original timestamps even under clock skew. Readers flag skew instead of correcting it.
-        transition(self.db()?.execute(
-            "INSERT INTO fetched_windows (job_id, start_minute, end_minute, retrieved_at_ms, source_rtt_ms)
-             SELECT id, ?2, ?3, ?4, ?5 FROM feed_jobs WHERE id=?1 AND state='running'",
-            params![job.id, window.start, window.end, window.retrieved_at_ms, window.source_rtt_ms],
-        )?)
+        let db = self.db()?;
+        // Reusing a validated page can restore evidence after a crash between
+        // the file commit and the SQLite write. Keep one row per observation.
+        db.execute(
+            "INSERT INTO fetched_windows (job_id, start_minute, end_minute, retrieved_at_ms,
+                                           source_rtt_ms, last_candle_end_ms)
+             SELECT j.id, ?2, ?3, ?4, ?5, ?6 FROM feed_jobs j WHERE j.id=?1 AND j.state='running'
+             AND NOT EXISTS (
+                 SELECT 1 FROM fetched_windows w JOIN feed_jobs previous ON previous.id=w.job_id
+                 WHERE previous.feed=j.feed AND w.start_minute=?2 AND w.end_minute=?3
+                   AND w.retrieved_at_ms=?4 AND w.source_rtt_ms=?5 AND w.last_candle_end_ms IS ?6
+             )",
+            params![
+                job.id,
+                window.start,
+                window.end,
+                window.retrieved_at_ms,
+                window.source_rtt_ms,
+                window.last_candle_end_ms
+            ],
+        )
+        .and_then(|changed| {
+            if changed == 0 {
+                db.query_row(
+                    "SELECT id FROM feed_jobs WHERE id=?1 AND state='running'",
+                    [job.id],
+                    |_| Ok(()),
+                )
+            } else {
+                Ok(())
+            }
+        })?;
+        Ok(())
     }
 
     pub fn windows(&self, feed: &str) -> Result<Vec<FetchedWindow>> {
         let db = self.db()?;
         let mut query = db.prepare(
-            "SELECT w.start_minute, w.end_minute, w.retrieved_at_ms, w.source_rtt_ms
+            "SELECT w.start_minute, w.end_minute, w.retrieved_at_ms, w.source_rtt_ms, w.last_candle_end_ms
              FROM fetched_windows w JOIN feed_jobs j ON j.id=w.job_id
              WHERE j.feed=?1 ORDER BY w.id",
         )?;
@@ -165,6 +213,7 @@ impl Queue {
                     end: row.get(1)?,
                     retrieved_at_ms: row.get(2)?,
                     source_rtt_ms: row.get(3)?,
+                    last_candle_end_ms: row.get(4)?,
                 })
             })?
             .collect::<rusqlite::Result<_>>()?)
@@ -197,6 +246,10 @@ pub(crate) enum LiveCapability {
 pub(crate) struct Capabilities {
     pub live: LiveCapability,
     pub poll_offset_ms: Option<u64>,
+    pub history_start: Option<String>,
+    pub page_size: Option<u64>,
+    pub request_budget: Option<u64>,
+    pub empty_windows: bool,
 }
 
 pub(crate) struct Work<'a> {
@@ -206,21 +259,26 @@ pub(crate) struct Work<'a> {
 }
 
 pub(crate) trait Fetcher {
-    fn capabilities(&self) -> Capabilities;
-    fn run(&self, work: Work<'_>) -> Result<()>;
+    fn run(&mut self, work: Work<'_>) -> Result<()>;
 }
 
 pub(crate) struct Noop;
 
-impl Fetcher for Noop {
-    fn capabilities(&self) -> Capabilities {
+impl Noop {
+    pub fn capabilities() -> Capabilities {
         Capabilities {
             live: LiveCapability::None,
             poll_offset_ms: None,
+            history_start: None,
+            page_size: None,
+            request_budget: None,
+            empty_windows: false,
         }
     }
+}
 
-    fn run(&self, work: Work<'_>) -> Result<()> {
+impl Fetcher for Noop {
+    fn run(&mut self, work: Work<'_>) -> Result<()> {
         // A no-op cannot truthfully supply any successful fetch observations.
         let Work {
             job,

@@ -123,3 +123,16 @@ test("uses inclusive UTC date ranges only in demo mode and binds jobs and gaps t
   await assert.rejects(client.list("2026-12-08..2026-12-09"), /date range/i)
   assert.deepEqual(calls, ["/api/feeds?period=2026-12"])
 })
+
+test("accepts a stale feed from the runner without loading demo data", async () => {
+  const feed = {
+    feed: {
+      id: "cb-btc-1h", venue: "coinbase", instrument: "BTC-USD",
+      source: "coinbase-exchange", dataset: "candles", start: "2020-01-01",
+      interval_minutes: 60, fetcher: "coinbase_candles",
+    },
+    period: "2026-12", status: "stale", follow_state: "not following", live_eligible: false,
+  }
+  const client = createFeedsClient(async () => json({ feeds: [feed] }))
+  assert.deepEqual(await client.list("2026-12"), { feeds: [feed], banner: null, rangeStart: null })
+})
