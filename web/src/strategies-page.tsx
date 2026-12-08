@@ -176,7 +176,9 @@ function BacktestForm({ feeds, mock, version, dirty, disabled, start }: {
           <label className="grid gap-2 text-sm font-medium">Start (UTC)<Input name="start" type="datetime-local" step={3600} defaultValue={archive && utc(archive.start)} required /></label>
           <label className="grid gap-2 text-sm font-medium">End (UTC)<Input name="end" type="datetime-local" step={3600} defaultValue={archive && utc(archive.end)} required /></label>
         </div>
-        <label className="grid gap-2 text-sm font-medium">Fee (basis points)<Input key={String(mock)} name="fee_bps" type="number" step="any" min="0" max="10000" defaultValue={mock ? "4.5" : undefined} required /></label>
+        <label className="grid gap-2 text-sm font-medium">Fee (basis points)<Input key={String(mock)} name="fee_bps" type="number" step="any" min="0" aria-describedby="backtest-fee-range" defaultValue={mock ? "4.5" : undefined} required />
+          <span id="backtest-fee-range" className="text-sm font-normal text-muted-foreground">0 or more, below 10,000.</span>
+        </label>
         {mock && <p className="text-sm text-muted-foreground">Mock replay assumes zero funding.</p>}
         <label className="grid gap-2 text-sm font-medium">Parameters (JSON)
           <textarea name="params" defaultValue="{}" required rows={3}
