@@ -56,6 +56,7 @@ fn never_removes_missing_pools_and_preserves_response_bytes() -> Result<(), Erro
             status: 200,
             bytes: raw.to_vec(),
             received_ms: slot as u64,
+            round_trip_ms: 0,
         };
         archive.record(POOL, slot as u64, 0, &response)?;
         let entry = archive
@@ -104,6 +105,7 @@ fn terminal_responses_leave_a_censored_archive_and_stop_the_cohort() -> Result<(
                 status,
                 bytes: b"fixture".to_vec(),
                 received_ms: epoch_ms()?,
+                round_trip_ms: 0,
             })
         });
         assert!(matches!(
@@ -138,6 +140,7 @@ fn shared_budget_exhaustion_prevents_a_second_http_attempt() -> Result<(), Error
             status: 200,
             bytes: br#"{"pairs":null}"#.to_vec(),
             received_ms: epoch_ms()?,
+            round_trip_ms: 0,
         })
     });
     assert!(matches!(result, Err(Error::BudgetExhausted)));
@@ -213,6 +216,7 @@ fn discovery_and_snapshots_use_the_same_budget_and_archive() -> Result<(), Error
             status,
             bytes: serde_json::to_vec(&body)?,
             received_ms: now,
+            round_trip_ms: 0,
         })
     });
     assert!(matches!(result, Err(Error::RateLimited)));
@@ -257,6 +261,7 @@ fn discovery_stops_on_the_first_rate_limit() -> Result<(), Error> {
             status: 429,
             bytes: Vec::new(),
             received_ms: epoch_ms()?,
+            round_trip_ms: 0,
         })
     });
     assert!(matches!(result, Err(Error::RateLimited)));

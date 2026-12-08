@@ -102,7 +102,7 @@ impl Capture<'_, '_> {
             let request_bytes = request.body()?;
             write(&path.join("request.json"), &request_bytes)?;
             let started_ms = epoch_ms()?;
-            let (response, round_trip_ms) = self.client.post_history(&request, self.budget)?;
+            let response = self.client.post_history(&request, self.budget)?;
             record(
                 feed,
                 Window::new(start, end)?,
@@ -110,7 +110,6 @@ impl Capture<'_, '_> {
                 &request_bytes,
                 started_ms,
                 &response,
-                round_trip_ms,
             )?;
             start = end;
         }
@@ -125,7 +124,6 @@ fn record(
     request_bytes: &[u8],
     started_ms: u64,
     response: &RawResponse,
-    round_trip_ms: u64,
 ) -> Result<(), CaptureError> {
     let response_path = path.join("response.json");
     let digest = sha256_hex(&response.bytes);
@@ -149,7 +147,7 @@ fn record(
             "window": window,
             "started_ms": started_ms,
             "retrieved_at_ms": response.received_ms,
-            "round_trip_ms": round_trip_ms,
+            "round_trip_ms": response.round_trip_ms,
             "latest_venue_close_ms": result.as_ref().ok()
                 .and_then(|page| page.candles().last())
                 .map(|candle| candle.end_ms - 1),
@@ -216,6 +214,7 @@ mod tests {
                 status: 200,
                 bytes: fixture.to_vec(),
                 received_ms: 3_720_010,
+                round_trip_ms: 8,
             };
             let result = record(
                 feed,
@@ -224,7 +223,6 @@ mod tests {
                 request,
                 3_720_000,
                 &raw,
-                8,
             );
             assert_eq!(result.is_ok(), valid);
             assert_eq!(fs::read(path.join("response.json"))?, fixture);

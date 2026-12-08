@@ -17,6 +17,20 @@ pub(crate) struct RawResponse {
     pub(crate) status: u16,
     pub(crate) bytes: Vec<u8>,
     pub(crate) received_ms: u64,
+    pub(crate) round_trip_ms: u64,
+}
+
+impl RawResponse {
+    fn timed(status: u16, bytes: Vec<u8>, started: Instant) -> Result<Self, Error> {
+        let round_trip_ms =
+            u64::try_from(started.elapsed().as_millis()).map_err(|_| Error::InvalidPacing)?;
+        Ok(Self {
+            status,
+            bytes,
+            received_ms: epoch_ms()?,
+            round_trip_ms,
+        })
+    }
 }
 
 pub(crate) fn epoch_ms() -> Result<u64, Error> {
@@ -91,21 +105,17 @@ impl PublicClient {
         &mut self,
         request: &InfoRequest<'_>,
         scope: &mut BudgetScope<'_>,
-    ) -> Result<(RawResponse, u64), Error> {
+    ) -> Result<RawResponse, Error> {
         let builder = self.http.post(&self.endpoint).body(request.body()?);
-        let (response, sent_at) = self.successful_response(builder, request.weight(), scope)?;
+        let (response, started) = match self.successful_response(builder, request.weight(), scope) {
+            Err(Error::HttpStatus(403)) => {
+                self.halt_geographic();
+                return Err(Error::GeoBlocked);
+            }
+            result => result?,
+        };
         let status = response.status().as_u16();
-        let bytes = read_body(response, MAX_BYTES)?;
-        let round_trip_ms =
-            u64::try_from(sent_at.elapsed().as_millis()).map_err(|_| Error::InvalidPacing)?;
-        Ok((
-            RawResponse {
-                status,
-                bytes,
-                received_ms: epoch_ms()?,
-            },
-            round_trip_ms,
-        ))
+        RawResponse::timed(status, read_body(response, MAX_BYTES)?, started)
     }
 
     pub(crate) fn endpoint(&self) -> &str {
@@ -121,6 +131,14 @@ impl PublicClient {
         Self::with_endpoint(String::new(), Pacer::dex_screener()?)
     }
 
+    pub(crate) fn coinbase() -> Result<Self, Error> {
+        Self::with_endpoint(String::new(), Pacer::coinbase()?)
+    }
+
+    pub(crate) fn halt_geographic(&mut self) {
+        self.halt = Some(Halt::GeoBlocked);
+    }
+
     pub(crate) fn get_raw(
         &mut self,
         url: &str,
@@ -128,7 +146,8 @@ impl PublicClient {
         scope: &mut BudgetScope<'_>,
         deadline: Instant,
     ) -> Result<RawResponse, Error> {
-        let (response, _) = self.request(self.http.get(url), weight, scope, Some(deadline))?;
+        let (response, started) =
+            self.request(self.http.get(url), weight, scope, Some(deadline))?;
         let status = response.status().as_u16();
         let body = read_body(response, 1024 * 1024);
         let bytes = match (body, status) {
@@ -136,11 +155,7 @@ impl PublicClient {
             (Err(_), 451) => return Err(Error::GeoBlocked),
             (result, _) => result?,
         };
-        Ok(RawResponse {
-            status,
-            bytes,
-            received_ms: epoch_ms()?,
-        })
+        RawResponse::timed(status, bytes, started)
     }
 
     fn send(
@@ -168,9 +183,9 @@ impl PublicClient {
         weight: u64,
         scope: &mut BudgetScope<'_>,
     ) -> Result<(Response, Instant), Error> {
-        let (response, sent_at) = self.request(builder, weight, scope, None)?;
+        let (response, started) = self.request(builder, weight, scope, None)?;
         match response.status().as_u16() {
-            200..=299 => Ok((response, sent_at)),
+            200..=299 => Ok((response, started)),
             429 => Err(Error::RateLimited),
             451 => Err(Error::GeoBlocked),
             status => Err(Error::HttpStatus(status)),
@@ -194,7 +209,7 @@ impl PublicClient {
         } else {
             self.pacer.admit(weight, scope)?;
         }
-        let sent_at = Instant::now();
+        let started = Instant::now();
         let response = builder.header(CONTENT_TYPE, "application/json").send()?;
         let status = response.status().as_u16();
         match status {
@@ -211,7 +226,7 @@ impl PublicClient {
             }
             _ => {}
         }
-        Ok((response, sent_at))
+        Ok((response, started))
     }
 }
 

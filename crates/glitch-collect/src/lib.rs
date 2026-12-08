@@ -4,6 +4,7 @@
 
 pub mod account;
 mod client;
+pub mod coinbase;
 pub mod hyperliquid_history;
 pub mod observe;
 mod pacing;
@@ -23,6 +24,12 @@ pub enum Error {
     InvalidSolanaDiscovery,
     #[error("discovery found no eligible recent Solana pools")]
     NoDiscoveredSolanaPools,
+    #[error("invalid Coinbase product, granularity or historical window")]
+    InvalidCoinbaseRequest,
+    #[error("Coinbase window ledger failed integrity verification")]
+    CoinbaseLedger,
+    #[error("Coinbase candle response was quarantined: {0:?}")]
+    CoinbaseQuarantine(glitch_data::archived_series::Quarantine),
     #[error("request budget must be between 1 and 1000")]
     InvalidBudget,
     #[error("public request budget exhausted")]
@@ -33,7 +40,7 @@ pub enum Error {
     MissingHome,
     #[error("public collection stopped after HTTP 429")]
     RateLimited,
-    #[error("public collection stopped after HTTP 451")]
+    #[error("public collection stopped at a geographic restriction")]
     GeoBlocked,
     #[error("unexpected public HTTP status {0}")]
     HttpStatus(u16),

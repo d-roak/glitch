@@ -18,7 +18,7 @@ fn independent_pacers_share_weight_and_cooldown() -> Result<(), Error> {
         return Err(Error::InvalidPacing);
     };
     assert!(second.0 >= first.0 + SPACING);
-    assert!(state.wait(state.last_time, 2) > 50.0);
+    assert!(state.wait(state.last_time, 2, SPACING) > 50.0);
     pacer.cooldown(Some("45"))?;
     let state: PacingState = serde_json::from_slice(&fs::read(&pacer.path)?)?;
     assert!(state.cooldown_until >= state.last_time + 45.0);
