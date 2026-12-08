@@ -3,7 +3,7 @@ import { test } from "node:test"
 import { readFile } from "node:fs/promises"
 import { createServer } from "vite"
 
-test("feed table renders every demo status and escapes venue text", async () => {
+test("feed table renders coverage and follow statuses from the API and escapes venue text", async () => {
   const vite = await createServer({ server: { middlewareMode: true, ws: false }, appType: "custom" })
   try {
     const { renderFeedTableFixture } = await vite.ssrLoadModule("/tests/feed-table-fixture.tsx")

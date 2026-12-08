@@ -149,6 +149,7 @@ pub(crate) fn hyperliquid(
     let mut remaining = buckets.as_slice();
     let mut done = 0;
     while let Some((&start, tail)) = remaining.split_first() {
+        (work.check_cancel)()?;
         // Keep pages within a UTC day and never claim coverage across a session break.
         let adjacent = tail
             .iter()

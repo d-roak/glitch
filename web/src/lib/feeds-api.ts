@@ -1,5 +1,3 @@
-import { createDemoFeeds } from "./feeds-demo.ts"
-
 export type FeedStatus = "complete" | "partial" | "syncing" | "empty" | "failed" | "no-fetcher" | "retention-limited" | "stale"
 export type FollowState = "live" | "lagging" | "stalled" | "not following" | "n/a"
 
@@ -16,6 +14,7 @@ export interface Job {
   buckets_done: number
   buckets_total: number
   error: string | null
+  cancel_requested?: boolean
   created_at: number
   started_at: number | null
   finished_at: number | null
@@ -38,6 +37,7 @@ export interface FeedSummary {
   period: string
   status: FeedStatus
   live_eligible: false
+  sync_period_allowed?: boolean
   covered_count?: number
   expected_count?: number
   covered_fraction?: Fraction | null
@@ -67,7 +67,6 @@ export interface FeedDetail extends FeedSummary {
   buckets?: { expected: number[]; covered: number[]; gaps: number[] }
   jobs: Job[]
   history?: HistoryPoint[]
-  quarantine_reasons?: string[]
 }
 
 export interface HealthEntry {
@@ -76,17 +75,19 @@ export interface HealthEntry {
   data_age_seconds: number | null
 }
 
-interface FeedList {
-  mock?: boolean
+export interface FeedList {
   feeds: FeedSummary[]
-  banner: string | null
+  mock: boolean
   rangeStart: string | null
+  rangeEnd: string | null
+  presets: { label: string; from: string }[]
 }
 
 interface JobList {
   mock?: boolean
   jobs: Job[]
   cancelDisabledReason: string | null
+  cancelRunning: boolean
 }
 
 export interface Connector {
@@ -203,8 +204,8 @@ function listOf<T>(value: unknown, key: "feeds" | "jobs" | "connectors", accepts
 }
 
 function periodQuery(period: string) {
-  if (!/^(?:19[7-9][0-9]|[2-9][0-9]{3})-(?:0[1-9]|1[0-2])$/.test(period)) {
-    throw new Error("Choose a UTC month in YYYY-MM format")
+  if (!/^(?:(?:19[7-9][0-9]|[2-9][0-9]{3})-(?:0[1-9]|1[0-2])|\d{4}-\d{2}-\d{2}\.\.\d{4}-\d{2}-\d{2})$/.test(period)) {
+    throw new Error("Choose a UTC month or date range")
   }
   return `?period=${period}`
 }
@@ -216,14 +217,11 @@ function feedPath(id: string) {
   return `/api/feeds/${id}`
 }
 
-export function createFeedsClient(fetcher: typeof fetch = (...args) => fetch(...args), now = Date.now) {
-  let demo: ReturnType<typeof createDemoFeeds> | undefined
-
+export function createFeedsClient(fetcher: typeof fetch = (...args) => fetch(...args)) {
   const request = (path: string, init?: RequestInit) =>
     fetcher(path, { redirect: "error", cache: "no-store", ...init })
 
   async function write(path: string, method: "POST" | "PATCH" | "DELETE", input?: CreateFeed | { enabled: boolean }) {
-    if (demo) throw new Error("Connect to the feed API to manage feeds.")
     await body(await request(path, typeof input === "undefined" ? { method } : {
       method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(input),
     }))
@@ -237,25 +235,20 @@ export function createFeedsClient(fetcher: typeof fetch = (...args) => fetch(...
     setEnabled: (id: string, enabled: boolean) => write(feedPath(id), "PATCH", { enabled }),
     remove: (id: string) => write(feedPath(id), "DELETE"),
     async list(period: string): Promise<FeedList> {
-      if (!demo) {
-        const query = periodQuery(period)
-        const response = await request(`/api/feeds${query}`)
-        if (response.status !== 404) {
-          const result = await body(response)
-          return {
-            feeds: listOf(result, "feeds", isFeed), banner: null, rangeStart: null,
-            ...(record(result) && result.mock === true ? { mock: true } : {}),
-          }
-        }
-        demo = createDemoFeeds(period, now)
+      const value = await body(await request(`/api/feeds${periodQuery(period)}`))
+      const feeds = listOf(value, "feeds", isFeed)
+      return {
+        feeds,
+        mock: record(value) && value.mock === true,
+        rangeStart: record(value) && typeof value.range_start === "string" ? value.range_start : null,
+        rangeEnd: record(value) && typeof value.range_end === "string" ? value.range_end : null,
+        presets: record(value) && Array.isArray(value.presets)
+          ? value.presets.filter(preset => record(preset) && typeof preset.label === "string" && typeof preset.from === "string")
+          : [],
       }
-      return demo.list(period)
     },
     async detail(id: string, period: string): Promise<FeedDetail> {
       const path = feedPath(id)
-      if (demo) {
-        return demo.detail(id, period)
-      }
       const query = periodQuery(period)
       const result = await body(await request(path + query))
       if (!isFeed(result)) {
@@ -268,27 +261,19 @@ export function createFeedsClient(fetcher: typeof fetch = (...args) => fetch(...
       return { ...result, history, jobs: listOf(result, "jobs", isJob) }
     },
     async jobs(): Promise<JobList> {
-      if (demo) {
-        return demo.jobs()
-      }
       const result = await body(await request("/api/jobs"))
       return {
         jobs: listOf(result, "jobs", isJob),
         ...(record(result) && result.mock === true ? { mock: true } : {}),
         cancelDisabledReason: record(result) && result.cancel_queued === true ? null : noCancel,
+        cancelRunning: record(result) && result.cancel_running === true,
       }
     },
     async health(): Promise<{ feeds: HealthEntry[] }> {
-      if (demo) {
-        return demo.health()
-      }
       return { feeds: listOf(await body(await request("/api/health")), "feeds", isHealth) }
     },
     async sync(id: string, period: string): Promise<SyncResult> {
       const path = feedPath(id)
-      if (demo) {
-        return demo.sync(id, period)
-      }
       periodQuery(period)
       const result = await body(await request(`${path}/sync`, {
         method: "POST",
@@ -300,16 +285,12 @@ export function createFeedsClient(fetcher: typeof fetch = (...args) => fetch(...
       }
       return { job_id: result.job_id }
     },
-    async cancel(jobId: number): Promise<void> {
+    async cancel(jobId: number): Promise<"cancelled" | "requested"> {
       if (!Number.isSafeInteger(jobId) || jobId < 1) throw new Error("Invalid job ID")
-      if (demo) {
-        demo.cancel(jobId)
-        return
-      }
       const result = await body(await request(`/api/jobs/${jobId}/cancel`, { method: "POST" }))
-      if (!record(result) || result.cancelled !== true) {
-        throw new Error("Feed API returned an invalid cancellation receipt")
-      }
+      if (record(result) && result.cancelled === true) return "cancelled"
+      if (record(result) && result.cancel_requested === true) return "requested"
+      throw new Error("Feed API returned an invalid cancellation receipt")
     },
   }
 }

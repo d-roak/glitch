@@ -319,7 +319,7 @@ impl Api {
         fetch: impl FnMut(Backfill) -> std::result::Result<PageResponse, CollectError>,
         collect: impl FnMut(&Unit, &Path, bool) -> Result<Vec<CandleWindow>>,
     ) -> Result<()> {
-        let period = Period::parse(&job.period)?;
+        let period = Period::selection(&job.period)?;
         let now = now_ms()?;
         let user = if job.feed.starts_with(user_feeds::PREFIX) {
             self.queue
@@ -352,6 +352,7 @@ impl Api {
         if let Some((feed, fetcher)) = feed.and_then(|feed| Some((feed, feed.fetcher?))) {
             let work = Work {
                 job,
+                check_cancel: &|| self.queue.check_cancel(job.id),
                 progress: &|done| self.queue.progress(job.id, done),
                 record_window: &|window| {
                     self.queue.record_window(job, feed.interval_minutes, window)
