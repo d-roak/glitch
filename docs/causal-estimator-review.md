@@ -1,0 +1,106 @@
+# Causal features and adaptive estimators
+
+Review draft for [issue #95](https://github.com/d-roak/glitch/issues/95).
+The formulas below are candidate specifications awaiting the human review
+called for in the issue. [The purged validation in #264](https://github.com/d-roak/glitch/pull/264)
+is already on main and governs split boundaries. Causal features and label
+availability need their own checks within each split.
+
+## Features available at the decision
+
+- **Trailing z-score.** For the previous W observations, define m as their
+  arithmetic mean and v as the mean of their squared deviations from m.
+  The affine transformation (x − m)/sqrt(v) centers that reference window
+  and gives it unit population variance. Apply the same transform to the
+  current observation before inserting it. Return a missing feature during
+  warm-up or at zero variance, recording the reason. The reference window
+  and population divisor are issue adaptations. Tran et al. discuss ordinary
+  z-scores and propose bilinear normalization. [Tran et al., §I](https://arxiv.org/pdf/2003.00598)
+- **Relative book features.** For a complete snapshot, the midpoint m is
+  (best bid + best ask)/2. Dividing the signed difference p − m by m gives
+  p/m − 1. The previous midpoint gives the reference for a midpoint return.
+  For relative size, divide cumulative size through level k on one side by
+  total visible size across the declared levels on both sides. This last
+  ratio is an adaptation of cumulative depth. Freeze the depth before
+  evaluation. Reject crossed books and nonpositive denominators.
+  [Tsantekidis et al., equations 2–7](https://arxiv.org/pdf/1810.09965)
+- **Fixed-width fractional differentiation.** Expand (1 − L)^d with L acting
+  as a one-sample lag. Dividing adjacent signed binomial coefficients gives
+  w₀ = 1 and wₖ = −wₖ₋₁(d − k + 1)/k. Keep the weights before the first
+  magnitude strictly below τ and apply Σ wₖ xₜ₋ₖ only after a full window.
+  Restrict the proposed first implementation to 0 ≤ d ≤ 1 and 0 < τ ≤ 1.
+  Declare a maximum width and report a failed trial if the threshold has
+  yet to be reached at that bound. Choose d on training data or fix it
+  before evaluation. The paper motivates the transform and threshold, with
+  uncertain relevance for short returns. [Stempień and Gajda, §2](https://arxiv.org/pdf/2505.19243)
+
+## State updates
+
+- **Local level.** For a unit-transition scalar state with independent
+  process and measurement errors of variances q and r, use predicted
+  variance A = P + q. An update with gain K has error variance
+  (1 − K)²A + K²r. Minimizing this quadratic gives K = A/(A + r).
+  After observing z, set m ← m + K(z − m) and P ← (1 − K)²A + K²r.
+  Declare m, P, r and q/r up front. The filtered state may be used for a
+  forecast made after z arrives. [Kalman, original paper](https://cs-www.cs.yale.edu/homes/yry/readings/general/Kalman1960.pdf)
+- **Discounted Beta cell.** A Beta prior with shapes a₀, b₀ contributes
+  exponents a₀ − 1 and b₀ − 1. Raising each Bernoulli likelihood to weight
+  δ to the power of its age discounts its success and failure exponents
+  by that factor. Keep the base prior fixed and maintain discounted counts
+  s ← δs + y and f ← δf + 1 − y, with age measured in resolved labels for
+  the cell. The implied shapes are a₀ + s, b₀ + f. Use the inverse Beta CDF
+  at tail probability γ for a one-sided 1 − γ bound. This is a proposed
+  change from discounting the entire shapes in the issue, which also
+  shrinks the baseline prior. Adams and MacKay use run-length inference.
+  [Ibrahim and Chen, §2](https://projecteuclid.org/journals/statistical-science/volume-15/issue-1/Power-prior-distributions-for-regression-models/10.1214/ss/1009212673.pdf)
+  [Adams and MacKay](https://arxiv.org/pdf/0710.3742)
+- **Online logistic.** For score z = wᵀx, the Bernoulli loss is
+  log(1 + exp(z)) − yz. Its score derivative is sigmoid(z) − y.
+  Adding λ‖w‖²/2 contributes λw to the gradient. With fixed step η,
+  the update is w ← w − η[(sigmoid(wᵀx) − y)x + λw].
+  With a fixed η, decay of the old weights is already 1 − ηλ.
+  A second multiplicative decay applied on the same step would act
+  as extra L2. Review whether L2 shrinkage suffices or a separately
+  specified discounted objective is required. Compute the prediction
+  before the update and evaluate the update gradient at the current
+  weights when the label resolves. Declare treatment of any intercept.
+  [McMahan et al., §2](https://research.google.com/pubs/archive/41159.pdf)
+- **Time-varying regression.** For random-walk coefficients, let
+  A = P + Q with proposed isotropic Q = qI and fixed q/r. Predict
+  xᵀβ with observation variance xᵀAx + r. The cross-covariance between
+  coefficient error and measurement innovation is Ax. Minimizing
+  squared posterior error gives K = Ax/(xᵀAx + r). On label release,
+  update β ← β + K(y − xᵀβ) and use the covariance update
+  P ← (I − Kxᵀ)A(I − Kxᵀ)ᵀ + rKKᵀ. The scalar local-level model
+  is the case x = 1. Start validation with an immediate-label synthetic
+  stream. Delayed or reordered labels need a declared state-time policy
+  before applying this regression to overlapping market horizons.
+  The fixed Gaussian model is an adaptation of the general Kalman
+  recursion. The crypto paper studies a richer model.
+  [Kalman](https://cs-www.cs.yale.edu/homes/yry/readings/general/Kalman1960.pdf)
+  [Hotz-Behofsits et al.](https://arxiv.org/pdf/1801.06373)
+
+## Acceptance fixtures before implementation
+
+| Fixture | Expected behavior |
+| --- | --- |
+| Perturb the suffix after each decision | Feature and prediction prefixes stay identical for each helper. Move a label's release later and confirm it cannot change earlier predictions. |
+| Centered quadratic fit at five equally spaced points | On an all-zero window the center is zero. Changing only the next sample to 35 moves the fitted center to 12, so the prefix check detects leakage. [Savitzky and Golay](https://pubs.acs.org/ancham/article/36/8/1627/1020927/Smoothing-and-Differentiation-of-Data-by) |
+| Previous values [1, 3], current value 4 | Trailing z-score is 2. A constant reference window has no score. |
+| Fractional order 1/2, threshold 0.1 | Weights [1, −0.5, −0.125]. The next coefficient is −0.0625 and is omitted. |
+| Local level m = 10, P = 1, q = 1, r = 2, z = 14 | A = 2, K = 1/2, updated m = 12 and P = 1. A one-column TVP with x = 1 agrees. |
+| Base Beta(1, 1), δ = 1/2, labels [1, 0] | Shapes are (1.5, 2). A separate Beta(2, 1) quantile fixture has lower bound sqrt(γ). |
+| Stationary synthetic stream | With δ = 1, online Beta counts equal the batch posterior. With q = 0, TVP matches batch Gaussian regression with the same prior and r. Fixed-step logistic should approach the same penalized batch optimum within a predeclared tolerance over a seeded stream. |
+| Invalid inputs and rejected updates | Reject unknown fields, nonfinite values, invalid variances or bounds, malformed release order, and wrong feature dimensions. Rejected observations leave state unchanged. |
+
+Decisions use snapshots available by their receipt timestamps. Freeze
+initialization, warm-up, numeric tolerances and every parameter variant in
+the study declaration. Score saved predictions against released labels,
+using the purged splits for selection and logging failed and unavailable
+variants alongside completed trials. Treat reused history as exploratory.
+
+Keep source prices, sizes, exposure and fees in Decimal at financial
+boundaries. Document any round-trip checks and which dimensionless
+features, weights, residuals, state covariances, and probabilities are
+floats. Label Hyperliquid inputs as settlement proxies if used in a
+Polymarket study. The fixtures establish arithmetic and timing only.
