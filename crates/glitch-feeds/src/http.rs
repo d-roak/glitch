@@ -1133,20 +1133,30 @@ mod tests {
         };
         let (status, feed) = request("/api/feeds/hl-xyz-gold-1h");
         assert_eq!(status, 200);
-        assert_eq!(feed["feed"]["class"], "rwa");
+        assert_eq!(
+            feed.pointer("/feed/class").and_then(Value::as_str),
+            Some("rwa")
+        );
         let (status, archive) = request("/api/datasets/hl-xyz-gold-1h?period=2026-03");
         assert_eq!(status, 200);
-        assert_eq!(archive["feed"]["class"], "rwa");
+        assert_eq!(
+            archive.pointer("/feed/class").and_then(Value::as_str),
+            Some("rwa")
+        );
         let (status, catalog) = request("/api/markets");
         assert_eq!(status, 200);
-        let gold = catalog["markets"]
-            .as_array()
-            .and_then(|rows| rows.iter().find(|row| row["pair"] == "xyz-GOLD-USD"))
+        let gold = catalog
+            .get("markets")
+            .and_then(Value::as_array)
+            .and_then(|rows| {
+                rows.iter()
+                    .find(|row| row.get("pair").and_then(Value::as_str) == Some("xyz-GOLD-USD"))
+            })
             .ok_or("missing gold registry market")?;
-        assert_eq!(gold["class"], "rwa");
+        assert_eq!(gold.get("class").and_then(Value::as_str), Some("rwa"));
         assert_eq!(
-            gold["venues"][0]["archives"],
-            json!(["hl-xyz-gold-1h", "hl-xyz-gold-5m"])
+            gold.pointer("/venues/0/archives"),
+            Some(&json!(["hl-xyz-gold-1h", "hl-xyz-gold-5m"]))
         );
         assert_eq!(request("/api/markets/xyz-GOLD-USD/quotes").0, 404);
         Ok(())

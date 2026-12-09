@@ -215,7 +215,14 @@ fn committed_registry_parses() -> Result<()> {
         } else {
             "crypto"
         };
-        assert_eq!(serde_json::json!(feed)["class"], expected, "{}", feed.id);
+        assert_eq!(
+            serde_json::json!(feed)
+                .get("class")
+                .and_then(serde_json::Value::as_str),
+            Some(expected),
+            "{}",
+            feed.id
+        );
     }
     let invalid = include_str!("../../../config/data-feeds.toml")
         .replace("class = \"rwa\"", "class = \"other\"");
