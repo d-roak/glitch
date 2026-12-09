@@ -14,7 +14,7 @@ from pathlib import Path
 
 from glitch.models.twap_proxy import RECIPE_ID, ProxyDeclaration, replay_proxy
 from glitch.models.twap_proxy_archive import _archive
-from glitch.models.volatility import Asset, MinuteClose, Source
+from glitch.models.volatility import MINUTE_MS, Asset, MinuteClose, Source
 
 _FIELDS = {
     "asset",
@@ -26,6 +26,9 @@ _FIELDS = {
     "input_sha256",
     "source_reference",
 }
+_SNAPSHOT = "hyperliquid_candle_snapshot_1m"
+_SNAPSHOT_FIELDS = {"input_format", "retrieved_at_ms"}
+_CANDLE_FIELDS = {"t", "T", "s", "i", "o", "h", "l", "c", "v", "n"}
 
 
 @dataclass(frozen=True)
@@ -33,18 +36,19 @@ class _Study:
     declaration: ProxyDeclaration
     input_sha256: str
     source_reference: str
+    retrieved_at_ms: int | None
 
 
 def _unique_fields(pairs: list[tuple[str, object]]) -> dict[str, object]:
     fields = dict(pairs)
     if len(fields) != len(pairs):
-        raise ValueError("Declaration contains duplicate fields")
+        raise ValueError("JSON contains duplicate fields")
     return fields
 
 
 def _study(path: Path) -> _Study:
     payload = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique_fields)
-    if not isinstance(payload, dict) or payload.keys() != _FIELDS:
+    if not isinstance(payload, dict) or payload.keys() not in (_FIELDS, _FIELDS | _SNAPSHOT_FIELDS):
         raise ValueError("Declaration must contain exactly the documented fields")
     if payload["recipe_id"] != RECIPE_ID:
         raise ValueError(f"Declaration requires recipe {RECIPE_ID}")
@@ -60,7 +64,14 @@ def _study(path: Path) -> _Study:
     if not isinstance(digest, str) or re.fullmatch(r"[a-f0-9]{64}", digest) is None:
         raise ValueError("Declaration requires a lowercase SHA-256 digest")
     declaration = ProxyDeclaration(Asset(asset), Source(source), first, last, _decimal_text(payload["gap_tolerance"]))
-    return _Study(declaration, digest, reference)
+    retrieved_at_ms = None
+    if "input_format" in payload:
+        if payload["input_format"] != _SNAPSHOT or declaration.source is not Source.HYPERLIQUID:
+            raise ValueError("Raw candle input requires the documented snapshot format and Hyperliquid proxy source")
+        retrieved_at_ms = payload["retrieved_at_ms"]
+        if type(retrieved_at_ms) is not int or retrieved_at_ms <= 0:
+            raise ValueError("Snapshot retrieval time must be a positive UTC millisecond integer")
+    return _Study(declaration, digest, reference, retrieved_at_ms)
 
 
 def _decimal_text(value: object) -> Decimal:
@@ -72,14 +83,20 @@ def _decimal_text(value: object) -> Decimal:
         raise ValueError("Invalid decimal text") from error
 
 
-def _closes(path: Path, expected_digest: str) -> list[MinuteClose]:
+def _closes(path: Path, study: _Study) -> list[MinuteClose]:
+    name = "minute-close CSV" if study.retrieved_at_ms is None else "raw candle snapshot"
     try:
         raw = path.read_bytes()
     except OSError as error:
-        raise ValueError(f"Cannot read minute-close CSV ({error.strerror})") from error
-    if sha256(raw).hexdigest() != expected_digest:
-        raise ValueError("Minute-close CSV SHA-256 does not match the declaration")
+        raise ValueError(f"Cannot read {name} ({error.strerror})") from error
+    if sha256(raw).hexdigest() != study.input_sha256:
+        raise ValueError("Input SHA-256 does not match the declaration")
+    if study.retrieved_at_ms is not None:
+        return _snapshot_closes(raw, study.declaration.asset, study.retrieved_at_ms)
+    return _csv_closes(raw)
 
+
+def _csv_closes(raw: bytes) -> list[MinuteClose]:
     rows = csv.reader(StringIO(raw.decode("ascii"), newline=""), strict=True)
     closes = []
     try:
@@ -97,10 +114,43 @@ def _closes(path: Path, expected_digest: str) -> list[MinuteClose]:
     return closes
 
 
+def _snapshot_closes(raw: bytes, asset: Asset, retrieved_at_ms: int) -> list[MinuteClose]:
+    rows = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_fields)
+    if not isinstance(rows, list) or not rows:
+        raise ValueError("Raw candle response must be a nonempty JSON array")
+    closes: list[MinuteClose] = []
+    for index, row in enumerate(rows):
+        try:
+            if not isinstance(row, dict) or row.keys() != _CANDLE_FIELDS:
+                raise ValueError("Expected exactly the documented candle fields")
+            if row["s"] != asset.value or row["i"] != "1m":
+                raise ValueError("Candle asset and interval must match the declared asset and 1m")
+            start, last = row["t"], row["T"]
+            if type(start) is not int or start < 0 or start % MINUTE_MS:
+                raise ValueError("Candle opening window must start on a UTC minute boundary")
+            end = start + MINUTE_MS
+            if type(last) is not int or last != end - 1:
+                raise ValueError("Candle window must end at the inclusive last millisecond")
+            if end > retrieved_at_ms:
+                raise ValueError("Candle completes after archive retrieval")
+            if closes and start != closes[-1].as_of_ms:
+                raise ValueError("Candle windows must be contiguous and in chronological order")
+            opening, high, low, close, volume = (_decimal_text(row[key]) for key in ("o", "h", "l", "c", "v"))
+            if not (0 < low <= min(opening, close) <= max(opening, close) <= high):
+                raise ValueError("Invalid candle OHLC")
+            count = row["n"]
+            if type(count) is not int or count < 0 or (count > 0) != (volume > 0):
+                raise ValueError("Invalid candle count or volume")
+            closes.append(MinuteClose(end, close))
+        except ValueError as error:
+            raise ValueError(f"Raw candle snapshot row {index + 1}: {error}") from error
+    return closes
+
+
 def main(arguments: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("declaration", type=Path, help="frozen study declaration JSON")
-    parser.add_argument("closes", type=Path, help="local completed minute-close CSV")
+    parser.add_argument("closes", type=Path, help="local completed minute-close CSV or archived candle response")
     parser.add_argument("run", type=Path, help="new run directory under an existing parent")
     args = parser.parse_args(arguments)
 
@@ -108,10 +158,12 @@ def main(arguments: Sequence[str] | None = None) -> int:
         study = _study(args.declaration)
         payload = asdict(study.declaration)
         payload.update(input_sha256=study.input_sha256, source_reference=study.source_reference)
+        if study.retrieved_at_ms is not None:
+            payload.update(input_format=_SNAPSHOT, retrieved_at_ms=study.retrieved_at_ms)
         report = _archive(
             args.run,
             payload,
-            lambda: replay_proxy(study.declaration, _closes(args.closes, study.input_sha256)),
+            lambda: replay_proxy(study.declaration, _closes(args.closes, study)),
         )
     except (OSError, ValueError) as error:
         print(f"Proxy replay: {error}", file=sys.stderr)
