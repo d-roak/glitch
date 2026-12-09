@@ -7,8 +7,8 @@ from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from decimal import Context, Decimal
 from enum import StrEnum
-from itertools import pairwise
-from math import erfc, fsum, log, pi, sqrt
+from itertools import islice, pairwise
+from math import erfc, exp, fsum, hypot, log, pi, sqrt
 from statistics import mean, median, variance
 
 MINUTE_MS = 60_000
@@ -20,6 +20,11 @@ MIN_PAIRED_OBSERVATIONS = 30
 NORMAL_95 = 1.959963984540054
 GARMAN_KLASS_CLOSE_WEIGHT = 2 * log(2) - 1
 YANG_ZHANG_CLOSE_WEIGHT = 0.34 / (1.34 + (WINDOW + 1) / (WINDOW - 1))
+HAR_WINDOWS = (5, 60, 1440)
+HAR_MIN_ROWS = 60
+HAR_RANK_TOLERANCE = 1e-10
+HAR_LOG_VARIANCE_MIN = log(60 * 1e-18**2)
+HAR_LOG_VARIANCE_MAX = log(60 * 1e12**2)
 
 
 class Asset(StrEnum):
@@ -45,6 +50,7 @@ class Estimator(StrEnum):
     YANG_ZHANG = "yang_zhang_arithmetic_60@1"
     HOURLY_SEASONALITY = "trailing_rv_60_utc_hour_shrink_60@1"
     PHASE_SEASONALITY = "trailing_rv_60_five_minute_phase_shrink_60@1"
+    HAR = "har_log_rv_5_60_1440_expanding_60@1"
 
 
 def _validate_price(price: Decimal) -> None:
@@ -123,6 +129,7 @@ class Trial:
     zero_variance: int
     qlike: float | None
     mse: float | None
+    unavailable: int = 0
 
 
 @dataclass(frozen=True)
@@ -186,6 +193,68 @@ def minrv_forecasts(closes: Sequence[MinuteClose]) -> tuple[tuple[Forecast, Fore
 def medrv_forecasts(closes: Sequence[MinuteClose]) -> tuple[tuple[Forecast, Forecast], ...]:
     """Emit the trailing RV control and MedRV after 60 changes."""
     return _forecasts(closes, Estimator.MEDRV)
+
+
+class _HarFit:
+    """Update a four-column least-squares fit with Givens rotations."""
+
+    def __init__(self) -> None:
+        # The fifth column holds the rotated response.
+        self.triangle = [[0.0] * 5 for _ in range(4)]
+        self.count = 0
+
+    def update(self, features: tuple[float, ...], target: float) -> None:
+        row = [*features, target]
+        self.count += 1
+        for i, upper in enumerate(self.triangle):
+            if row[i] == 0:
+                continue
+            length = hypot(upper[i], row[i])
+            cosine, sine = upper[i] / length, row[i] / length
+            upper[i] = length
+            for j in range(i + 1, len(row)):
+                upper[j], row[j] = cosine * upper[j] + sine * row[j], cosine * row[j] - sine * upper[j]
+
+    def predict(self, features: tuple[float, ...]) -> float | None:
+        if self.count < HAR_MIN_ROWS:
+            return None
+        tolerance = HAR_RANK_TOLERANCE * max(hypot(*(row[i] for row in self.triangle)) for i in range(4))
+        coefficients = [0.0] * 4
+        for i in reversed(range(4)):
+            row = self.triangle[i]
+            if row[i] <= tolerance:
+                return None
+            coefficients[i] = (row[4] - fsum(row[j] * coefficients[j] for j in range(i + 1, 4))) / row[i]
+        return fsum(x * beta for x, beta in zip(features, coefficients, strict=True))
+
+
+def har_forecasts(closes: Sequence[MinuteClose]) -> tuple[tuple[Forecast, Forecast | None], ...]:
+    """Fit on revealed targets, then forecast the next squared minute change."""
+    fit = _HarFit()
+    squares: deque[float] = deque(maxlen=HAR_WINDOWS[-1])
+    previous_features: tuple[float, ...] | None = None
+    predictions: list[tuple[Forecast, Forecast | None]] = []
+    for timestamp, change in _changes(closes):
+        squared = change * change
+        if previous_features is not None and squared > 0:
+            fit.update(previous_features, log(squared))
+        squares.append(squared)
+        if len(squares) < WINDOW:
+            continue
+        trailing = fsum(islice(reversed(squares), WINDOW)) / WINDOW
+        candidate = None
+        if len(squares) == HAR_WINDOWS[-1]:
+            short = fsum(islice(reversed(squares), HAR_WINDOWS[0])) / HAR_WINDOWS[0]
+            long = fsum(squares) / HAR_WINDOWS[-1]
+            if short > 0:
+                previous_features = (1.0, log(short), log(trailing), log(long))
+                prediction = fit.predict(previous_features)
+                if prediction is not None and HAR_LOG_VARIANCE_MIN <= prediction <= HAR_LOG_VARIANCE_MAX:
+                    candidate = Forecast(timestamp, Estimator.HAR, exp(prediction))
+            else:
+                previous_features = None
+        predictions.append((Forecast(timestamp, Estimator.TRAILING, trailing), candidate))
+    return tuple(predictions)
 
 
 def hourly_seasonality_forecasts(closes: Sequence[MinuteClose]) -> tuple[tuple[Forecast, Forecast], ...]:
@@ -401,6 +470,12 @@ def benchmark_yang_zhang(asset: Asset, source: Source, bars: Sequence[MinuteOHLC
     return _score(asset, source, bars, Estimator.YANG_ZHANG, yang_zhang_forecasts(bars)[:-1])
 
 
+def benchmark_har(asset: Asset, source: Source, closes: Sequence[MinuteClose]) -> Benchmark:
+    """Score the frozen intraday HAR-RV adaptation on common forecast minutes."""
+    _validate_benchmark(asset, source, closes)
+    return _score(asset, source, closes, Estimator.HAR, har_forecasts(closes)[:-1])
+
+
 _SUITE_CANDIDATES: tuple[tuple[Estimator, Callable[[Asset, Source, Sequence[MinuteOHLC]], Benchmark]], ...] = (
     (Estimator.EWMA, benchmark),
     (Estimator.BIPOWER, benchmark_bipower),
@@ -412,6 +487,7 @@ _SUITE_CANDIDATES: tuple[tuple[Estimator, Callable[[Asset, Source, Sequence[Minu
     (Estimator.YANG_ZHANG, benchmark_yang_zhang),
     (Estimator.HOURLY_SEASONALITY, benchmark_hourly_seasonality),
     (Estimator.PHASE_SEASONALITY, benchmark_phase_seasonality),
+    (Estimator.HAR, benchmark_har),
 )
 
 
@@ -442,7 +518,7 @@ def _score(
     source: Source,
     closes: Sequence[MinuteClose],
     estimator: Estimator,
-    predictions: Sequence[tuple[Forecast, Forecast]],
+    predictions: Sequence[tuple[Forecast, Forecast | None]],
 ) -> Benchmark:
     targets = _changes(closes[WINDOW:])
     trailing_qlike: list[float] = []
@@ -453,7 +529,7 @@ def _score(
     mse_differences: dict[int, float] = {}
     for minute, ((trailing, candidate), (_, change)) in enumerate(zip(predictions, targets, strict=True)):
         target = change * change
-        if trailing.variance == 0 or candidate.variance == 0:
+        if candidate is None or trailing.variance == 0 or candidate.variance == 0:
             continue
         trailing_qlike.append(log(trailing.variance) + target / trailing.variance)
         candidate_qlike.append(log(candidate.variance) + target / candidate.variance)
@@ -465,12 +541,14 @@ def _score(
     scored = len(qlike_differences)
 
     def trial(estimator: Estimator, column: int, qlike: list[float], mse: list[float]) -> Trial:
+        forecasts = [pair[column] for pair in predictions]
         return Trial(
             estimator=estimator,
             scored=scored,
-            zero_variance=sum(pair[column].variance == 0 for pair in predictions),
+            zero_variance=sum(forecast is not None and forecast.variance == 0 for forecast in forecasts),
             qlike=mean(qlike) if scored else None,
             mse=mean(mse) if scored else None,
+            unavailable=sum(forecast is None for forecast in forecasts),
         )
 
     paired = (
