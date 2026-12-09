@@ -429,6 +429,79 @@ mod delayed_returns {
     }
 
     #[test]
+    fn delayed_bbo_ofi_counts_boundary_and_ties_in_archive_order() {
+        let declaration = serde_json::from_value(plan()).unwrap();
+        let mut raw = input(json!({"receipt_ms":1900,"source_ms":1800,"midpoint":"999"}));
+        let bbo = |bid_price, bid_size, ask_size| {
+            json!({
+                "bid_price":bid_price,"bid_size":bid_size,"ask_price":"101","ask_size":ask_size
+            })
+        };
+        *raw.pointer_mut("/quotes/btc/1/receipt_ms").unwrap() = json!(900);
+        *raw.pointer_mut("/quotes/btc/1/source_ms").unwrap() = json!(900);
+        for (index, book) in [
+            bbo("98", "1", "2"),
+            bbo("98", "2", "2"),
+            bbo("99", "3", "2"),
+            bbo("99", "4", "3.125"),
+            bbo("100", "999", "1"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            raw.pointer_mut(&format!("/quotes/btc/{index}"))
+                .unwrap()
+                .as_object_mut()
+                .unwrap()
+                .insert("bbo".into(), book);
+        }
+        let evaluate = |raw| evaluate_returns(&declaration, &serde_json::from_value(raw).unwrap());
+        let report = evaluate(raw.clone()).unwrap();
+        let ofi = report.trials.first().unwrap().btc_ofi.as_ref().unwrap();
+        // The three updates contribute 1, 3 and -0.125. Average side depth
+        // is the sum of all six displayed sizes divided by six.
+        assert_eq!(ofi.normalized_numerator, "23.25");
+        assert_eq!(ofi.depth_denominator, "16.125");
+        assert!(ofi.approximate);
+        assert!(report.trials.get(1).unwrap().btc_ofi.is_none());
+        let mut encoded = serde_json::to_value(&report).unwrap();
+        encoded
+            .pointer_mut("/trials/0/btc_ofi")
+            .unwrap()
+            .as_object_mut()
+            .unwrap()
+            .insert("extra".into(), json!(true));
+        assert!(
+            serde_json::from_value::<glitch_lab::lead_lag::returns::ReturnReport>(encoded).is_err()
+        );
+
+        // Exchange time is before the cutoff, but this malformed book was received at it.
+        *raw.pointer_mut("/quotes/btc/4/bbo/bid_size").unwrap() = json!("invalid");
+        assert_eq!(
+            evaluate(raw.clone())
+                .unwrap()
+                .trials
+                .first()
+                .unwrap()
+                .btc_ofi
+                .as_ref(),
+            Some(ofi)
+        );
+        *raw.pointer_mut("/quotes/btc/2/bbo").unwrap() = Value::Null;
+        assert!(
+            evaluate(raw.clone())
+                .unwrap()
+                .trials
+                .first()
+                .unwrap()
+                .btc_ofi
+                .is_none()
+        );
+        *raw.pointer_mut("/quotes/btc/2/bbo").unwrap() = bbo("99", "-3", "2");
+        assert!(evaluate(raw).is_err());
+    }
+
+    #[test]
     fn declares_every_row_and_rejects_bad_plans_and_replays() {
         let mut raw = input(json!({"receipt_ms":1900,"source_ms":1900,"midpoint":"999"}));
         *raw.pointer_mut("/quotes").unwrap() = Value::Null;

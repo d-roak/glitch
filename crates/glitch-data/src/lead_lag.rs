@@ -1,6 +1,9 @@
 //! Offline paired quote inputs and capture provenance.
 
+use bigdecimal::ParseBigDecimalError;
 use serde::{Deserialize, Serialize};
+
+use crate::tick::order_flow::{Book, Level, Snapshot};
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -50,6 +53,40 @@ pub struct Quote {
     pub source_ms: u64,
     /// Exact decimal midpoint, encoded as a string.
     pub midpoint: String,
+    /// Absent in older midpoint-only exports.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bbo: Option<BestBook>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct BestBook {
+    pub bid_price: String,
+    pub bid_size: String,
+    pub ask_price: String,
+    pub ask_size: String,
+}
+
+impl BestBook {
+    /// Decode exact decimal strings into the shared BBO input.
+    ///
+    /// # Errors
+    /// Returns an error if any price or size cannot be parsed.
+    pub fn snapshot(&self, receipt_ms: u64) -> Result<Snapshot<1>, ParseBigDecimalError> {
+        Ok(Snapshot {
+            receipt_ms,
+            book: Book {
+                bids: [Level {
+                    price: self.bid_price.parse()?,
+                    size: self.bid_size.parse()?,
+                }],
+                asks: [Level {
+                    price: self.ask_price.parse()?,
+                    size: self.ask_size.parse()?,
+                }],
+            },
+        })
+    }
 }
 
 #[derive(Debug, Deserialize, Serialize)]

@@ -1,10 +1,10 @@
-//! Receipt-delayed BTC midpoint returns and forward ETH/SOL quote targets.
+//! Receipt-delayed BTC midpoint returns, best-book OFI and forward ETH/SOL targets.
 
 use std::cmp::Ordering;
 
 use glitch_data::{
     lead_lag::{PairReplay, PairRequest, Quote, VerifiedArchive},
-    tick::order_flow::Window,
+    tick::order_flow::{Window, order_flow},
 };
 use glitch_num::Dec;
 use serde::{Deserialize, Serialize};
@@ -42,6 +42,22 @@ pub struct ReturnTrial {
     pub lookback_ms: u64,
     /// Unavailable if the replay or either usable endpoint is missing.
     pub btc_return: Option<MidpointReturn>,
+    /// Unavailable if the window lacks fresh, continuous BTC best-book data.
+    pub btc_ofi: Option<BestBookOfi>,
+}
+
+/// Snapshot approximation of best-level OFI divided by average in-window depth
+/// (Cont, Cucuringu and Zhang, equations 1–3, https://arxiv.org/abs/2112.13213).
+/// Subtract ask queue flow from bid queue flow for each update, then sum.
+/// For N updates, average side depth is the sum of the 2N displayed sizes
+/// divided by 2N. Store the flow sum times 2N over the depth sum as exact
+/// decimal strings. The quotient is dimensionless and uses no floats.
+#[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct BestBookOfi {
+    pub approximate: bool,
+    pub normalized_numerator: String,
+    pub depth_denominator: String,
 }
 
 /// Exact simple return represented as change divided by base. Both are decimal
@@ -61,6 +77,8 @@ pub enum ReturnError {
     Declaration,
     #[error("replay does not match the declared request or has unordered/out-of-window receipts")]
     Replay,
+    #[error("invalid BTC best-book snapshot in the delayed feature window")]
+    Book,
 }
 
 fn midpoint_return(start: &Quote, end: &Quote, zero: &Dec) -> Option<MidpointReturn> {
@@ -83,13 +101,69 @@ fn as_of(quotes: &[Quote], time: u64, max_gap: u64) -> Option<&Quote> {
     (time - quote.receipt_ms <= max_gap).then_some(quote)
 }
 
+fn delayed_ofi(
+    quotes: &[Quote],
+    declaration: &ReturnDeclaration,
+    cutoff: u64,
+    width: u64,
+) -> Result<Option<BestBookOfi>, ReturnError> {
+    let Some(predecessor_ms) = (cutoff - width).checked_sub(1) else {
+        return Ok(None);
+    };
+    let anchor = quotes.partition_point(|quote| quote.receipt_ms <= predecessor_ms);
+    let Some(anchor) = anchor.checked_sub(1) else {
+        return Ok(None);
+    };
+    let end = quotes.partition_point(|quote| quote.receipt_ms < cutoff);
+    let Some(rows @ [first, .., last]) = quotes.get(anchor..end) else {
+        return Ok(None);
+    };
+    let gap = declaration.request.max_quote_gap_ms;
+    if predecessor_ms - first.receipt_ms > gap
+        || cutoff - 1 - last.receipt_ms > gap
+        || rows
+            .array_windows()
+            .any(|[first, next]| next.receipt_ms - first.receipt_ms > gap)
+    {
+        return Ok(None);
+    }
+    let mut snapshots = Vec::with_capacity(rows.len());
+    for quote in rows {
+        let Some(book) = &quote.bbo else {
+            return Ok(None);
+        };
+        snapshots.push(
+            book.snapshot(quote.receipt_ms)
+                .map_err(|_| ReturnError::Book)?,
+        );
+    }
+    // The shared primitive uses (start, end]. Moving both integer
+    // millisecond boundaries back one gives [cutoff - width, cutoff).
+    let window = Window::new(
+        declaration.decision_ms - 1,
+        width,
+        declaration.delay_ms,
+        declaration.measured_latency_ms,
+    )
+    .map_err(|_| ReturnError::Declaration)?;
+    Ok(order_flow(window, &snapshots)
+        .map_err(|_| ReturnError::Book)?
+        .map(|flow| BestBookOfi {
+            approximate: flow.approximate,
+            normalized_numerator: flow.normalized_numerators[0].normalized().to_plain_string(),
+            depth_denominator: flow.depth_denominator.normalized().to_plain_string(),
+        }))
+}
+
 /// Evaluate one frozen decision on a paired replay from the verified archive reader.
-/// BTC endpoints must be strictly before their window boundaries. At receipt
-/// ties the last archived quote wins. The target uses as-of quotes at decision
+/// BTC endpoints must be strictly before their window boundaries. OFI uses
+/// the same interval and the last quote before its start as predecessor. At receipt
+/// ties, OFI keeps every update in archive order and returns use the last quote.
+/// The target uses as-of quotes at decision
 /// and horizon and requires a fresh update after the decision.
 ///
 /// # Errors
-/// Returns an error for invalid parameters, mismatched requests, or malformed receipt ordering.
+/// Returns an error for invalid parameters, mismatched requests, malformed receipt ordering, or invalid in-window best books.
 pub fn evaluate_returns(
     declaration: &ReturnDeclaration,
     replay: &PairReplay,
@@ -149,12 +223,17 @@ pub fn evaluate_returns(
                 let end = as_of(&quotes.btc, cutoff - 1, gap)?;
                 midpoint_return(start, end, &zero)
             });
-            ReturnTrial {
+            let btc_ofi = match quotes {
+                Some(quotes) => delayed_ofi(&quotes.btc, declaration, cutoff, lookback_ms)?,
+                None => None,
+            };
+            Ok(ReturnTrial {
                 lookback_ms,
                 btc_return,
-            }
+                btc_ofi,
+            })
         })
-        .collect();
+        .collect::<Result<Vec<_>, ReturnError>>()?;
     let target = quotes.and_then(|quotes| {
         let start = as_of(&quotes.follower, decision, gap)?;
         let end = as_of(&quotes.follower, horizon, gap)?;

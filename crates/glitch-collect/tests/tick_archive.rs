@@ -601,6 +601,11 @@ fn paired_bbo_preserves_async_clocks_and_exact_midpoints() {
         assert_eq!(quotes.btc[1].receipt_ms, 1810);
         assert_eq!(quotes.btc[1].source_ms, 1805);
         assert_eq!(quotes.btc[1].midpoint, "106.0625");
+        let bbo = quotes.btc[1].bbo.as_ref().unwrap();
+        assert_eq!(bbo.bid_price, "102.125");
+        assert_eq!(bbo.bid_size, "1");
+        assert_eq!(bbo.ask_price, "110");
+        assert_eq!(bbo.ask_size, "2");
         assert_eq!(quotes.follower[1].receipt_ms, 1820);
         assert_eq!(quotes.max_receipt_age_ms, 5);
     }
