@@ -74,7 +74,7 @@ pub enum StudyError {
         "chronological windows need positive duration and coverage limits and a gap greater than the source-age limit"
     )]
     Chronology,
-    #[error("replays must match the declared windows and originate from the same verified archive")]
+    #[error("replays must match the declared windows and required verified archive provenance")]
     MismatchedReplay,
     #[error("timestamp shifts must be nonempty, strictly increasing and outside the lag-grid span")]
     ShiftGrid,
@@ -84,6 +84,10 @@ pub enum StudyError {
     BlockWindows,
     #[error("follower orders must be distinct nonidentity permutations of all declared blocks")]
     BlockOrders,
+    #[error("day windows must start at the same UTC time on distinct days")]
+    DayWindows,
+    #[error("declare one distinct archive per day window")]
+    DayArchives,
     #[error(transparent)]
     Grid(#[from] EstimateError),
     #[error("declared quantum is outside the decimal arithmetic range")]

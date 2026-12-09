@@ -691,3 +691,119 @@ fn blocked_placebo_rejects_misaligned_overlapping_or_out_of_scale_bins() {
         ));
     }
 }
+
+fn day_fixture() -> (
+    glitch_lab::lead_lag::blocked::DayDeclaration,
+    [glitch_data::lead_lag::PairReplay; 2],
+) {
+    use glitch_data::lead_lag::PairReplay;
+    use glitch_lab::lead_lag::blocked::DayDeclaration;
+
+    let mut comparison = blocked_declaration();
+    let later_bin = comparison.blocks.last_mut().unwrap();
+    later_bin.start_ms = 86_400_000;
+    later_bin.end_ms = 86_999_999;
+    let [mut first, mut later]: [PairReplay; 2] =
+        [quotes(), quotes()].map(|quotes| serde_json::from_value(replay(quotes)).unwrap());
+    later.request = *later_bin;
+    first.request = *comparison.blocks.first().unwrap();
+    later.archive.declaration_sha256 = "c".repeat(64);
+    later.archive.summary_sha256 = "d".repeat(64);
+    let paired = later.quotes.as_mut().unwrap();
+    for quote in paired.btc.iter_mut().chain(&mut paired.follower) {
+        quote.receipt_ms += 86_400_000;
+        quote.source_ms += 86_400_000;
+    }
+    paired.follower.last_mut().unwrap().midpoint = "205".to_string();
+    let archives = vec![first.archive.clone(), later.archive.clone()];
+    (
+        DayDeclaration {
+            comparison,
+            archives,
+        },
+        [first, later],
+    )
+}
+
+#[test]
+fn shuffled_days_align_both_clocks_and_keep_failed_lags() {
+    use glitch_lab::lead_lag::blocked::{DayReport, evaluate_days};
+
+    let (plan, mut replays) = day_fixture();
+    let report = evaluate_days(&plan, &replays).unwrap();
+    let placebo = report.comparison.placebos.first().unwrap();
+    let first = placebo.blocks.first().unwrap();
+    for (clock, lag) in first.iter().zip([10, 30]) {
+        assert_eq!(clock.trials.len(), 4);
+        let row = clock.trials.iter().find(|row| row.lag_ms == lag).unwrap();
+        assert!(matches!(
+            row.outcome,
+            Outcome::Estimated {
+                result: TrialOutcome::Measured {
+                    covariance: 230_000.0,
+                    overlap_pairs: 3,
+                    ..
+                }
+            }
+        ));
+    }
+    let mut encoded = serde_json::to_value(report).unwrap();
+    assert!(serde_json::from_value::<DayReport>(encoded.clone()).is_ok());
+    encoded
+        .as_object_mut()
+        .unwrap()
+        .insert("extra".into(), json!(true));
+    assert!(serde_json::from_value::<DayReport>(encoded).is_err());
+
+    replays.last_mut().unwrap().quotes = None;
+    let report = evaluate_days(&plan, &replays).unwrap();
+    for clocks in &report.comparison.placebos.first().unwrap().blocks {
+        for clock in clocks {
+            assert_eq!(clock.trials.len(), 4);
+            assert!(
+                clock
+                    .trials
+                    .iter()
+                    .all(|trial| trial.outcome == Outcome::Unavailable {})
+            );
+        }
+    }
+}
+
+#[test]
+fn shuffled_days_require_matched_utc_times_and_frozen_distinct_archives() {
+    use glitch_lab::lead_lag::{
+        StudyError,
+        blocked::{DayDeclaration, evaluate_days},
+    };
+
+    let (plan, mut replays) = day_fixture();
+    let mut wrong_slot = plan.clone();
+    let bin = wrong_slot.comparison.blocks.last_mut().unwrap();
+    bin.start_ms += 600_000;
+    bin.end_ms += 600_000;
+    assert!(matches!(
+        evaluate_days(&wrong_slot, &replays),
+        Err(StudyError::DayWindows)
+    ));
+
+    let mut repeated_archive = plan.clone();
+    *repeated_archive.archives.last_mut().unwrap() = plan.archives.first().unwrap().clone();
+    assert!(matches!(
+        evaluate_days(&repeated_archive, &replays),
+        Err(StudyError::DayArchives)
+    ));
+
+    replays.last_mut().unwrap().archive.summary_sha256 = "e".repeat(64);
+    assert!(matches!(
+        evaluate_days(&plan, &replays),
+        Err(StudyError::MismatchedReplay)
+    ));
+
+    let mut encoded = serde_json::to_value(plan).unwrap();
+    encoded
+        .as_object_mut()
+        .unwrap()
+        .insert("extra".into(), json!(true));
+    assert!(serde_json::from_value::<DayDeclaration>(encoded).is_err());
+}
