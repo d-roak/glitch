@@ -4,32 +4,10 @@
 
 Glitch is crypto-first. Market data and research include RWAs on crypto venues, including Hyperliquid crypto and RWA perpetuals and Polymarket BTC/ETH/SOL crypto up/down contracts. News and company profiles cover crypto only. Other venues outside crypto and RWA markets are out of scope. The owner expanded the execution scope to Polymarket on 2026-09-17. On 2026-12-07 the owner extended research to newly launched Solana memecoins for paper and offline studies only, built on Glitch core. Profitability is a hypothesis until reproducible out-of-sample results include all costs. The public trading product remains retired. Each venue has a separate execution and collateral boundary.
 
-## Repository map
+## Contributor guide
 
-- `crates/glitch-web`: shared local and tailnet bind policy and dashboard bundle serving.
-
-- `crates/glitch-num/`: exact decimals, explicit rounding, and integer ticks and lots.
-- `crates/glitch-canon/`: strict canonical JSON, SHA-256, and provenance manifests.
-- `crates/glitch-risk/`: account and order validation, exposure, and binary risk limits.
-- `crates/glitch-data/`: market data types and validation, including public tick archives.
-- `crates/glitch-feeds/`: local archive coverage and paper-research sync jobs.
-- `crates/glitch-polymarket/`: binary contracts, depth, fees, and paper accounting.
-- `crates/glitch-engine/`: deterministic carry, daily reversal, forward replay, and inventory accounting.
-- `crates/glitch-stats/`: trade statistics and research diagnostics.
-- `crates/glitch-store/`: append-only SQLite registry and content-addressed artifacts.
-- `crates/glitch-lab/`: study declarations, runner, evidence ledgers, reports, and read-only viewer.
-- `crates/glitch-collect/`: bounded public market, tick, and account reads.
-- `crates/glitch-journal/`: durable order intents, send permits, and reconciliation.
-- `crates/glitch-exec-hl/`: reserved for the Hyperliquid execution boundary.
-- `crates/glitch-exec-pm/`: reserved for the Polymarket execution boundary.
-- `crates/glitch-cli/`: reserved for shared operator command wiring.
-- `crates/glitch-py/`: PyO3 bindings for the Python research layer.
-- `crates/glitch-parity/`: standalone fixture diagnostics outside the main Cargo workspace.
-- `python/`: strategy techniques, research API, and lab launcher.
-- `provenance/`: historical Python source manifests. See [the Python archive](docs/python-archive.md).
-- `golden/`: committed fixtures and their append-only manifest.
-- `docs/solana-memecoin.md`: Glitch-native Solana memecoin paper pipeline, data limits, and study evidence.
-- `docs/`: architecture, research assumptions, data contracts, and operating procedures.
+See the [contributor guide](docs/guide/contributing/index.md) for the repository
+map, setup and verification commands, review flow, and change checklists.
 
 ## Workflow
 
@@ -38,7 +16,7 @@ Glitch is crypto-first. Market data and research include RWAs on crypto venues, 
 3. Write rejection and accounting regression tests before financial behavior changes.
 4. Review signing, orders, risk and credentials with the audit skill.
 5. Update regression tests and relevant golden fixtures in the same PR as Rust accounting or risk changes. Assign a new engine ID for an accounting behavior change.
-6. Run `just verify`. Commit, push, deploy and remote repository changes require explicit instructions. Use `just verify` as the pre-push check and `just audit` for dependency advisories.
+6. Follow the [verification and review workflow](docs/guide/contributing/review.md). Commit, push, deploy and remote repository changes require explicit instructions.
 
 ### Direct-to-main exception
 
