@@ -1,5 +1,7 @@
 import json
+from decimal import Decimal
 from hashlib import sha256
+from math import erfc, sqrt
 from pathlib import Path
 
 import pytest
@@ -51,6 +53,7 @@ def test_proxy_command_publishes_all_trials_and_preserves_input_identity(tmp_pat
         len(row["horizons"]) == 3 and isinstance(row["horizons"][0]["strike_proxy"], str)
         for row in result["report"]["rows"]
     )
+    assert "point_probability" not in result["report"]["rows"][0]["horizons"][0]
     assert main([str(declaration), str(csv), str(run)]) == 1
     assert result_file.read_bytes() == published
 
@@ -195,3 +198,54 @@ def test_raw_snapshot_requires_explicit_proxy_provenance(tmp_path: Path, updates
 
     assert main([str(declaration), str(raw), str(run)]) == 1
     assert not run.exists()
+
+
+def test_paired_recipe_scores_controls_on_the_same_rows(tmp_path: Path) -> None:
+    declaration, csv, run = _inputs(tmp_path)
+    payload = json.loads(declaration.read_text())
+    payload["recipe_id"] = "fair_value.same_close_minute_proxy@2"
+    declaration.write_text(json.dumps(payload))
+
+    assert main([str(declaration), str(csv), str(run)]) == 0
+    frozen = json.loads((run / "declaration.json").read_text())
+    rows = json.loads((run / "result.json").read_text())["report"]["rows"]
+    assert frozen["recipe_id"] == payload["recipe_id"]
+    assert len(rows) == 4
+    first = rows[0]
+    assert [horizon["minutes"] for horizon in first["horizons"]] == [5, 15, 240]
+    assert first["horizons"][0]["point_probability"] == "0.5"
+    assert first["horizons"][0]["point_brier"] == "0.25"
+    horizon = first["horizons"][1]
+    sigma = sqrt(sum(((m % 9) - ((m - 1) % 9)) ** 2 for m in range(176, 236)) / 3600)
+    displacement = (235 % 9) - (225 % 9)
+    expected_point = 0.5 * erfc(-displacement / (sigma * sqrt(2 * 300)))
+    assert float(horizon["point_probability"]) == pytest.approx(expected_point)
+    assert horizon["probability"] != horizon["point_probability"]
+    for row in rows:
+        for horizon in row["horizons"]:
+            assert horizon["constant_probability"] == "0.5"
+            assert horizon["constant_brier"] == "0.25"
+            assert Decimal(horizon["point_brier"]) == (Decimal(horizon["point_probability"]) - int(horizon["up"])) ** 2
+
+
+def test_paired_recipe_keeps_unavailable_model_rows_and_rejected_inputs(tmp_path: Path) -> None:
+    declaration, csv, run = _inputs(tmp_path)
+    csv.write_text("as_of_ms,price\n" + "".join(f"{minute * 60_000},100\n" for minute in range(256)))
+    payload = json.loads(declaration.read_text())
+    payload.update(recipe_id="fair_value.same_close_minute_proxy@2", input_sha256=sha256(csv.read_bytes()).hexdigest())
+    declaration.write_text(json.dumps(payload))
+
+    assert main([str(declaration), str(csv), str(run)]) == 0
+    rows = json.loads((run / "result.json").read_text())["report"]["rows"]
+    assert len(rows) == 4
+    for row in rows:
+        assert row["error"] == "volatility unavailable"
+        for horizon in row["horizons"]:
+            assert horizon["brier"] is None
+            assert horizon["point_brier"] is None
+            assert horizon["constant_brier"] == "0.25"
+
+    csv.write_bytes(csv.read_bytes() + b"\n")
+    rejected = tmp_path / "rejected"
+    assert main([str(declaration), str(csv), str(rejected)]) == 1
+    assert json.loads((rejected / "result.json").read_text())["status"] == "rejected"

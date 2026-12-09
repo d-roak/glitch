@@ -12,7 +12,7 @@ from hashlib import sha256
 from io import StringIO
 from pathlib import Path
 
-from glitch.models.twap_proxy import RECIPE_ID, ProxyDeclaration, replay_proxy
+from glitch.models.twap_proxy import RECIPE_IDS, ProxyDeclaration, replay_proxy
 from glitch.models.twap_proxy_archive import _archive
 from glitch.models.volatility import MINUTE_MS, Asset, MinuteClose, Source
 
@@ -50,8 +50,9 @@ def _study(path: Path) -> _Study:
     payload = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique_fields)
     if not isinstance(payload, dict) or payload.keys() not in (_FIELDS, _FIELDS | _SNAPSHOT_FIELDS):
         raise ValueError("Declaration must contain exactly the documented fields")
-    if payload["recipe_id"] != RECIPE_ID:
-        raise ValueError(f"Declaration requires recipe {RECIPE_ID}")
+    recipe_id = payload["recipe_id"]
+    if not isinstance(recipe_id, str) or recipe_id not in RECIPE_IDS:
+        raise ValueError("Declaration requires a supported proxy recipe")
     asset, source = payload["asset"], payload["source"]
     first, last = payload["first_close_ms"], payload["last_close_ms"]
     reference, digest = payload["source_reference"], payload["input_sha256"]
@@ -63,7 +64,9 @@ def _study(path: Path) -> _Study:
         raise ValueError("Declaration requires a source reference")
     if not isinstance(digest, str) or re.fullmatch(r"[a-f0-9]{64}", digest) is None:
         raise ValueError("Declaration requires a lowercase SHA-256 digest")
-    declaration = ProxyDeclaration(Asset(asset), Source(source), first, last, _decimal_text(payload["gap_tolerance"]))
+    declaration = ProxyDeclaration(
+        Asset(asset), Source(source), first, last, _decimal_text(payload["gap_tolerance"]), recipe_id=recipe_id
+    )
     retrieved_at_ms = None
     if "input_format" in payload:
         if payload["input_format"] != _SNAPSHOT or declaration.source is not Source.HYPERLIQUID:
