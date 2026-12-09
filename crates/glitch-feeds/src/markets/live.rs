@@ -217,7 +217,7 @@ impl LiveMarkets {
         };
         let mut value = match path {
             "/api/markets" if query.is_empty() => json!({
-                "markets": [{"pair": PAIR, "base": "BTC", "quote": "USD",
+                "markets": [{"pair": PAIR, "base": "BTC", "quote": "USD", "class": "crypto",
                     "venues": [Venue::Coinbase.metadata()]}],
                 "retention_ms": RETENTION, "quote_sample_ms": MINUTE,
                 "comparison": "Coinbase BTC-USD spot only; up to 100 displayed levels per side",

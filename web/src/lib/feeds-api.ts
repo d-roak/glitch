@@ -1,3 +1,4 @@
+import { isAssetClass, type AssetClass } from "./asset-class.ts"
 export type FeedStatus = "complete" | "partial" | "syncing" | "empty" | "failed" | "no-fetcher" | "retention-limited" | "stale"
 export type FollowState = "live" | "lagging" | "stalled" | "not following" | "n/a"
 
@@ -24,6 +25,7 @@ export interface Job {
 export interface FeedSummary {
   feed: {
     id: string
+    class?: AssetClass
     source: string
     venue: string
     instrument: string
@@ -142,6 +144,7 @@ function isFeed(value: unknown): value is FeedSummary {
   const { feed, follow_state, live_eligible } = value
   return typeof feed.id === "string" && /^[a-z0-9-]{1,80}$/.test(feed.id)
     && [feed.venue, feed.instrument, feed.source, feed.dataset, feed.start].every((field) => typeof field === "string")
+    && (feed.class === undefined || isAssetClass(feed.class))
     && (feed.endpoint === undefined || typeof feed.endpoint === "string")
     && typeof feed.interval_minutes === "number" && feed.interval_minutes > 0
     && (feed.fetcher === null || typeof feed.fetcher === "string")

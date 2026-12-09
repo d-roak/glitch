@@ -2,7 +2,7 @@
 
 ## Objective
 
-Research Hyperliquid crypto/RWA perpetual algorithms and Polymarket BTC/ETH/SOL crypto up/down contracts. The owner expanded the execution scope to Polymarket on 2026-09-17. On 2026-12-07 the owner extended research to newly launched Solana memecoins for paper and offline studies only, built on Glitch core. Profitability is a hypothesis until reproducible out-of-sample results include all costs. The public trading product remains retired. Each venue has a separate execution and collateral boundary.
+Glitch is crypto-first. Market data and research include RWAs on crypto venues, including Hyperliquid crypto and RWA perpetuals and Polymarket BTC/ETH/SOL crypto up/down contracts. News and company profiles cover crypto only. Other venues outside crypto and RWA markets are out of scope. The owner expanded the execution scope to Polymarket on 2026-09-17. On 2026-12-07 the owner extended research to newly launched Solana memecoins for paper and offline studies only, built on Glitch core. Profitability is a hypothesis until reproducible out-of-sample results include all costs. The public trading product remains retired. Each venue has a separate execution and collateral boundary.
 
 ## Repository map
 

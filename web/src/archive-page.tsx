@@ -25,7 +25,7 @@ export function ArchiveTable({ feeds, jobs, pending, open, sync }: {
         <Button variant="link" className="h-auto p-0 font-semibold" onClick={() => open(dataset_id)}>
           {label || feed.instrument} <ArrowUpRight aria-hidden="true" />
         </Button>
-        <div className="text-xs text-muted-foreground capitalize">{label && `${feed.instrument} · `}{feed.dataset.replaceAll("_", " ")} · {feed.interval_minutes}m</div>
+        <div className="text-xs text-muted-foreground capitalize">{label && `${feed.instrument} · `}{feed.dataset.replaceAll("_", " ")} · {feed.interval_minutes}m{feed.class === "rwa" && <span className="uppercase"> · RWA</span>}</div>
       </>
     ) },
     { id: "source", header: "Source", cell: ({ row: { original: { feed } } }) => (

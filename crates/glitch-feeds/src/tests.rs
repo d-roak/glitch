@@ -209,6 +209,17 @@ fn api_reads_archive_and_noop_cannot_create_coverage() -> Result<()> {
 #[test]
 fn committed_registry_parses() -> Result<()> {
     let registry = Registry::parse(include_str!("../../../config/data-feeds.toml"))?;
+    for feed in registry.0.values() {
+        let expected = if feed.id.starts_with("hl-xyz-") {
+            "rwa"
+        } else {
+            "crypto"
+        };
+        assert_eq!(serde_json::json!(feed)["class"], expected, "{}", feed.id);
+    }
+    let invalid = include_str!("../../../config/data-feeds.toml")
+        .replace("class = \"rwa\"", "class = \"other\"");
+    assert!(Registry::parse(&invalid).is_err());
     assert!(registry.0.contains_key("hl-btc-1h"));
     Ok(())
 }

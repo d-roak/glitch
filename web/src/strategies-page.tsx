@@ -1,3 +1,5 @@
+import { AssetClassFilter } from "@/asset-class-filter"
+import { matchesAssetClass, type AssetClassSelection } from "@/lib/asset-class"
 import { HypothesisDrafts, RunNotes } from "./research-notes"
 import { lazy, Suspense, useEffect, useState, type ComponentProps, type FormEvent } from "react"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
@@ -147,7 +149,9 @@ function BacktestForm({ feeds, mock, version, dirty, disabled, start }: {
   feeds: BacktestArchive[]; mock: boolean; version: string; dirty: boolean; disabled: boolean; start: (form: FormData) => void
 }) {
   const [selected, setFeed] = useState("")
-  const archive = feeds.find(({ id }) => id === selected) ?? feeds[0]
+  const [assetClass, setAssetClass] = useState<AssetClassSelection>("all")
+  const available = feeds.filter(feed => matchesAssetClass(feed.class, assetClass))
+  const archive = available.find(({ id }) => id === selected) ?? available[0]
   const feed = archive?.id ?? ""
   const utc = (ms: number) => new Date(ms).toISOString().slice(0, 16)
   return <Card>
@@ -159,13 +163,15 @@ function BacktestForm({ feeds, mock, version, dirty, disabled, start }: {
       <form className="grid gap-4" onSubmit={event => {
         event.preventDefault()
         const form = new FormData(event.currentTarget)
+        if (!feed) return
         form.set("feed_id", feed)
         start(form)
       }}>
+        <AssetClassFilter value={assetClass} onChange={setAssetClass} />
         <div className="grid gap-2 text-sm font-medium">
           <label htmlFor="backtest-feed">Hourly candle feed</label>
           <Options id="backtest-feed" value={feed} onChange={setFeed} placeholder="No hourly archives with coverage"
-            options={feeds.map(({ id }) => ({ value: id, label: id }))} />
+            options={available.map(({ id }) => ({ value: id, label: id }))} />
         </div>
         {archive && <details className="text-sm text-muted-foreground" open={archive.ranges.length === 1}>
           <summary>Available UTC ranges ({archive.ranges.length})</summary>

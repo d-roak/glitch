@@ -4,10 +4,12 @@ import { getCatalog, marketEndpoint, marketRoute, parseCandles, readBook, readLa
 import { groupBook, latestQuote, limitPlot, rollingAverage } from "../src/markets/model.ts"
 
 test("market direct links are bounded to catalog, pair and optional venue", () => {
-  assert.deepEqual(marketRoute("/data/markets"), {})
-  assert.deepEqual(marketRoute("/data/markets/ETH-USDC/pool.v1"), { pair: "ETH-USDC", venue: "pool.v1" })
+  assert.deepEqual(marketRoute("/markets"), {})
+  assert.deepEqual(marketRoute("/markets/ETH-USDC/pool.v1"), { pair: "ETH-USDC", venue: "pool.v1" })
+  assert.equal(marketRoute("/markets/news"), undefined)
+  assert.equal(marketRoute("/markets/companies"), undefined)
   for (const tail of ["ETH/pool/extra", "ETH/%2e%2e", "/venue", "../venue", "a".repeat(129)]) {
-    assert.equal(marketRoute(`/data/markets/${tail}`), undefined)
+    assert.equal(marketRoute(`/markets/${tail}`), undefined)
   }
   assert.equal(marketEndpoint("ETH-USDC", "pool.v1"), "/api/markets/ETH-USDC/venues/pool.v1")
 })
@@ -114,4 +116,18 @@ test("constant-product ladders read positive reserves from the existing payload"
   assert.deepEqual((await readLadder(route, signal)).data?.reserves, { base: 1000, quote: 2500100 })
   fetch.mock.mockImplementation(async () => Response.json({ ...snapshot, quote_reserve: "0" }))
   await assert.rejects(readLadder(route, signal), /Invalid market data response/)
+})
+
+test("catalog accepts explicit classes and rejects unknown classes", async t => {
+  const market = { pair: "xyz-GOLD-USD", base: "GOLD", quote: "USD", class: "rwa", venues: [{
+    id: "hyperliquid", kind: "clob", symbol: "xyz:GOLD", instrument: "perpetual", native_quote_currency: "USD",
+    archives: ["hl-xyz-gold-1h"],
+  }] }
+  const cases = [market, { ...market, class: "other" }]
+  t.mock.method(globalThis, "fetch", async () => Response.json({ mock: false, markets: [cases.shift()] }))
+  const read = () => getCatalog("/api/markets", new AbortController().signal)
+  const [pair] = (await read()).pairs
+  assert.equal(pair.class, "rwa")
+  assert.deepEqual(pair.venues[0].archives, ["hl-xyz-gold-1h"])
+  await assert.rejects(read, /Invalid market data response/)
 })
