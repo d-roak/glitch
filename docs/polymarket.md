@@ -314,7 +314,7 @@ The declaration must contain exactly these fields:
 | `source` | `synthetic` or `hyperliquid_settlement_proxy` |
 | `first_close_ms`, `last_close_ms` | Inclusive UTC 15-minute trial boundaries as JSON integers |
 | `gap_tolerance` | Probability-gap threshold as fixed-point decimal text |
-| `recipe_id` | `fair_value.same_close_minute_proxy@1` |
+| `recipe_id` | `fair_value.same_close_minute_proxy@1` or `fair_value.same_close_minute_proxy@2` |
 | `input_sha256` | Lowercase SHA-256 of the entire CSV file, including its header and line endings |
 | `source_reference` | A nonempty reference to the dataset's origin and minute-close construction |
 
@@ -344,6 +344,26 @@ minute boundary `T + 1`. The replay rejects candles completing after the
 declared retrieval time. Forecasts still assume historical availability at
 the minute boundary. The capture timestamp documents when the archive was
 retrieved.
+
+The `@2` recipe predeclares two controls on each estimator and horizon
+row. The constant control predicts 0.5. The point-price control uses the
+same forecast-time point, opening proxy and lagged volatility as the TWAP
+model. Under driftless arithmetic Brownian motion, the terminal increment is
+normal with variance equal to volatility squared times 300 seconds. The
+point-price Up probability is the standard normal CDF of the displacement
+from strike divided by that standard deviation. This adapts the point
+diffusion in [Çelik, §3.1, equation 1](https://www.erenege.dev/writing/polymarket-5min-microstructure#31-a-diffusion-probability-and-a-fitted-price-description)
+to the replay’s minute-close inputs. The TWAP model continues to use 260
+effective seconds.
+
+Each horizon in the `@2` report adds Decimal `point_probability`,
+`point_brier`, `constant_probability` and `constant_brier` fields. The
+point control uses float standard deviation and CDF arithmetic with
+round-trip-checked Decimal inputs, as the TWAP estimator does. Both models
+and the constant control use the same binary outcome and Brier formula.
+Pairwise comparisons use rows with all scores present. An unavailable
+model pair retains the row, the reason and the constant score. The
+`@1` report format is unchanged.
 
 A historical proxy dataset run and a comparison against independently verified
 simultaneous venue books remain open. The tests use synthetic closes and

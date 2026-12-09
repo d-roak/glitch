@@ -24,3 +24,9 @@ declaration. The offline command freezes the dataset reference and whole-file
 checksum alongside the recipe before it reads the minute-close CSV. Keep the
 original dataset for reproduction. Use a new directory for a retry and keep the
 original attempt.
+
+For a paired diagnostic, declare `fair_value.same_close_minute_proxy@2`.
+On each 5m, 15m and 4h row, it scores the TWAP model, a point-price model
+and a fixed 0.5 forecast against the same terminal-close proxy and strike.
+Use rows with all three scores when comparing models. Rows with unavailable
+volatility still retain the constant score and the recorded failure.
