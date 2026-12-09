@@ -18,6 +18,8 @@ map, setup and verification commands, review flow, and change checklists.
 5. Update regression tests and relevant golden fixtures in the same PR as Rust accounting or risk changes. Assign a new engine ID for an accounting behavior change.
 6. Follow the [verification and review workflow](docs/guide/contributing/review.md). Commit, push, deploy and remote repository changes require explicit instructions.
 
+Any behavior or interface change must update the matching page in `docs/guide/` in the same PR.
+
 ### Direct-to-main exception
 
 For `ziku-io/glitch`, direct commits and non-force pushes to `main` are permitted when the owner explicitly requests the respective action. Otherwise use a feature branch and pull request. This repository-specific exception overrides inherited branch-only guidance; verification, secret exclusion and the prohibition on force-pushing shared history still apply.

@@ -216,6 +216,26 @@ try {
   await until(() => execute('return document.body.innerText.includes("Breakout persistence after fees")'),
     5000, "The revised hypothesis was not displayed")
 
+  await until(() => execute(`
+    const link = [...document.links].find(
+      item => item.pathname === "/docs/" && item.textContent.trim() === "Docs"
+    );
+    link?.click();
+    return Boolean(link);
+  `), 5000, "Docs link did not open the guide")
+  await until(() => execute(`return document.querySelector("h1")?.textContent === "Glitch guide"`),
+    5000, "The guide did not render")
+  assert.equal(await execute(`
+    const input = document.querySelector("#search");
+    input.value = "front matter";
+    input.dispatchEvent(new Event("input"));
+    return getComputedStyle(document.documentElement).colorScheme;
+  `), "dark")
+  await until(() => execute(`
+    return [...document.querySelectorAll("#results a")]
+      .some(link => link.pathname === "/docs/contributing/docs-style.html");
+  `), 5000, "Local guide search did not return the style page")
+
 } finally {
   try {
     if (session) await json(session, "DELETE")

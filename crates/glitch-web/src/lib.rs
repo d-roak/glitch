@@ -21,12 +21,14 @@ impl WebBundle {
         }
         let mut files = BTreeMap::new();
         load_assets(root, "", &mut files)?;
-        let assets = root.join("assets");
-        match fs::symlink_metadata(&assets) {
-            Ok(metadata) if metadata.is_dir() => load_assets(&assets, "assets/", &mut files)?,
-            Ok(_) => {}
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error),
+        for prefix in ["assets/", "docs/"] {
+            let directory = root.join(prefix.trim_end_matches('/'));
+            match fs::symlink_metadata(&directory) {
+                Ok(metadata) if metadata.is_dir() => load_assets(&directory, prefix, &mut files)?,
+                Ok(_) => {}
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error),
+            }
         }
         Ok(Self {
             index: File::load(&index, "text/html; charset=utf-8", false)?,
@@ -137,7 +139,11 @@ impl WebBundle {
         {
             return Some(&self.index);
         }
-        self.files.get(path)
+        let asset = match path {
+            "/docs" | "/docs/" => "/docs/index.html",
+            _ => path,
+        };
+        self.files.get(asset)
     }
 }
 
@@ -164,9 +170,6 @@ fn load_assets(
 ) -> io::Result<()> {
     for entry in fs::read_dir(directory)? {
         let entry = entry?;
-        if !entry.file_type()?.is_file() {
-            continue;
-        }
         let name = entry.file_name();
         let Some(name) = name.to_str().filter(|name| {
             !name.starts_with('.')
@@ -176,7 +179,13 @@ fn load_assets(
         }) else {
             continue;
         };
-        if let Some(content_type) = content_type(name) {
+        let kind = entry.file_type()?;
+        let docs = prefix.starts_with("docs/");
+        if docs && kind.is_dir() {
+            load_assets(&entry.path(), &format!("{prefix}{name}/"), files)?;
+        } else if kind.is_file()
+            && let Some(content_type) = content_type(name, docs)
+        {
             let immutable = prefix == "assets/" && hashed_asset(name);
             files.insert(
                 format!("/{prefix}{name}"),
@@ -230,8 +239,10 @@ fn hashed_asset(name: &str) -> bool {
         })
 }
 
-fn content_type(name: &str) -> Option<&'static str> {
+fn content_type(name: &str, docs: bool) -> Option<&'static str> {
     Some(match name.rsplit_once('.')?.1 {
+        "html" if docs => "text/html; charset=utf-8",
+        "json" if docs => "application/json; charset=utf-8",
         "txt" => "text/plain; charset=utf-8",
         "css" => "text/css; charset=utf-8",
         "js" => "text/javascript; charset=utf-8",
@@ -326,8 +337,29 @@ mod tests {
         let root = std::env::temp_dir().join(format!("glitch-web-routes-{}", std::process::id()));
         fs::create_dir_all(&root)?;
         fs::write(root.join("index.html"), "<!doctype html>")?;
+        fs::create_dir_all(root.join("docs/contributing"))?;
+        fs::write(root.join("docs/index.html"), "<h1>Guide</h1>")?;
+        fs::write(
+            root.join("docs/contributing/index.html"),
+            "<h1>Contributing</h1>",
+        )?;
+        fs::write(root.join("docs/llms.txt"), "# Guide")?;
+        fs::write(root.join("docs/search.json"), "[]")?;
         let bundle = WebBundle::load(&root)?;
         fs::remove_dir_all(&root)?;
+        for (path, mime) in [
+            ("/docs", "text/html; charset=utf-8"),
+            ("/docs/", "text/html; charset=utf-8"),
+            ("/docs/contributing/index.html", "text/html; charset=utf-8"),
+            ("/docs/llms.txt", "text/plain; charset=utf-8"),
+            ("/docs/search.json", "application/json; charset=utf-8"),
+        ] {
+            let file = bundle
+                .get(path)
+                .ok_or_else(|| io::Error::other(format!("missing {path}")))?;
+            assert_eq!(file.content_type, mime);
+            assert_eq!(file.cache_control, "no-store");
+        }
         for path in [
             "/system",
             "/system/containers",
@@ -360,6 +392,9 @@ mod tests {
             assert!(bundle.get(path).is_some(), "{path}");
         }
         for path in [
+            "/docs/missing.html",
+            "/docs/../index.html",
+            "/docs/%2e%2e/index.html",
             "/system/unknown",
             "/system//",
             "/api/system/containers",
