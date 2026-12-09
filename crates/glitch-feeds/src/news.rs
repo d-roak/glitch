@@ -4,10 +4,13 @@ use std::collections::{BTreeMap, HashSet};
 mod live;
 pub(crate) use live::LiveNews;
 
-use chrono::DateTime;
-use quick_xml::{Reader, events::Event};
+use quick_xml::{Reader, XmlVersion, events::Event};
 use serde::Serialize;
 use serde_json::json;
+use time::{
+    OffsetDateTime,
+    format_description::well_known::{Rfc2822, Rfc3339},
+};
 use url::Url;
 
 use crate::http::{Response, error};
@@ -122,10 +125,10 @@ impl Entry {
         } else {
             self.published.trim()
         };
-        let published = DateTime::parse_from_rfc3339(date)
-            .or_else(|_| DateTime::parse_from_rfc2822(date))
-            .ok()?
-            .timestamp_millis();
+        let date = OffsetDateTime::parse(date, &Rfc3339)
+            .or_else(|_| OffsetDateTime::parse(date, &Rfc2822))
+            .ok()?;
+        let published = i64::try_from(date.unix_timestamp_nanos().div_euclid(1_000_000)).ok()?;
         if title.is_empty() || link.as_str().len() > 2048 {
             return None;
         }
@@ -258,7 +261,7 @@ fn read_link(
         for attribute in node.attributes() {
             let attribute = attribute.map_err(|_| "invalid feed attribute")?;
             let value = attribute
-                .decode_and_unescape_value(reader.decoder())
+                .decoded_and_normalized_value(XmlVersion::Implicit1_0, reader.decoder())
                 .map_err(|_| "invalid feed attribute")?;
             match attribute.key.as_ref() {
                 b"rel" => alternate = value == "alternate",
