@@ -156,6 +156,7 @@ fn http_uses_shared_access_checks_and_disables_market_sources_outside_mock() -> 
         min_free_bytes: 0,
         mock: false,
         markets: None,
+        news: None,
     };
     let get = "GET /api/markets HTTP/1.1\r\nHost: localhost";
     let (status, catalog) = api.respond(get, b"", "localhost");

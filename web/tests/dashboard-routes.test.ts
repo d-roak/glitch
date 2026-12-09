@@ -17,6 +17,8 @@ test("legacy links open their new navigation context", () => {
     ["/data/markets/ETH-USDC/", "/markets/ETH-USDC"],
     ["/data/markets/ETH-USDC/amm.v1", "/markets/ETH-USDC/amm.v1"],
     ["/data", "/data/feeds"],
+    ["/data/markets/ETH-USDC/mock-amm", "/markets/ETH-USDC/mock-amm"],
+    ["/markets/news", "/markets/news"],
     ["//", "/strategies"],
   ]) assert.equal(canonicalDashboardLocation(old, ""), target)
   assert.equal(canonicalDashboardLocation("/data/markets/BTC-USD", "?window=5m"), "/markets/BTC-USD?window=5m")

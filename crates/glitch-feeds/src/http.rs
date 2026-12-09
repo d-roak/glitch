@@ -30,6 +30,7 @@ pub(crate) struct Api {
     pub queue: Queue,
     pub min_free_bytes: u64,
     pub mock: bool,
+    pub news: Option<crate::news::LiveNews>,
     pub markets: Option<crate::markets::MarketData>,
 }
 
@@ -246,6 +247,15 @@ impl Api {
                 return error(405, "company routes are read-only");
             }
             return crate::companies::route(self.mock, path, query, |id| self.company_news(id));
+        }
+        if path == "/api/news" || path.starts_with("/api/news/") {
+            if header.method != "GET" || !body.is_empty() {
+                return error(405, "news routes are read-only");
+            }
+            return internal(
+                now_ms()
+                    .map(|now| crate::news::route(self.mock, self.news.as_ref(), path, query, now)),
+            );
         }
         if path == "/api/markets" || path.starts_with("/api/markets/") {
             if header.method != "GET" || !body.is_empty() {
@@ -1185,6 +1195,7 @@ mod tests {
             queue: Queue::new(rusqlite::Connection::open_in_memory()?)?,
             min_free_bytes: 0,
             markets: None,
+            news: None,
             mock: false,
         };
         let request = |target| {
@@ -1327,6 +1338,7 @@ mod serving_tests {
             queue: Queue::new(rusqlite::Connection::open_in_memory()?)?,
             min_free_bytes: 0,
             markets: None,
+            news: None,
             mock: false,
         };
         let access = Access::new("127.0.0.1:8080".parse()?, &["glitch.droak.sh".into()], None);
@@ -1356,6 +1368,7 @@ mod serving_tests {
             queue: Queue::new(rusqlite::Connection::open_in_memory()?)?,
             min_free_bytes: 0,
             markets: None,
+            news: None,
             mock: true,
         };
         let request = |method, path| {
@@ -1398,6 +1411,7 @@ mod serving_tests {
             queue: Queue::new(rusqlite::Connection::open_in_memory()?)?,
             min_free_bytes: 0,
             markets: None,
+            news: None,
             mock: false,
         };
         let access = Access::new("127.0.0.1:8080".parse()?, &["glitch.droak.sh".into()], None);

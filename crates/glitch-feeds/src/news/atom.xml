@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom"><title>Example Protocol Blog</title>
+  <entry>
+    <title>Ethereum publishes a client interoperability recap</title>
+    <link rel="alternate" href="https://example.org/protocol/ethereum-recap"/>
+    <published>1969-12-31T23:15:00Z</published>
+    <author><name>Example Protocol Team</name></author>
+    <summary type="html">&lt;p&gt;A mock recap of ETH client testing and documentation updates.&lt;/p&gt;</summary>
+  </entry>
+</feed>
