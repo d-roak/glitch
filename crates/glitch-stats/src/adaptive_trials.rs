@@ -1,4 +1,4 @@
-//! Evaluate a predeclared census of adaptive probability learners on a synthetic fixture.
+//! Evaluate predeclared adaptive probability learners on synthetic or archived rows.
 #![allow(clippy::disallowed_types)]
 
 use std::{collections::BTreeSet, fmt::Display};
@@ -7,7 +7,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     adaptive_replay::{Learner, Observation},
-    adaptive_scoring,
+    adaptive_scoring::{self, ArchivedRow},
+    scoring::LabelSource,
 };
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -29,6 +30,20 @@ pub struct Trial<P> {
 #[serde(deny_unknown_fields)]
 pub struct Report<P> {
     pub declaration: Declaration<P>,
+    pub results: Vec<TrialRecord>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ArchivedDeclaration<P> {
+    pub label_source: LabelSource,
+    pub census: Declaration<P>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ArchivedReport<P> {
+    pub declaration: ArchivedDeclaration<P>,
     pub results: Vec<TrialRecord>,
 }
 
@@ -68,13 +83,49 @@ pub enum TrialError {
 pub fn run_synthetic<P, F, M, E>(
     declaration: Declaration<P>,
     rows: &[Observation<F, bool>],
-    mut build: impl FnMut(&P) -> Result<M, E>,
+    build: impl FnMut(&P) -> Result<M, E>,
 ) -> Result<Report<P>, TrialError>
 where
     M: Learner<F, bool, Prediction = f64>,
     M::Error: Display,
     E: Display,
 {
+    let results = run_trials(&declaration, build, |config, learner| {
+        adaptive_scoring::evaluate(config, learner, rows)
+    })?;
+    Ok(Report {
+        declaration,
+        results,
+    })
+}
+
+/// Evaluate each declared variant against the same archive and label source.
+/// The caller verifies the archive's provenance, payoff rules and timestamps.
+/// Keep the declared source in the report even if every variant fails.
+pub fn run_archived<P, F, M, E>(
+    declaration: ArchivedDeclaration<P>,
+    rows: &[ArchivedRow<F>],
+    build: impl FnMut(&P) -> Result<M, E>,
+) -> Result<ArchivedReport<P>, TrialError>
+where
+    M: Learner<F, bool, Prediction = f64>,
+    M::Error: Display,
+    E: Display,
+{
+    let results = run_trials(&declaration.census, build, |config, learner| {
+        adaptive_scoring::evaluate_archived(config, declaration.label_source, learner, rows)
+    })?;
+    Ok(ArchivedReport {
+        declaration,
+        results,
+    })
+}
+
+fn run_trials<P, M, E: Display, S: Display>(
+    declaration: &Declaration<P>,
+    mut build: impl FnMut(&P) -> Result<M, E>,
+    mut score: impl FnMut(&adaptive_scoring::Config, M) -> Result<adaptive_scoring::Report, S>,
+) -> Result<Vec<TrialRecord>, TrialError> {
     if declaration.trials.is_empty() {
         return Err(TrialError::Empty);
     }
@@ -86,21 +137,19 @@ where
         }
     }
 
-    let results = declaration
+    Ok(declaration
         .trials
         .iter()
         .map(|trial| {
             let result = match build(&trial.parameters) {
-                Ok(learner) => {
-                    match adaptive_scoring::evaluate(&declaration.scoring, learner, rows) {
-                        Ok(report) => TrialResult::Scored {
-                            report: Box::new(report),
-                        },
-                        Err(error) => TrialResult::ScoringFailed {
-                            reason: error.to_string(),
-                        },
-                    }
-                }
+                Ok(learner) => match score(&declaration.scoring, learner) {
+                    Ok(report) => TrialResult::Scored {
+                        report: Box::new(report),
+                    },
+                    Err(error) => TrialResult::ScoringFailed {
+                        reason: error.to_string(),
+                    },
+                },
                 Err(error) => TrialResult::InitializationFailed {
                     reason: error.to_string(),
                 },
@@ -110,10 +159,5 @@ where
                 result,
             }
         })
-        .collect();
-
-    Ok(Report {
-        declaration,
-        results,
-    })
+        .collect())
 }
