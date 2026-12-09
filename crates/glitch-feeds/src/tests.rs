@@ -1498,7 +1498,7 @@ fn mock_connectors_parse_test_and_sync_through_the_dashboard_api() -> Result<()>
             "endpoint":"https://subgraph.example/uniswap"}),
         json!({"id":"user-rest", "connector":"rest_candles",
             "instrument":"ETH-USD", "interval_minutes":60, "start":"2024-02-28",
-            "endpoint":"https://candles.example/ohlcv","auth_ref":"PROVIDER_AUTH"}),
+            "endpoint":"https://candles.example/ohlcv","auth_ref":"GLITCH_PROVIDER_AUTH"}),
         json!({"id":"user-eth", "connector":"binance_klines", "instrument":"ETHUSDT",
             "interval_minutes":1440, "start":"2024-02-28", "terms_acceptance":"binance-vision-v1"}),
         json!({"id":"user-btc", "connector":"coinbase_candles", "instrument":"BTC-USD",
@@ -1572,10 +1572,13 @@ fn mock_connectors_parse_test_and_sync_through_the_dashboard_api() -> Result<()>
             400
         );
     }
+    let key_shaped_value = "ABCDEF0123456789ABCDEF0123456789";
     for (definition, auth_ref) in [
         (&definitions[1], "Bearer sample"),
         (&definitions[1], "lowercase"),
-        (&definitions[3], "PROVIDER_AUTH"),
+        (&definitions[1], key_shaped_value),
+        (&definitions[1], "GLITCH_"),
+        (&definitions[3], "GLITCH_PROVIDER_AUTH"),
     ] {
         let mut input = definition.clone();
         drop(
@@ -1606,7 +1609,7 @@ fn mock_connectors_parse_test_and_sync_through_the_dashboard_api() -> Result<()>
         let body = serde_json::to_vec(&definition)?;
         let sample = request("POST", "/api/connectors/test", &body);
         assert_eq!(sample.0, 200, "{sample:?}");
-        assert!(!sample.1.to_string().contains("PROVIDER_AUTH"));
+        assert!(!sample.1.to_string().contains("GLITCH_PROVIDER_AUTH"));
         let close = match id {
             "user-pool" => "101",
             "user-rest" => "207",
@@ -1627,16 +1630,35 @@ fn mock_connectors_parse_test_and_sync_through_the_dashboard_api() -> Result<()>
         assert!(!root.path().join("feeds").exists() || id != "user-pool");
         assert!(!root.path().join("feeds/hyperliquid").join(id).exists());
         assert_eq!(request("POST", "/api/feeds", &body).0, 201);
-        let edit = br#"{"endpoint":"https://new.example/uniswap","auth_ref":"NEW_AUTH"}"#;
+        let edit = br#"{"endpoint":"https://new.example/uniswap","auth_ref":"GLITCH_NEW_AUTH"}"#;
         if matches!(id, "user-pool" | "user-rest") {
             assert_eq!(
                 request("GET", &detail, b"").1.pointer("/feed/auth_ref"),
                 definition.get("auth_ref")
             );
+            let invalid_edit = serde_json::to_vec(&json!({
+                "endpoint": "https://new.example/uniswap",
+                "auth_ref": key_shaped_value,
+            }))?;
+            assert_eq!(request("PATCH", &path, &invalid_edit).0, 400);
+            assert_eq!(
+                request("GET", &detail, b"").1.pointer("/feed/auth_ref"),
+                definition.get("auth_ref")
+            );
+            api.queue.db()?.execute(
+                "UPDATE user_feeds SET auth_ref=?2 WHERE id=?1",
+                [id, key_shaped_value],
+            )?;
+            assert!(
+                !request("GET", &detail, b"")
+                    .1
+                    .to_string()
+                    .contains(key_shaped_value)
+            );
             assert_eq!(request("PATCH", &path, edit).0, 200);
             assert_eq!(
                 request("GET", &detail, b"").1.pointer("/feed/auth_ref"),
-                Some(&json!("NEW_AUTH"))
+                Some(&json!("GLITCH_NEW_AUTH"))
             );
             let clear = br#"{"endpoint":"https://new.example/uniswap"}"#;
             assert_eq!(request("PATCH", &path, clear).0, 200);

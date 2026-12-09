@@ -72,8 +72,8 @@ function FeedControls({ enabled, endpoint, authRef, canEditEndpoint, setSource, 
         <Input name="endpoint" key={endpoint} defaultValue={endpoint} type="url" maxLength={2048} required disabled={busy} />
       </label>
       <label className="grid gap-1.5 text-sm">Auth reference (optional)
-        <Input name="auth_ref" key={authRef ?? ""} defaultValue={authRef} pattern="[A-Z_][A-Z0-9_]{0,63}"
-          maxLength={64} placeholder="PROVIDER_AUTH" autoCapitalize="off" spellCheck={false} disabled={busy} />
+        <Input name="auth_ref" key={authRef ?? ""} defaultValue={authRef} pattern="GLITCH_[A-Z][A-Z0-9_]{0,56}"
+          maxLength={64} placeholder="GLITCH_PROVIDER_AUTH" autoCapitalize="off" spellCheck={false} disabled={busy} />
       </label>
       <Button className="justify-self-start" size="sm" type="submit" variant="outline" disabled={busy}>Save source</Button>
     </form> : <div className="text-sm text-muted-foreground">

@@ -23,7 +23,7 @@ const POOL_PATTERN: &str = "^0x[0-9a-f]{40}$";
 const BINANCE_TERMS: &str = "binance-vision-v1";
 const BINANCE_INTERVALS: &[i64] = &[1, 5, 15, 60, 240, 1440];
 const CAPACITY: usize = 16;
-const AUTH_REF_PATTERN: &str = r"^[A-Z_][A-Z0-9_]{0,63}$";
+const AUTH_REF_PATTERN: &str = r"^GLITCH_[A-Z][A-Z0-9_]{0,56}$";
 
 struct Connector {
     kind: &'static str,
@@ -309,11 +309,12 @@ pub(crate) fn valid_endpoint(value: &str) -> bool {
 }
 
 pub(crate) fn valid_auth_ref(value: &str) -> bool {
-    let mut bytes = value.bytes();
+    let Some(name) = value.strip_prefix("GLITCH_") else {
+        return false;
+    };
+    let mut bytes = name.bytes();
     value.len() <= 64
-        && bytes
-            .next()
-            .is_some_and(|c| c.is_ascii_uppercase() || c == b'_')
+        && bytes.next().is_some_and(|c| c.is_ascii_uppercase())
         && bytes.all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == b'_')
 }
 
@@ -485,7 +486,9 @@ impl Queue {
                 connector.fetcher,
                 row.get(6)?,
             );
-            feed.auth_ref = row.get(7)?;
+            // Earlier mock registries could contain unprefixed values.
+            let auth_ref: Option<String> = row.get(7)?;
+            feed.auth_ref = auth_ref.filter(|value| valid_auth_ref(value));
             Ok(UserFeed {
                 feed,
                 enabled: row.get(4)?,

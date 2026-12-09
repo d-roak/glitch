@@ -141,9 +141,9 @@ export function AddFeed({ connectors, create, testEndpoint }: {
                 </label>
               ) : <p className="text-sm break-all text-muted-foreground">{connector.endpoint}</p>}
               {authSchema && <label className="grid gap-1.5">Auth reference (optional)
-                <Input name="auth_ref" key={kind} pattern={authSchema.pattern} maxLength={64} placeholder="PROVIDER_AUTH"
+                <Input name="auth_ref" key={kind} pattern={authSchema.pattern} maxLength={64} placeholder="GLITCH_PROVIDER_AUTH"
                   autoCapitalize="off" spellCheck={false} disabled={pending !== null} />
-                <span className="text-xs text-muted-foreground">Enter a reference name only. The mock request uses fixture data.</span>
+                <span className="text-xs text-muted-foreground">Use a reference name starting with GLITCH_. The mock request uses fixture data.</span>
               </label>}
               <label className="grid gap-1.5">Feed ID
                 <Input name="id" placeholder="user-btc-hourly" required disabled={pending !== null} pattern={connector.params_schema.properties.id.pattern} />
