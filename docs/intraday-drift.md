@@ -228,7 +228,7 @@ a ledger outcome, including an untestable result with the fold and reason
 if a test block lacks complete aligned UTC days.
 
 These synthetic studies verify accounting and causal fitting. Remaining work
-includes integrating relative, UTC-hour and funding-clock variants into
+includes integrating funding-clock variants into
 studies and evaluating the grid on cached data with causal market baselines
 and verified settlement labels or explicit settlement proxies.
 
@@ -259,3 +259,29 @@ hour. With predictions fixed by hour inside a fold, it preserves the
 paired Brier gain and gives a degenerate null for this challenger.
 A clock-specific null and cross-trial inference remain open. The
 fixture verifies causal fitting and trial accounting.
+
+## Synthetic relative-drift walk-forward
+
+`glitch_lab::relative_drift_study::run` registers all eight signed
+relative-return variants for one explicitly declared target asset before
+evaluation. The hashed fixture specifies that same target and supplies
+ordered five-minute decisions with its synthetic directional label and
+label-availability timestamp within one bar. Optional `bar1`, `bar3`,
+`bar6` and `bar12` panels each contain three completed, contiguous
+return windows from the same synthetic source. Invalid or unavailable
+held-out panels leave an untestable result for the affected trials.
+
+The splitter purges overlapping label intervals. The fixture uses the
+signed centered log return as a unit-slope offset from a fixed 0.5
+baseline, without fitting any coefficients. The evaluator scores both
+forecasts on the same labels and holds the forecasts fixed during 1,000
+within-fold whole-UTC-day label shuffles. The report names the target and
+trial and records the cutoff, row counts, paired Brier losses and the
+nominal per-fold permutation diagnostic. Incomplete UTC days produce
+untestable outcomes. The null assumes exchangeable days within each
+test fold. It supplies no cross-fold or cross-trial significance claim.
+
+Returns, log odds, probabilities and losses use dimensionless IEEE-754
+binary64. Permutation gains are rounded to integer billionths for ranking.
+The fixture exercises scoring and trial accounting and uses no prices,
+financial amounts, market baselines or settlement observations.
