@@ -1029,3 +1029,250 @@ fn study_propagates_declared_platt_intervals_and_keeps_strict_schema() {
         .insert("unexpected".into(), true.into());
     assert!(serde_json::from_value::<calibration::PlattCoefficientUncertainty>(invalid).is_err());
 }
+
+fn expiry() -> calibration::ExpiryConfig {
+    calibration::ExpiryConfig {
+        upper_bounds_ms: vec![60],
+        min_fit_rows: 20.try_into().unwrap(),
+        pooled_prior_rows: 100.try_into().unwrap(),
+        coefficient_hac_lags: 1.try_into().unwrap(),
+    }
+}
+
+fn expiry_input(data: &Dataset) -> Vec<calibration::Expiry> {
+    data.rows
+        .iter()
+        .enumerate()
+        .map(|(index, row)| calibration::Expiry {
+            known_at_ms: row.forecast_at_ms,
+            scheduled_at_ms: row.forecast_at_ms + if index < 50 { 60 } else { 61 },
+        })
+        .collect()
+}
+
+#[test]
+fn expiry_fits_only_earlier_rows_and_declares_pooled_fallbacks() {
+    let fit = block(0, 0.05, 0.95);
+    let mut test = block(200, 0.05, 0.95);
+    let fit_expiry = expiry_input(&fit);
+    let test_expiry = expiry_input(&test);
+    let report = calibration::evaluate_expiry_platt(
+        &config(),
+        &expiry(),
+        (&fit, &fit_expiry),
+        (&test, &test_expiry),
+    )
+    .unwrap();
+    assert!(report.after.model.brier < report.before.model.brier);
+    for bucket in &report.buckets {
+        assert_eq!(bucket.fit_rows, 50);
+        assert_eq!(bucket.test_rows, 50);
+        assert!(bucket.local.is_none());
+        assert_eq!(
+            bucket.applied.slope.to_bits(),
+            report.pooled.slope.to_bits()
+        );
+    }
+    for row in &mut test.rows {
+        row.outcome = !row.outcome;
+        row.model = 0.99;
+    }
+    let adversarial = calibration::evaluate_expiry_platt(
+        &config(),
+        &expiry(),
+        (&fit, &fit_expiry),
+        (&test, &test_expiry),
+    )
+    .unwrap();
+    assert_eq!(
+        serde_json::to_value(report.buckets).unwrap(),
+        serde_json::to_value(adversarial.buckets).unwrap()
+    );
+}
+
+#[test]
+fn expiry_rejects_unavailable_metadata_and_invalid_boundaries() {
+    let fit = block(0, 0.05, 0.95);
+    let test = block(200, 0.05, 0.95);
+    let mut fit_expiry = expiry_input(&fit);
+    let test_expiry = expiry_input(&test);
+    let mut declaration = expiry();
+    declaration.upper_bounds_ms = vec![60, 60];
+    assert!(matches!(
+        calibration::evaluate_expiry_platt(
+            &config(),
+            &declaration,
+            (&fit, &fit_expiry),
+            (&test, &test_expiry),
+        ),
+        Err(Error::ExpiryBounds)
+    ));
+    fit_expiry.first_mut().unwrap().known_at_ms = 1;
+    assert!(matches!(
+        calibration::evaluate_expiry_platt(
+            &config(),
+            &expiry(),
+            (&fit, &fit_expiry),
+            (&test, &test_expiry),
+        ),
+        Err(Error::ExpiryMetadata)
+    ));
+}
+
+#[test]
+fn expiry_blends_local_maps_and_scores_all_rows() {
+    let mut fit = block(0, 0.05, 0.95);
+    fit.rows.extend(block(100, 0.2, 0.8).rows);
+    let mut test = block(300, 0.05, 0.95);
+    test.rows.extend(block(400, 0.2, 0.8).rows);
+    let mut cfg = config();
+    cfg.cutoff_ms = 300;
+    let schedule = |data: &Dataset| {
+        data.rows
+            .chunks(100)
+            .enumerate()
+            .flat_map(|(group, rows)| {
+                rows.iter().map(move |row| calibration::Expiry {
+                    known_at_ms: row.forecast_at_ms,
+                    scheduled_at_ms: row.forecast_at_ms + 5 + group as i64,
+                })
+            })
+            .collect::<Vec<_>>()
+    };
+    let mut declaration = expiry();
+    declaration.upper_bounds_ms = vec![5, 6];
+    let report = calibration::evaluate_expiry_platt(
+        &cfg,
+        &declaration,
+        (&fit, &schedule(&fit)),
+        (&test, &schedule(&test)),
+    )
+    .unwrap();
+    let mut manual = test.clone();
+    for (bucket, rows) in report.buckets.iter().zip(manual.rows.chunks_mut(100)) {
+        let local = bucket.local.as_ref().unwrap();
+        assert_eq!(bucket.local_weight.to_bits(), 0.5_f64.to_bits());
+        assert!((bucket.applied.slope - 0.5 * (local.slope + report.pooled.slope)).abs() < 1e-12);
+        assert!(
+            bucket
+                .local_uncertainty
+                .as_ref()
+                .unwrap()
+                .slope_95
+                .is_none()
+        );
+        for row in rows {
+            let logit = (row.model / (1.0 - row.model)).ln();
+            row.model =
+                1.0 / (1.0 + (-(bucket.applied.slope * logit + bucket.applied.intercept)).exp());
+        }
+    }
+    let empty = report.buckets.last().unwrap();
+    assert_eq!((empty.fit_rows, empty.test_rows), (0, 0));
+    assert!(empty.local.is_none());
+    let expected = scoring::evaluate(&cfg.scoring, &manual).unwrap();
+    assert!((report.after.model.brier - expected.model.brier).abs() < 1e-12);
+    assert!(report.after.model.brier < report.before.model.brier);
+}
+
+#[test]
+fn expiry_trials_use_the_purged_fold_and_retain_missing_metadata_as_failures() {
+    let data = study_data();
+    let mut study = study();
+    study
+        .variants
+        .push(calibration::Variant::ExpiryPlatt { config: expiry() });
+    let missing = calibration::evaluate_study(&study, &data).unwrap();
+    let all =
+        calibration::evaluate_study_with_expiries(&study, &data, &expiry_input(&data)).unwrap();
+    assert_eq!(all.folds.len(), 2);
+    for (fold, missing_fold) in all.folds.iter().zip(missing.folds) {
+        assert!(matches!(
+            missing_fold.trials.last(),
+            Some(calibration::Trial::Failed { .. })
+        ));
+        let report = fold
+            .trials
+            .last()
+            .and_then(|trial| match trial {
+                calibration::Trial::ExpiryPlatt(report) => Some(report),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(
+            fold.fit_rows,
+            report
+                .buckets
+                .iter()
+                .map(|bucket| bucket.fit_rows)
+                .sum::<usize>()
+        );
+        assert_eq!(
+            fold.test_rows,
+            report
+                .buckets
+                .iter()
+                .map(|bucket| bucket.test_rows)
+                .sum::<usize>()
+        );
+    }
+    assert_eq!(all.folds.first().unwrap().fit_rows, 99);
+    let mut invalid = serde_json::to_value(expiry()).unwrap();
+    invalid
+        .as_object_mut()
+        .unwrap()
+        .insert("extra".into(), true.into());
+    assert!(serde_json::from_value::<calibration::ExpiryConfig>(invalid).is_err());
+}
+
+#[test]
+fn expiry_local_intervals_and_identity_use_fit_days() {
+    let fit = coefficient_fit();
+    let mut cfg = config();
+    cfg.cutoff_ms = 32 * COEFFICIENT_DAY_MS;
+    let mut test = block(cfg.cutoff_ms, 0.2, 0.8);
+    let known_schedule = |data: &Dataset| {
+        data.rows
+            .iter()
+            .map(|row| calibration::Expiry {
+                known_at_ms: row.forecast_at_ms,
+                scheduled_at_ms: row.forecast_at_ms + 1,
+            })
+            .collect::<Vec<_>>()
+    };
+    let fit_schedule = known_schedule(&fit);
+    let test_schedule = known_schedule(&test);
+    let report = calibration::evaluate_expiry_platt(
+        &cfg,
+        &expiry(),
+        (&fit, &fit_schedule),
+        (&test, &test_schedule),
+    )
+    .unwrap();
+    let bucket = report.buckets.first().unwrap();
+    let uncertainty = bucket.local_uncertainty.as_ref().unwrap();
+    assert_eq!(uncertainty.observed_days, 32);
+    assert!(uncertainty.slope_95.is_some() && uncertainty.intercept_95.is_some());
+    assert_eq!(
+        report.before.model.brier.to_bits(),
+        report.after.model.brier.to_bits()
+    );
+    for row in &mut test.rows {
+        row.outcome = !row.outcome;
+        row.model = 0.99;
+    }
+    let hostile = calibration::evaluate_expiry_platt(
+        &cfg,
+        &expiry(),
+        (&fit, &fit_schedule),
+        (&test, &test_schedule),
+    )
+    .unwrap();
+    assert_eq!(
+        serde_json::to_value(report.buckets).unwrap(),
+        serde_json::to_value(&hostile.buckets).unwrap()
+    );
+    let mut encoded = serde_json::to_value(hostile).unwrap();
+    add_unknown_field(&mut encoded, "/buckets/0/applied");
+    assert!(serde_json::from_value::<calibration::ExpiryReport>(encoded).is_err());
+}
