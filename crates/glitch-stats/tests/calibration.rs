@@ -31,6 +31,7 @@ fn block(start: i64, low: f64, high: f64) -> Dataset {
 fn config() -> Config {
     Config {
         cutoff_ms: 200,
+        paired_hac_lags: None,
         scoring: scoring::Config {
             label_source: LabelSource::Synthetic,
             base_rate: 0.5,
@@ -592,6 +593,7 @@ fn study() -> calibration::Study {
             max_label_horizon_ms: 20,
         },
         scoring: config().scoring,
+        paired_hac_lags: None,
         variants: vec![
             calibration::Variant::Temperature {},
             calibration::Variant::Isotonic {
@@ -739,4 +741,120 @@ fn study_records_empty_fit_and_runs_later_folds() {
     let mut encoded = serde_json::to_value(&ledger).unwrap();
     add_unknown_field(&mut encoded, "/folds/0/trials/0/failed");
     assert!(serde_json::from_value::<calibration::Ledger>(encoded).is_err());
+}
+
+const DAY_MS: i64 = 86_400_000;
+
+#[test]
+fn paired_hac_matches_hand_calculated_daily_covariance() {
+    let fit = block(0, 0.05, 0.95);
+    let mut test = block(200, 0.05, 0.95);
+    test.rows.truncate(30);
+    for (day, row) in test.rows.iter_mut().enumerate() {
+        row.forecast_at_ms = (day as i64 + 1) * DAY_MS;
+        row.settles_at_ms = row.forecast_at_ms + 10;
+        row.outcome = day < 15;
+    }
+    let mut cfg = config();
+    cfg.paired_hac_lags = std::num::NonZeroUsize::new(1);
+    let report = calibration::evaluate(&cfg, &fit, &test).unwrap();
+    let paired = report.paired.unwrap();
+    assert_eq!(paired.observed_days, 30);
+    assert_eq!(paired.span_days, 30);
+    assert!(
+        (paired.brier.mean_difference - (report.after.model.brier - report.before.model.brier))
+            .abs()
+            < 1e-12
+    );
+    assert!(
+        (paired.log_loss.mean_difference
+            - (report.after.model.log_loss - report.before.model.log_loss))
+            .abs()
+            < 1e-12
+    );
+    for (loss, correct, wrong) in [
+        (
+            paired.brier,
+            0.2_f64.powi(2) - 0.05_f64.powi(2),
+            0.8_f64.powi(2) - 0.95_f64.powi(2),
+        ),
+        (
+            paired.log_loss,
+            (0.95_f64 / 0.8).ln(),
+            (0.05_f64 / 0.2).ln(),
+        ),
+    ] {
+        let mean = (correct + wrong) / 2.0;
+        // Two constant runs of 15 days give 28 same-sign and one opposite-sign
+        // adjacent cross-products. The lag-one Bartlett weight is 1/2.
+        let margin = 1.959_963_984_540_054 * 57.0_f64.sqrt() * (correct - wrong).abs() / 60.0;
+        let interval = loss.interval_95.unwrap();
+        assert!((loss.mean_difference - mean).abs() < 1e-12);
+        assert!((interval.lower - (mean - margin)).abs() < 1e-12);
+        assert!((interval.upper - (mean + margin)).abs() < 1e-12);
+    }
+
+    let identity = calibration::evaluate(&cfg, &block(0, 0.2, 0.8), &test)
+        .unwrap()
+        .paired
+        .unwrap();
+    assert_eq!(identity.brier.mean_difference.to_bits(), 0.0_f64.to_bits());
+    assert_eq!(
+        identity.log_loss.mean_difference.to_bits(),
+        0.0_f64.to_bits()
+    );
+    assert!(identity.brier.interval_95.is_none());
+    assert!(identity.log_loss.interval_95.is_none());
+
+    let first = test.rows.first().unwrap().clone();
+    test.rows.insert(0, first);
+    let uneven = calibration::evaluate(&cfg, &fit, &test)
+        .unwrap()
+        .paired
+        .unwrap();
+    let correct = 0.2_f64.powi(2) - 0.05_f64.powi(2);
+    let wrong = 0.8_f64.powi(2) - 0.95_f64.powi(2);
+    assert!((uneven.brier.mean_difference - (15.0 * correct + 16.0 * wrong) / 31.0).abs() < 1e-12);
+    assert_eq!(uneven.observed_days, 30);
+    assert!(uneven.brier.interval_95.is_some());
+
+    test.rows.pop();
+    let sparse = calibration::evaluate(&cfg, &fit, &test)
+        .unwrap()
+        .paired
+        .unwrap();
+    assert_eq!(sparse.observed_days, 29);
+    assert!(sparse.brier.interval_95.is_none());
+    assert!(sparse.log_loss.interval_95.is_none());
+}
+
+#[test]
+#[allow(clippy::indexing_slicing)] // The fixture declares the expected JSON structure.
+fn paired_study_retains_points_and_disallows_gaps_and_unknown_settings() {
+    let mut declaration = study();
+    declaration.paired_hac_lags = std::num::NonZeroUsize::new(1);
+    let mut data = study_data();
+    for (index, row) in data.rows.iter_mut().enumerate() {
+        let gap = i64::from(index >= 150);
+        row.forecast_at_ms = (index as i64 + gap) * DAY_MS;
+        row.settles_at_ms = row.forecast_at_ms + 10;
+    }
+    let ledger = calibration::evaluate_study(&declaration, &data).unwrap();
+    let mut encoded = serde_json::to_value(&ledger).unwrap();
+    let first = &encoded["folds"][0]["trials"][0]["temperature"]["paired"];
+    assert_eq!(first["observed_days"], 100);
+    assert_eq!(first["span_days"], 101);
+    assert!(first["brier"]["interval_95"].is_null());
+    let second = &encoded["folds"][1]["trials"][0]["temperature"]["paired"];
+    assert!(second["brier"]["interval_95"].is_object());
+    assert!(second["log_loss"]["interval_95"].is_object());
+    add_unknown_field(
+        &mut encoded,
+        "/folds/1/trials/0/temperature/paired/brier/interval_95",
+    );
+    assert!(serde_json::from_value::<calibration::Ledger>(encoded).is_err());
+
+    let mut encoded = serde_json::to_value(&declaration).unwrap();
+    encoded["paired_hac_lags"] = 0.into();
+    assert!(serde_json::from_value::<calibration::Study>(encoded).is_err());
 }
