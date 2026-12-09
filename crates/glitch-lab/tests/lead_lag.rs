@@ -807,3 +807,176 @@ fn shuffled_days_require_matched_utc_times_and_frozen_distinct_archives() {
         .insert("extra".into(), json!(true));
     assert!(serde_json::from_value::<DayDeclaration>(encoded).is_err());
 }
+
+#[test]
+fn aggregate_placebo_averages_signed_scores_at_each_common_lag() {
+    use glitch_lab::lead_lag::blocked::{AggregateStatistic, evaluate_days};
+
+    let (mut plan, mut replays) = day_fixture();
+    plan.comparison.aggregate_statistic = Some(AggregateStatistic::MaxAbsoluteMeanSignedHyV1);
+    // Opposite follower changes on the second day cancel the first day's
+    // normalized scores at every lag. Taking magnitudes before averaging
+    // would instead produce a spurious nonzero peak.
+    let follower = &mut replays
+        .last_mut()
+        .unwrap()
+        .quotes
+        .as_mut()
+        .unwrap()
+        .follower;
+    for (row, midpoint) in follower.iter_mut().zip(["200", "199", "201", "198"]) {
+        row.midpoint = midpoint.into();
+    }
+    let report = evaluate_days(&plan, &replays).unwrap().comparison;
+    for aggregate in report.observed_aggregate.unwrap() {
+        assert_eq!(aggregate.max_absolute_mean, Some(0.0));
+        assert!(aggregate.best_lags_ms.is_empty());
+        assert_eq!(
+            aggregate
+                .lags
+                .into_iter()
+                .map(|row| (row.lag_ms, row.mean_signed_score))
+                .collect::<Vec<_>>(),
+            [
+                (0, Some(0.0)),
+                (10, Some(0.0)),
+                (20, Some(0.0)),
+                (30, Some(0.0))
+            ]
+        );
+    }
+
+    // Reverse the direction on day two for both assets. Identity pairing
+    // now agrees and the shuffled pairing is negatively aligned.
+    let btc = &mut replays.last_mut().unwrap().quotes.as_mut().unwrap().btc;
+    for (row, midpoint) in btc.iter_mut().zip(["100", "99", "99", "101", "98"]) {
+        row.midpoint = midpoint.into();
+    }
+    let report = evaluate_days(&plan, &replays).unwrap().comparison;
+    let observed = report.observed_aggregate.as_ref().unwrap();
+    let placebo = report.placebos.first().unwrap().aggregate.as_ref().unwrap();
+    for ((observed, placebo), lag) in observed.iter().zip(placebo).zip([10, 30]) {
+        assert_eq!(observed.best_lags_ms, [lag]);
+        assert_eq!(placebo.best_lags_ms, [lag]);
+        assert!((observed.max_absolute_mean.unwrap() - 1.0).abs() < 1e-14);
+        assert!((placebo.max_absolute_mean.unwrap() - 1.0).abs() < 1e-14);
+        for (observed, shuffled) in observed.lags.iter().zip(&placebo.lags) {
+            assert_eq!(
+                observed.mean_signed_score,
+                shuffled.mean_signed_score.map(|x| -x)
+            );
+        }
+    }
+
+    replays.last_mut().unwrap().quotes = None;
+    let report = evaluate_days(&plan, &replays).unwrap().comparison;
+    for aggregate in report
+        .observed_aggregate
+        .as_ref()
+        .unwrap()
+        .iter()
+        .chain(report.placebos.first().unwrap().aggregate.as_ref().unwrap())
+    {
+        assert_eq!(aggregate.max_absolute_mean, None);
+        assert!(aggregate.best_lags_ms.is_empty());
+        assert_eq!(aggregate.lags.len(), 4);
+        assert!(
+            aggregate
+                .lags
+                .iter()
+                .all(|row| row.mean_signed_score.is_none())
+        );
+    }
+}
+
+#[test]
+fn aggregate_schema_rejects_unknown_statistic_and_report_fields() {
+    use glitch_lab::lead_lag::blocked::{
+        AggregateStatistic, BlockDeclaration, DayReport, evaluate_days,
+    };
+
+    let (mut plan, replays) = day_fixture();
+    assert!(
+        evaluate_days(&plan, &replays)
+            .unwrap()
+            .comparison
+            .observed_aggregate
+            .is_none()
+    );
+    plan.comparison.aggregate_statistic = Some(AggregateStatistic::MaxAbsoluteMeanSignedHyV1);
+    let mut declaration = serde_json::to_value(&plan.comparison).unwrap();
+    declaration
+        .as_object_mut()
+        .unwrap()
+        .insert("aggregate_statistic".into(), json!("unknown"));
+    assert!(serde_json::from_value::<BlockDeclaration>(declaration).is_err());
+    let mut encoded = serde_json::to_value(evaluate_days(&plan, &replays).unwrap()).unwrap();
+    assert!(serde_json::from_value::<DayReport>(encoded.clone()).is_ok());
+    encoded
+        .pointer_mut("/comparison/observed_aggregate/0/lags/0")
+        .unwrap()
+        .as_object_mut()
+        .unwrap()
+        .insert("extra".into(), json!(true));
+    assert!(serde_json::from_value::<DayReport>(encoded).is_err());
+}
+
+#[test]
+fn aggregate_retains_ties_and_withholds_grid_max_if_one_lag_is_unmeasured() {
+    use glitch_lab::lead_lag::blocked::{AggregateStatistic, evaluate_blocks};
+
+    let (mut plan, mut replays) = day_fixture();
+    let later_bin = plan.comparison.blocks.last_mut().unwrap();
+    later_bin.start_ms = 600_000;
+    later_bin.end_ms = 1_199_999;
+    let [first, later] = &mut replays;
+    later.request = *later_bin;
+    later.archive = first.archive.clone();
+    let later_quotes = later.quotes.as_mut().unwrap();
+    for quote in later_quotes
+        .btc
+        .iter_mut()
+        .chain(&mut later_quotes.follower)
+    {
+        quote.receipt_ms -= 85_800_000;
+        quote.source_ms -= 85_800_000;
+    }
+
+    // One BTC increment and one follower increment overlap at both lags.
+    for replay in &mut replays {
+        let quotes = replay.quotes.as_mut().unwrap();
+        quotes.btc.truncate(2);
+        quotes.btc.last_mut().unwrap().midpoint = "101".into();
+        quotes.follower.truncate(2);
+    }
+    let comparison = &mut plan.comparison;
+    comparison.aggregate_statistic = Some(AggregateStatistic::MaxAbsoluteMeanSignedHyV1);
+    comparison.estimator.grid.lags_ms = vec![0, 10];
+
+    let aggregate = evaluate_blocks(comparison, &replays)
+        .unwrap()
+        .observed_aggregate
+        .unwrap();
+    for clock in &aggregate {
+        assert_eq!(clock.max_absolute_mean, Some(1.0));
+        assert_eq!(clock.best_lags_ms, [0, 10]);
+    }
+
+    comparison.estimator.grid.lags_ms.push(599_999);
+    let aggregate = evaluate_blocks(comparison, &replays)
+        .unwrap()
+        .observed_aggregate
+        .unwrap();
+    for clock in &aggregate {
+        assert_eq!(clock.max_absolute_mean, None);
+        assert!(clock.best_lags_ms.is_empty());
+        assert_eq!(
+            clock
+                .lags
+                .iter()
+                .map(|row| row.mean_signed_score)
+                .collect::<Vec<_>>(),
+            [Some(1.0), Some(1.0), None]
+        );
+    }
+}

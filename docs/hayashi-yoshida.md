@@ -135,9 +135,8 @@ joins observations from successive bins.
 
 The report includes the observed replay diagnostics and every declared
 order × destination bin × clock × lag result, including unavailable rows.
-It is a descriptive comparison. Exchangeability and an aggregate
-permutation statistic for inference remain unverified. Hyperliquid quotes
-are venue-local proxies for external settlement sources.
+It is a descriptive comparison. Hyperliquid quotes are venue-local proxies
+for external settlement sources.
 
 ## Shuffled-day placebo
 
@@ -156,3 +155,28 @@ every affected lag row. The same binary64 statistical fields and exact
 decimal conversion apply as in the within-capture comparison. The
 placebo is exploratory. Matching the UTC slot leaves differences in
 market regime, archive coverage and recorder clock behavior possible.
+
+
+## Aggregate contrast across complete bins
+
+For either block placebo, declare
+`"aggregate_statistic": "max_absolute_mean_signed_hy_v1"` before reading
+the windows. Omitting the field preserves the per-bin report. The aggregate
+uses the existing normalized HY contrast in each bin. Equal weighting and
+aggregation across bins are study adaptations.
+
+For each declared order (including identity), clock, and lag, take the
+arithmetic mean of the signed bin contrasts at that same lag. Then take the
+largest absolute mean over the declared grid. This treats bins equally and
+requires sign agreement at a common lag for the bin scores to reinforce each
+other. The grid maximum retains all exact nonzero ties in grid order. An
+all-zero grid has a zero maximum and no peak. A lag with an unmeasured bin has
+an unavailable mean, and a grid with any unavailable mean has an unavailable
+maximum. Per-bin outcomes and every lag remain visible.
+
+The signed means and maximum are dimensionless binary64 statistics computed
+from the already checked HY scores. Timestamp, overlap-count and exact decimal
+input handling follow the existing replay. Interpret observed and shuffled
+scores descriptively. Dependence within a capture, differences across days,
+and uneven coverage can invalidate exchangeability. The report gives no
+p-value or significance decision.
