@@ -9,6 +9,7 @@ mod freshness;
 mod http;
 mod markets;
 mod mock;
+mod news;
 mod queue;
 mod research_notes;
 mod sandbox_runner;
@@ -227,6 +228,7 @@ fn main() -> Result<()> {
         queue,
         min_free_bytes: options.min_free_bytes,
         markets: markets::MarketData::from_env(options.mock)?,
+        news: news::LiveNews::from_env(options.mock)?,
         mock: options.mock,
     });
     for index in 0..options.workers {

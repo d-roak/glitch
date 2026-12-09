@@ -93,6 +93,7 @@ fn requests_reject_cross_origin_and_unknown_fields() -> Result<()> {
         queue,
         min_free_bytes: 0,
         markets: None,
+        news: None,
         mock: false,
     };
     let request = |origin: &str, body: &str| {
@@ -163,6 +164,7 @@ fn api_reads_archive_and_noop_cannot_create_coverage() -> Result<()> {
         queue,
         min_free_bytes: 0,
         markets: None,
+        news: None,
         mock: false,
     };
     let get = |path| {
@@ -259,6 +261,7 @@ fn fetched_window_metrics_are_durable_and_report_measured_values() -> Result<()>
         queue,
         min_free_bytes: 0,
         markets: None,
+        news: None,
         mock: false,
     };
     let (code, body) = api.respond(
@@ -313,6 +316,7 @@ fn feed_detail_exposes_measured_history_independent_of_coverage_period() -> Resu
         queue,
         min_free_bytes: 0,
         markets: None,
+        news: None,
         mock: false,
     };
     let get = |path| {
@@ -430,6 +434,7 @@ fn coinbase_runner_resumes_and_counts_empty_windows_without_inventing_candles() 
         queue: Queue::new(Connection::open_in_memory()?)?,
         min_free_bytes: 0,
         markets: None,
+        news: None,
         mock: false,
     };
     let period = Period::parse("2024-02")?;
@@ -522,6 +527,7 @@ fn coinbase_runner_rejects_bad_rows_and_enforces_storage_limits() -> Result<()> 
             queue: Queue::new(Connection::open(&database)?)?,
             min_free_bytes: floor,
             markets: None,
+            news: None,
             mock: false,
         };
         let period = Period::parse("2024-02")?;
@@ -651,6 +657,7 @@ fn scheduled_jobs_respect_offset_disk_and_session_and_list_metadata() -> Result<
         queue: Queue::new(Connection::open_in_memory()?)?,
         min_free_bytes: 0,
         markets: None,
+        news: None,
         mock: false,
     };
     let close = (date("2024-02-01")? + 5) * 60_000;
@@ -810,6 +817,7 @@ fn user_feed_lifecycle_preserves_sync_evidence() -> Result<()> {
         queue: Queue::new(Connection::open(&database)?)?,
         min_free_bytes: 0,
         markets: None,
+        news: None,
         mock: false,
     };
     let request = |method: &str, path: &str, origin: &str, body: &[u8]| {
@@ -999,6 +1007,7 @@ fn binance_registry_migrates_and_preserves_sync_evidence() -> Result<()> {
         queue: Queue::new(db)?,
         min_free_bytes: 0,
         markets: None,
+        news: None,
         mock: false,
     };
     let legacy = api.queue.user_feeds()?;
@@ -1110,6 +1119,7 @@ fn cancel_api_stops_queued_jobs_and_requests_running_cancellation() -> Result<()
         queue: Queue::new(Connection::open_in_memory()?)?,
         min_free_bytes: 0,
         markets: None,
+        news: None,
         mock: false,
     };
     let period = Period::parse("2024-02")?;
@@ -1347,6 +1357,7 @@ fn mock_feeds_use_provider_parsers_and_read_api_over_inclusive_ranges() -> Resul
         queue: Queue::new(Connection::open(&database)?)?,
         min_free_bytes: 0,
         markets: None,
+        news: None,
         mock: true,
     };
     let request = |method: &str, path: &str, body: &[u8]| {
@@ -1447,6 +1458,7 @@ fn running_cancellation_keeps_completed_page_and_prevents_next_fetch() -> Result
         queue: Queue::new(Connection::open_in_memory()?)?,
         min_free_bytes: 0,
         markets: None,
+        news: None,
         mock: false,
     };
     let id = api
@@ -1482,6 +1494,7 @@ fn mock_connectors_parse_test_and_sync_through_the_dashboard_api() -> Result<()>
         queue: Queue::new(db)?,
         min_free_bytes: 0,
         markets: None,
+        news: None,
         mock: true,
     };
     let request = |method: &str, path: &str, body: &[u8]| {
@@ -1759,6 +1772,7 @@ fn live_and_archive_routes_keep_following_and_backfills_independent() -> Result<
         queue: Queue::new(Connection::open_in_memory()?)?,
         min_free_bytes: 0,
         markets: None,
+        news: None,
         mock: true,
     };
     let get = |path| api.respond(&format!("GET {path} HTTP/1.1\r\nHost: local"), b"", "local");
@@ -1868,6 +1882,7 @@ fn create_feed_batch_rolls_back_invalid_conflicting_and_over_capacity_requests()
         queue: Queue::new(Connection::open(temp.path().join("jobs.sqlite3"))?)?,
         min_free_bytes: 0,
         markets: None,
+        news: None,
         mock: false,
     };
     let create = |body: serde_json::Value| -> Result<u16> {
@@ -1935,6 +1950,7 @@ fn evm_quote_fixture_requires_mock_mode_and_authorized_origin() -> Result<()> {
         min_free_bytes: 0,
         mock: false,
         markets: None,
+        news: None,
     };
     let get = |api: &Api, origin| {
         api.respond(
@@ -1996,6 +2012,7 @@ fn managed_binance_mark_funding_and_mock_follow_work_through_dashboard() -> Resu
         queue: Queue::new(Connection::open_in_memory()?)?,
         min_free_bytes: 0,
         markets: None,
+        news: None,
         mock: true,
     };
     let request = |method: &str, path: &str, data: serde_json::Value| -> Result<_> {

@@ -23,6 +23,7 @@ import { AssetClassFilter } from "./asset-class-filter"
 import { matchesAssetClass, type AssetClassSelection } from "@/lib/asset-class"
 
 const CompaniesPage = lazy(() => import("./markets/companies-page").then(module => ({ default: module.CompaniesPage })))
+const NewsPage = lazy(() => import("./markets/news-page").then(module => ({ default: module.NewsPage })))
 const MarketsPage = lazy(() => import("./markets/markets-page").then(module => ({ default: module.MarketsPage })))
 const SystemPage = lazy(() => import("./system-page").then(module => ({ default: module.SystemPage })))
 const StrategiesPage = lazy(() => import("./strategies-page").then(module => ({ default: module.StrategiesPage })))
@@ -191,7 +192,7 @@ export default function App() {
               : study ? <Suspense fallback={<Skeleton className="h-64 w-full" />}><StudyPage key={study} id={study} params={params} navigate={navigate} /></Suspense>
               : strategy !== undefined ? <Suspense fallback={<Skeleton className="h-64 w-full" />}><StrategiesPage id={strategy} params={params} navigate={navigate} /></Suspense>
               : companies ? <Suspense fallback={<Skeleton className="h-64 w-full" />}><CompaniesPage key={path} id={companies[1] ?? null} /></Suspense>
-              : marketPlaceholder ? <p className="text-sm text-muted-foreground">No crypto {marketPlaceholder === "News" ? "news" : "company profiles"} available.</p>
+              : marketPlaceholder === "News" ? <Suspense fallback={<Skeleton className="h-64 w-full" />}><NewsPage params={params} navigate={navigate} /></Suspense>
               : markets ? <Suspense fallback={<Skeleton className="h-64 w-full" />}><MarketsPage route={markets} navigate={navigate} /></Suspense>
               : quality ? <Suspense fallback={<Skeleton className="h-64 w-full" />}><LabPage path="/series-quality" /></Suspense> : <>
             {snapshot && !jobsPage && <AssetClassFilter value={assetClass} onChange={setAssetClass} />}

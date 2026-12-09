@@ -123,3 +123,24 @@ The directory is informational. Equity tickers are profile identifiers.
   returns the profile, related venue references and up to five recent articles
   from the News API's company filter. `recent_news: null` means the News API was
   unavailable. Venue data availability follows the dashboard's market configuration.
+
+## Crypto news
+
+Open `/markets/news` for headline search, asset and company filters, and source
+health. The mock feeds service replays local RSS and Atom files through the same
+parser as the live collector. Mock headlines are labeled and link to example
+domains.
+
+Live news is opt-in. Set `GLITCH_NEWS_CONFIG` to an operator copy of
+`config/news-sources.toml`, review the linked publisher terms, and enable only
+the intended sources. The service polls enabled sources every 15 minutes using
+conditional HTTPS requests. It refuses redirects and uses public IPv4 publisher
+addresses. It stops each polling cycle at the first HTTP 429 and honors the
+shared cooldown. Publisher article pages are opened only by the reader.
+
+The process keeps up to 200 recent headlines per source for 14 days. The cache
+rebuilds at restart. Publisher HTML, article bodies, and credentials are excluded
+from the cache. Assets are tagged against the crypto alias list. Company filters tag a short static
+list of Companies catalog IDs (`coinbase`, `kraken`); other catalog companies
+show no articles until the list is extended. News and company profiles cover
+crypto only. RWA market data and research are in scope independently.
