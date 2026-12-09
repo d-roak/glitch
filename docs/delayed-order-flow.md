@@ -230,3 +230,28 @@ binary64 values and retain the OFI approximation flag.
 Use those indices to match delayed queue calls, labels and baseline
 probabilities. The prepared features contain no labels, probabilities or
 scores.
+
+## Pair held-out forecasts with their controls
+
+Call `OrderFlowReplayRow::forecast_input` with an optional label and
+decision-time executable baseline from a separately verified source.
+Pass one input per frozen decision, including unavailable rows, to
+`StudyDeclaration::order_flow_forecasts` with the declared cell and
+explicit label source. Use `hyperliquid_proxy` for perpetual-derived labels
+and `synthetic` for fixture labels.
+
+Each supplied target must match the decision timestamp. The executable
+baseline timestamp must equal the decision, and the label must close after
+the decision and within the frozen horizon. The queue observation must come
+from at or before the delayed cutoff and meet the declared quote gap bound.
+Use the same fee-inclusive executable probability as the prior for the
+challenger's log-odds shift. The prior and resulting probability are
+dimensionless binary64 values.
+
+A paired row carries the forecast, label, executable control, matched queue
+call and approximation flag. A covered queue abstention can be scored.
+An absent queue observation, target or feature yields an explicit census
+slot at the original test index. Numeric errors and failed PCA fits stay
+visible. These rows are inputs to paired scoring. The API checks alignment
+and chronology. A future runner must verify label and baseline provenance,
+bind the evaluator code, and record inference and ledger results.

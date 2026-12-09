@@ -7,7 +7,10 @@ use glitch_collect::ticks::{
     order_flow::{self, Features, FlowRequest, replay_order_flow_batch},
 };
 
-use glitch_lab::study::{FeatureKind, OrderFlowInput, StudyDeclaration};
+pub use glitch_lab::study::OrderFlowQueueProbe as QueueProbe;
+use glitch_lab::study::{
+    FeatureKind, OrderFlowForecastInput, OrderFlowInput, OrderFlowTarget, StudyDeclaration,
+};
 
 #[derive(Debug, thiserror::Error)]
 pub enum OrderFlowReplayError {
@@ -19,32 +22,22 @@ pub enum OrderFlowReplayError {
     Replay(#[from] order_flow::Error),
 }
 
-/// Queue-probe result from the qualified BBO at the delayed cutoff.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct QueueProbe {
-    pub received_ms: u64,
-    /// `Some(true)` calls up, `Some(false)` calls down, and `None` abstains.
-    pub call: Option<bool>,
-}
-
-impl QueueProbe {
-    fn from_bbo(features: &Features<1>) -> Self {
-        let snapshot = &features.cutoff_snapshot;
-        let [bid] = &snapshot.book.bids;
-        let [ask] = &snapshot.book.asks;
-        // For positive sizes, (bid - ask) / (bid + ask) >= 0.6 iff bid >= 4 ask.
-        // The symmetric down condition also includes its threshold.
-        let call = if bid.size >= &ask.size * 4u64 {
-            Some(true)
-        } else if ask.size >= &bid.size * 4u64 {
-            Some(false)
-        } else {
-            None
-        };
-        Self {
-            received_ms: snapshot.receipt_ms,
-            call,
-        }
+fn queue_probe_from_bbo(features: &Features<1>) -> QueueProbe {
+    let snapshot = &features.cutoff_snapshot;
+    let [bid] = &snapshot.book.bids;
+    let [ask] = &snapshot.book.asks;
+    // For positive sizes, (bid - ask) / (bid + ask) >= 0.6 iff bid >= 4 ask.
+    // The symmetric down condition also includes its threshold.
+    let call = if bid.size >= &ask.size * 4u64 {
+        Some(true)
+    } else if ask.size >= &bid.size * 4u64 {
+        Some(false)
+    } else {
+        None
+    };
+    QueueProbe {
+        received_ms: snapshot.receipt_ms,
+        call,
     }
 }
 
@@ -58,6 +51,15 @@ pub struct OrderFlowReplayRow {
 }
 
 impl OrderFlowReplayRow {
+    /// Attach an optional caller-verified label and executable baseline to the replay row.
+    pub fn forecast_input(&self, target: Option<OrderFlowTarget>) -> OrderFlowForecastInput<'_> {
+        OrderFlowForecastInput {
+            flow: self.feature_input(),
+            queue_probe: self.queue_probe,
+            target,
+        }
+    }
+
     /// Borrow the exact inputs used by the Lab fold feature preparer.
     pub fn feature_input(&self) -> OrderFlowInput<'_> {
         OrderFlowInput {
@@ -118,7 +120,7 @@ pub fn replay_order_flow_archive(
         .into_iter()
         .map(|row| OrderFlowReplayRow {
             decision_ms: row.decision_ms,
-            queue_probe: row.features.as_ref().map(QueueProbe::from_bbo),
+            queue_probe: row.features.as_ref().map(queue_probe_from_bbo),
             bbo: row.features,
             fast_book: None,
         })

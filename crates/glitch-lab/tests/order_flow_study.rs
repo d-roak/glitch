@@ -338,3 +338,163 @@ fn fixed_features_keep_invalid_and_missing_inputs_distinct() {
         assert!(matches!(last.as_slice(), [Ok(None)]));
     }
 }
+
+#[test]
+fn forecast_rows_pair_on_the_frozen_schedule_and_keep_unavailable_decisions() -> Result<(), String>
+{
+    use glitch_data::tick::order_flow::OrderFlow;
+    use glitch_lab::study::{
+        OrderFlowForecastError, OrderFlowForecastInput, OrderFlowForecastSlot, OrderFlowInput,
+        OrderFlowQueueProbe, OrderFlowTarget,
+    };
+    use glitch_stats::scoring::LabelSource;
+
+    let decisions = [100000, 700000, 1300000, 1400000, 1500000, 1900000];
+    let study = StudyDeclaration::from_toml(&with_replay(
+        STUDY,
+        &"a".repeat(64),
+        &format!("{decisions:?}"),
+    ))
+    .unwrap();
+    let cell = study
+        .cells()
+        .iter()
+        .find(|cell| cell["feature"] == "bbo_ofi" && cell["direction"] == "continuation")
+        .unwrap();
+    let book = OrderFlow {
+        approximate: true,
+        normalized_numerators: [1.into()],
+        depth_denominator: 2.into(),
+    };
+    let mut inputs = decisions.map(|decision_ms| OrderFlowForecastInput {
+        flow: OrderFlowInput {
+            decision_ms,
+            bbo: Some(&book),
+            trades: None,
+            fast_book: None,
+        },
+        queue_probe: Some(OrderFlowQueueProbe {
+            received_ms: decision_ms - 1250,
+            call: None,
+        }),
+        target: Some(OrderFlowTarget {
+            decision_ms,
+            event_id: decision_ms.to_string(),
+            slot_start_ms: decision_ms,
+            slot_end_ms: decision_ms + 300000,
+            baseline_at_ms: decision_ms,
+            executable_baseline: 0.6,
+            outcome: true,
+        }),
+    });
+    let [
+        _train_a,
+        _train_b,
+        paired,
+        missing_queue,
+        missing_target,
+        missing_feature,
+    ] = &mut inputs;
+    paired.queue_probe.as_mut().unwrap().call = Some(false);
+    missing_queue.queue_probe = None;
+    missing_target.target = None;
+    missing_feature.flow.bbo = None;
+
+    let folds = study
+        .order_flow_forecasts(cell, LabelSource::HyperliquidProxy, &inputs)
+        .unwrap();
+    let first = folds.first().unwrap().rows.as_ref().unwrap();
+    let [
+        OrderFlowForecastSlot::Paired(row),
+        OrderFlowForecastSlot::MissingQueue,
+        OrderFlowForecastSlot::MissingTarget,
+    ] = first.as_slice()
+    else {
+        return Err(format!("unexpected held-out census: {first:?}"));
+    };
+    assert_eq!(row.forecast.label_source, LabelSource::HyperliquidProxy);
+    assert_eq!(row.forecast.decision_at_ms, 1300000);
+    assert_eq!(row.forecast.baseline_at_ms, 1300000);
+    assert_eq!(
+        row.forecast.executable_baseline.to_bits(),
+        0.6_f64.to_bits()
+    );
+    assert_eq!(
+        row.forecast.model.to_bits(),
+        study
+            .order_flow_variant(cell)
+            .unwrap()
+            .1
+            .forecast(0.6, 0.5)
+            .unwrap()
+            .to_bits()
+    );
+    assert_eq!(row.queue_call, Some(false));
+    assert!(row.approximate);
+    assert!(matches!(
+        folds.last().unwrap().rows.as_ref().unwrap().as_slice(),
+        [OrderFlowForecastSlot::MissingFeature]
+    ));
+
+    let [_, _, paired, ..] = &mut inputs;
+    paired.queue_probe.as_mut().unwrap().call = None;
+    let valid_target = paired.target.clone().unwrap();
+    let mut unknown_field = serde_json::to_value(&valid_target).unwrap();
+    unknown_field
+        .as_object_mut()
+        .unwrap()
+        .insert("extra".into(), true.into());
+    assert!(serde_json::from_value::<OrderFlowTarget>(unknown_field).is_err());
+    for target in [
+        OrderFlowTarget {
+            decision_ms: 1400000,
+            ..valid_target.clone()
+        },
+        OrderFlowTarget {
+            baseline_at_ms: 1300001,
+            ..valid_target.clone()
+        },
+        OrderFlowTarget {
+            slot_end_ms: 1600001,
+            ..valid_target.clone()
+        },
+        OrderFlowTarget {
+            slot_end_ms: 1300000,
+            ..valid_target.clone()
+        },
+        OrderFlowTarget {
+            executable_baseline: "NaN".parse().unwrap(),
+            ..valid_target.clone()
+        },
+    ] {
+        let [_, _, paired, ..] = &mut inputs;
+        paired.target = Some(target);
+        assert!(matches!(
+            study.order_flow_forecasts(cell, LabelSource::HyperliquidProxy, &inputs),
+            Err(OrderFlowForecastError::InvalidTarget { index: 2 })
+        ));
+    }
+    let [_, _, paired, ..] = &mut inputs;
+    paired.target = Some(valid_target);
+    paired.queue_probe.as_mut().unwrap().received_ms += 1;
+    assert!(matches!(
+        study.order_flow_forecasts(cell, LabelSource::HyperliquidProxy, &inputs),
+        Err(OrderFlowForecastError::InvalidQueue { index: 2 })
+    ));
+    let [_, _, paired, ..] = &mut inputs;
+    paired.queue_probe.as_mut().unwrap().received_ms -= 2002;
+    assert!(matches!(
+        study.order_flow_forecasts(cell, LabelSource::HyperliquidProxy, &inputs),
+        Err(OrderFlowForecastError::InvalidQueue { index: 2 })
+    ));
+    let [_, _, paired, ..] = &mut inputs;
+    paired.queue_probe.as_mut().unwrap().received_ms += 2001;
+    let folds = study
+        .order_flow_forecasts(cell, LabelSource::HyperliquidProxy, &inputs)
+        .unwrap();
+    assert!(matches!(
+        folds.first().unwrap().rows.as_ref().unwrap().first().unwrap(),
+        OrderFlowForecastSlot::Paired(row) if row.queue_call.is_none()
+    ));
+    Ok(())
+}
