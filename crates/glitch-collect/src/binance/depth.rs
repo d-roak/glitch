@@ -194,9 +194,13 @@ impl Depth {
         let bids = state.bids.iter().rev().take(self.depth);
         let asks = state.asks.iter().take(self.depth);
         if state.bid_boundary.is_some_and(|edge| {
-            bids.clone().last().is_none_or(|(p, _)| *p < edge) || state.bids.len() < self.depth
+            bids.clone()
+                .nth(self.depth - 1)
+                .is_none_or(|(p, _)| *p < edge)
         }) || state.ask_boundary.is_some_and(|edge| {
-            asks.clone().last().is_none_or(|(p, _)| *p > edge) || state.asks.len() < self.depth
+            asks.clone()
+                .nth(self.depth - 1)
+                .is_none_or(|(p, _)| *p > edge)
         }) {
             return Err(Gap::SnapshotBoundary);
         }
