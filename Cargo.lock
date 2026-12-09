@@ -499,9 +499,14 @@ name = "glitch-cli"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "flate2",
+ "glitch-canon",
  "glitch-collect",
  "glitch-engine",
  "glitch-exec-hl",
+ "glitch-lab",
+ "glitch-stats",
+ "glitch-store",
  "libc",
  "serde",
  "serde_json",

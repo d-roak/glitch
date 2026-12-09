@@ -762,3 +762,28 @@ fn archive_flow_batch_rejects_bad_schedules_and_verifies_past_final_cutoff() {
     write_archive(dir.path(), &records, 2);
     assert!(replay_order_flow_batch::<1>(dir.path(), &[request]).is_err());
 }
+
+#[cfg(unix)]
+#[test]
+fn archive_identity_refuses_linked_metadata() {
+    let dir = tempfile::tempdir().unwrap();
+    write_archive(dir.path(), &format!("{PONG}\n"), 1);
+    let summary = dir.path().join("summary.json");
+    let target = dir.path().join("linked-summary.json");
+    let declaration_hash = glitch_canon::sha256_file(dir.path().join("declaration.json")).unwrap();
+    let summary_hash = glitch_canon::sha256_file(&summary).unwrap();
+    glitch_collect::ticks::verify_archive_identity(dir.path(), &declaration_hash, &summary_hash)
+        .unwrap();
+    fs::rename(&summary, &target).unwrap();
+    std::os::unix::fs::symlink(&target, &summary).unwrap();
+    let error = glitch_collect::ticks::verify_archive_identity(
+        dir.path(),
+        &declaration_hash,
+        &summary_hash,
+    )
+    .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "archive files must be regular files without symlinks"
+    );
+}

@@ -198,3 +198,56 @@ makes the permutation unavailable. The report keeps the expected and matched
 row counts and the walk-forward scores that could be computed. It never
 compresses the grid across gaps. The diagnostic uses Hyperliquid midpoint
 labels. It does not evaluate profitability or contract settlement.
+
+### Record declared variants in Lab
+
+Run the Rust operator CLI against a finalized local archive.
+
+```bash
+cargo run --locked --offline -p glitch-cli -- queue-imbalance \
+  --plan plan.json --capture /path/to/capture \
+  --registry registry.sqlite3 --artifacts artifacts
+```
+
+Prepare the version-1 JSON
+plan before evaluating any variant. Set `archive_declaration_sha256` and
+`archive_summary_sha256` to the SHA-256 digests of the capture's
+`declaration.json` and `summary.json`. Set `variants` to the ordered list
+of all grid points. Each entry supplies a complete `sampling`, `logistic`,
+and `permutation` plan. For example, this variant declares a sparse panel
+that will retain its coverage and mark the permutation unavailable.
+
+```json
+{
+  "sampling": {
+    "coin": "BTC", "channel": "bbo", "trigger_ms": [599000, 600000],
+    "delay_ms": 1000, "horizon_ms": 30000,
+    "max_age_ms": 1000, "max_gap_ms": 2000, "max_clock_skew_ms": 100
+  },
+  "logistic": {"imbalance_edges": ["0"], "spread_edges": ["1"]},
+  "permutation": {
+    "trial_id": "btc-bbo-30s", "score_unit": "brier_gain_ppb",
+    "seed": 1, "draws": 1000, "alpha_ppm": 50000,
+    "first_bar_ms": 600000, "bar_ms": 1000, "rows_per_block": 120,
+    "label_horizon_ms": 30000, "mode": "within_utc_day",
+    "matching": {"kind": "unrestricted"}
+  }
+}
+```
+
+The example uses offsets near the Unix epoch. Use actual UTC receipt and
+feature times for a real archive. The command freezes the full plan and hash
+of the evaluator executable in the artifact store before evaluation. The
+canonical Lab declaration references that manifest in its study ID. Each cell
+contains a variant hash. The snapshot printed to stdout links every outcome
+to a stored report or failure reason by SHA-256. A `scored` trial has an
+available permutation result. An `unavailable` trial retains its fold scores
+and counts even when the permutation panel is incomplete. A `failed` trial
+retains a capture or evaluator error.
+
+Keep the registry and artifact directory together. Reuse the same plan and
+executable to resume pending cells after interruption. Terminal results are
+immutable. If an operator input error requires a retry, preserve the original
+study and declare the corrected run separately. Plans evaluated on inspected
+recordings are exploratory. Use new recordings and a predeclared measured
+delay for prospective evidence.
