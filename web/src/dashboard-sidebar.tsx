@@ -1,7 +1,7 @@
 import { useState, type MouseEvent } from "react"
-import { Activity, ChartCandlestick, ChevronRight, Container, Database, FileCode } from "lucide-react"
+import { Activity, BookOpen, ChartCandlestick, ChevronRight, Container, Database, FileCode } from "lucide-react"
 import {
-  Sidebar, SidebarContent, SidebarGroup, SidebarHeader, SidebarMenu, SidebarMenuButton,
+  Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarHeader, SidebarMenu, SidebarMenuButton,
   SidebarMenuItem, SidebarMenuSub, SidebarMenuSubButton, SidebarMenuSubItem, useSidebar,
 } from "@/components/ui/sidebar"
 import { dataPages } from "@/lib/dashboard-routes"
@@ -76,5 +76,12 @@ export function DashboardSidebar({ active, navigate }: {
         </SidebarMenu>
       </SidebarGroup>
     </SidebarContent>
+    <SidebarFooter>
+      <SidebarMenu>
+        <SidebarMenuItem><SidebarMenuButton asChild>
+          <a href="/docs/"><BookOpen /><span>Docs</span></a>
+        </SidebarMenuButton></SidebarMenuItem>
+      </SidebarMenu>
+    </SidebarFooter>
   </Sidebar>
 }

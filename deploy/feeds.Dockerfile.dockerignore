@@ -13,6 +13,12 @@ web/dist/
 web/.env*
 !config/
 !config/data-feeds.toml
+!config/companies.toml
+!docs/
+!docs/guide/
+!docs/guide/**
+!.github/
+!.github/docs-content.json
 !deploy/
 !deploy/feeds-entrypoint.sh
 !deploy/lab-entrypoint.sh
