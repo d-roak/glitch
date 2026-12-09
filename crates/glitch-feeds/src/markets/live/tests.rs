@@ -278,7 +278,7 @@ fn live_stats_report_venue_volume_with_receipt_time_and_expire() -> Result<()> {
     let path = "/api/markets/BTC-USD/venues/coinbase/stats";
     let view = |now| market.route(path, "", now).map(|(_, response)| response);
     assert_eq!(view(START)?["volume_24h"], json!({"status": "missing"}));
-    assert_eq!(market.route(path, "window=24h", START)?.0, 400);
+    assert_eq!(market.route(path, "window=1m", START)?.0, 400);
 
     let mut cache = market.stats.write().map_err(|_| "test stats lock")?;
     Stats::parse(br#"{"volume":"0"}"#, START)?.record(&mut cache)?;
@@ -395,5 +395,56 @@ fn live_trade_history_deduplicates_visible_pages_by_trade_id() -> Result<()> {
     let (_, expired) = market.route(path, query, START + 6 * MINUTE + 1)?;
     assert_eq!(expired["status"], "missing");
     assert!(ids(expired)?.is_empty());
+    Ok(())
+}
+
+#[test]
+fn live_volume_history_preserves_gaps_and_receipt_times() -> Result<()> {
+    let market = LiveMarkets::new(parse_fee("10")?);
+    let path = "/api/markets/BTC-USD/venues/coinbase/stats";
+    let mut cache = market.stats.write().map_err(|_| "test stats lock")?;
+    for (offset, payload) in [
+        (1, br#"{"volume":"1"}"#),
+        (2, br#"{"volume":"0"}"#),
+        (2 * MINUTE + 3, br#"{"volume":"7"}"#),
+    ] {
+        Stats::parse(payload, START + offset)?.record(&mut cache)?;
+    }
+    drop(cache);
+
+    let (_, history) = market.route(path, "window=5m", START + 2 * MINUTE + 3)?;
+    assert_eq!(history.get("mock"), Some(&json!(false)));
+    assert_eq!(
+        history.pointer("/points/2"),
+        Some(&json!({"sample_time_ms": START, "volume_24h": {
+            "status": "ok", "value": "0", "unit": "BTC", "time_basis": "receipt",
+            "source_time_ms": START + 2,
+        }}))
+    );
+    assert_eq!(
+        history.pointer("/points/3"),
+        Some(&json!({"sample_time_ms": START + MINUTE, "volume_24h": {"status": "missing"}}))
+    );
+    assert_eq!(
+        history.pointer("/points/4/volume_24h/value"),
+        Some(&json!("7"))
+    );
+
+    let (_, before_receipt) = market.route(path, "window=5m", START + 2 * MINUTE + 2)?;
+    assert_eq!(
+        before_receipt.pointer("/points/4/volume_24h"),
+        Some(&json!({"status": "missing"}))
+    );
+    let (_, expired) = market.route(path, "window=24h", START + RETENTION + 3 * MINUTE)?;
+    let points = expired
+        .get("points")
+        .and_then(Value::as_array)
+        .ok_or("missing points")?;
+    assert_eq!(points.len(), 1_440);
+    assert!(
+        points
+            .iter()
+            .all(|point| { point.pointer("/volume_24h/status") == Some(&json!("missing")) })
+    );
     Ok(())
 }

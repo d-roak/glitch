@@ -217,3 +217,18 @@ The in-memory cache retains at most 1,440 pages received in the trailing
 time. Sampled history has collection gaps because the upstream endpoint
 returns only a recent page at each poll. The history query makes no additional
 upstream requests and does not change the default latest-page response.
+
+The live stats route accepts `window=5m|15m|1h|4h|24h` to return the
+sampled `volume_24h` series. The response includes `window_ms`,
+`sample_interval_ms` and ascending `points` with `sample_time_ms` at each UTC
+minute boundary, including the current minute. Each point has a `volume_24h`
+object with the same fields as the latest-value response. Its
+`source_time_ms` is the actual receipt time. The newest accepted observation
+wins within a minute. Minutes without a sample report `missing`, with no
+value or source time. An observed zero is a valid sample.
+
+The history shares the existing in-memory polling cache and starts empty
+on restart. It contains at most 1,440 returned minute buckets. Each observed
+value is the upstream trailing 24-hour volume at receipt time. These values
+overlap and cannot be summed to calculate volume over the selected window.
+The request does not trigger an upstream call.
