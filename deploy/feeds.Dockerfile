@@ -27,7 +27,7 @@ COPY web ./
 RUN pnpm run build
 COPY AGENTS.md Cargo.toml compose.yaml justfile rust-toolchain.toml /src/
 COPY crates /src/crates
-COPY config/data-feeds.toml /src/config/data-feeds.toml
+COPY config/data-feeds.toml config/companies.toml config/news-sources.toml /src/config/
 COPY deploy /src/deploy
 COPY docs /src/docs
 COPY python /src/python
