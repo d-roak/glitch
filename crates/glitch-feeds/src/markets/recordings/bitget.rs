@@ -11,6 +11,8 @@ use serde_json::value::RawValue;
 
 use super::*;
 
+pub(crate) mod live;
+
 const MAX_FRAME: u64 = 256 * 1024;
 const MAX_LEVELS: usize = 1_000;
 const MAX_TRADES: usize = 512;
@@ -217,6 +219,20 @@ fn top(book: &[(Dec, Dec)], depth: usize) -> Vec<WireLevel> {
         .collect()
 }
 
+fn session(instrument: &str, depth: usize) -> Session<'_> {
+    let (symbol, product) = instrument
+        .strip_suffix("-PERP")
+        .map_or((instrument, "spot"), |symbol| (symbol, "usdt-futures"));
+    Session {
+        symbol,
+        product,
+        depth: depth,
+        sequence: None,
+        bids: Vec::new(),
+        asks: Vec::new(),
+    }
+}
+
 pub(crate) fn import(
     root: &Path,
     sources: &Sources,
@@ -227,17 +243,7 @@ pub(crate) fn import(
     if !sources.supports("bitget", instrument) {
         return Err("unknown Bitget recording instrument".into());
     }
-    let (symbol, product) = instrument
-        .strip_suffix("-PERP")
-        .map_or((instrument, "spot"), |symbol| (symbol, "usdt-futures"));
-    let mut session = Session {
-        symbol,
-        product,
-        depth: sources.recording.depth,
-        sequence: None,
-        bids: Vec::new(),
-        asks: Vec::new(),
-    };
+    let mut session = session(instrument, sources.recording.depth);
     let mut batch = Vec::new();
     let mut line = Vec::new();
     let mut last_receipt = None;

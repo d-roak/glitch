@@ -23,7 +23,10 @@ serde_json = { version = "1", features = ["raw_value"] }
 toml = { version = "1.1", default-features = false, features = ["parse", "serde"] }
 
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls"] }
-tokio = { version = "1", features = ["net", "rt"] }
+tokio = { version = "1", features = ["macros", "net", "rt", "signal", "time"] }
+tokio-websockets = { version = "0.13.3", features = ["aws_lc_rs", "client", "getrandom", "rustls-platform-verifier", "rustls-tls12"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink"] }
+fastrand = "2"
 tempfile = "3"
 thiserror = "2"
 url = "2"
@@ -31,4 +34,5 @@ time = { version = "0.3.55", default-features = false, features = ["parsing"] }
 quick-xml = "0.41.0"
 
 [dev-dependencies]
+tokio-websockets = { version = "0.13.3", features = ["server"] }
 flate2 = "1.1"

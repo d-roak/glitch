@@ -498,6 +498,7 @@ pAMM routes on mock fixtures.
 
 ## Bitget v3 protocol references
 
+[Bitget v3 connection and limits](https://www.bitget.com/docs/uta/quick-start#websocket) ·
 [Bitget v3 depth](https://www.bitget.com/docs/uta/websocket/public/Order-Book-Channel) ·
 [Bitget v3 trades](https://www.bitget.com/docs/uta/websocket/public/New-Trades-Channel) ·
 [Bitget v3 changelog](https://www.bitget.com/legacy-docs/uta/changelog)
