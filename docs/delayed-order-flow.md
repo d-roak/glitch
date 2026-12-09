@@ -91,9 +91,8 @@ ratios, covariance, eigenvectors, weights and integrated score are statistical
 floats. Prices, sizes and depth aggregation remain decimal. Projection preserves
 the snapshot approximation flag.
 
-A frozen declaration, complete trial ledger and prospective comparison against
-the no-signal and top-of-book controls using purged validation and blocked
-permutation remain open. Treat inspected ticks as exploratory and any
+A prospective comparison using purged validation and blocked permutation
+remains open. Treat inspected ticks as exploratory and any
 Hyperliquid price labels as settlement proxies. The Polymarket adapter needs
 ground-truth signed fills and an archive.
 
@@ -124,5 +123,35 @@ mean difference is challenger loss minus control loss. Each comparison
 reports the existing one-sided 95% HAC and block-bootstrap upper bounds and
 inherits the gate's minimum day and block coverage requirements. A paired
 proxy comparison remains proxy evidence. The forecast transform and controls
-have deterministic fixture coverage. A frozen prospective run and its trial
-ledger are still pending.
+have deterministic fixture coverage. A prospective run is still pending.
+
+## Freeze the trial grid
+
+Use the optional `[order_flow]` section of the Lab study declaration to freeze
+one Hyperliquid market, receipt window, label horizon, measured latency,
+total delay, quote gap, source age, clock divergence and haircut. The haircut
+is stored in integer basis points of the dimensionless multiplier and is
+converted to binary64 when resolving a challenger. The delay must cover the
+one-second probe convention plus the measured latency.
+
+Declare `feature` and `direction` as trial axes. The supported features are
+`bbo_ofi`, `trade_flow` and `integrated_ofi`. Directions are
+`continuation` and `reversal`. The top-level `delays` array must be empty
+because the study uses one delay. Declare the `executable`, `no_signal` and
+`queue_probe` controls and select `purged_walk_forward`. The validation
+maximum label horizon must equal the declared horizon, and its embargo must
+cover that horizon in whole 10-minute units. See the [synthetic declaration
+fixture](../crates/glitch-lab/tests/order_flow_study.rs) for an example.
+
+The canonical declaration digest covers the settings and grid. Open the Lab
+`TrialLedger` with that declaration before evaluation to store the exact
+declaration artifact. Resolve variants through
+`StudyDeclaration::order_flow_variant` and record one outcome for every cell.
+An export with missing cells fails and leaves a ledger entry. Rejected,
+failed, unavailable and untestable cells all count toward completion.
+
+The declaration and ledger cover the study plan and variant outcomes. The
+archive runner must still bind code and data provenance, enforce the frozen
+settings when constructing replay and scoring requests, apply time-bin
+purging and blocked permutation, and retain every split result. No market
+observations or scores were used to choose the synthetic fixture values.

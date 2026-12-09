@@ -7,6 +7,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::splitter::{NamedSplitter, SplitError, SplitPlan, SplitWindow, Splitter};
 
+mod order_flow;
+
+pub use order_flow::{FeatureKind, OrderFlowStudy};
+
 pub type Cell = BTreeMap<String, String>;
 
 #[derive(Debug, thiserror::Error)]
@@ -45,6 +49,8 @@ pub enum StudyError {
     MissingValidation,
     #[error("validation configuration requires a label-based splitter")]
     UnexpectedValidation,
+    #[error("invalid order-flow settings, controls, validation plan, or trial cell")]
+    OrderFlow,
     #[error(transparent)]
     Validation(#[from] validation::Error),
 }
@@ -66,6 +72,8 @@ struct Fields {
     thresholds: BTreeMap<String, String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     gate: Option<crate::gate::Declaration>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    order_flow: Option<OrderFlowStudy>,
     #[serde(default)]
     grid: BTreeMap<String, Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -253,6 +261,28 @@ impl StudyDeclaration {
                 validate_values("supplemental value", [value])?;
             }
         }
+        if let Some(flow) = &fields.order_flow {
+            let valid_split = fields.splitter == "purged_walk_forward"
+                && fields.validation.is_some_and(|config| {
+                    config.max_label_horizon_ms == flow.horizon_ms()
+                        && config
+                            .embargo_ms
+                            .is_multiple_of(order_flow::EMBARGO_UNIT_MS)
+                });
+            let valid_controls = fields.controls.len() == order_flow::CONTROLS.len()
+                && fields
+                    .controls
+                    .iter()
+                    .all(|control| order_flow::CONTROLS.contains(&control.as_str()));
+            if !flow.valid()
+                || !valid_split
+                || !valid_controls
+                || !fields.delays.is_empty()
+                || unique.iter().any(|cell| flow.variant(cell).is_none())
+            {
+                return Err(StudyError::OrderFlow);
+            }
+        }
         let canonical = canonical_json(&fields)?;
         let digest = sha256_hex(canonical.as_bytes());
         Ok(Self {
@@ -293,6 +323,19 @@ impl StudyDeclaration {
 
     pub(crate) fn thresholds(&self) -> &BTreeMap<String, String> {
         &self.fields.thresholds
+    }
+
+    pub fn order_flow(&self) -> Option<&OrderFlowStudy> {
+        self.fields.order_flow.as_ref()
+    }
+
+    /// Resolve a challenger from this study's frozen grid only.
+    pub fn order_flow_variant(
+        &self,
+        cell: &Cell,
+    ) -> Option<(FeatureKind, glitch_stats::order_flow_challenger::Variant)> {
+        self.cells.binary_search(cell).ok()?;
+        self.order_flow()?.variant(cell)
     }
 
     pub fn cells(&self) -> &[Cell] {
