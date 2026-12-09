@@ -23,6 +23,7 @@ export function AddFeed({ connectors, create, testEndpoint }: {
   const [error, setError] = useState("")
   const connector = choices.find(choice => choice.kind === kind)
   const instrumentSchema = connector?.params_schema.properties.instrument
+  const authSchema = connector?.params_schema.properties.auth_ref
   const terms = connector?.terms_notice
   const instruments = instrumentSchema && "enum" in instrumentSchema
     ? instrumentSchema.enum.filter(value => listedInstruments.includes(value))
@@ -72,8 +73,10 @@ export function AddFeed({ connectors, create, testEndpoint }: {
       if (count > 1 && id.length + String(count).length + 1 > 80) {
         throw new Error("Shorten the feed ID to leave room for the numbered suffixes.")
       }
+      const authRef = fields.get("auth_ref")
       const inputs = instruments.flatMap(instrument => orderedIntervals.map(interval_minutes => ({
         connector: connector.kind, instrument, interval_minutes, start: String(fields.get("start")),
+        ...(typeof authRef === "string" && authRef && { auth_ref: authRef }),
         ...(terms && { terms_acceptance: terms.version }),
         ...(connector.params_schema.properties.endpoint && { endpoint: String(fields.get("endpoint")) }),
       }))).map((input, index): CreateFeed => ({
@@ -133,10 +136,15 @@ export function AddFeed({ connectors, create, testEndpoint }: {
             <>
               {connector.params_schema.properties.endpoint ? (
                 <label className="grid gap-1.5">{connector.params_schema.properties.endpoint.title ?? "HTTPS endpoint"}
-                  <Input name="endpoint" type="url" placeholder="https://provider.example/candles" required disabled={pending !== null} />
+                  <Input name="endpoint" type="url" placeholder="https://provider.example/candles" maxLength={connector.params_schema.properties.endpoint.maxLength} required disabled={pending !== null} />
                   <span className="text-xs text-muted-foreground">Mock mode stores the URL and uses a simulated response. Use a public URL without credentials or query parameters.</span>
                 </label>
               ) : <p className="text-sm break-all text-muted-foreground">{connector.endpoint}</p>}
+              {authSchema && <label className="grid gap-1.5">Auth reference (optional)
+                <Input name="auth_ref" key={kind} pattern={authSchema.pattern} maxLength={64} placeholder="PROVIDER_AUTH"
+                  autoCapitalize="off" spellCheck={false} disabled={pending !== null} />
+                <span className="text-xs text-muted-foreground">Enter a reference name only. The mock request uses fixture data.</span>
+              </label>}
               <label className="grid gap-1.5">Feed ID
                 <Input name="id" placeholder="user-btc-hourly" required disabled={pending !== null} pattern={connector.params_schema.properties.id.pattern} />
                 <span className="text-xs text-muted-foreground">Start with user- and use lowercase letters, digits, or hyphens.</span>

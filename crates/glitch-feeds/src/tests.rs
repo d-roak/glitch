@@ -1218,14 +1218,14 @@ fn rest_migration_keeps_v2_pool_endpoints_and_lifecycle_flags() -> Result<()> {
 }
 
 #[test]
-fn hyperliquid_migration_preserves_v4_and_v5_settings_and_tombstones() -> Result<()> {
-    for version in [4, 5] {
-        assert_hyperliquid_migration(version)?;
+fn user_feed_migration_preserves_settings_and_tombstones() -> Result<()> {
+    for version in [4, 5, 6] {
+        assert_user_feed_migration(version)?;
     }
     Ok(())
 }
 
-fn assert_hyperliquid_migration(version: i64) -> Result<()> {
+fn assert_user_feed_migration(version: i64) -> Result<()> {
     use serde_json::json;
 
     let db = Connection::open_in_memory()?;
@@ -1234,8 +1234,8 @@ fn assert_hyperliquid_migration(version: i64) -> Result<()> {
         "
         CREATE TABLE user_feeds (
             id TEXT PRIMARY KEY NOT NULL, connector TEXT NOT NULL, instrument TEXT NOT NULL,
-            interval_minutes INTEGER NOT NULL, start TEXT NOT NULL, enabled INTEGER NOT NULL,
-            deleted INTEGER NOT NULL, terms_acceptance TEXT, endpoint TEXT
+            interval_minutes INTEGER NOT NULL, start TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1,
+            deleted INTEGER NOT NULL DEFAULT 0, terms_acceptance TEXT, endpoint TEXT
         ) STRICT;
         INSERT INTO user_feeds VALUES
             ('user-rest','rest_candles','ETH-USD',60,'2024-01-01',0,0,NULL,
@@ -1258,6 +1258,7 @@ fn assert_hyperliquid_migration(version: i64) -> Result<()> {
         .find(|feed| feed.feed.id == "user-rest")
         .ok_or("missing migrated REST feed")?;
     assert!(!rest.enabled);
+    assert!(rest.feed.auth_ref.is_none());
     assert_eq!(
         rest.feed.endpoint.as_deref(),
         Some("https://candles.example/ohlcv")
@@ -1497,7 +1498,7 @@ fn mock_connectors_parse_test_and_sync_through_the_dashboard_api() -> Result<()>
             "endpoint":"https://subgraph.example/uniswap"}),
         json!({"id":"user-rest", "connector":"rest_candles",
             "instrument":"ETH-USD", "interval_minutes":60, "start":"2024-02-28",
-            "endpoint":"https://candles.example/ohlcv"}),
+            "endpoint":"https://candles.example/ohlcv","auth_ref":"PROVIDER_AUTH"}),
         json!({"id":"user-eth", "connector":"binance_klines", "instrument":"ETHUSDT",
             "interval_minutes":1440, "start":"2024-02-28", "terms_acceptance":"binance-vision-v1"}),
         json!({"id":"user-btc", "connector":"coinbase_candles", "instrument":"BTC-USD",
@@ -1551,6 +1552,12 @@ fn mock_connectors_parse_test_and_sync_through_the_dashboard_api() -> Result<()>
     for endpoint in [
         "http://subgraph.example/uniswap",
         "https://127.0.0.1",
+        "https://[::1]",
+        "https://0x7f000001",
+        "https://sample.localhost",
+        "https://subgraph.example:8443/uniswap",
+        "https://@subgraph.example/uniswap",
+        "https://subgraph.example/uniswap#fragment",
         "https://subgraph.example/uniswap?test=1",
         "https://user@subgraph.example/uniswap",
     ] {
@@ -1564,6 +1571,17 @@ fn mock_connectors_parse_test_and_sync_through_the_dashboard_api() -> Result<()>
             .0,
             400
         );
+    }
+    for (definition, auth_ref) in [
+        (&definitions[1], "Bearer sample"),
+        (&definitions[1], "lowercase"),
+        (&definitions[3], "PROVIDER_AUTH"),
+    ] {
+        let mut input = definition.clone();
+        input["auth_ref"] = json!(auth_ref);
+        let body = serde_json::to_vec(&input)?;
+        assert_eq!(request("POST", "/api/connectors/test", &body).0, 400);
+        assert_eq!(request("POST", "/api/feeds", &body).0, 400);
     }
     for instrument in ["DOGEUSDT", "solusdt"] {
         let invalid = json!({"id":"user-usdm", "connector":"binance_usd_m_klines",
@@ -1583,6 +1601,7 @@ fn mock_connectors_parse_test_and_sync_through_the_dashboard_api() -> Result<()>
         let body = serde_json::to_vec(&definition)?;
         let sample = request("POST", "/api/connectors/test", &body);
         assert_eq!(sample.0, 200, "{sample:?}");
+        assert!(!sample.1.to_string().contains("PROVIDER_AUTH"));
         let close = match id {
             "user-pool" => "101",
             "user-rest" => "207",
@@ -1603,9 +1622,25 @@ fn mock_connectors_parse_test_and_sync_through_the_dashboard_api() -> Result<()>
         assert!(!root.path().join("feeds").exists() || id != "user-pool");
         assert!(!root.path().join("feeds/hyperliquid").join(id).exists());
         assert_eq!(request("POST", "/api/feeds", &body).0, 201);
-        let edit = br#"{"endpoint":"https://new.example/uniswap"}"#;
+        let edit = br#"{"endpoint":"https://new.example/uniswap","auth_ref":"NEW_AUTH"}"#;
         if matches!(id, "user-pool" | "user-rest") {
+            assert_eq!(
+                request("GET", &detail, b"").1.pointer("/feed/auth_ref"),
+                definition.get("auth_ref")
+            );
             assert_eq!(request("PATCH", &path, edit).0, 200);
+            assert_eq!(
+                request("GET", &detail, b"").1.pointer("/feed/auth_ref"),
+                Some(&json!("NEW_AUTH"))
+            );
+            let clear = br#"{"endpoint":"https://new.example/uniswap"}"#;
+            assert_eq!(request("PATCH", &path, clear).0, 200);
+            assert!(
+                request("GET", &detail, b"")
+                    .1
+                    .pointer("/feed/auth_ref")
+                    .is_none()
+            );
             assert_eq!(
                 request("GET", &detail, b"").1.pointer("/feed/endpoint"),
                 Some(&json!("https://new.example/uniswap"))
@@ -1616,6 +1651,12 @@ fn mock_connectors_parse_test_and_sync_through_the_dashboard_api() -> Result<()>
         assert_eq!(request("POST", &sync, period).0, 202);
         if matches!(id, "user-pool" | "user-rest") {
             assert_eq!(request("PATCH", &path, edit).0, 409);
+            assert!(
+                request("GET", &detail, b"")
+                    .1
+                    .pointer("/feed/auth_ref")
+                    .is_none()
+            );
         }
         assert!(api.run_next()?);
         let evidence = request("GET", &detail, b"");

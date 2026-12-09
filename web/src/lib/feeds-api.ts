@@ -33,6 +33,7 @@ export interface FeedSummary {
     fetcher: string | null
     parent: string | null
     endpoint?: string
+    auth_ref?: string
     archive?: string | null
     format?: string | null
   }
@@ -110,7 +111,8 @@ export interface Connector {
     properties: {
       id: { pattern: string }
       instrument: ({ enum: string[] } | { pattern: string; placeholder?: string }) & { title?: string }
-      endpoint?: { format: "uri"; title?: string }
+      endpoint?: { format: "uri"; title?: string; maxLength?: number }
+      auth_ref?: { pattern: string }
       interval_minutes: { enum: number[] }
       start: { minimum_date: string }
     }
@@ -125,6 +127,7 @@ export interface CreateFeed {
   start: string
   terms_acceptance?: string
   endpoint?: string
+  auth_ref?: string
 }
 
 interface SyncResult {
@@ -142,6 +145,7 @@ function isFeed(value: unknown): value is FeedSummary {
   const { feed, follow_state, live_eligible } = value
   return typeof feed.id === "string" && /^[a-z0-9-]{1,80}$/.test(feed.id)
     && [feed.venue, feed.instrument, feed.source, feed.dataset, feed.start].every((field) => typeof field === "string")
+    && (feed.auth_ref === undefined || typeof feed.auth_ref === "string")
     && (feed.endpoint === undefined || typeof feed.endpoint === "string")
     && typeof feed.interval_minutes === "number" && feed.interval_minutes > 0
     && (feed.fetcher === null || typeof feed.fetcher === "string")
@@ -164,11 +168,13 @@ function isConnector(value: unknown): value is Connector {
   if (terms !== null && (!record(terms)
     || typeof terms.version !== "string" || typeof terms.text !== "string"
     || typeof terms.url !== "string" || !terms.url.startsWith("https://"))) return false
-  const { id, instrument, interval_minutes, start, endpoint } = value.params_schema.properties
+  const { id, instrument, interval_minutes, start, endpoint, auth_ref } = value.params_schema.properties
   return record(id) && typeof id.pattern === "string"
     && record(instrument) && (instrument.title === undefined || typeof instrument.title === "string")
     && (instrument.placeholder === undefined || typeof instrument.placeholder === "string")
+    && (auth_ref === undefined || (record(auth_ref) && typeof auth_ref.pattern === "string"))
     && (endpoint === undefined || (record(endpoint) && endpoint.format === "uri"
+      && (endpoint.maxLength === undefined || (typeof endpoint.maxLength === "number" && Number.isSafeInteger(endpoint.maxLength) && endpoint.maxLength > 0))
       && (endpoint.title === undefined || typeof endpoint.title === "string")))
     && (typeof instrument.pattern === "string"
       || (Array.isArray(instrument.enum) && instrument.enum.every(item => typeof item === "string")))
@@ -245,7 +251,7 @@ export function createFeedsClient(fetcher: typeof fetch = (...args) => fetch(...
   const request = (path: string, init?: RequestInit) =>
     fetcher(path, { redirect: "error", cache: "no-store", ...init })
 
-  async function write(path: string, method: "POST" | "PATCH" | "DELETE", input?: CreateFeed | { feeds: CreateFeed[] } | { enabled: boolean } | { endpoint: string } | { following: boolean } | { label: string }) {
+  async function write(path: string, method: "POST" | "PATCH" | "DELETE", input?: CreateFeed | { feeds: CreateFeed[] } | { enabled: boolean } | { endpoint: string; auth_ref?: string } | { following: boolean } | { label: string }) {
     await body(await request(path, typeof input === "undefined" ? { method } : {
       method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(input),
     }))
@@ -266,7 +272,7 @@ export function createFeedsClient(fetcher: typeof fetch = (...args) => fetch(...
       }
       return result.rows
     },
-    setEndpoint: (id: string, endpoint: string) => write(feedPath(id), "PATCH", { endpoint }),
+    setSource: (id: string, endpoint: string, auth_ref?: string) => write(feedPath(id), "PATCH", { endpoint, auth_ref }),
     setFollowing: (id: string, following: boolean) => write(`${feedPath(id)}/follow`, "PATCH", { following }),
     setEnabled: (id: string, enabled: boolean) => write(feedPath(id), "PATCH", { enabled }),
     remove: (id: string) => write(feedPath(id), "DELETE"),

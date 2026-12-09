@@ -455,7 +455,7 @@ impl Api {
                         _ => custom_candles::WireFormat::Rest,
                     };
                     custom_candles::CustomCandles {
-                        format,
+                        format: &format,
                         feed,
                         root: &self.root,
                         period,

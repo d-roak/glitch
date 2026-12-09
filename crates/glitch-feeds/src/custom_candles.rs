@@ -43,7 +43,7 @@ struct Pool {
 }
 
 #[derive(Serialize)]
-struct Candle {
+pub(crate) struct Candle {
     start_ms: i64,
     end_ms: i64,
     open: String,
@@ -94,15 +94,44 @@ struct RestCandle {
     volume: String,
 }
 
-impl WireFormat {
-    fn directory(self) -> &'static str {
+pub(crate) trait Connector {
+    fn endpoint_title(&self) -> &'static str;
+    fn directory(&self) -> &'static str;
+    fn payload(&self, instrument: &str, interval: i64, start: i64, end: i64) -> Result<Vec<u8>>;
+    fn rows(
+        &self,
+        bytes: &[u8],
+        instrument: &str,
+        interval: i64,
+        start: i64,
+        end: i64,
+    ) -> Result<Vec<Candle>>;
+
+    fn sample(&self, instrument: &str, interval: i64, start: i64) -> Result<Value> {
+        let end = start + interval;
+        let bytes = self.payload(instrument, interval, start, end)?;
+        Ok(serde_json::to_value(
+            self.rows(&bytes, instrument, interval, start, end)?,
+        )?)
+    }
+}
+
+impl Connector for WireFormat {
+    fn endpoint_title(&self) -> &'static str {
+        match self {
+            Self::Uniswap => "Subgraph HTTPS endpoint",
+            Self::Rest => "REST HTTPS endpoint",
+        }
+    }
+
+    fn directory(&self) -> &'static str {
         match self {
             Self::Uniswap => "feeds/uniswap",
             Self::Rest => "feeds/rest",
         }
     }
 
-    fn payload(self, instrument: &str, interval: i64, start: i64, end: i64) -> Result<Vec<u8>> {
+    fn payload(&self, instrument: &str, interval: i64, start: i64, end: i64) -> Result<Vec<u8>> {
         match self {
             Self::Uniswap => pool_payload(instrument, start, end),
             Self::Rest => {
@@ -130,7 +159,7 @@ impl WireFormat {
     }
 
     fn rows(
-        self,
+        &self,
         bytes: &[u8],
         instrument: &str,
         interval: i64,
@@ -190,14 +219,6 @@ impl WireFormat {
         };
         validate(rows, start_ms, end_ms, step_ms)
     }
-
-    pub fn sample(self, instrument: &str, interval: i64, start: i64) -> Result<Value> {
-        let end = start + interval;
-        let bytes = self.payload(instrument, interval, start, end)?;
-        Ok(serde_json::to_value(
-            self.rows(&bytes, instrument, interval, start, end)?,
-        )?)
-    }
 }
 
 fn validate(rows: Vec<Candle>, start_ms: i64, end_ms: i64, step_ms: i64) -> Result<Vec<Candle>> {
@@ -248,7 +269,7 @@ pub(crate) fn capabilities(feed: &Feed) -> Capabilities {
 }
 
 pub(crate) struct CustomCandles<'a> {
-    pub format: WireFormat,
+    pub format: &'a dyn Connector,
     pub feed: &'a Feed,
     pub root: &'a Path,
     pub period: Period,

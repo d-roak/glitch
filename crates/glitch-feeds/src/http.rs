@@ -321,22 +321,24 @@ impl Api {
                     let Ok(edit) = serde_json::from_slice::<Edit>(body) else {
                         return error(400, "expected enabled as a boolean");
                     };
-                    match (edit.enabled, edit.endpoint) {
-                        (Some(enabled), None) => Some(enabled),
-                        (None, Some(endpoint))
-                            if self.mock && user_feeds::valid_endpoint(&endpoint) =>
+                    match (edit.enabled, edit.endpoint, edit.auth_ref) {
+                        (Some(enabled), None, None) => Some(enabled),
+                        (None, Some(endpoint), auth_ref)
+                            if self.mock
+                                && user_feeds::valid_endpoint(&endpoint)
+                                && auth_ref.as_deref().is_none_or(user_feeds::valid_auth_ref) =>
                         {
-                            return internal(self.queue.edit_mock_endpoint(id, &endpoint).map(
+                            return internal(self.queue.edit_mock_source(id, &endpoint, auth_ref.as_deref()).map(
                                 |result| match result {
                                     Mutation::Applied => (200, json!({"updated": true})),
                                     _ => error(
                                         409,
-                                        "only unsynced mock feed endpoints can be edited",
+                                        "source settings are locked after a sync is queued; use a new feed ID",
                                     ),
                                 },
                             ));
                         }
-                        _ => return error(400, "expected enabled or a valid mock endpoint"),
+                        _ => return error(400, "expected enabled or valid mock source settings"),
                     }
                 } else {
                     if !body.is_empty() {
