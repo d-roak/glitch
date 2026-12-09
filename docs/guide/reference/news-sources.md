@@ -20,7 +20,7 @@ entries must also pass validation.
 | --- | --- | --- |
 | `id` | String | Unique, 1–80 lowercase ASCII letters, digits or hyphens |
 | `name` | String | Nonblank after trimming, at most 120 bytes |
-| `url` | String | At most 2,048 bytes. HTTPS on port 443, with a dotted domain outside `.localhost` and without credentials or a fragment |
+| `url` | String | At most 2,048 bytes. HTTPS on port 443, with a public dotted domain (loopback and local-only names are refused) and without credentials or a fragment |
 | `terms` | String | Parses as a URL with the HTTPS scheme |
 | `enabled` | Boolean | Only `true` entries are polled. Use `false` for inactive sources |
 
