@@ -26,3 +26,24 @@ The PyO3 path is for trusted research code. Dashboard-authored Python goes throu
 | `glitch-parity` | Fixture diagnostics outside the main Cargo workspace |
 
 See the [Rust design](../../rust.md), [workspace manifest](../../../Cargo.toml), and [Python package](../../../python/pyproject.toml).
+
+## Hyperliquid WebSocket session frames
+
+`glitch-exec-hl::websocket::Session` builds standard book and one-minute
+candle subscriptions for one native perpetual. It validates exact decimal
+market data and rejects books older than two seconds and candle updates whose
+newest opening time is two minutes old or older. Candle events can include the
+forming minute. Consumers must check timestamps again before using an event.
+
+Account state, open orders, and client-ID order lookups use correlated
+WebSocket info posts. Replies must match an outstanding request ID and its info
+type. Reply bodies still need account-level identity, freshness, and schema
+validation before reconciliation. A disconnect or request timeout invalidates
+the session and drops pending requests. A protocol error remains latched even
+if the transport later disconnects. There is no HTTP fallback.
+
+The session is exercised with local fixtures. A live driver still needs to
+bind each socket to a fresh session, handle heartbeat and bounded reconnect
+timing, discard market caches, and require journal reconciliation before
+entries can resume. Uncertain submissions require a durable halt and must be
+resolved by client ID without resubmitting.
