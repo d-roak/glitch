@@ -165,3 +165,25 @@ and recalibrated scores. Coefficients, settings, probabilities, and scores
 are binary64. Counts and timestamps are integers. There is no monetary
 conversion. Fixed-map evaluation uses the same chronology and provenance
 guards as Platt. The caller still declares and logs each trial and failure.
+
+## Walk-forward trial ledger
+
+Use `calibration::evaluate_study` with a `Study` that fixes the validation
+and scoring configuration, method list, and each variant's settings before
+evaluation. Supply chronological out-of-fold forecasts and their label
+availability timestamps. The study constructs the closed information
+intervals for the existing validation planner. It uses only the planner's
+walk-forward folds, with overlapping earlier labels purged and a fresh fit
+at the first forecast of each test group. Earlier test rows can enter a later
+fit once their labels are available. Each fold scores the full test group
+with one frozen map per variant.
+
+The serializable ledger includes the declaration, test group, cutoff, fit
+and test counts, and one result in declaration order per variant per fold.
+Fit or scoring failures stay in the ledger with a reason. An invalid
+declaration or timeline prevents planning and returns a study-level error.
+Callers must persist the declaration before the run and retain the ledger
+or study-level error. The runner does not check upstream forecast lineage
+or whether the supplied history was already inspected. Treat reused history
+as exploratory. Scores and map parameters use binary64. Timestamps,
+counts, and group indices are integers.
