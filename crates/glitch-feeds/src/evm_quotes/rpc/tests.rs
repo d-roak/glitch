@@ -71,6 +71,22 @@ fn read_gate_limits_rpc_methods_contracts_and_parameter_shapes() {
         "eth_getLogs",
         json!([{"address": TARGET, "blockHash": hash, "topics": [hash]}])
     ));
+    assert!(accept(
+        "eth_call",
+        json!([{"to": TARGET, "data": "0xabcd"}, {"blockHash": hash, "requireCanonical": true}])
+    ));
+    for selector in [
+        json!({"blockHash": hash}),
+        json!({"blockHash": hash, "requireCanonical": false}),
+        json!({"blockHash": "0x12", "requireCanonical": true}),
+        json!({"blockNumber": "0x12", "requireCanonical": true}),
+        json!({"blockHash": hash, "requireCanonical": true, "extra": 1}),
+    ] {
+        assert!(!accept(
+            "eth_call",
+            json!([{"to": TARGET, "data": "0xabcd"}, selector])
+        ));
+    }
 
     assert!(!accept("eth_sendRawTransaction", json!(["0xabcd"])));
     assert!(!accept("eth_getBlockByNumber", json!(["latest", false])));
@@ -136,7 +152,11 @@ fn http_wire_drives_pinned_quote_batch_and_429_stops_the_client() {
     let venue = MOCK_VENUES.first().unwrap();
     let (input, output, sizes) = MOCK_DIRECTIONS.first().unwrap();
     let data = calldata(venue.abi, input, output, *sizes.first().unwrap()).unwrap();
-    let call = request("eth_call", json!([{"to": TARGET, "data": data}, "0x12"]));
+    let hash = format!("0x{}", "11".repeat(32));
+    let call = request(
+        "eth_call",
+        json!([{"to": TARGET, "data": data}, {"blockHash": hash, "requireCanonical": true}]),
+    );
     let expected_call = call.clone();
     let server = thread::spawn(move || {
         for (method, params, result) in [
@@ -145,7 +165,7 @@ fn http_wire_drives_pinned_quote_batch_and_429_stops_the_client() {
             (
                 "eth_getBlockByNumber",
                 json!(["0x12", false]),
-                json!({"number": "0x12", "timestamp": "0x1234"}),
+                json!({"number": "0x12", "timestamp": "0x1234", "hash": hash.clone()}),
             ),
         ] {
             let (mut stream, _) = listener.accept().unwrap();
