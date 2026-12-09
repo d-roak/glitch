@@ -183,13 +183,16 @@ for this spot market.
 The same opt-in worker also fetches one public Coinbase BTC-USD candle
 page per completed five-minute bucket, allowing at least ten seconds for
 publication. Each request covers up to 24 hours (288 native candles) with
-a five-second deadline. Reads serve only the latest validated in-memory
-page. An unsuccessful poll keeps the previous page, subject to the same
-24-hour read window. No cache survives a restart. Higher intervals
-(15m, 1h and 4h) combine complete, contiguous, UTC-aligned five-minute
-candles with exact decimal OHLC and base volume. Missing intervals
-produce explicit gap rows with no price or volume. Bucket end is the
-source time and the response separately reports page receipt time. If
+a five-second deadline. Validated pages merge by five-minute bucket in a
+rolling 24-hour in-memory cache. Sparse or unsuccessful polls preserve
+earlier observations within that window. A changed row replaces its
+previous version. Identical rows preserve their receipt time. No cache
+survives a restart. Higher intervals (15m, 1h and 4h) combine complete,
+contiguous, UTC-aligned five-minute candles with exact decimal OHLC and base
+volume. Missing intervals produce explicit gap rows with no price or
+volume. Bucket end is the source time. Each populated row reports
+`received_at_ms`, the latest receipt time among its constituents. The
+response reports the latest receipt time among its populated rows. If
 the latest expected interval is still missing after one five-minute
 step plus the publication grace, older candles are marked stale at the
 response level.
