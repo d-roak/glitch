@@ -194,7 +194,7 @@ fn collect(
                     Ok(Some(mut items)) => {
                         items.append(&mut state.articles);
                         items.retain(|item| recent(item, now));
-                        items.sort_by(|left, right| right.published.cmp(&left.published));
+                        items.sort_by_key(|item| std::cmp::Reverse(item.published));
                         let mut seen = HashSet::new();
                         items.retain(|item| seen.insert(item.canonical_link.clone()));
                         items.truncate(MAX_PER_SOURCE);

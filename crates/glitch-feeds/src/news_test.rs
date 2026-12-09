@@ -27,6 +27,7 @@ fn mock_feeds_use_wire_formats_and_crypto_filters() -> crate::Result<()> {
     );
     assert_eq!(route(true, None, "/api/news", "asset=GOLD", 0).0, 400);
     assert_eq!(route(false, None, "/api/news", "", 0).1["items"], json!([]));
+    Ok(())
 }
 
 #[test]
