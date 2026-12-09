@@ -39,6 +39,7 @@ class Estimator(StrEnum):
     MEDRV = "medrv_60@1"
     PARKINSON = "parkinson_arithmetic_60@1"
     GARMAN_KLASS = "garman_klass_arithmetic_60@1"
+    ROGERS_SATCHELL = "rogers_satchell_arithmetic_60@1"
 
 
 def _validate_price(price: Decimal) -> None:
@@ -184,6 +185,11 @@ def garman_klass_forecasts(bars: Sequence[MinuteOHLC]) -> tuple[tuple[Forecast, 
     return _range_forecasts(bars, Estimator.GARMAN_KLASS, _garman_klass_variance, WINDOW)
 
 
+def rogers_satchell_forecasts(bars: Sequence[MinuteOHLC]) -> tuple[tuple[Forecast, Forecast], ...]:
+    """Pair trailing close RV with arithmetic Rogers–Satchell over the same 60 minutes."""
+    return _range_forecasts(bars, Estimator.ROGERS_SATCHELL, _rogers_satchell_variance, WINDOW)
+
+
 def _squared_range(context: Context, bar: MinuteRange) -> float:
     return float(context.subtract(bar.high, bar.low)) ** 2
 
@@ -191,6 +197,14 @@ def _squared_range(context: Context, bar: MinuteRange) -> float:
 def _garman_klass_variance(context: Context, bar: MinuteOHLC) -> float:
     close_from_open = float(context.subtract(bar.price, bar.open))
     return 0.5 * _squared_range(context, bar) - GARMAN_KLASS_CLOSE_WEIGHT * close_from_open**2
+
+
+def _rogers_satchell_variance(context: Context, bar: MinuteOHLC) -> float:
+    high_from_open = float(context.subtract(bar.high, bar.open))
+    high_from_close = float(context.subtract(bar.high, bar.price))
+    low_from_open = float(context.subtract(bar.low, bar.open))
+    low_from_close = float(context.subtract(bar.low, bar.price))
+    return high_from_open * high_from_close + low_from_open * low_from_close
 
 
 def _range_forecasts[Bar: MinuteRange](
@@ -271,6 +285,12 @@ def benchmark_garman_klass(asset: Asset, source: Source, bars: Sequence[MinuteOH
     """Compare arithmetic Garman–Klass to trailing RV on the next squared minute change."""
     _validate_benchmark(asset, source, bars)
     return _score(asset, source, bars, Estimator.GARMAN_KLASS, garman_klass_forecasts(bars)[:-1])
+
+
+def benchmark_rogers_satchell(asset: Asset, source: Source, bars: Sequence[MinuteOHLC]) -> Benchmark:
+    """Compare arithmetic Rogers–Satchell to trailing RV on the next squared minute change."""
+    _validate_benchmark(asset, source, bars)
+    return _score(asset, source, bars, Estimator.ROGERS_SATCHELL, rogers_satchell_forecasts(bars)[:-1])
 
 
 def _validate_benchmark(asset: Asset, source: Source, closes: Sequence[MinuteClose]) -> None:
