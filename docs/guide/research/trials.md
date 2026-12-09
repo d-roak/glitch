@@ -15,3 +15,9 @@ As more rules are tried, the best observed score can rise by chance. Shared hist
 The separate [multiple-testing report](../../multitest-report.md) expects every declared trial on the same chronological score grid and a common benchmark. It estimates how often the in-sample winner ranks poorly in held-out blocks, tests the best trial against the benchmark using a block bootstrap, and reports adjusted comparisons and false discovery rate flags. Missing scores make the report unavailable. Keep missing trials and their reasons. These diagnostics have no promotion effect.
 
 The [one-minute volatility suite](../../volatility-benchmarks.md) declares its control and candidates in memory before scoring. It evaluates each candidate on the same input bars and retains each paired report even when no rows can be scored. Use the control scores and coverage from the same comparison when interpreting a candidate. The suite is exploratory and has no promotion effect.
+
+The [same-close minute proxy replay](../../polymarket.md#chronological-minute-close-proxy-replay)
+can retain each attempt in a new local directory. Its declaration is stored
+before replay. The result preserves all cells, including unavailable rows,
+or records why the input was rejected. An interrupted attempt keeps the
+declaration. Use a new directory for a retry and keep the original attempt.
