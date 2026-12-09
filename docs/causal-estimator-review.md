@@ -216,3 +216,23 @@ Scored cells store the existing strict scoring report under
 and failure reasons. Probabilities and score diagnostics use binary64.
 Timestamps and counts are integers. The fixture contains no financial
 amounts, and this entry point is for synthetic research.
+
+## Durable archived trial ledger
+
+`adaptive_study::run_archived` freezes the full variant list with an
+explicit label source, cutoff, evaluator digest, and archive and provenance
+digests. The same verified local bytes are evaluated for each cell. The
+half-open coverage interval includes decisions, scheduled settlement and
+known releases. The cutoff may equal the coverage end. A settlement after
+the cutoff can still appear in the archive and its unresolved outcome remains
+unscored. The scorer uses label availability for training and scoring.
+
+Completed cells store the scoring report under `archived_adaptive_v1`.
+Input, initialization and scoring failures retain their declared cells with
+the recorded reason. A proxy report carries the Hyperliquid proxy source.
+The fixtures use invented archive rows. The caller must independently verify
+the source, payoff identity and timestamps before running a market study.
+Reused market history is exploratory.
+
+Probabilities and score diagnostics use binary64. Timestamps and counts are
+integers. This interface takes no monetary amounts.
