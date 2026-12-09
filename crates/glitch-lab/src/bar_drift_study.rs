@@ -230,30 +230,12 @@ fn evaluate(input: CellInput<'_>) -> Result<Report, String> {
         serde_json::from_value(input.cell.config.clone()).map_err(|error| error.to_string())?;
     let rows: Vec<Row> = serde_json::from_slice(input.data).map_err(|error| error.to_string())?;
     let coverage = input.cell.dataset.coverage_ms();
-    if rows
-        .windows(2)
-        .any(|pair| matches!(pair, [a, b] if a.decision_ms >= b.decision_ms))
-    {
-        return Err("fixture decisions must be strictly increasing".into());
-    }
-    let labels = rows
-        .iter()
-        .map(|row| {
-            if !coverage.contains(&row.decision_ms)
-                || !coverage.contains(&row.label_available_ms)
-                || row.decision_ms >= row.label_available_ms
-                || !row.decision_ms.is_multiple_of(BAR_MS)
-            {
-                return Err(format!("invalid fixture timestamps at {}", row.decision_ms));
-            }
-            Ok(Interval {
-                start_ms: row.decision_ms,
-                end_ms: row.label_available_ms,
-            })
-        })
-        .collect::<Result<Vec<_>, String>>()?;
-    let plan = validation::plan(config.split.validation_config(), &labels)
-        .map_err(|error| error.to_string())?;
+    let plan = plan_fixture(
+        config.split,
+        &coverage,
+        rows.iter()
+            .map(|row| (row.decision_ms, row.label_available_ms)),
+    )?;
     let folds = plan
         .walk_forward
         .iter()
@@ -268,6 +250,32 @@ fn evaluate(input: CellInput<'_>) -> Result<Report, String> {
         score_format: ScoreFormat::DimensionlessBinary64,
         folds,
     })
+}
+
+pub(crate) fn plan_fixture(
+    config: Config,
+    coverage: &Range<u64>,
+    timestamps: impl Iterator<Item = (u64, u64)>,
+) -> Result<validation::Plan, String> {
+    let labels: Vec<_> = timestamps
+        .map(|(start_ms, end_ms)| Interval { start_ms, end_ms })
+        .collect();
+    if labels
+        .windows(2)
+        .any(|pair| matches!(pair, [a, b] if a.start_ms >= b.start_ms))
+    {
+        return Err("fixture decisions must be strictly increasing".into());
+    }
+    for &Interval { start_ms, end_ms } in &labels {
+        if !coverage.contains(&start_ms)
+            || !coverage.contains(&end_ms)
+            || start_ms >= end_ms
+            || !start_ms.is_multiple_of(BAR_MS)
+        {
+            return Err(format!("invalid fixture timestamps at {start_ms}"));
+        }
+    }
+    validation::plan(config.validation_config(), &labels).map_err(|error| error.to_string())
 }
 
 #[allow(clippy::indexing_slicing)] // The validated splitter returns ranges in the input rows.
@@ -354,7 +362,7 @@ fn daily_plan(
     })
 }
 
-fn brier(probability: f64, up: bool) -> f64 {
+pub(crate) fn brier(probability: f64, up: bool) -> f64 {
     (probability - f64::from(u8::from(up))).powi(2)
 }
 
