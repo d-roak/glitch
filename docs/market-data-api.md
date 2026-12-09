@@ -201,3 +201,19 @@ Minutes without a snapshot produce missing points. The current book and depth
 become stale when their venue time is more than two minutes old and become
 missing after retention. The current ranking only uses a fresh observation
 from the current minute. Historical points use freshness at receipt time.
+
+The live trade route also accepts `window=5m|15m|1h|4h|24h`.
+It merges retained pages by trade ID and returns up to the newest 1,000
+unique trades, ordered by source time and then ID. If overlapping pages
+repeat an ID, the first visible observation is used. Responses include
+`coverage: "sampled_pages"`, `window_ms` and `truncated` (whether the
+response row cap omitted trades). Nonempty responses include
+`latest_page_received_at_ms` for the latest contributing page and
+`source_time_ms` for the newest returned trade. Freshness follows that
+trade. An empty window reports `missing`.
+
+The in-memory cache retains at most 1,440 pages received in the trailing
+24 hours and starts empty after restart. A window filters by trade source
+time. Sampled history has collection gaps because the upstream endpoint
+returns only a recent page at each poll. The history query makes no additional
+upstream requests and does not change the default latest-page response.

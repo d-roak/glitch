@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, VecDeque};
 
 use glitch_collect::coinbase::PageResponse;
 
@@ -59,18 +59,7 @@ impl TradePage {
         })
     }
 
-    pub(super) fn record(cache: &mut Option<Self>, page: Self) -> Result<()> {
-        if cache
-            .as_ref()
-            .is_some_and(|last| page.received_ms < last.received_ms || page.newest < last.newest)
-        {
-            return Err("Coinbase trade page regressed".into());
-        }
-        *cache = Some(page);
-        Ok(())
-    }
-
-    pub(super) fn view(page: Option<&Self>, now: i64) -> Value {
+    fn view(page: Option<&Self>, now: i64) -> Value {
         let cutoff = now - RETENTION;
         let Some(page) = page.filter(|page| page.received_ms <= now && page.newest.0 >= cutoff)
         else {
@@ -90,5 +79,137 @@ impl TradePage {
             "received_at_ms": page.received_ms,
             "trades": rows,
         })
+    }
+}
+
+const MAX_PAGES: usize = 1_440;
+const MAX_HISTORY_ROWS: usize = 1_000;
+
+#[derive(Clone, Default)]
+pub(super) struct TradeHistory {
+    pages: VecDeque<Arc<TradePage>>,
+}
+
+impl TradeHistory {
+    pub(super) fn record(&mut self, page: TradePage) -> Result<()> {
+        if self
+            .pages
+            .back()
+            .is_some_and(|last| page.received_ms < last.received_ms || page.newest < last.newest)
+        {
+            return Err("trade page regressed".into());
+        }
+        let cutoff = page.received_ms - RETENTION;
+        while self
+            .pages
+            .front()
+            .is_some_and(|old| old.received_ms < cutoff)
+            || self.pages.len() >= MAX_PAGES
+        {
+            drop(self.pages.pop_front());
+        }
+        self.pages.push_back(Arc::new(page));
+        Ok(())
+    }
+
+    pub(super) fn latest(&self, now: i64) -> Value {
+        let page = self.pages.iter().rev().find(|page| page.received_ms <= now);
+        TradePage::view(page.map(Arc::as_ref), now)
+    }
+
+    pub(super) fn sampled(&self, now: i64, window: i64) -> Value {
+        let cutoff = now - window;
+        let mut unique = BTreeMap::new();
+        let mut last_receipt = None;
+        for page in self.pages.iter().filter(|page| page.received_ms <= now) {
+            for trade in page
+                .trades
+                .iter()
+                .filter(|trade| trade.source_time_ms >= cutoff)
+            {
+                unique.entry(trade.id).or_insert(trade);
+                last_receipt = Some(page.received_ms);
+            }
+        }
+        let mut trades = unique.into_values().collect::<Vec<_>>();
+        trades.sort_unstable_by_key(|row| (row.source_time_ms, row.id));
+        let omitted = trades.len().saturating_sub(MAX_HISTORY_ROWS);
+        let rows = trades
+            .iter()
+            .skip(omitted)
+            .map(|row| row.view())
+            .collect::<Vec<_>>();
+        let Some((newest, received_ms)) = trades.last().zip(last_receipt) else {
+            return json!({
+                "coverage": "sampled_pages", "window_ms": window,
+                "truncated": false, "trades": [], "status": "missing",
+            });
+        };
+        json!({
+            "coverage": "sampled_pages", "window_ms": window,
+            "truncated": omitted > 0, "trades": rows,
+            "status": freshness(newest.source_time_ms, now),
+            "source_time_ms": newest.source_time_ms, "time_basis": "venue",
+            "latest_page_received_at_ms": received_ms,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sampled_history_caps_pages_and_rows() -> Result<()> {
+        let start = RETENTION;
+        let mut history = TradeHistory::default();
+        for index in 0..=i64::try_from(MAX_PAGES)? {
+            let time = start + index;
+            history.record(TradePage {
+                received_ms: time,
+                newest: (time, index),
+                trades: vec![Trade {
+                    id: index,
+                    source_time_ms: time,
+                    side: Side::Buy,
+                    level: Level::parse("100", "1")?,
+                }],
+            })?;
+        }
+        assert_eq!(history.pages.len(), MAX_PAGES);
+        assert_eq!(
+            history.pages.front().map(|page| page.received_ms),
+            Some(start + 1)
+        );
+        let now = start + i64::try_from(MAX_PAGES)?;
+        let sample = history.sampled(now, RETENTION);
+        assert_eq!(sample.get("truncated"), Some(&json!(true)));
+        let rows = sample
+            .get("trades")
+            .and_then(Value::as_array)
+            .ok_or("expected trade rows")?;
+        assert_eq!(rows.len(), MAX_HISTORY_ROWS);
+        assert_eq!(
+            rows.first().and_then(|row| row["source_time_ms"].as_i64()),
+            Some(now - i64::try_from(MAX_HISTORY_ROWS)? + 1)
+        );
+        assert_eq!(
+            rows.last().and_then(|row| row["source_time_ms"].as_i64()),
+            Some(now)
+        );
+
+        let received_ms = now + RETENTION + 1;
+        history.record(TradePage {
+            received_ms,
+            newest: (received_ms, 2_000),
+            trades: vec![Trade {
+                id: 2_000,
+                source_time_ms: received_ms,
+                side: Side::Buy,
+                level: Level::parse("100", "1")?,
+            }],
+        })?;
+        assert_eq!(history.pages.len(), 1);
+        Ok(())
     }
 }
