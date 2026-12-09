@@ -333,11 +333,6 @@ struct BinanceTicker {
     quote_volume: Option<String>,
 }
 
-#[derive(Deserialize)]
-struct CoinbaseStats {
-    volume: Option<String>,
-}
-
 pub(super) fn stats(venue: Venue, time: i64, now: i64) -> Result<Value> {
     let unsupported = json!({"status": "not_supported"});
     let observed = |raw: Option<String>, unit, time, time_basis| -> Result<Value> {
@@ -379,26 +374,21 @@ pub(super) fn stats(venue: Venue, time: i64, now: i64) -> Result<Value> {
                     "value": (next - now).to_string(), "unit": "ms", "next_funding_time_ms": next}),
             )
         }
-        _ => {
-            let volume = match venue {
-                Venue::Binance => {
-                    let ticker: BinanceTicker = serde_json::from_value(json!({
-                        "symbol": venue.symbol(), "closeTime": time, "quoteVolume": "48700000",
-                    }))?;
-                    if ticker.symbol != venue.symbol() || ticker.close_time < 0 {
-                        return Err("unexpected Binance ticker".into());
-                    }
-                    observed(ticker.quote_volume, "USDC", ticker.close_time, "exchange")?
-                }
-                Venue::Coinbase => {
-                    let stats: CoinbaseStats = serde_json::from_value(json!({
-                        "open": "64100", "high": "64200", "low": "63900", "last": "64000",
-                        "volume": "721.1", "volume_30day": "22100",
-                    }))?;
-                    observed(stats.volume, "BTC", time, "receipt")?
-                }
-                Venue::Hyperliquid => return Err("expected spot stats".into()),
-            };
+        Venue::Coinbase => {
+            let stats = super::coinbase_stats::Stats::parse(
+                br#"{"open":"64100","high":"64200","low":"63900","last":"64000","volume":"721.1","volume_30day":"22100"}"#,
+                time,
+            )?;
+            return Ok(super::coinbase_stats::Stats::view(Some(&stats), now));
+        }
+        Venue::Binance => {
+            let ticker: BinanceTicker = serde_json::from_value(json!({
+                "symbol": venue.symbol(), "closeTime": time, "quoteVolume": "48700000",
+            }))?;
+            if ticker.symbol != venue.symbol() || ticker.close_time < 0 {
+                return Err("unexpected Binance ticker".into());
+            }
+            let volume = observed(ticker.quote_volume, "USDC", ticker.close_time, "exchange")?;
             (
                 unsupported.clone(),
                 unsupported.clone(),

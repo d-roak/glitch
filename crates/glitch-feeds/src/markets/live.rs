@@ -8,7 +8,7 @@ use std::{
 use glitch_collect::{Error, RequestBudget, coinbase::CoinbaseClient};
 use serde::Deserialize;
 
-use super::*;
+use super::{coinbase_stats::Stats, *};
 
 mod candles;
 mod trades;
@@ -151,6 +151,7 @@ pub(crate) struct LiveMarkets {
     history: Arc<RwLock<History>>,
     candles: Arc<RwLock<Option<Arc<CandlePage>>>>,
     trades: Arc<RwLock<Option<TradePage>>>,
+    stats: Arc<RwLock<Option<Stats>>>,
 }
 
 impl LiveMarkets {
@@ -160,6 +161,7 @@ impl LiveMarkets {
             history: Arc::default(),
             candles: Arc::default(),
             trades: Arc::default(),
+            stats: Arc::default(),
         }
     }
 
@@ -168,6 +170,7 @@ impl LiveMarkets {
         let history = Arc::clone(&markets.history);
         let candles = Arc::clone(&markets.candles);
         let trades = Arc::clone(&markets.trades);
+        let stats = Arc::clone(&markets.stats);
         let mut client = CoinbaseClient::new()?;
         drop(
             thread::Builder::new()
@@ -273,6 +276,35 @@ impl LiveMarkets {
                                 eprintln!("Coinbase market trades unavailable: {error}");
                             }
                         }
+                        match RequestBudget::new(1)
+                            .and_then(|mut budget| client.btc_usd_market_stats(&mut budget.scope()))
+                        {
+                            Ok(response) => {
+                                let result = (|| {
+                                    let snapshot = Stats::parse(
+                                        &response.bytes,
+                                        i64::try_from(response.received_ms)?,
+                                    )?;
+                                    let mut cache =
+                                        stats.write().map_err(|_| "market stats lock poisoned")?;
+                                    snapshot.record(&mut cache)
+                                })();
+                                if let Err(error) = result {
+                                    eprintln!("Coinbase market stats rejected: {error}");
+                                }
+                            }
+                            Err(
+                                error @ (Error::RateLimited
+                                | Error::GeoBlocked
+                                | Error::HttpStatus(401 | 403)),
+                            ) => {
+                                eprintln!("Coinbase market polling stopped: {error}");
+                                break;
+                            }
+                            Err(error) => {
+                                eprintln!("Coinbase market stats unavailable: {error}");
+                            }
+                        }
                         thread::sleep(POLL_INTERVAL.saturating_sub(started.elapsed()));
                     }
                 })?,
@@ -315,7 +347,13 @@ impl LiveMarkets {
                     None => json!({"status": "missing"}),
                 }
             }
-            "/api/markets/BTC-USD/venues/coinbase/stats" if query.is_empty() => unsupported(),
+            "/api/markets/BTC-USD/venues/coinbase/stats" if query.is_empty() => {
+                let snapshot = self
+                    .stats
+                    .read()
+                    .map_err(|_| "market stats lock poisoned")?;
+                Stats::view(snapshot.as_ref(), now)
+            }
             "/api/markets/BTC-USD/venues/coinbase/trades" if query.is_empty() => {
                 let page = self
                     .trades
