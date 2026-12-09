@@ -1,0 +1,36 @@
+---
+title: "Read Markets"
+description: "Interpret venue charts and compare size-specific quotes and depth."
+order: 50
+---
+
+# Read Markets
+
+Choose a pair, then open a venue or its comparison. Check **MOCK DATA**
+and the instrument type before comparing spot and perpetual prices.
+Registry-backed Hyperliquid RWA entries link to Archive datasets.
+
+| View | What it shows |
+| --- | --- |
+| Candles | Open, high, low, close and volume on completed UTC buckets. Choose 5m, 15m, 1h or 4h. Missing Coinbase input intervals leave gaps in aggregates. |
+| Order book | Displayed bids and asks, size and cumulative size in base units. **Price grouping** combines levels for display. |
+| Trades | Recent observed trades with source time, aggressor side, price and size. Coinbase polls a latest page and can miss prints between polls. |
+| Quote ladder | Average pool swap prices at specific sizes. Inspect the base size, side, source time and fee label. A pAMM exact-input buy and sell can land at different base sizes. |
+| Comparison | Select **Quote size** and **Quote window**. The ranking uses current, complete, fee-adjusted two-sided quotes at that base size, sorted by spread relative to the reference midpoint. |
+| Depth | Cumulative base size against signed price offset from the reference midpoint. Order-book depth uses displayed levels before fees. Public pool depth uses marginal prices before fees. pAMM depth is unavailable. |
+
+In the mock BTC-USD comparison, the Coinbase book supplies the reference
+midpoint and one USDC is valued at one USD. Default taker assumptions are
+4.5 bps for Hyperliquid, 10 bps for Binance and 60 bps for Coinbase. Real
+Coinbase uses the configured research fee. Pool quotes can already include
+pool fees. Read the fee label before comparing them. Gas is excluded from
+the mock pool comparison.
+
+**Synthetic calculation.** At a base size of 1, a model consumes 0.5 units at each of two levels
+priced at 100 and 110 for an average gross price of 105. With a 100 bps
+quote-currency taker fee, the buy costs 106.05 per unit and the sell
+receives 103.95 per unit when the two sides are evaluated separately at
+those same levels. A size of 2 exceeds the displayed size, so the model
+reports insufficient depth with 1.5 units available. This example checks quote arithmetic.
+
+[Market data API](../../market-data-api.md) · [Correctness limits](correctness.md)
