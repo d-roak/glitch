@@ -55,3 +55,4 @@ for offset in range(1000, 0, -1):
     ' -- "$venue" "$instrument"
     docker volume rm "$GLITCH_RECORDINGS_VOLUME" >/dev/null
 done
+trap - EXIT
