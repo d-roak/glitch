@@ -69,6 +69,10 @@ impl Transport {
         })
     }
 
+    pub(super) fn allows_contract(&self, contract: &str) -> bool {
+        self.contracts.contains(&contract.to_ascii_lowercase())
+    }
+
     pub(super) fn request(&mut self, request: Value) -> RpcResult<Value> {
         if self.stopped {
             return Err(Failure::RateLimited);

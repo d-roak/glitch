@@ -440,12 +440,11 @@ only chain ID, block number and source time. It does not call any contract.
 
 The shared transport accepts only `eth_chainId`, `eth_blockNumber`,
 `eth_getBlockByNumber` without expanded transactions, `eth_call` with
-calldata and a numeric block, and `eth_getLogs` for one configured contract,
-block hash and event topic. A quote batch reads the height once and pins
-each quote to that height. When the header supplies a valid hash, the
-sampler uses that hash to pin the corresponding log read. The check and
-sampler trust the operator's provider for the contents of the returned
-chain data.
+calldata and either a numeric block or a canonical EIP-1898 block hash,
+and `eth_getLogs` for one configured contract, block hash and event topic.
+A pAMM quote batch reads the height once and resolves the hash from that
+block header. All pAMM calls and logs use that hash. Both commands trust
+the provider for the returned chain data.
 
 The client uses HTTPS with certificate validation and does not follow
 redirects or use proxy settings. It rejects nonpublic IP literals and DNS
@@ -456,3 +455,43 @@ request has a five-second network deadline and a 1 MiB response cap. The
 first HTTP 429 stops further reads on that client instance without retrying.
 RPC diagnostics use fixed error categories and omit the URL and provider
 error text.
+
+### Collect a configured pAMM snapshot
+
+The one-shot sampler uses the same RPC configuration as the endpoint check
+and a separate ladder file. Replace the illustrative addresses with verified
+addresses for the configured chain. Include each quoter and optional pool in
+the RPC file's `contracts` allowlist.
+
+```toml
+base_token = "0x0000000000000000000000000000000000000004"
+quote_token = "0x0000000000000000000000000000000000000005"
+base_inputs = ["100000000000000000", "1000000000000000000"]
+quote_inputs = ["250000000", "2500000000"]
+
+[[venues]]
+id = "example-pamm"
+quoter = "0x0000000000000000000000000000000000000001"
+abi = "quoter_v2"
+fee_pips = 500
+
+# Omit this table if no compatible single-pool Swap event is available.
+[venues.swaps]
+v3_pool = "0x0000000000000000000000000000000000000003"
+token0_is_base = false
+```
+
+```sh
+glitch-feeds evm-pamm-sample /path/to/evm-rpc.toml /path/to/ladder.toml
+```
+
+Use strictly increasing positive decimal strings in atomic input units, up to
+eight sizes per direction and eight venues per batch. Only the QuoterV2
+exact-input ABI and optional v3 Swap event layout are supported. The operator
+verifies the contract ABI and pool token order. The JSON report preserves the
+exact sampled inputs, outputs, errors, source timestamp and common block hash.
+A provider that rejects the hash selector yields failed observations. The gas
+estimate covers quoter gas times the block base fee. Configured fee pips are
+an ABI argument. Itemized fees and executed transaction gas are unavailable.
+The command writes the observation to stdout and leaves the server's AMM and
+pAMM routes on mock fixtures.

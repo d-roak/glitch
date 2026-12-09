@@ -1,6 +1,9 @@
 //! Bounded, exact-input quote sampling through an allowlisted EVM ABI.
 //! The HTTP route uses only the offline transport.
 
+mod operator;
+pub(crate) use operator::sample_rpc;
+
 mod rpc;
 mod swaps;
 pub(crate) mod v3;
@@ -226,7 +229,7 @@ fn snapshot(rpc: &mut impl FnMut(Value) -> RpcResult<Value>, chain_id: u64) -> R
     })
 }
 
-pub(crate) fn check_rpc(path: &std::path::Path) -> crate::Result<Value> {
+fn read_config(path: &std::path::Path) -> crate::Result<String> {
     use std::io::Read as _;
 
     const MAX_CONFIG: u64 = 16 * 1024;
@@ -237,6 +240,11 @@ pub(crate) fn check_rpc(path: &std::path::Path) -> crate::Result<Value> {
     if text.len() as u64 > MAX_CONFIG {
         return Err("EVM RPC configuration exceeds size limit".into());
     }
+    Ok(text)
+}
+
+pub(crate) fn check_rpc(path: &std::path::Path) -> crate::Result<Value> {
+    let text = read_config(path)?;
     let report = || {
         let mut transport = rpc::Transport::parse(&text)?;
         let chain_id = transport.chain_id;

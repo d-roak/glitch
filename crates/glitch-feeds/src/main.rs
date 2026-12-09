@@ -39,7 +39,7 @@ use rusqlite::Connection;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
-const USAGE: &str = "usage: glitch-feeds evm-rpc-check CONFIG.toml\n       glitch-feeds serve REGISTRY ARCHIVE_ROOT JOBS.sqlite3 [BIND] [WORKERS] [MIN_FREE_BYTES] [--allowed-host HOST]... [--web-dir DIR] [--allow-wildcard --proxy-token-file FILE] [--research-registry FILE | --mock]";
+const USAGE: &str = "usage: glitch-feeds evm-rpc-check CONFIG.toml\n       glitch-feeds evm-pamm-sample RPC.toml LADDER.toml\n       glitch-feeds serve REGISTRY ARCHIVE_ROOT JOBS.sqlite3 [BIND] [WORKERS] [MIN_FREE_BYTES] [--allowed-host HOST]... [--web-dir DIR] [--allow-wildcard --proxy-token-file FILE] [--research-registry FILE | --mock]";
 
 struct ServeOptions {
     bind: SocketAddr,
@@ -145,6 +145,18 @@ fn main() -> Result<()> {
                 return Err(USAGE.into());
             }
             println!("{}", evm_quotes::check_rpc(Path::new(&path))?);
+            return Ok(());
+        }
+        Some("evm-pamm-sample") => {
+            let rpc = args.next().ok_or(USAGE)?;
+            let ladder = args.next().ok_or(USAGE)?;
+            if args.next().is_some() {
+                return Err(USAGE.into());
+            }
+            println!(
+                "{}",
+                evm_quotes::sample_rpc(Path::new(&rpc), Path::new(&ladder))?
+            );
             return Ok(());
         }
         Some("serve") => {}
