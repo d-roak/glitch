@@ -38,23 +38,30 @@ impl<'a, T: PublicInfo, C: FnMut() -> ClockSample> AccountReader<'a, T, C> {
         venue: Venue,
         baseline: impl FnOnce(i64) -> Result<DailyBaseline, ReadError>,
     ) -> Result<AccountSnapshot, ReadError> {
+        let mut snapshot = self.snapshot_without_baseline(binding, venue)?;
+        snapshot.apply_daily_baseline(&baseline(snapshot.clock.exchange_ms)?)?;
+        Ok(snapshot)
+    }
+
+    /// Validated account state remains available while the daily opening is unverified.
+    pub fn snapshot_without_baseline(
+        &mut self,
+        binding: Binding,
+        venue: Venue,
+    ) -> Result<AccountSnapshot, ReadError> {
         let observed = self.observe(&binding, venue)?;
-        let equity = observed.state.equity;
-        let stamp = observed.clock.exchange_ms;
-        let baseline = baseline(stamp)?;
-        let daily_pnl = baseline.pnl(equity, stamp, &binding, venue)?;
         Ok(AccountSnapshot {
             binding,
             venue,
-            equity,
+            equity: observed.state.equity,
             positions: observed.state.positions,
             marks: observed.state.marks,
             orders: observed.orders,
-            daily_pnl,
+            daily_pnl: None,
             started: observed.started,
             clock: observed.clock,
             withdrawable: observed.state.withdrawable,
-            opening_equity: baseline.opening_equity,
+            opening_equity: None,
         })
     }
 

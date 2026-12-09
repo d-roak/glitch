@@ -1,0 +1,8 @@
+{
+  "network": "mainnet",
+  "account_address": "",
+  "day": "YYYY-MM-DD",
+  "opening_equity": "",
+  "net_transfers": "",
+  "transfers_through": "YYYY-MM-DDT00:00:00+00:00"
+}

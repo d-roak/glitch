@@ -578,8 +578,11 @@ dependencies = [
  "glitch-journal",
  "glitch-num",
  "glitch-risk",
+ "rustix",
  "serde",
  "serde_json",
+ "tempfile",
+ "time",
 ]
 
 [[package]]
@@ -1941,6 +1944,7 @@ dependencies = [
  "deranged",
  "num-conv",
  "powerfmt",
+ "serde_core",
  "time-core",
  "time-macros",
 ]

@@ -247,6 +247,8 @@ pub enum Error {
     Unresolved,
     #[error("venue evidence disagrees with expected state")]
     Mismatch,
+    #[error("opening equity disagrees with the immutable daily opening")]
+    DailyOpeningConflict,
     #[error("journal I/O failed")]
     Io(#[from] std::io::Error),
     #[error("journal database operation failed")]
@@ -382,6 +384,36 @@ impl Journal {
             binding: binding.clone(),
             _lock: lock,
         })
+    }
+
+    pub fn binding(&self) -> &Binding {
+        &self.binding
+    }
+
+    /// The account journal owns the pin across process restarts and strategy changes.
+    pub fn pin_daily_opening(&mut self, venue: &str, day: i64, equity: Dec) -> Result<(), Error> {
+        if self.binding.market() != Market::Hyperliquid
+            || !matches!(venue, "" | "xyz")
+            || !equity.compare(&Dec::parse("0")?).is_gt()
+        {
+            return Err(Error::InvalidInput);
+        }
+        let tx = self.db.transaction()?;
+        tx.execute_batch(include_str!("daily_openings.sql"))?;
+        tx.execute(
+            "INSERT INTO daily_openings VALUES (?1, ?2, ?3) ON CONFLICT DO NOTHING",
+            params![venue, day, equity.to_canonical_string()],
+        )?;
+        let saved: String = tx.query_row(
+            "SELECT equity FROM daily_openings WHERE venue = ?1 AND utc_day = ?2",
+            params![venue, day],
+            |row| row.get(0),
+        )?;
+        if !Dec::parse(&saved)?.compare(&equity).is_eq() {
+            return Err(Error::DailyOpeningConflict);
+        }
+        tx.commit()?;
+        Ok(())
     }
 
     /// Commit the intent and its initial event together before issuing a permit.
