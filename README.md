@@ -90,7 +90,7 @@ requires Python 3 and uses the same `unzip` reader as live archive collection.
 
 Glitch is licensed under the [Business Source License 1.1](LICENSE) (BUSL-1.1). That is the default license. You may copy, modify, redistribute and make non-production use of it, and the Additional Use Grant in [LICENSE](LICENSE) also permits production use for non-commercial purposes (personal use, education, and academic or non-profit research). Any other production use, including by or for a for-profit entity, needs a commercial license.
 
-On **2030-01-01** (or the fourth anniversary of a version's first public distribution, whichever comes first) each version converts to the Apache License 2.0.
+On **2030-01-01** (or the fourth anniversary of a version's first public distribution, whichever comes first) each version converts to the MIT License.
 
 Commercial licenses may be granted on request. Contact the repository owner through GitHub.
 
