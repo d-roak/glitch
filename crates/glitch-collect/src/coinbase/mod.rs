@@ -186,6 +186,18 @@ impl CoinbaseClient {
         self.fetch_public(&url, budget, Duration::from_secs(5))
     }
 
+    /// Fetch public BTC-USD product statistics in one bounded request.
+    pub fn btc_usd_market_stats(
+        &mut self,
+        budget: &mut BudgetScope<'_>,
+    ) -> Result<PageResponse, Error> {
+        self.fetch_public(
+            "https://api.exchange.coinbase.com/products/BTC-USD/stats",
+            budget,
+            Duration::from_secs(5),
+        )
+    }
+
     /// Fetch one page from the declared public endpoint.
     pub fn fetch_page(
         &mut self,

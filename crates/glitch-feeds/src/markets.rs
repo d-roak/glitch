@@ -12,6 +12,7 @@ use crate::{
 };
 
 mod amm;
+mod coinbase_stats;
 mod live;
 mod pamm;
 mod wire;

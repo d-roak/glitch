@@ -153,7 +153,7 @@ The live catalog contains Coinbase BTC-USD spot. The book, quote and depth
 routes return `mock: false`, with venue timestamps for validated books. Each
 in-memory snapshot keeps at most the best 100 aggregated levels per side.
 Quotes beyond that visible size return `insufficient_depth`. Depth and quote
-ranking use the Coinbase midpoint. Live market stats return `not_supported`.
+ranking use the Coinbase midpoint.
 
 Each poll also makes one bounded request to the public
 [Coinbase Exchange trades endpoint](https://docs.cdp.coinbase.com/api-reference/exchange-api/rest-api/products/get-product-trades)
@@ -168,6 +168,17 @@ malformed rows and regressed pages leave the cache unchanged. A page is
 stale when its newest trade is over two minutes old. Rows older than 24 hours
 are omitted, and the route reports `missing` if no eligible page is visible.
 The cache starts empty after restart.
+
+Each cycle also polls the public
+[Coinbase Exchange product stats endpoint](https://docs.cdp.coinbase.com/api-reference/exchange-api/rest-api/products/get-product-stats)
+with a five-second deadline and the shared request limiter. The stats route
+reports Coinbase's 24-hour `volume` in BTC, preserving decimal precision.
+The response has no venue timestamp, so `time_basis: "receipt"` identifies
+the time used for freshness. Volume starts as `missing`, becomes `stale`
+after two minutes, and returns to `missing` after 24 hours without a valid
+sample. Invalid responses keep the previous sample until it expires. Mark,
+oracle, funding, open interest and funding countdown return `not_supported`
+for this spot market.
 
 The same opt-in worker also fetches one public Coinbase BTC-USD candle
 page per completed five-minute bucket, allowing at least ten seconds for

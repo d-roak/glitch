@@ -271,3 +271,69 @@ fn live_trades_expose_aggressor_side_and_source_freshness() -> Result<()> {
     assert_eq!(expired["trades"], json!([]));
     Ok(())
 }
+
+#[test]
+fn live_stats_report_venue_volume_with_receipt_time_and_expire() -> Result<()> {
+    let market = LiveMarkets::new(parse_fee("10")?);
+    let path = "/api/markets/BTC-USD/venues/coinbase/stats";
+    let view = |now| market.route(path, "", now).map(|(_, response)| response);
+    assert_eq!(view(START)?["volume_24h"], json!({"status": "missing"}));
+    assert_eq!(market.route(path, "window=24h", START)?.0, 400);
+
+    let mut cache = market.stats.write().map_err(|_| "test stats lock")?;
+    Stats::parse(br#"{"volume":"0"}"#, START)?.record(&mut cache)?;
+    for invalid in [
+        r#"{"volume_30day":"700"}"#,
+        r#"{"volume":0}"#,
+        r#"{"volume":null}"#,
+        r#"{"volume":"-1"}"#,
+        r#"{"volume":"1e2"}"#,
+        r#"{"volume":"1.000000001"}"#,
+    ] {
+        assert!(Stats::parse(invalid.as_bytes(), START + 1).is_err());
+    }
+    assert!(
+        Stats::parse(br#"{"volume":"800"}"#, START - 1)?
+            .record(&mut cache)
+            .is_err()
+    );
+    drop(cache);
+    assert_eq!(view(START - 1)?["volume_24h"]["status"], "missing");
+    assert_eq!(view(START)?["volume_24h"]["value"], "0");
+
+    let received = START + MINUTE;
+    let snapshot = Stats::parse(
+        br#"{"volume":"53687.76764233","volume_30day":"786763.72930864","last":"6250.02","rfq_volume_24hour":"78.23"}"#,
+        received,
+    )?;
+    let mut cache = market.stats.write().map_err(|_| "test stats lock")?;
+    snapshot.record(&mut cache)?;
+    drop(cache);
+
+    let response = view(received)?;
+    assert_eq!(response["mock"], false);
+    assert_eq!(
+        response["volume_24h"],
+        json!({"status": "ok", "value": "53687.76764233", "unit": "BTC",
+            "source_time_ms": received, "time_basis": "receipt"})
+    );
+    for field in [
+        "mark",
+        "oracle",
+        "funding",
+        "open_interest",
+        "funding_countdown",
+    ] {
+        assert_eq!(response[field], json!({"status": "not_supported"}));
+    }
+    assert_eq!(view(received + STALE_AFTER)?["volume_24h"]["status"], "ok");
+    assert_eq!(
+        view(received + STALE_AFTER + 1)?["volume_24h"]["status"],
+        "stale"
+    );
+    assert_eq!(
+        view(received + RETENTION + 1)?["volume_24h"],
+        json!({"status": "missing"})
+    );
+    Ok(())
+}
