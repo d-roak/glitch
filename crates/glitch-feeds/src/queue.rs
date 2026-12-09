@@ -327,7 +327,10 @@ impl Queue {
                 &format!(
                     "INSERT INTO feed_jobs (feed, period, state, buckets_total, started_at)
                 SELECT ?1, ?2, 'running', 1, unixepoch()
-                WHERE NOT EXISTS(SELECT 1 FROM paused_feed_schedules WHERE feed=?1)
+                WHERE (?1 NOT LIKE 'user-%' OR EXISTS (
+                    SELECT 1 FROM user_feeds WHERE id=?1 AND enabled=1 AND deleted=0 AND keep_fresh=1
+                  ))
+                  AND NOT EXISTS(SELECT 1 FROM paused_feed_schedules WHERE feed=?1)
                   AND NOT EXISTS(SELECT 1 FROM scheduled_feed_jobs
                                  WHERE feed=?1 AND bucket_end_ms>=?3)
                   AND NOT EXISTS(SELECT 1 FROM feed_jobs

@@ -200,6 +200,8 @@ pub(crate) enum FetcherName {
     CoinbaseCandles,
     BinanceKlines,
     BinanceUsdMKlines,
+    BinanceUsdMMarkPriceKlines,
+    BinanceUsdMFunding,
     MockHyperliquid,
     MockHyperliquidFunding,
     UniswapV3,
@@ -211,9 +213,19 @@ impl FetcherName {
         matches!(self, Self::MockHyperliquid | Self::MockHyperliquidFunding)
     }
 
+    pub fn is_binance(self) -> bool {
+        matches!(
+            self,
+            Self::BinanceKlines
+                | Self::BinanceUsdMKlines
+                | Self::BinanceUsdMMarkPriceKlines
+                | Self::BinanceUsdMFunding
+        )
+    }
+
     pub fn managed_dataset(self) -> Dataset {
         match self {
-            Self::MockHyperliquidFunding => Dataset::Funding,
+            Self::MockHyperliquidFunding | Self::BinanceUsdMFunding => Dataset::Funding,
             _ => Dataset::Candles,
         }
     }
@@ -278,6 +290,8 @@ impl Feed {
         let (source, venue) = match fetcher {
             FetcherName::BinanceKlines => ("binance-spot", "binance"),
             FetcherName::BinanceUsdMKlines => ("binance-usd-m", "binance"),
+            FetcherName::BinanceUsdMMarkPriceKlines => ("binance-usd-m-mark-price", "binance"),
+            FetcherName::BinanceUsdMFunding => ("binance-usd-m-funding", "binance"),
             FetcherName::CoinbaseCandles => ("coinbase-exchange", "coinbase"),
             FetcherName::UniswapV3 => ("uniswap-v3", "uniswap"),
             FetcherName::RestCandles => ("rest-candles", "rest"),
@@ -330,6 +344,19 @@ impl Feed {
         }
     }
 
+    pub fn monthly_sync(&self) -> bool {
+        matches!(self.fetcher, Some(FetcherName::BinanceUsdMFunding))
+    }
+
+    pub fn sync_allowed(&self, period: Period, now_ms: i64) -> Result<bool> {
+        if self.monthly_sync() {
+            let (start, end) = period.bounds();
+            Ok(period.range.is_none() && start >= date(&self.start)? && end <= now_ms / MINUTE_MS)
+        } else {
+            Ok(period.sync_allowed())
+        }
+    }
+
     pub fn expected_at(&self, period: Period, now_ms: i64) -> Result<Vec<i64>> {
         let limit = if self.fetcher.is_some_and(FetcherName::is_mock_hyperliquid) {
             now_ms / MINUTE_MS / self.interval_minutes * self.interval_minutes
@@ -348,6 +375,7 @@ impl Feed {
                 FetcherName::CoinbaseCandles
                     | FetcherName::BinanceKlines
                     | FetcherName::BinanceUsdMKlines
+                    | FetcherName::BinanceUsdMMarkPriceKlines
                     | FetcherName::UniswapV3
                     | FetcherName::RestCandles
             )
@@ -355,7 +383,9 @@ impl Feed {
     }
 
     pub fn uses_ledger_coverage(&self) -> bool {
-        self.uses_daily_sync() || self.fetcher.is_some_and(FetcherName::is_mock_hyperliquid)
+        self.monthly_sync()
+            || self.uses_daily_sync()
+            || self.fetcher.is_some_and(FetcherName::is_mock_hyperliquid)
     }
 
     pub fn enable_mock(&mut self) {
@@ -368,7 +398,7 @@ impl Feed {
             if matches!(self.id.as_str(), "hl-btc-5m" | "hl-eth-5m" | "hl-sol-5m") {
                 self.keep_fresh = Some(Schedule {
                     interval_minutes: self.interval_minutes,
-                    poll_offset_ms: 5_000,
+                    poll_offset_ms: crate::mock::POLL_OFFSET_MS,
                 });
             }
         }
@@ -576,14 +606,10 @@ impl Registry {
                 );
             }
             if feed.endpoint.is_some()
+                || feed.fetcher.is_some_and(FetcherName::is_binance)
                 || matches!(
                     feed.fetcher,
-                    Some(
-                        FetcherName::BinanceKlines
-                            | FetcherName::BinanceUsdMKlines
-                            | FetcherName::UniswapV3
-                            | FetcherName::RestCandles
-                    )
+                    Some(FetcherName::UniswapV3 | FetcherName::RestCandles)
                 )
             {
                 return Err("custom endpoints and Binance require managed feeds".into());

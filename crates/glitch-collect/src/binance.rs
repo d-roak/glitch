@@ -316,6 +316,14 @@ impl Unit {
         if self.feed.usd_m == Some(UsdM::FundingRate) {
             return Err(Failure::Declaration);
         }
+        self.collected_windows(directory)
+    }
+
+    /// Verified fetch windows for either candle or funding archive units.
+    pub fn collected_windows(&self, directory: &Path) -> Result<Vec<CandleWindow>, Failure> {
+        if self.feed.usd_m == Some(UsdM::FundingRate) {
+            self.load_funding(directory)?;
+        }
         let stem = self.stem();
         let (_, metadata) = read_cached(
             &directory.join(format!("{stem}.json")),

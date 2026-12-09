@@ -321,7 +321,16 @@ impl Api {
                 if !header.target.contains('?')
                     && let Some(id) = feed_path.and_then(|tail| tail.strip_suffix("/follow")) =>
             {
-                let Some(feed) = self.registry.0.get(id) else {
+                let managed = match self.queue.user_feeds() {
+                    Ok(feeds) => feeds,
+                    Err(error) => return internal(Err(error)),
+                };
+                let Some(feed) = self.registry.0.get(id).or_else(|| {
+                    managed
+                        .iter()
+                        .find(|user| self.mock && user.enabled && user.feed.id == id)
+                        .map(|user| &user.feed)
+                }) else {
                     return error(404, "unknown scheduled feed");
                 };
                 if feed.keep_fresh.is_none() {
@@ -459,6 +468,12 @@ impl Api {
                     if !period.available_at(now) {
                         return Ok(error(400, "sync period extends beyond today (UTC)"));
                     }
+                    if !feed.sync_allowed(period, now)? {
+                        return Ok(error(
+                            409,
+                            "funding requires a complete UTC calendar month within feed history",
+                        ));
+                    }
                     let buckets = feed.expected_at(period, now)?;
                     if feed.uses_daily_sync() && buckets.is_empty() {
                         return Ok(error(
@@ -491,10 +506,20 @@ impl Api {
                     }));
                 }
                 if header.target == "/api/jobs" {
+                    let managed = match self.queue.user_feeds() {
+                        Ok(feeds) => feeds,
+                        Err(error) => return internal(Err(error)),
+                    };
                     let schedules: Vec<_> = self
                         .registry
                         .0
                         .values()
+                        .chain(
+                            managed
+                                .iter()
+                                .filter(|user| self.mock && user.enabled)
+                                .map(|user| &user.feed),
+                        )
                         .filter_map(|feed| {
                             feed.keep_fresh.map(|schedule| {
                                 json!({
@@ -562,7 +587,7 @@ impl Api {
             if let Value::Object(metrics) = serde_json::to_value(freshness)? {
                 value.extend(metrics);
             }
-            if feed.keep_fresh.is_some() {
+            if feed.keep_fresh.is_some() && enabled != Some(false) {
                 value.insert("following".into(), json!(self.queue.following(&feed.id)?));
             }
             if id.is_some() {
@@ -811,7 +836,10 @@ impl Api {
             ("period".into(), json!(period_label)),
             ("status".into(), json!(state)),
             ("live_eligible".into(), json!(false)),
-            ("sync_period_allowed".into(), json!(period.sync_allowed())),
+            (
+                "sync_period_allowed".into(),
+                json!(feed.sync_allowed(period, now)?),
+            ),
         ]);
         if let Value::Object(metrics) = serde_json::to_value(freshness)? {
             value.extend(metrics);
@@ -822,9 +850,10 @@ impl Api {
             }
             FetcherName::Noop => Noop::capabilities(),
             FetcherName::CoinbaseCandles => coinbase::capabilities(feed),
-            FetcherName::BinanceKlines | FetcherName::BinanceUsdMKlines => {
-                crate::binance::capabilities(feed)
-            }
+            FetcherName::BinanceKlines
+            | FetcherName::BinanceUsdMKlines
+            | FetcherName::BinanceUsdMMarkPriceKlines
+            | FetcherName::BinanceUsdMFunding => crate::binance::capabilities(feed),
             FetcherName::UniswapV3 | FetcherName::RestCandles => {
                 crate::custom_candles::capabilities(feed)
             }
@@ -920,9 +949,11 @@ fn ledger_coverage(
     let mut spans: Vec<_> = windows
         .iter()
         .filter(|window| {
-            window.last_candle_end_ms.is_some_and(|end| {
-                end > 0 || !feed.fetcher.is_some_and(FetcherName::is_mock_hyperliquid)
-            })
+            // Funding windows are validated archive spans without candle closes.
+            feed.monthly_sync()
+                || window.last_candle_end_ms.is_some_and(|end| {
+                    end > 0 || !feed.fetcher.is_some_and(FetcherName::is_mock_hyperliquid)
+                })
         })
         .map(|window| (window.start, window.end))
         .collect();

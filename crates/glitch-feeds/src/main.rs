@@ -319,7 +319,17 @@ fn disk_available(path: &Path, floor_bytes: u64) -> Result<bool> {
 
 impl Api {
     fn run_scheduled(&self, now: i64, disk_ok: impl Fn() -> Result<bool>) -> Result<()> {
-        for feed in self.registry.0.values() {
+        let managed = if self.mock {
+            self.queue.user_feeds()?
+        } else {
+            Vec::new()
+        };
+        for feed in self.registry.0.values().chain(
+            managed
+                .iter()
+                .filter(|user| user.enabled)
+                .map(|user| &user.feed),
+        ) {
             let Some(schedule) = feed.keep_fresh else {
                 continue;
             };
@@ -356,7 +366,7 @@ impl Api {
                 },
                 |unit, directory, allow_rest| {
                     unit.collect_mock(directory, allow_rest, u64::try_from(now_ms()?)?)?;
-                    Ok(unit.candle_windows(directory)?)
+                    Ok(unit.collected_windows(directory)?)
                 },
                 || Ok(()),
             );
@@ -483,7 +493,10 @@ impl Api {
                     fetch,
                 }
                 .run(work),
-                FetcherName::BinanceKlines | FetcherName::BinanceUsdMKlines => binance::Binance {
+                FetcherName::BinanceKlines
+                | FetcherName::BinanceUsdMKlines
+                | FetcherName::BinanceUsdMMarkPriceKlines
+                | FetcherName::BinanceUsdMFunding => binance::Binance {
                     feed,
                     root: &self.root,
                     period,

@@ -45,7 +45,11 @@ export function ArchiveTable({ feeds, jobs, pending, open, sync }: {
       </div>
     } },
     { id: "sync", header: "Action", cell: ({ row: { original: { feed, status, enabled, sync_period_allowed } } }) => {
-      const reason = enabled === false ? "Feed is disabled" : !feed.fetcher ? "No fetcher configured" : status === "syncing" ? "Sync already in progress" : sync_period_allowed === false ? "Sync ranges are limited to 31 UTC days" : null
+      const reason = enabled === false ? "Feed is disabled" : !feed.fetcher ? "No fetcher configured" : status === "syncing" ? "Sync already in progress" : sync_period_allowed === false
+        ? feed.fetcher === "binance_usd_m_funding"
+          ? "Select a completed UTC calendar month within feed history"
+          : "Sync ranges are limited to 31 UTC days"
+        : null
       const button = (
         <Button type="button" size="sm" variant="outline" aria-label={`Backfill ${feed.id}`}
           disabled={reason !== null || pending !== null} onClick={() => sync(feed.id)}>
