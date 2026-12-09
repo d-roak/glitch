@@ -232,7 +232,7 @@ fn reserves(result: &str, time: i64) -> Result<amm::Pool> {
         .strip_prefix("0x")
         .filter(|hex| hex.len() == 192 && hex.bytes().all(|c| c.is_ascii_hexdigit()))
         .ok_or("invalid getReserves ABI result")?;
-    let atomic = |word: &str, digits| -> Result<u128> {
+    let atomic = |word: &str, digits: usize| -> Result<u128> {
         let (padding, value) = word.split_at(64 - digits);
         if !padding.bytes().all(|c| c == b'0') {
             return Err("nonzero getReserves ABI padding".into());
@@ -295,7 +295,7 @@ mod tests {
         json!({
             "block_number": number, "block_hash": format!("0x{number:064x}"),
             "block_timestamp_ms": time,
-            "get_reserves_result": format!("0x{usdc:064x}{weth:064x}{0:064x}"),
+            "get_reserves_result": format!("0x{usdc:064x}{weth:064x}{:064x}", 0),
         })
     }
 
@@ -379,7 +379,7 @@ mod tests {
     fn small_pool_depth_stops_before_reserve_exhaustion() -> Result<()> {
         let atomic_weth = 10_000_000_000_000_001_u128;
         let pool = reserves(
-            &format!("0x{26_000_000:064x}{atomic_weth:064x}{0:064x}"),
+            &format!("0x{:064x}{atomic_weth:064x}{:064x}", 26_000_000, 0),
             START,
         )?;
         let asks = pool.depth_side(pool.mid()?, true)?;
@@ -402,7 +402,7 @@ mod tests {
         wrong_pool["contract"] = json!("0x00");
         let mut invalid_abi = row();
         invalid_abi["get_reserves_result"] =
-            json!(format!("0x{1:064x}{1:064x}{:064x}", 1_u64 << 32));
+            json!(format!("0x{1:064x}{1:064x}{0:064x}", 1_u64 << 32, 1));
         for invalid in [
             wrong_chain,
             wrong_pool,

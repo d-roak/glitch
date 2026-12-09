@@ -166,7 +166,7 @@ fn http_uses_shared_access_checks_and_disables_market_sources_outside_mock() -> 
         )
     );
     api.mock = true;
-    api.markets = Some(mock()?);
+    api.markets = Some(MarketData::Mock(mock()?));
     assert_eq!(api.respond(get, b"", "localhost").1["label"], "MOCK DATA");
     assert_eq!(api.respond(get, b"", "different-host").0, 403);
     let cross_origin = format!("{get}\r\nOrigin: https://other.example");
