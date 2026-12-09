@@ -53,7 +53,7 @@ impl Stats {
         let minute = self.received_ms.div_euclid(MINUTE) * MINUTE;
         // Keep the edge bucket for the exact 24-hour latest-value expiry.
         cache.0.retain(|sample, _| *sample >= minute - RETENTION);
-        drop(cache.0.insert(minute, self));
+        cache.0.insert(minute, self);
         Ok(())
     }
 }
