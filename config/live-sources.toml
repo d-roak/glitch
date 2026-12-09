@@ -15,3 +15,7 @@ instruments = ["BTCUSDC", "ETHUSDC", "SOLUSDC", "BTCUSDT", "ETHUSDT", "SOLUSDT"]
 [venues.coinbase]
 real = false
 instruments = ["BTC-USD", "ETH-USD", "SOL-USD"]
+
+[venues.bitget]
+real = false
+instruments = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "BTCUSDT-PERP", "ETHUSDT-PERP", "SOLUSDT-PERP"]

@@ -11,6 +11,7 @@ use super::{Book, Level, Side, Trade};
 use crate::{Result, http::Response};
 
 mod binance;
+pub(crate) mod bitget;
 mod coinbase;
 mod hyperliquid;
 
@@ -39,7 +40,7 @@ struct Limits {
     payload_bytes_per_stream: i64,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Source {
     real: bool,
@@ -50,8 +51,15 @@ impl Sources {
     pub(crate) fn load(path: Option<&Path>) -> Result<Self> {
         let defaults = include_str!("../../../../config/live-sources.toml");
         let text = path.map(std::fs::read_to_string).transpose()?;
-        let config: Self = toml::from_str(text.as_deref().unwrap_or(defaults))?;
+        let mut config: Self = toml::from_str(text.as_deref().unwrap_or(defaults))?;
         let allowed: Self = toml::from_str(defaults)?;
+        // Older configurations predate the optional Bitget replay streams.
+        if let Some(default) = allowed.venues.get("bitget") {
+            config
+                .venues
+                .entry("bitget".into())
+                .or_insert_with(|| default.clone());
+        }
         if !(1..=100).contains(&config.recording.depth)
             || !(1..=168).contains(&config.recording.retention_hours)
             || !(MAX_BATCH as i64..=64 * 1024 * 1024)
