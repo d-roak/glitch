@@ -545,3 +545,149 @@ mod delayed_returns {
         assert!(evaluate_returns(&valid, &serde_json::from_value(raw).unwrap()).is_err());
     }
 }
+
+fn blocked_declaration() -> glitch_lab::lead_lag::blocked::BlockDeclaration {
+    let input = replay(Value::Null);
+    let mut first = input.get("request").unwrap().clone();
+    *first.get_mut("end_ms").unwrap() = json!(599_999);
+    let mut second = first.clone();
+    *second.get_mut("start_ms").unwrap() = json!(600_000);
+    *second.get_mut("end_ms").unwrap() = json!(1_199_999);
+    serde_json::from_value(json!({
+        "estimator": declaration(),
+        "blocks": [first, second],
+        "follower_orders": [[1, 0]]
+    }))
+    .unwrap()
+}
+
+#[test]
+fn blocked_placebo_rejects_identity_duplicate_and_nonpermutation_orders() {
+    use glitch_lab::lead_lag::{StudyError, blocked::evaluate_blocks};
+
+    for orders in [
+        vec![],
+        vec![vec![0, 1]],
+        vec![vec![1, 1]],
+        vec![vec![1, 0]; 2],
+    ] {
+        let mut plan = blocked_declaration();
+        plan.follower_orders = orders;
+        assert!(matches!(
+            evaluate_blocks(&plan, &[]),
+            Err(StudyError::BlockOrders)
+        ));
+    }
+}
+
+#[test]
+fn blocked_placebo_preserves_intrabin_changes_and_retains_failed_rows() {
+    use glitch_data::lead_lag::PairReplay;
+    use glitch_lab::lead_lag::blocked::{BlockReport, evaluate_blocks};
+
+    let plan = blocked_declaration();
+    let mut early: PairReplay = serde_json::from_value(replay(quotes())).unwrap();
+    early.request = *plan.blocks.first().unwrap();
+    let mut late: PairReplay = serde_json::from_value(replay(quotes())).unwrap();
+    late.request = *plan.blocks.last().unwrap();
+    let paired = late.quotes.as_mut().unwrap();
+    for quote in paired.btc.iter_mut().chain(&mut paired.follower) {
+        quote.receipt_ms += 600_000;
+        quote.source_ms += 600_000;
+    }
+    paired.follower.last_mut().unwrap().midpoint = "205".to_string();
+    let mut replays = [early, late];
+    let report = evaluate_blocks(&plan, &replays).unwrap();
+    let trial = report.placebos.first().unwrap().blocks.first().unwrap();
+    for (clock, lag) in trial.iter().zip([10, 30]) {
+        let row = clock.trials.iter().find(|row| row.lag_ms == lag).unwrap();
+        assert!(matches!(
+            row.outcome,
+            Outcome::Estimated {
+                result: TrialOutcome::Measured {
+                    covariance: 230_000.0,
+                    overlap_pairs: 3,
+                    ..
+                }
+            }
+        ));
+    }
+    let encoded = serde_json::to_value(report).unwrap();
+    assert!(serde_json::from_value::<BlockReport>(encoded.clone()).is_ok());
+    let mut invalid = encoded;
+    invalid
+        .pointer_mut("/placebos/0")
+        .unwrap()
+        .as_object_mut()
+        .unwrap()
+        .insert("extra".into(), json!(true));
+    assert!(serde_json::from_value::<BlockReport>(invalid).is_err());
+
+    replays.last_mut().unwrap().quotes = None;
+    let report = evaluate_blocks(&plan, &replays).unwrap();
+    for clocks in &report.placebos.first().unwrap().blocks {
+        for clock in clocks {
+            assert_eq!(clock.trials.len(), 4);
+            assert!(
+                clock
+                    .trials
+                    .iter()
+                    .all(|trial| trial.outcome == Outcome::Unavailable {})
+            );
+        }
+    }
+}
+
+#[test]
+fn blocked_placebo_rejects_wrong_windows_and_mixed_archives() {
+    use glitch_data::lead_lag::PairReplay;
+    use glitch_lab::lead_lag::{StudyError, blocked::evaluate_blocks};
+
+    let plan = blocked_declaration();
+    let mut early: PairReplay = serde_json::from_value(replay(Value::Null)).unwrap();
+    early.request = *plan.blocks.first().unwrap();
+    let late: PairReplay = serde_json::from_value(replay(Value::Null)).unwrap();
+    let mut replays = [early, late];
+    assert!(matches!(
+        evaluate_blocks(&plan, &replays),
+        Err(StudyError::MismatchedReplay)
+    ));
+    let late = replays.last_mut().unwrap();
+    late.request = *plan.blocks.last().unwrap();
+    late.archive.summary_sha256 = "c".repeat(64);
+    assert!(matches!(
+        evaluate_blocks(&plan, &replays),
+        Err(StudyError::MismatchedReplay)
+    ));
+}
+
+#[test]
+fn blocked_placebo_rejects_misaligned_overlapping_or_out_of_scale_bins() {
+    use glitch_lab::lead_lag::{
+        StudyError,
+        blocked::{BlockDeclaration, evaluate_blocks},
+    };
+
+    let alterations: [fn(&mut BlockDeclaration); 3] = [
+        |plan| {
+            let bin = plan.blocks.last_mut().unwrap();
+            bin.start_ms += 1;
+            bin.end_ms += 1;
+        },
+        |plan| {
+            let first = *plan.blocks.first().unwrap();
+            *plan.blocks.last_mut().unwrap() = first;
+        },
+        |plan| {
+            plan.estimator.grid.lags_ms.push(600_000);
+        },
+    ];
+    for alter in alterations {
+        let mut plan = blocked_declaration();
+        alter(&mut plan);
+        assert!(matches!(
+            evaluate_blocks(&plan, &[]),
+            Err(StudyError::BlockWindows)
+        ));
+    }
+}
