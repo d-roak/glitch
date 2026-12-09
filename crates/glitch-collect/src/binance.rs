@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 
 use crate::{BudgetScope, Error, PublicClient, client::RawResponse};
 
+pub mod depth;
 mod funding;
 
 use funding::{FundingRow, parse_funding};

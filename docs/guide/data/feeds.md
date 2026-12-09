@@ -59,3 +59,33 @@ The page is read-only and links to the required Binance terms. Acceptance for
 managed archive feeds does not grant permission to start WebSocket collection.
 The **MOCK DATA** badge identifies the offline service mode. Offline replay can
 contain recorded events even while the corresponding collector is off.
+
+## Binance WebSocket depth reconstruction
+
+The collection crate can reconstruct a single Binance Spot or USD-M depth
+stream from a REST snapshot and raw diff payloads supplied by a caller. The
+decoder has no network access. The Feeds service still refuses Binance
+WebSocket collection. Live collection requires an operator-recorded acceptance
+of the applicable terms and a transport that enforces the live feed limits.
+The Feeds page links to the terms in real mode. The live-venue API is read-only.
+
+Spot uses the diff's first and final update IDs. USD-M requires the first
+accepted diff to cover the snapshot ID and subsequent diffs to link through
+the previous final update ID. Both replace absolute sizes and remove levels
+with zero size. The caller must start buffering before fetching the snapshot,
+bind the REST response to the same instrument, and replay the buffer in
+receipt order. Supply the original UTC receipt timestamp for each diff. The
+decoder reports that time alongside the venue's event timestamp in milliseconds.
+
+Use the documented full snapshot request (5,000 levels on Spot and 1,000 on
+USD-M). If a side fills that limit, output stays within its verified price
+boundary. If the requested depth would include unknown levels, the decoder
+returns a gap and discards local state. Sequence, clock, malformed-message and
+overflow errors also discard state. The caller must record the gap and
+restart from a fresh snapshot. Depth output is capped at 100 levels per side.
+Input payloads are limited to 1 MiB and the reconstructed book holds at most
+10,000 levels per side.
+
+- [Spot diff depth and snapshot procedure](https://github.com/binance/binance-spot-api-docs/blob/master/web-socket-streams.md#how-to-manage-a-local-order-book-correctly)
+- [USD-M diff depth and snapshot procedure](https://developers.binance.com/docs/derivatives/usds-margined-futures/websocket-market-streams/How-to-manage-a-local-order-book-correctly)
+- [Binance Terms of Use](https://www.binance.com/en/about-legal/terms)

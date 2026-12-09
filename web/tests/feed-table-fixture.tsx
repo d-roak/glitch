@@ -27,7 +27,10 @@ export async function renderFeedTableFixture() {
   const [{ feeds }, { datasets }] = await Promise.all([api.live(), api.list("2026-12")])
   return {
     live: renderToStaticMarkup(
-      <TooltipProvider><FeedsPage feeds={feeds} open={() => {}} addFeed={null} /></TooltipProvider>,
+      <TooltipProvider><FeedsPage mock={false} feeds={feeds} open={() => {}} addFeed={null} /></TooltipProvider>,
+    ),
+    mock: renderToStaticMarkup(
+      <TooltipProvider><FeedsPage mock feeds={feeds} open={() => {}} addFeed={null} /></TooltipProvider>,
     ),
     archive: renderToStaticMarkup(
       <TooltipProvider><ArchiveTable feeds={datasets} jobs={[]} pending={null} open={() => {}} sync={() => {}} /></TooltipProvider>,

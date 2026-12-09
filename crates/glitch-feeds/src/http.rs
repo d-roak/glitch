@@ -1259,6 +1259,7 @@ mod tests {
         assert_eq!(status, 200);
         assert_eq!(page.pointer("/events/0/price"), Some(&json!("120.5")));
         assert_eq!(request(&api, "POST", path).0, 405);
+        assert_eq!(request(&api, "POST", "/api/live/venues").0, 405);
         let (status, venues) = request(&api, "GET", "/api/live/venues");
         assert_eq!(status, 200);
         assert_eq!(venues.get("mock"), Some(&json!(false)));

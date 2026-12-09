@@ -224,7 +224,7 @@ export default function App() {
                 open={id => navigate(`/data/archive/${encodeURIComponent(id)}`)}
                 sync={id => void mutate(id, async () => { const result = await api.sync(id, period); return `Backfill accepted as job #${result.job_id}.` })} />
             ) : (
-              <FeedsPage feeds={snapshot.feeds.filter(row => matchesAssetClass(row.feed.class, assetClass))} open={id => navigate(`/data/feeds/${encodeURIComponent(id)}`)}
+              <FeedsPage mock={snapshot.mock} feeds={snapshot.feeds.filter(row => matchesAssetClass(row.feed.class, assetClass))} open={id => navigate(`/data/feeds/${encodeURIComponent(id)}`)}
                 addFeed={<AddFeed connectors={api.connectors} testEndpoint={snapshot.mock ? api.testEndpoint : undefined} create={async feeds => {
                   const [first, ...rest] = feeds
                   if (first && !rest.length) await api.create(first)
