@@ -10,7 +10,7 @@ export async function checkMarketBrowser({ base, execute, visit, until, assert }
   await execute(`${dataGroup}.click()`)
   await until(() => execute(`return ${dataGroup}.getAttribute("aria-expanded") === "false"`), 5000, "Data group did not collapse")
   await execute(`document.querySelector('a[href="/markets/news"]').click()`)
-  await until(() => execute('return location.pathname === "/markets/news" && document.body.innerText.includes("No crypto news available.") && !document.querySelector("[data-mobile=true]")'),
+  await until(() => execute('return location.pathname === "/markets/news" && document.body.innerText.includes("Source health") && !document.querySelector("[data-mobile=true]")'),
     5000, "Sidebar navigation did not open News and dismiss the phone drawer")
   await visit(`${base}/markets/companies`)
   await until(() => execute('return document.body.innerText.includes("Example Crypto Exchange")'),
@@ -18,6 +18,13 @@ export async function checkMarketBrowser({ base, execute, visit, until, assert }
   await execute('document.querySelector("[data-sidebar=trigger]").click()')
   await until(() => execute(`return ${dataGroup}?.getAttribute("aria-expanded") === "false"`),
     5000, "The collapsed Data group did not persist across loads")
+  await visit(`${base}/markets/news?asset=BTC`)
+  await until(() => execute(`const headline = document.querySelector('main a[href="https://example.com/wire/bitcoin-maintenance"]');
+    return headline?.target === "_blank" && headline.rel.includes("noopener")
+      && document.body.innerText.includes("Source health") && document.body.innerText.includes("MOCK")
+      && !document.body.innerText.includes("interoperability recap")`),
+    10000, "Direct-load crypto news did not render source health and the filtered mock headline")
+  assert.equal(await execute('return document.documentElement.scrollWidth <= innerWidth'), true, "News view overflows on a phone")
   await visit(`${base}/markets`)
   await until(() => execute('return document.body.innerText.includes("MOCK DATA") && document.body.innerText.includes("mock-pamm-a")'),
     10000, "Market catalog did not render the mock feeds API")
@@ -45,6 +52,7 @@ export async function checkMarketBrowser({ base, execute, visit, until, assert }
   await visit(`${base}/markets/BTC-USD`)
   await until(() => execute('return document.body.innerText.includes("Tightest") && Boolean(document.querySelector(\'[aria-label="Ranked venue quotes"]\'))'),
     10000, "Cross-venue rankings did not load")
+  await until(() => execute('return document.body.innerText.includes("BTC headlines")'), 10000, "Crypto market headlines did not load")
   assert.equal(await execute('return document.documentElement.scrollWidth <= innerWidth'), true, "Market comparison overflows on a phone")
   await execute(`[...document.querySelectorAll("button")].find(button => button.textContent.trim() === "Hyperliquid").click()`)
   await until(() => execute('return !document.querySelector(\'[aria-label="Ranked venue quotes"]\').textContent.includes("Hyperliquid")'),

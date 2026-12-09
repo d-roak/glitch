@@ -9,6 +9,7 @@ import { Comparison } from "./comparison"
 import { VenueMarket } from "./venue"
 import { controlStyle, MarketLink, MarketNotice, MarketPanel } from "./shared"
 import { venueKinds } from "./model"
+import { AssetHeadlines } from "./news-page"
 import { useMarket } from "./use-market"
 
 export function MarketsPage({ route, navigate }: {
@@ -55,6 +56,7 @@ export function MarketsPage({ route, navigate }: {
             <MarketLink key={id} href={`/data/archive/${id}`} navigate={navigate} size="sm">{id}</MarketLink>)}</div>
         </MarketPanel> : venue ? <VenueMarket key={marketPath(pair.id, venue.id)} pair={pair} venue={venue} />
           : <Comparison key={pair.id} pair={pair} assumption={data.comparison} navigate={navigate} />}
+        <AssetHeadlines asset={pair.base} assetClass={pair.class} />
       </>}
   </div>
 }
