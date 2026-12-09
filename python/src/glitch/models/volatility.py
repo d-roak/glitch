@@ -9,7 +9,7 @@ from decimal import Context, Decimal
 from enum import StrEnum
 from itertools import pairwise
 from math import erfc, fsum, log, pi, sqrt
-from statistics import mean, median
+from statistics import mean, median, variance
 
 MINUTE_MS = 60_000
 WINDOW = 60
@@ -18,6 +18,7 @@ PAIRED_LAG_MINUTES = 5
 MIN_PAIRED_OBSERVATIONS = 30
 NORMAL_95 = 1.959963984540054
 GARMAN_KLASS_CLOSE_WEIGHT = 2 * log(2) - 1
+YANG_ZHANG_CLOSE_WEIGHT = 0.34 / (1.34 + (WINDOW + 1) / (WINDOW - 1))
 
 
 class Asset(StrEnum):
@@ -40,6 +41,7 @@ class Estimator(StrEnum):
     PARKINSON = "parkinson_arithmetic_60@1"
     GARMAN_KLASS = "garman_klass_arithmetic_60@1"
     ROGERS_SATCHELL = "rogers_satchell_arithmetic_60@1"
+    YANG_ZHANG = "yang_zhang_arithmetic_60@1"
 
 
 def _validate_price(price: Decimal) -> None:
@@ -190,6 +192,34 @@ def rogers_satchell_forecasts(bars: Sequence[MinuteOHLC]) -> tuple[tuple[Forecas
     return _range_forecasts(bars, Estimator.ROGERS_SATCHELL, _rogers_satchell_variance, WINDOW)
 
 
+def yang_zhang_forecasts(bars: Sequence[MinuteOHLC]) -> tuple[tuple[Forecast, Forecast], ...]:
+    """Pair trailing RV with arithmetic Yang–Zhang over 60 completed minutes."""
+    context = Context(prec=50)
+    squared_changes: deque[float] = deque(maxlen=WINDOW)
+    opening_gaps: deque[float] = deque(maxlen=WINDOW)
+    intrabar_changes: deque[float] = deque(maxlen=WINDOW)
+    ranges: deque[float] = deque(maxlen=WINDOW)
+    predictions: list[tuple[Forecast, Forecast]] = []
+    for (timestamp, change), (previous, bar) in zip(_changes(bars), pairwise(bars), strict=True):
+        squared_changes.append(change * change)
+        opening_gaps.append(float(context.subtract(bar.open, previous.price)))
+        intrabar_changes.append(float(context.subtract(bar.price, bar.open)))
+        ranges.append(_rogers_satchell_variance(context, bar))
+        if len(squared_changes) == WINDOW:
+            candidate = (
+                variance(opening_gaps)
+                + YANG_ZHANG_CLOSE_WEIGHT * variance(intrabar_changes)
+                + (1 - YANG_ZHANG_CLOSE_WEIGHT) * (fsum(ranges) / WINDOW)
+            )
+            predictions.append(
+                (
+                    Forecast(timestamp, Estimator.TRAILING, fsum(squared_changes) / WINDOW),
+                    Forecast(timestamp, Estimator.YANG_ZHANG, candidate),
+                )
+            )
+    return tuple(predictions)
+
+
 def _squared_range(context: Context, bar: MinuteRange) -> float:
     return float(context.subtract(bar.high, bar.low)) ** 2
 
@@ -291,6 +321,12 @@ def benchmark_rogers_satchell(asset: Asset, source: Source, bars: Sequence[Minut
     """Compare arithmetic Rogers–Satchell to trailing RV on the next squared minute change."""
     _validate_benchmark(asset, source, bars)
     return _score(asset, source, bars, Estimator.ROGERS_SATCHELL, rogers_satchell_forecasts(bars)[:-1])
+
+
+def benchmark_yang_zhang(asset: Asset, source: Source, bars: Sequence[MinuteOHLC]) -> Benchmark:
+    """Compare arithmetic Yang–Zhang to trailing RV on the next squared minute change."""
+    _validate_benchmark(asset, source, bars)
+    return _score(asset, source, bars, Estimator.YANG_ZHANG, yang_zhang_forecasts(bars)[:-1])
 
 
 def _validate_benchmark(asset: Asset, source: Source, closes: Sequence[MinuteClose]) -> None:

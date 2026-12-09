@@ -15,6 +15,7 @@ from glitch.models.volatility import (
     medrv_forecasts,
     minrv_forecasts,
     parkinson_forecasts,
+    yang_zhang_forecasts,
 )
 
 D = Decimal
@@ -105,8 +106,9 @@ def test_scenario_accepts_parkinson_sigma() -> None:
     assert bounds(Market(), volatility=sigma).label == "uncalibrated_normal_scenario"
 
 
-def test_scenario_accepts_garman_klass_sigma() -> None:
+def test_scenario_accepts_ohlc_sigma() -> None:
     bars = tuple(MinuteOHLC(index * 60_000, D(100), D(102), D(98), D(99)) for index in range(61))
-    sigma = garman_klass_forecasts(bars)[0][1].sigma
-    assert sigma is not None
-    assert bounds(Market(), volatility=sigma).label == "uncalibrated_normal_scenario"
+    for forecast_pair in (garman_klass_forecasts, yang_zhang_forecasts):
+        sigma = forecast_pair(bars)[0][1].sigma
+        assert sigma is not None
+        assert bounds(Market(), volatility=sigma).label == "uncalibrated_normal_scenario"
