@@ -5,7 +5,7 @@ use super::*;
 const NOW: i64 = 1_800_000_012_345;
 
 fn mock() -> Result<MarketData> {
-    MarketData::with_fees("4.5,10,60")
+    MockMarkets::with_fees("4.5,10,60").map(MarketData::Mock)
 }
 
 #[test]
@@ -111,7 +111,7 @@ fn venue_routes_share_trade_clock_and_expose_depth_and_unsupported_stats() -> Re
 #[test]
 fn rejects_bad_parameters_and_unconfigured_venues() -> Result<()> {
     for invalid in ["4.5,10", "0,0,-1", "0,0,1000.00000001", "0,0,1e2"] {
-        assert!(MarketData::with_fees(invalid).is_err());
+        assert!(MockMarkets::with_fees(invalid).is_err());
     }
     let market = mock()?;
     for invalid in [

@@ -162,6 +162,26 @@ impl CoinbaseClient {
         })
     }
 
+    /// Fetch an aggregated public BTC-USD book snapshot with the shared Coinbase budget.
+    pub fn btc_usd_book(&mut self, budget: &mut BudgetScope<'_>) -> Result<PageResponse, Error> {
+        let response = self.0.get_raw(
+            "https://api.exchange.coinbase.com/products/BTC-USD/book?level=2",
+            REQUEST_WEIGHT,
+            budget,
+            Instant::now() + Duration::from_secs(5),
+        )?;
+        let result = status(response.status, &response.bytes);
+        if matches!(result, Err(Error::GeoBlocked)) {
+            self.0.halt_geographic();
+        }
+        result?;
+        Ok(PageResponse {
+            received_ms: response.received_ms,
+            round_trip_ms: response.round_trip_ms,
+            bytes: response.bytes,
+        })
+    }
+
     /// Fetch one page from the declared public endpoint.
     pub fn fetch_page(
         &mut self,

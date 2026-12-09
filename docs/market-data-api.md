@@ -6,7 +6,8 @@ Host, Origin and proxy-token checks. Compose mock mode serves a synthetic
 Coinbase BTC-USD spot. The comparison uses a fixed synthetic USDC/USD ratio of 1.
 The catalog retains each native symbol, quote currency and instrument type.
 Every successful mock response carries `mock: true` and `label: "MOCK DATA"`.
-Real-mode discovery returns an empty catalog with `status: "not_supported"`.
+Real-mode discovery returns an empty catalog with `status: "not_supported"`
+unless a live source is explicitly enabled.
 
 | GET path | Query | Response |
 | --- | --- | --- |
@@ -119,3 +120,34 @@ reference. Pool depth samples the pre-fee marginal price
 `x*y/(x±q)^2` at cumulative sizes 0.01, 0.1, 1, 10 and 100 ETH.
 These are points on the pool curve. Candle, trade and stats routes remain
 unsupported because the fixture supplies reserve snapshots only.
+
+## Opt-in live Coinbase BTC-USD
+
+In real mode, set `GLITCH_MARKET_COINBASE_TAKER_BPS` to an explicit decimal
+from 0 to 1,000 to enable the live market source. An empty value leaves the
+source off. Compose forwards the setting and mock mode uses its own settings.
+The configured number is a quote-currency taker fee assumption. It should
+reflect the intended research fee tier.
+
+A background worker makes one public HTTPS GET per
+minute to the fixed [Coinbase Exchange level-2 book endpoint](https://docs.cdp.coinbase.com/api-reference/exchange-api/rest-api/products/get-product-book).
+It uses the shared Coinbase rate limiter and bounded response reader. The real-mode
+container stores limiter state under its writable archive. Requests
+to the feeds API only read the cache. HTTP 429, 451, 401 and 403 stop polling
+until operator restart. Malformed, auction, crossed and regressed snapshots
+leave the cache unchanged.
+
+The live catalog contains Coinbase BTC-USD spot. The book, quote and depth
+routes return `mock: false`, with venue timestamps for validated books. Each
+in-memory snapshot keeps at most the best 100 aggregated levels per side.
+Quotes beyond that visible size return `insufficient_depth`. Depth and quote
+ranking use the Coinbase midpoint. Live candles, trades and stats return
+`not_supported`.
+
+History retains at most one snapshot per receipt minute for the latest 1,440
+minute buckets. It starts empty on restart. Quote points carry their actual
+receipt time as `sample_time_ms` and the venue's time as `source_time_ms`.
+Minutes without a snapshot produce missing points. The current book and depth
+become stale when their venue time is more than two minutes old and become
+missing after retention. The current ranking only uses a fresh observation
+from the current minute. Historical points use freshness at receipt time.

@@ -135,7 +135,14 @@ impl Pacer {
     }
 
     pub(crate) fn coinbase() -> Result<Self, Error> {
-        let mut pacer = Self::shared_file("coinbase-rate-limit.json")?;
+        let name = "coinbase-rate-limit.json";
+        let mut pacer = match std::env::var_os("GLITCH_COINBASE_PACING_DIR") {
+            Some(directory) => Self {
+                path: PathBuf::from(directory).join(name),
+                spacing: SPACING,
+            },
+            None => Self::shared_file(name)?,
+        };
         pacer.spacing = 1.0;
         Ok(pacer)
     }
