@@ -1,13 +1,16 @@
 //! Frozen intraday and cross-day follower-block permutations for exploratory HY diagnostics.
+#![allow(clippy::disallowed_types, clippy::float_arithmetic)] // Dimensionless HY statistics.
 
 use std::collections::BTreeSet;
 
 use glitch_data::lead_lag::{PairReplay, PairRequest, VerifiedArchive};
 use glitch_num::Dec;
+use glitch_stats::lead_lag::TrialOutcome;
 use serde::{Deserialize, Serialize};
 
 use super::{
-    ClockReport, Declaration, EvidenceClass, Report, StudyError, evaluate, evaluate_clocks,
+    Clock, ClockReport, Declaration, EvidenceClass, Outcome, Report, StudyError, evaluate,
+    evaluate_clocks,
 };
 
 const BIN_MS: u64 = 600_000;
@@ -22,6 +25,33 @@ pub struct BlockDeclaration {
     /// Each row gives the source follower bin index for each destination BTC bin.
     /// The observed identity order is implicit and evaluated once.
     pub follower_orders: Vec<Vec<usize>>,
+    /// Omit for a comparison with only the individual bin results.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub aggregate_statistic: Option<AggregateStatistic>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AggregateStatistic {
+    MaxAbsoluteMeanSignedHyV1,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ClockAggregate {
+    pub clock: Clock,
+    pub lags: Vec<AggregateLag>,
+    /// Available only when every lag is measured in every bin.
+    pub max_absolute_mean: Option<f64>,
+    pub best_lags_ms: Vec<i64>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct AggregateLag {
+    pub lag_ms: i64,
+    /// Equal-weight mean signed HY contrast, available only with all bins.
+    pub mean_signed_score: Option<f64>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -30,6 +60,8 @@ pub struct BlockReport {
     pub declaration: BlockDeclaration,
     pub evidence_class: EvidenceClass,
     pub observed: Vec<Report>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observed_aggregate: Option<[ClockAggregate; 2]>,
     pub placebos: Vec<BlockTrial>,
 }
 
@@ -39,6 +71,8 @@ pub struct BlockTrial {
     pub follower_order: Vec<usize>,
     /// Destination order, then source and receipt clocks.
     pub blocks: Vec<[ClockReport; 2]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub aggregate: Option<[ClockAggregate; 2]>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -177,16 +211,19 @@ fn evaluate_permutations<'a>(
     {
         return Err(StudyError::MismatchedReplay);
     }
-    let observed = replays
+    let observed: Vec<Report> = replays
         .iter()
         .map(|replay| evaluate(estimator, replay))
         .collect::<Result<_, _>>()?;
+    let observed_aggregate = declaration
+        .aggregate_statistic
+        .map(|statistic| statistic.summarize(estimator, observed.iter().map(|row| &row.clocks)));
     let zero = Dec::parse("0").map_err(StudyError::Quantum)?;
     let placebos = declaration
         .follower_orders
         .iter()
         .map(|order| {
-            let blocks = replays
+            let blocks: Vec<[ClockReport; 2]> = replays
                 .iter()
                 .zip(order)
                 .map(|(destination, &source_index)| {
@@ -203,9 +240,13 @@ fn evaluate_permutations<'a>(
                     ))
                 })
                 .collect::<Result<_, StudyError>>()?;
+            let aggregate = declaration
+                .aggregate_statistic
+                .map(|statistic| statistic.summarize(estimator, blocks.iter()));
             Ok(BlockTrial {
                 follower_order: order.clone(),
                 blocks,
+                aggregate,
             })
         })
         .collect::<Result<_, StudyError>>()?;
@@ -213,6 +254,86 @@ fn evaluate_permutations<'a>(
         declaration: declaration.clone(),
         evidence_class: EvidenceClass::Exploratory,
         observed,
+        observed_aggregate,
         placebos,
     })
+}
+
+impl AggregateStatistic {
+    fn summarize<'a>(
+        self,
+        estimator: &Declaration,
+        blocks: impl Iterator<Item = &'a [ClockReport; 2]> + Clone,
+    ) -> [ClockAggregate; 2] {
+        match self {
+            Self::MaxAbsoluteMeanSignedHyV1 => [
+                mean_by_lag(
+                    estimator,
+                    Clock::Source,
+                    blocks.clone().map(|[source, _]| source),
+                ),
+                mean_by_lag(
+                    estimator,
+                    Clock::Receipt,
+                    blocks.map(|[_, receipt]| receipt),
+                ),
+            ],
+        }
+    }
+}
+
+fn mean_by_lag<'a>(
+    estimator: &Declaration,
+    clock: Clock,
+    blocks: impl Iterator<Item = &'a ClockReport>,
+) -> ClockAggregate {
+    let mut lags: Vec<_> = estimator
+        .grid
+        .lags_ms
+        .iter()
+        .map(|&lag_ms| AggregateLag {
+            lag_ms,
+            mean_signed_score: Some(0.0),
+        })
+        .collect();
+    let mut count = 0.0;
+    for block in blocks {
+        count += 1.0;
+        // All clock reports come from the same validated grid, in grid order.
+        for (lag, trial) in lags.iter_mut().zip(&block.trials) {
+            lag.mean_signed_score = match trial.outcome {
+                Outcome::Estimated {
+                    result:
+                        TrialOutcome::Measured {
+                            normalized_score, ..
+                        },
+                } => lag.mean_signed_score.map(|sum| sum + normalized_score),
+                _ => None,
+            };
+        }
+    }
+    let mut max_absolute_mean: Option<f64> = Some(0.0);
+    for lag in &mut lags {
+        lag.mean_signed_score = lag
+            .mean_signed_score
+            .map(|sum| sum / count)
+            .filter(|mean| mean.is_finite());
+        max_absolute_mean = max_absolute_mean
+            .zip(lag.mean_signed_score)
+            .map(|(max, mean)| max.max(mean.abs()));
+    }
+    let best_lags_ms = lags
+        .iter()
+        .filter_map(|lag| {
+            let max = max_absolute_mean?;
+            let mean = lag.mean_signed_score?;
+            (max > 0.0 && mean.abs().total_cmp(&max).is_eq()).then_some(lag.lag_ms)
+        })
+        .collect();
+    ClockAggregate {
+        clock,
+        lags,
+        max_absolute_mean,
+        best_lags_ms,
+    }
 }

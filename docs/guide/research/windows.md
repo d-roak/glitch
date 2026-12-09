@@ -15,3 +15,5 @@ The [initial screen](../../experiments/initial-screen.md#holdout-results) used a
 See the [inspection implementation](../../../crates/glitch-lab/src/evidence/inspection.rs) and [gate archive contract](../../../crates/glitch-lab/README.md#paper-validation-gates) for access and input details.
 
 For delayed order flow, prepare held-out features against the full frozen receipt schedule. Integrated OFI fits separately inside each purged training fold. Keep unavailable test slots and failed fits keyed to their original decision indices for later scoring and ledger records. [Delayed order-flow fold preparation](../../delayed-order-flow.md#prepare-held-out-features).
+
+For tick lead–lag placebos, freeze the windows, follower permutations, lag grid, and optional across-bin summary together. Keep the two clock reports separate and withhold the grid maximum when any lag lacks a bin score. [Aggregate contrast across complete bins](../../hayashi-yoshida.md#aggregate-contrast-across-complete-bins).
