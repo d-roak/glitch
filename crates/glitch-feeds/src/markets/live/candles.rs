@@ -1,4 +1,4 @@
-use glitch_collect::coinbase::{self, Candle, POLL_OFFSET_MS, PageResponse, Product, Window};
+use glitch_collect::coinbase::{self, Candle, POLL_OFFSET_MS, PageResponse};
 
 use super::*;
 
@@ -20,17 +20,20 @@ pub(super) struct CandlePage {
 }
 
 impl CandlePage {
-    pub(super) fn parse(window: Window, response: PageResponse) -> Result<Self> {
+    pub(super) fn parse(product: Product, window: Window, response: PageResponse) -> Result<Self> {
         Ok(Self {
             received_ms: response.received_ms,
             rows: coinbase::normalize(
-                Product::Btc,
+                product,
                 window,
                 STEP_SECONDS,
                 response.received_ms,
                 &response.bytes,
             )?,
         })
+    }
+    pub(super) fn contains_end(&self, end: u64) -> bool {
+        self.rows.iter().any(|row| row.end_ms == end * 1000)
     }
 }
 

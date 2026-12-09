@@ -184,12 +184,17 @@ sample. Invalid responses keep the previous sample until it expires. Mark,
 oracle, funding, open interest and funding countdown return `not_supported`
 for this spot market.
 
-The same worker fetches one public candle page per configured pair per
-completed five-minute bucket, allowing at least ten seconds for
-publication. Each request covers up to 24 hours (288 native candles) with
-a five-second deadline. Validated pages merge by five-minute bucket in a
-rolling 24-hour in-memory cache. Sparse or unsuccessful polls preserve
-earlier observations within that window. A changed row replaces its
+The same worker polls public candles for each configured pair after the
+five-minute bucket ends, allowing at least ten seconds for publication.
+Each scheduled cycle makes at most one candle request per pair. It skips
+the window once a validated page containing its newest completed bucket
+has been stored. A failed request, rejected page or lagging response leaves
+the window eligible on the next scheduled cycle. Access and rate-limit
+failures retain the same polling stop behavior as other resources.
+Each request covers up to 24 hours (288 native candles) with a five-second
+deadline. Validated pages merge by five-minute bucket in a rolling 24-hour
+in-memory cache. Sparse or unsuccessful polls preserve earlier observations
+within that window. A changed row replaces its
 previous version. Identical rows preserve their receipt time. No cache
 survives a restart. Higher intervals (15m, 1h and 4h) combine complete,
 contiguous, UTC-aligned five-minute candles with exact decimal OHLC and base

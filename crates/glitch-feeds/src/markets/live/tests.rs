@@ -162,6 +162,7 @@ fn candle_route_aggregates_contiguous_buckets_and_preserves_gaps() -> Result<()>
     let market = markets.0.get("BTC-USD").ok_or("missing test market")?;
     let parse = |value: &Value| {
         CandlePage::parse(
+            Product::Btc,
             window,
             PageResponse {
                 received_ms: u64::try_from(received)?,
@@ -230,6 +231,7 @@ fn candle_history_merges_sparse_pages_and_preserves_receipt_times() -> Result<()
     let unchanged = json!([start + 600, 97, 103, 99, 102, 3]);
     let page = |receipt: i64, rows: Value| {
         CandlePage::parse(
+            Product::Btc,
             poll_window(receipt).ok_or("no candle window")?,
             PageResponse {
                 received_ms: u64::try_from(receipt)?,
@@ -590,5 +592,78 @@ fn configured_pairs_have_independent_routes_and_base_units() -> Result<()> {
             assert_eq!(history["points"][4]["volume_24h"]["unit"], "ETH");
         }
     }
+    Ok(())
+}
+
+#[test]
+fn candle_poll_retries_until_the_newest_bucket_is_recorded() -> Result<()> {
+    let end = START + 15 * MINUTE;
+    let received = end + 10_000;
+    let window = poll_window(received).ok_or("no candle window")?;
+    let markets = LiveMarkets::new(parse_fee("10")?, "ETH-USD")?;
+    let market = markets.0.get("ETH-USD").ok_or("missing test market")?;
+    let mut accepted_end = 0;
+    let response = |bytes: Vec<u8>, received_ms: i64| -> Result<PageResponse> {
+        Ok(PageResponse {
+            bytes,
+            received_ms: u64::try_from(received_ms)?,
+            round_trip_ms: 10,
+        })
+    };
+    let wire = |start| serde_json::to_vec(&json!([[start, 99, 103, 101, 100, 1]]));
+    let sparse = response(wire(window.end - 600)?, received + MINUTE)?;
+    let malformed = response(b"{}".to_vec(), received + 2 * MINUTE)?;
+    let regressed = response(wire(window.end - 300)?, received)?;
+    let recovered = response(wire(window.end - 300)?, received + 4 * MINUTE)?;
+
+    assert!(
+        market
+            .poll_candles(window, &mut accepted_end, |_| Err(Error::HttpStatus(503)))
+            .is_continue()
+    );
+    for page in [sparse, malformed, regressed] {
+        assert!(
+            market
+                .poll_candles(window, &mut accepted_end, |_| Ok(page))
+                .is_continue()
+        );
+        assert_eq!(accepted_end, 0);
+    }
+    assert!(
+        market
+            .poll_candles(window, &mut accepted_end, |_| Ok(recovered))
+            .is_continue()
+    );
+    assert_eq!(accepted_end, window.end);
+
+    let mut called = false;
+    assert!(
+        market
+            .poll_candles(window, &mut accepted_end, |_| {
+                called = true;
+                Err(Error::RateLimited)
+            })
+            .is_continue()
+    );
+    assert!(!called);
+
+    let now = received + 4 * MINUTE;
+    let (_, view) = markets.route(
+        "/api/markets/ETH-USD/venues/coinbase/candles",
+        "interval=5m",
+        now,
+    )?;
+    assert_eq!(view["source_time_ms"], end);
+    assert_eq!(view["received_at_ms"], now);
+    let rows = view["candles"].as_array().ok_or("missing candles")?;
+    assert_eq!(rows.iter().filter(|row| row["status"] == "ok").count(), 2);
+
+    let next = poll_window(received + 5 * MINUTE).ok_or("no next candle window")?;
+    assert!(
+        market
+            .poll_candles(next, &mut accepted_end, |_| Err(Error::RateLimited))
+            .is_break()
+    );
+    assert_eq!(accepted_end, window.end);
     Ok(())
 }
