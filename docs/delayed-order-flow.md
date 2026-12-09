@@ -155,3 +155,29 @@ archive runner must still bind code and data provenance, enforce the frozen
 settings when constructing replay and scoring requests, apply time-bin
 purging and blocked permutation, and retain every split result. No market
 observations or scores were used to choose the synthetic fixture values.
+
+## Replay a frozen archive schedule
+
+Add one or more `[[order_flow.archives]]` tables to bind replay inputs to the
+same declaration digest as the trial grid. Each table contains the lowercase
+SHA-256 of the archive's raw `summary.json` and an ascending `decision_ms`
+array with 1–32 Unix receipt-clock decision times. Use distinct summaries
+and keep the decisions strictly increasing across tables. Declarations that
+omit archive tables keep their original canonical encoding.
+
+Call `glitch_lab::study::replay_order_flow_archive` with the declaration,
+one declared summary digest and the local archive directory. The caller
+supplies no market, schedule or timing overrides. Replay validates the archive
+and compares its verified summary digest before returning any rows. The
+summary commits to the collector declaration and compressed event chunks.
+The return value retains the study digest, the archive completion flags,
+and one row per frozen decision, including unavailable windows. Replay
+always returns the BBO and trade path and requests a separate fast-book
+scan when the grid includes integrated OFI. Each scan verifies the archive
+against the same digest.
+
+This API prepares feature inputs only. The evaluator still needs to bind its
+code manifest, construct verified labels and controls, apply the purged
+splits and permutation plan, and retain every scoring result in the ledger.
+An archive digest identifies bytes and carries no evidence of when researchers
+first inspected them.

@@ -145,3 +145,175 @@ fn ledger_keeps_negative_outcomes_and_requires_every_cell() {
         assert_eq!(persisted.get(cell), Some(&outcome));
     }
 }
+
+fn with_replay(study: &str, digest: &str, decisions: &str) -> String {
+    format!(
+        "{study}\n[[order_flow.archives]]\nsummary_sha256 = \"{digest}\"\ndecision_ms = {decisions}\n"
+    )
+}
+
+#[test]
+fn rejects_invalid_frozen_archive_schedules() {
+    let digest = "a".repeat(64);
+    for decisions in ["[]", "[11249]", "[12000, 12000]", "[15000, 12000]"] {
+        assert!(StudyDeclaration::from_toml(&with_replay(STUDY, &digest, decisions)).is_err());
+    }
+    assert!(StudyDeclaration::from_toml(&with_replay(STUDY, "bad", "[12000]")).is_err());
+    let first = with_replay(STUDY, &digest, "[12500]");
+    assert!(StudyDeclaration::from_toml(&with_replay(&first, &digest, "[15000]")).is_err());
+    assert!(StudyDeclaration::from_toml(&with_replay(&first, &"b".repeat(64), "[12500]")).is_err());
+    assert!(StudyDeclaration::from_toml(&format!("{first}unexpected = true")).is_err());
+    let oversized = format!("{:?}", (12000..12033).collect::<Vec<_>>());
+    assert!(StudyDeclaration::from_toml(&with_replay(STUDY, &digest, &oversized)).is_err());
+    let both = with_replay(&first, &"b".repeat(64), "[12501]");
+    assert_eq!(
+        StudyDeclaration::from_toml(&both)
+            .unwrap()
+            .order_flow()
+            .unwrap()
+            .archive_digests()
+            .collect::<Vec<_>>(),
+        [digest.clone(), "b".repeat(64)]
+    );
+    let first = StudyDeclaration::from_toml(&first).unwrap();
+    let second = StudyDeclaration::from_toml(&with_replay(STUDY, &digest, "[12501]")).unwrap();
+    assert_ne!(first.sha256(), second.sha256());
+}
+
+#[test]
+fn archive_replay_uses_the_frozen_delay_and_preserves_unavailable_decisions() {
+    use flate2::{Compression, write::GzEncoder};
+    use glitch_lab::study::{OrderFlowReplayError, replay_order_flow_archive};
+    use serde_json::json;
+    use std::{fs, io::Write, path::Path};
+
+    let dir = tempfile::tempdir().unwrap();
+    let source = b"# synthetic fixture\n";
+    fs::create_dir(dir.path().join("source")).unwrap();
+    fs::write(dir.path().join("source/ticks.py"), source).unwrap();
+    let archive_declaration = serde_json::to_vec(&serde_json::json!({
+        "schema_version": 1,
+        "classification": "public_tick_capture_not_strategy_validation",
+        "declared_at_ms": 1000,
+        "live_eligible": false,
+        "coins": ["BTC"],
+        "channels": ["bbo", "l2Book", "trades"],
+        "requested_seconds": 30,
+        "max_raw_bytes": 1_048_576,
+        "max_records": 100,
+        "code_sha256": {"ticks.py": glitch_canon::sha256_hex(source)}
+    }))
+    .unwrap();
+    fs::write(dir.path().join("declaration.json"), &archive_declaration).unwrap();
+    let book = |time, size| {
+        json!({"channel":"bbo", "data":{
+            "coin":"BTC", "time":time, "bbo":[{"px":"100","sz":size,"n":1},
+                                            {"px":"101","sz":"2","n":1}]
+        }})
+    };
+    let fast_book = |time, size| {
+        json!({"channel":"l2Book","data":{
+            "coin":"BTC","time":time,"fast":true,"levels":[
+                (96..=100).rev().map(|px| json!({"px":px.to_string(),"sz":size,"n":1})).collect::<Vec<_>>(),
+                (101..=105).map(|px| json!({"px":px.to_string(),"sz":"2","n":1})).collect::<Vec<_>>()
+            ]
+        }})
+    };
+    let records = [
+        (1000_u64, "connected", json!({})),
+        (
+            1000,
+            "message",
+            json!({"channel":"subscriptionResponse","data":{
+                "method":"subscribe","subscription":{"type":"trades","coin":"BTC"}
+            }}),
+        ),
+        (1000, "message", book(1000, "2")),
+        (1000, "message", fast_book(1000, "2")),
+        (1900, "message", book(1900, "4")),
+        (1900, "message", fast_book(1900, "4")),
+        (2001, "message", book(2001, "100")),
+    ]
+    .map(|(received_ms, kind, payload)| {
+        json!({
+            "kind":kind, "received_ms":received_ms,
+            "monotonic_ns":received_ms * 1_000_000, "connection":1, "payload":payload
+        })
+        .to_string()
+            + "\n"
+    })
+    .concat();
+    let mut gzip = GzEncoder::new(Vec::new(), Compression::fast());
+    gzip.write_all(records.as_bytes()).unwrap();
+    let gzip = gzip.finish().unwrap();
+    fs::write(dir.path().join("events-0000.jsonl.gz"), &gzip).unwrap();
+    let summary = serde_json::to_vec(&json!({
+        "declaration_sha256": glitch_canon::sha256_hex(&archive_declaration),
+        "ended_at_ms": 15000,
+        "live_eligible": false,
+        "complete": false,
+        "continuous_connection": false,
+        "records": 7,
+        "raw_bytes": records.len(),
+        "trade_events": 0,
+        "files": {"events-0000.jsonl.gz": {"bytes": gzip.len(), "sha256": glitch_canon::sha256_hex(&gzip)}}
+    })).unwrap();
+    fs::write(dir.path().join("summary.json"), &summary).unwrap();
+    let digest = glitch_canon::sha256_hex(&summary);
+    let settings = STUDY
+        .replace("window_ms = 10000", "window_ms = 1000")
+        .replace("max_source_age_ms = 1000", "max_source_age_ms = 100");
+    let frozen =
+        StudyDeclaration::from_toml(&with_replay(&settings, &digest, "[3250, 3750]")).unwrap();
+    let replay = replay_order_flow_archive(&frozen, &digest, dir.path()).unwrap();
+    assert_eq!(replay.study_sha256, frozen.sha256());
+    assert_eq!(replay.archive.summary_sha256, digest);
+    assert!(!replay.archive.complete);
+    assert_eq!(
+        replay
+            .rows
+            .iter()
+            .map(|row| row.decision_ms)
+            .collect::<Vec<_>>(),
+        [3250, 3750]
+    );
+    let mut rows = replay.rows.iter();
+    let first = rows.next().unwrap();
+    let covered = first.bbo.as_ref().unwrap();
+    assert!(covered.book.approximate);
+    assert_eq!(
+        covered
+            .book
+            .normalized_numerators
+            .each_ref()
+            .map(ToString::to_string),
+        ["4"]
+    );
+    let depth = first.fast_book.as_ref().unwrap();
+    assert!(depth.book.approximate);
+    assert_eq!(
+        depth
+            .book
+            .normalized_numerators
+            .each_ref()
+            .map(ToString::to_string),
+        ["20"; 5]
+    );
+    assert!(replay.fast_book_requested);
+    let stale = rows.next().unwrap();
+    assert!(stale.bbo.is_none());
+    assert!(stale.fast_book.is_none());
+    assert!(matches!(
+        replay_order_flow_archive(&frozen, &"b".repeat(64), Path::new("does-not-exist")),
+        Err(OrderFlowReplayError::UndeclaredArchive)
+    ));
+
+    // Whitespace makes a different summary with identical decoded metadata.
+    let mut changed_summary = summary;
+    changed_summary.push(b' ');
+    fs::write(dir.path().join("summary.json"), changed_summary).unwrap();
+    assert!(matches!(
+        replay_order_flow_archive(&frozen, &digest, dir.path()),
+        Err(OrderFlowReplayError::ArchiveDigestMismatch { .. })
+    ));
+}

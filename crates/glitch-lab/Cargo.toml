@@ -12,6 +12,7 @@ workspace = true
 [dependencies]
 glitch-web = { version = "0.1.0", path = "../glitch-web" }
 glitch-canon = { version = "0.1.0", path = "../glitch-canon" }
+glitch-collect = { version = "0.1.0", path = "../glitch-collect" }
 glitch-data = { version = "0.1.0", path = "../glitch-data" }
 glitch-engine = { version = "0.1.0", path = "../glitch-engine" }
 glitch-num = { version = "0.1.0", path = "../glitch-num" }
@@ -23,3 +24,6 @@ serde_json = "1.0"
 thiserror = "2"
 
 tempfile = "3"
+
+[dev-dependencies]
+flate2 = "1.1"
