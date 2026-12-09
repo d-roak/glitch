@@ -14,6 +14,7 @@ from statistics import mean, median, variance
 MINUTE_MS = 60_000
 WINDOW = 60
 DECAY = 0.94
+SEASONAL_PRIOR_COUNT = 60
 PAIRED_LAG_MINUTES = 5
 MIN_PAIRED_OBSERVATIONS = 30
 NORMAL_95 = 1.959963984540054
@@ -42,6 +43,8 @@ class Estimator(StrEnum):
     GARMAN_KLASS = "garman_klass_arithmetic_60@1"
     ROGERS_SATCHELL = "rogers_satchell_arithmetic_60@1"
     YANG_ZHANG = "yang_zhang_arithmetic_60@1"
+    HOURLY_SEASONALITY = "trailing_rv_60_utc_hour_shrink_60@1"
+    PHASE_SEASONALITY = "trailing_rv_60_five_minute_phase_shrink_60@1"
 
 
 def _validate_price(price: Decimal) -> None:
@@ -177,6 +180,55 @@ def medrv_forecasts(closes: Sequence[MinuteClose]) -> tuple[tuple[Forecast, Fore
     return _forecasts(closes, Estimator.MEDRV)
 
 
+def hourly_seasonality_forecasts(closes: Sequence[MinuteClose]) -> tuple[tuple[Forecast, Forecast], ...]:
+    """Scale trailing RV for the UTC hour of the next minute's endpoint."""
+    return _seasonal_forecasts(closes, Estimator.HOURLY_SEASONALITY)
+
+
+def phase_seasonality_forecasts(closes: Sequence[MinuteClose]) -> tuple[tuple[Forecast, Forecast], ...]:
+    """Scale trailing RV for the next endpoint's minute modulo five."""
+    return _seasonal_forecasts(closes, Estimator.PHASE_SEASONALITY)
+
+
+def _seasonal_forecasts(closes: Sequence[MinuteClose], estimator: Estimator) -> tuple[tuple[Forecast, Forecast], ...]:
+    hourly = estimator is Estimator.HOURLY_SEASONALITY
+
+    def cell(minute: int) -> int:
+        return (minute // 60) % 24 if hourly else minute % 5
+
+    cells = 24 if hourly else 5
+    counts = [0] * cells
+    sums = [0.0] * cells
+    pooled_sum = 0.0
+    window: deque[float] = deque(maxlen=WINDOW)
+    result: list[tuple[Forecast, Forecast]] = []
+    for completed, (timestamp, change) in enumerate(_changes(closes), start=1):
+        minute = timestamp // MINUTE_MS
+        observed_cell = cell(minute)
+        squared = change * change
+        counts[observed_cell] += 1
+        sums[observed_cell] += squared
+        pooled_sum += squared
+        window.append(squared)
+        if completed < WINDOW:
+            continue
+
+        target_cell = cell(minute + 1)
+        count = counts[target_cell]
+        multiplier = 1.0
+        if count and pooled_sum:
+            relative_sigma = sqrt((sums[target_cell] / count) / (pooled_sum / completed))
+            multiplier += (relative_sigma - 1) * (count / (count + SEASONAL_PRIOR_COUNT))
+        trailing = fsum(window) / WINDOW
+        result.append(
+            (
+                Forecast(timestamp, Estimator.TRAILING, trailing),
+                Forecast(timestamp, estimator, trailing * multiplier**2),
+            )
+        )
+    return tuple(result)
+
+
 def parkinson_forecasts(bars: Sequence[MinuteRange]) -> tuple[tuple[Forecast, Forecast], ...]:
     """Pair trailing close RV with arithmetic Parkinson over the same 60 minutes."""
     return _range_forecasts(bars, Estimator.PARKINSON, _squared_range, WINDOW * 4 * log(2))
@@ -303,6 +355,18 @@ def benchmark_minrv(asset: Asset, source: Source, closes: Sequence[MinuteClose])
 def benchmark_medrv(asset: Asset, source: Source, closes: Sequence[MinuteClose]) -> Benchmark:
     """Compare MedRV to trailing RV on the next squared minute change."""
     return _benchmark(asset, source, closes, Estimator.MEDRV)
+
+
+def benchmark_hourly_seasonality(asset: Asset, source: Source, closes: Sequence[MinuteClose]) -> Benchmark:
+    """Score the frozen UTC hour scaler against its unscaled trailing RV control."""
+    _validate_benchmark(asset, source, closes)
+    return _score(asset, source, closes, Estimator.HOURLY_SEASONALITY, hourly_seasonality_forecasts(closes)[:-1])
+
+
+def benchmark_phase_seasonality(asset: Asset, source: Source, closes: Sequence[MinuteClose]) -> Benchmark:
+    """Score the frozen modulo-five scaler against its unscaled trailing RV control."""
+    _validate_benchmark(asset, source, closes)
+    return _score(asset, source, closes, Estimator.PHASE_SEASONALITY, phase_seasonality_forecasts(closes)[:-1])
 
 
 def benchmark_parkinson(asset: Asset, source: Source, bars: Sequence[MinuteRange]) -> Benchmark:

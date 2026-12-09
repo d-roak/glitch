@@ -12,9 +12,11 @@ from glitch.models.volatility import (
     bipower_forecasts,
     forecasts,
     garman_klass_forecasts,
+    hourly_seasonality_forecasts,
     medrv_forecasts,
     minrv_forecasts,
     parkinson_forecasts,
+    phase_seasonality_forecasts,
     yang_zhang_forecasts,
 )
 
@@ -92,7 +94,14 @@ def test_estimator_refuses_precision_loss() -> None:
 
 def test_scenario_accepts_causal_volatility_in_price_units_per_sqrt_second() -> None:
     observations = tuple(MinuteClose(index * 60_000, D(100 + index * 3)) for index in range(61))
-    for forecast_pair in (forecasts, bipower_forecasts, minrv_forecasts, medrv_forecasts):
+    for forecast_pair in (
+        forecasts,
+        bipower_forecasts,
+        minrv_forecasts,
+        medrv_forecasts,
+        hourly_seasonality_forecasts,
+        phase_seasonality_forecasts,
+    ):
         for forecast in forecast_pair(observations)[0]:
             sigma = forecast.sigma
             assert sigma is not None
