@@ -290,12 +290,20 @@ Brier contributions use 28-digit Decimal arithmetic. The report lists
 the float quantities used by the volatility and TWAP estimators. Incoming
 prices, displacement and sigma are checked at the float boundary.
 
-Every report is exploratory and labels Hyperliquid inputs
-`hyperliquid_settlement_proxy`. The typed API emits a complete per-run trial
-ledger. Persisting declarations and results across runs in an append-only
-archive, evaluating a historical dataset, and comparing against independently
-verified simultaneous venue books remain open. The tests use synthetic closes
-and exercise causal ordering, proxy scoring and unavailable trials.
+Every report is exploratory. The typed API emits a complete per-run trial
+ledger. To retain it, call
+`glitch.models.twap_proxy_archive.archive_proxy_replay(run, declaration, closes)`
+with a new directory under an existing local archive directory. It writes
+`declaration.json` before inspecting the observations and publishes the
+complete `result.json` after replay. Decimal values are stored as strings.
+A rejected dataset publishes the validation error and re-raises it. A run
+directory with a declaration and no result marks an incomplete attempt.
+Use a fresh directory for each retry. Existing attempts are preserved.
+
+A historical proxy dataset run and a comparison against independently verified
+simultaneous venue books remain open. The tests use synthetic closes and
+exercise causal ordering, proxy scoring, unavailable trials and archive
+publication.
 
 #### Conditional forecast versus archived books
 

@@ -1,9 +1,13 @@
+import json
+from collections.abc import Iterator
 from dataclasses import replace
 from decimal import Decimal
 from math import erfc, sqrt
+from pathlib import Path
 
 import pytest
 from glitch.models.twap_proxy import ProxyDeclaration, replay_proxy
+from glitch.models.twap_proxy_archive import archive_proxy_replay
 from glitch.models.volatility import MINUTE_MS, Asset, Estimator, MinuteClose, Source
 
 D = Decimal
@@ -72,3 +76,59 @@ def test_keeps_unavailable_rows_and_rejects_bad_declarations_and_data() -> None:
         replay_proxy(replace(DECLARATION, first_close_ms=(CLOSE + 1) * MINUTE_MS), closes())
     with pytest.raises(ValueError, match="tolerance"):
         replay_proxy(replace(DECLARATION, gap_tolerance=D("1.1")), closes())
+
+
+def test_archives_complete_report_and_rejects_reuse(tmp_path: Path) -> None:
+    run = tmp_path / "run"
+    report = archive_proxy_replay(run, DECLARATION, closes())
+    declaration = json.loads((run / "declaration.json").read_text())
+    assert declaration["gap_tolerance"] == "0.01"
+    assert declaration["variants"] == [row.estimator.value for row in report.rows[:2]]
+
+    original = (run / "result.json").read_bytes()
+    result = json.loads(original)
+    assert result["status"] == "completed"
+    archived = result["report"]
+    assert archived["declaration"] == declaration
+    assert archived["input_sha256"] == report.input_sha256
+    assert len(archived["rows"]) == 4
+    first = archived["rows"][0]["horizons"][0]
+    assert first["probability"] == "0.5"
+    assert first["brier"] == "0.25"
+
+    with pytest.raises(FileExistsError):
+        archive_proxy_replay(run, DECLARATION, closes(flat=True))
+    assert (run / "result.json").read_bytes() == original
+
+
+def test_retains_unavailable_cells_and_rejected_attempts(tmp_path: Path) -> None:
+    flat = tmp_path / "flat"
+    archive_proxy_replay(flat, DECLARATION, closes(flat=True))
+    rows = json.loads((flat / "result.json").read_text())["report"]["rows"]
+    assert len(rows) == 4
+    assert all(row["error"] == "volatility unavailable" for row in rows)
+    assert all(row["horizons"][0]["brier"] is None for row in rows)
+
+    rejected = tmp_path / "rejected"
+    with pytest.raises(ValueError, match="cover"):
+        archive_proxy_replay(rejected, DECLARATION, closes()[1:])
+    assert (rejected / "declaration.json").is_file()
+    result = json.loads((rejected / "result.json").read_text())
+    assert result["status"] == "rejected"
+    assert "cover" in result["error"]
+    with pytest.raises(FileExistsError):
+        archive_proxy_replay(rejected, DECLARATION, closes())
+
+
+def test_interrupted_attempt_leaves_only_predeclared_inputs(tmp_path: Path) -> None:
+    run = tmp_path / "interrupted"
+
+    class InterruptedCloses(list[MinuteClose]):
+        def __iter__(self) -> Iterator[MinuteClose]:
+            assert (run / "declaration.json").exists()
+            assert not (run / "result.json").exists()
+            raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt):
+        archive_proxy_replay(run, DECLARATION, InterruptedCloses())
+    assert sorted(item.name for item in run.iterdir()) == ["declaration.json"]
