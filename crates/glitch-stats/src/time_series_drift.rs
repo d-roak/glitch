@@ -65,14 +65,11 @@ pub enum DriftError {
     NonFiniteAdjustment,
 }
 
-/// Compute the additive log-odds adjustment. The caller must attest that the
-/// window uses contiguous completed bars and that the scale uses causal inputs
-/// from the same series. A frozen training-fold scale may predate the window.
-pub fn feature(
+/// Validate and return a completed, causal log-return window for this trial.
+pub fn window_return(
     decision_ms: u64,
     trial: Trial,
     window: ReturnWindow,
-    scale: Scale,
 ) -> Result<f64, DriftError> {
     let end_ms = decision_ms - decision_ms % BAR_MS;
     let lookback_ms = trial.lookback_ms();
@@ -86,6 +83,21 @@ pub fn feature(
     {
         return Err(DriftError::InvalidWindow);
     }
+    Ok(window.log_return)
+}
+
+/// Compute the additive log-odds adjustment. The caller must attest that the
+/// window uses contiguous completed bars and that the scale uses causal inputs
+/// from the same series. A frozen training-fold scale may predate the window.
+pub fn feature(
+    decision_ms: u64,
+    trial: Trial,
+    window: ReturnWindow,
+    scale: Scale,
+) -> Result<f64, DriftError> {
+    let log_return = window_return(decision_ms, trial, window)?;
+    let end_ms = window.end_ms;
+    let lookback_ms = trial.lookback_ms();
     if scale.lookback_ms != lookback_ms
         || scale.through_ms > end_ms
         || !(scale.through_ms..=decision_ms).contains(&scale.available_ms)
@@ -94,7 +106,7 @@ pub fn feature(
     {
         return Err(DriftError::InvalidScale);
     }
-    let adjustment = trial.sign() * (window.log_return / scale.sigma);
+    let adjustment = trial.sign() * (log_return / scale.sigma);
     if adjustment.is_finite() {
         Ok(adjustment)
     } else {

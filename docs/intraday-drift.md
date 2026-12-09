@@ -195,3 +195,28 @@ Remaining work includes study integration for the other challenger families
 and a separate cached-data study that binds causal baselines, features and
 settlement labels or explicit settlement proxies. Any run on previously
 inspected history is exploratory.
+
+## Synthetic time-series walk-forward
+
+`glitch_lab::time_series_drift_study::run` registers the two signed trials
+for each of the 1h and 4h horizons in a new local ledger before evaluation.
+It reads a hashed synthetic fixture for one series with ordered five-minute
+decisions. Each row has `decision_ms`, `label_available_ms`, `up`, and
+optional `hour1` and `hour4` return windows. Each window contains
+`start_ms`, `end_ms`, `available_ms`, and `log_return`. Windows must
+represent contiguous completed bars within the dataset's declared coverage.
+
+Each fold estimates the same-horizon sample standard deviation from the
+purged training rows, using the centered sum of squares divided by
+`n − 1`. The fitted scale is held fixed across that fold's test rows.
+The two signs share the estimator and use opposite additive log-odds
+offsets from a fixed 0.5 synthetic baseline. The report records fold
+cutoffs, row counts, the scale's last training timestamp, sigma and paired
+mean Brier losses. Returns, sigma, log odds, probabilities and losses use
+dimensionless IEEE-754 binary64. Missing or invalid input for either
+horizon is ledgered as untestable for its two signs.
+
+This study tests fixture accounting and causal scale fitting. Applying
+the day-permutation diagnostic to time-series drift and integrating the
+other challenger families, causal market baselines and verified labels or
+explicit settlement proxies remain separate work.
