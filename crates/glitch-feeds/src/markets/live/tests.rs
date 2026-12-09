@@ -234,15 +234,15 @@ fn live_trades_expose_aggressor_side_and_source_freshness() -> Result<()> {
     ]);
     assert!(parse(&oversized, receipt).is_err());
     let mut cache = market.trades.write().map_err(|_| "test trades lock")?;
-    TradePage::record(&mut cache, parse(&rows, receipt)?)?;
-    assert!(TradePage::record(&mut cache, parse(&rows, receipt - 1)?).is_err());
+    cache.record(parse(&rows, receipt)?)?;
+    assert!(cache.record(parse(&rows, receipt - 1)?).is_err());
     rows[0]["trade_id"] = json!(11);
     assert!(parse(&rows, receipt).is_err());
     rows[0]["trade_id"] = json!(12);
     rows[0]["time"] = json!("2025-01-01T00:00:02Z");
     assert!(parse(&rows, receipt).is_err());
     rows[0]["time"] = json!("2025-01-01T00:00:00.400Z");
-    assert!(TradePage::record(&mut cache, parse(&rows, receipt + 1)?).is_err());
+    assert!(cache.record(parse(&rows, receipt + 1)?).is_err());
     rows[0]["size"] = json!("0");
     assert!(parse(&rows, receipt).is_err());
     drop(cache);
@@ -335,5 +335,65 @@ fn live_stats_report_venue_volume_with_receipt_time_and_expire() -> Result<()> {
         view(received + RETENTION + 1)?["volume_24h"],
         json!({"status": "missing"})
     );
+    Ok(())
+}
+
+#[test]
+fn live_trade_history_deduplicates_visible_pages_by_trade_id() -> Result<()> {
+    let market = LiveMarkets::new(parse_fee("10")?);
+    let path = "/api/markets/BTC-USD/venues/coinbase/trades";
+    let query = "window=5m";
+    let observed = START + MINUTE + 1_000;
+    let page = |rows, received_ms| -> Result<_> {
+        TradePage::parse(glitch_collect::coinbase::PageResponse {
+            received_ms: u64::try_from(received_ms)?,
+            round_trip_ms: 10,
+            bytes: serde_json::to_vec(&rows)?,
+        })
+    };
+    let trade = |id, time| {
+        json!({"trade_id": id, "time": time,
+        "price": "101.25", "size": "0.01", "side": "sell"})
+    };
+    let first = trade(10, "2025-01-01T00:00:00Z");
+    let overlap = trade(11, "2025-01-01T00:00:00Z");
+    let newest = trade(12, "2025-01-01T00:01:00Z");
+    {
+        let mut cache = market.trades.write().map_err(|_| "test trades lock")?;
+        cache.record(page(json!([overlap, first]), START + 1_000)?)?;
+        cache.record(page(json!([newest, overlap]), observed)?)?;
+    }
+    let ids = |response: Value| -> Result<Vec<Value>> {
+        Ok(response["trades"]
+            .as_array()
+            .ok_or("expected trade rows")?
+            .iter()
+            .map(|row| row["id"].clone())
+            .collect())
+    };
+    assert_eq!(market.route(path, "window=5m&limit=2", observed)?.0, 400);
+    assert_eq!(
+        ids(market.route(path, query, observed - 1)?.1)?,
+        [json!("10"), json!("11")]
+    );
+    assert_eq!(
+        ids(market.route(path, "", observed)?.1)?,
+        [json!("11"), json!("12")]
+    );
+
+    let (_, sample) = market.route(path, query, observed)?;
+    assert_eq!(sample["status"], "ok");
+    assert_eq!(sample["coverage"], "sampled_pages");
+    assert_eq!(sample["source_time_ms"], START + MINUTE);
+    assert_eq!(sample["latest_page_received_at_ms"], observed);
+    assert_eq!(sample["truncated"], false);
+    assert_eq!(ids(sample)?, [json!("10"), json!("11"), json!("12")]);
+
+    let (_, stale) = market.route(path, query, START + 5 * MINUTE + 1)?;
+    assert_eq!(stale["status"], "stale");
+    assert_eq!(ids(stale)?, [json!("12")]);
+    let (_, expired) = market.route(path, query, START + 6 * MINUTE + 1)?;
+    assert_eq!(expired["status"], "missing");
+    assert!(ids(expired)?.is_empty());
     Ok(())
 }

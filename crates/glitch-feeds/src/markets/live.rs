@@ -13,7 +13,7 @@ use super::{coinbase_stats::Stats, *};
 mod candles;
 mod trades;
 use candles::{CandlePage, poll_window};
-use trades::TradePage;
+use trades::{TradeHistory, TradePage};
 
 const POLL_INTERVAL: Duration = Duration::from_secs(60);
 const MAX_LEVELS: usize = 100;
@@ -150,7 +150,7 @@ pub(crate) struct LiveMarkets {
     fee: Dec,
     history: Arc<RwLock<History>>,
     candles: Arc<RwLock<Option<Arc<CandlePage>>>>,
-    trades: Arc<RwLock<Option<TradePage>>>,
+    trades: Arc<RwLock<TradeHistory>>,
     stats: Arc<RwLock<Option<Stats>>>,
 }
 
@@ -258,7 +258,7 @@ impl LiveMarkets {
                                     let mut cache = trades
                                         .write()
                                         .map_err(|_| "market trades lock poisoned")?;
-                                    TradePage::record(&mut cache, page)
+                                    cache.record(page)
                                 });
                                 if let Err(error) = result {
                                     eprintln!("Coinbase market trade page rejected: {error}");
@@ -354,12 +354,22 @@ impl LiveMarkets {
                     .map_err(|_| "market stats lock poisoned")?;
                 Stats::view(snapshot.as_ref(), now)
             }
-            "/api/markets/BTC-USD/venues/coinbase/trades" if query.is_empty() => {
-                let page = self
+            "/api/markets/BTC-USD/venues/coinbase/trades" => {
+                let cache = self
                     .trades
                     .read()
                     .map_err(|_| "market trades lock poisoned")?;
-                TradePage::view(page.as_ref(), now)
+                if query.is_empty() {
+                    cache.latest(now)
+                } else {
+                    let Some(window) = query.strip_prefix("window=").and_then(history_window)
+                    else {
+                        return Ok(error(400, "expected window=5m,15m,1h,4h,24h"));
+                    };
+                    let snapshot = cache.clone();
+                    drop(cache);
+                    snapshot.sampled(now, window)
+                }
             }
             "/api/markets/BTC-USD/venues/coinbase/candles" => {
                 let Some(interval) = query.strip_prefix("interval=").and_then(candle_interval)
@@ -382,8 +392,7 @@ impl LiveMarkets {
             }
             "/api/markets/BTC-USD/depth"
             | "/api/markets/BTC-USD/venues/coinbase/book"
-            | "/api/markets/BTC-USD/venues/coinbase/stats"
-            | "/api/markets/BTC-USD/venues/coinbase/trades" => {
+            | "/api/markets/BTC-USD/venues/coinbase/stats" => {
                 return Ok(error(400, "resource does not accept query parameters"));
             }
             _ => return Ok(error(404, "unknown market route")),

@@ -372,18 +372,20 @@ fn candle_interval(raw: &str) -> Option<i64> {
     }
 }
 
+fn history_window(value: &str) -> Option<i64> {
+    if value == "24h" {
+        Some(RETENTION)
+    } else {
+        candle_interval(value)
+    }
+}
+
 fn quote_query(query: &str) -> Option<(Dec, i64)> {
     let (mut size, mut window) = (None, None);
     for field in query.split('&') {
         match field.split_once('=')? {
             ("size", value) if size.is_none() => size = Some(positive(value)?),
-            ("window", value) if window.is_none() => {
-                window = Some(if value == "24h" {
-                    RETENTION
-                } else {
-                    candle_interval(value)?
-                });
-            }
+            ("window", value) if window.is_none() => window = Some(history_window(value)?),
             _ => return None,
         }
     }
