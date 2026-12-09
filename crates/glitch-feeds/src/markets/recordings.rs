@@ -394,7 +394,14 @@ pub(crate) fn replay(
              AND id > ?3 AND received_ms BETWEEN ?4 AND ?5 ORDER BY id LIMIT ?6",
         )?;
         let rows = stmt.query_map(
-            params![venue, instrument, after, sources.cutoff(now), now, PAGE + 1],
+            params![
+                venue,
+                instrument,
+                after,
+                sources.cutoff(now),
+                now,
+                PAGE as i64 + 1
+            ],
             |row| {
                 Ok((
                     row.get::<_, i64>(0)?,
