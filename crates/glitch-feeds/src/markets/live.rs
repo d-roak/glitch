@@ -1,11 +1,15 @@
 use std::{
     collections::BTreeMap,
+    ops::ControlFlow,
     sync::{Arc, RwLock},
     thread,
     time::{Duration, Instant},
 };
 
-use glitch_collect::{Error, RequestBudget, coinbase::CoinbaseClient};
+use glitch_collect::{
+    Error, RequestBudget,
+    coinbase::{CoinbaseClient, PageResponse, Product},
+};
 use serde::Deserialize;
 
 use super::{
@@ -20,7 +24,6 @@ use trades::{TradeHistory, TradePage};
 
 const POLL_INTERVAL: Duration = Duration::from_secs(60);
 const MAX_LEVELS: usize = 100;
-const PAIR: &str = "BTC-USD";
 const ID: &str = "coinbase";
 
 #[derive(Deserialize)]
@@ -149,162 +152,42 @@ impl History {
     }
 }
 
-pub(crate) struct LiveMarkets {
-    fee: Dec,
-    history: Arc<RwLock<History>>,
-    candles: Arc<RwLock<CandleHistory>>,
-    trades: Arc<RwLock<TradeHistory>>,
-    stats: Arc<RwLock<StatsHistory>>,
-}
+pub(crate) struct LiveMarkets(Arc<BTreeMap<&'static str, LiveMarket>>);
 
 impl LiveMarkets {
-    fn new(fee: Dec) -> Self {
-        Self {
-            fee,
-            history: Arc::default(),
-            candles: Arc::default(),
-            trades: Arc::default(),
-            stats: Arc::default(),
+    fn new(fee: Dec, pairs: &str) -> Result<Self> {
+        let mut markets = BTreeMap::new();
+        for pair in pairs.split(',') {
+            let product = pair.parse::<Product>().map_err(
+                |_| "expected GLITCH_MARKET_SPOT_PAIRS to list BTC-USD, ETH-USD or SOL-USD",
+            )?;
+            if markets
+                .insert(product.id(), LiveMarket::new(fee, product))
+                .is_some()
+            {
+                return Err("duplicate pair in GLITCH_MARKET_SPOT_PAIRS".into());
+            }
         }
+        Ok(Self(Arc::new(markets)))
     }
 
-    pub(super) fn start(fee: Dec) -> Result<Self> {
-        let markets = Self::new(fee);
-        let history = Arc::clone(&markets.history);
-        let candles = Arc::clone(&markets.candles);
-        let trades = Arc::clone(&markets.trades);
-        let stats = Arc::clone(&markets.stats);
+    pub(super) fn start(fee: Dec, pairs: &str) -> Result<Self> {
+        let markets = Self::new(fee, pairs)?;
+        let polling = Arc::clone(&markets.0);
         let mut client = CoinbaseClient::new()?;
         drop(
             thread::Builder::new()
-                .name("market-coinbase".into())
+                .name("market-spot".into())
                 .spawn(move || {
-                    let mut candle_end = 0;
+                    let mut candle_ends = BTreeMap::new();
                     loop {
                         let started = Instant::now();
-                        // One book request per cycle, paced against shared Coinbase state.
-                        match RequestBudget::new(1)
-                            .and_then(|mut budget| client.btc_usd_book(&mut budget.scope()))
-                        {
-                            Ok(response) => {
-                                let result = (|| {
-                                    let snapshot = Observation::parse(
-                                        &response.bytes,
-                                        i64::try_from(response.received_ms)?,
-                                    )?;
-                                    history
-                                        .write()
-                                        .map_err(|_| "market history lock poisoned")?
-                                        .record(snapshot)
-                                })();
-                                if let Err(error) = result {
-                                    eprintln!("Coinbase market snapshot rejected: {error}");
-                                }
-                            }
-                            Err(
-                                error @ (Error::RateLimited
-                                | Error::GeoBlocked
-                                | Error::HttpStatus(401 | 403)),
-                            ) => {
-                                eprintln!("Coinbase market polling stopped: {error}");
-                                break;
-                            }
-                            Err(error) => {
-                                eprintln!("Coinbase market snapshot unavailable: {error}")
-                            }
-                        }
-                        let window = match crate::http::now_ms() {
-                            Ok(now) => poll_window(now),
-                            Err(error) => {
-                                eprintln!("Coinbase market candle clock unavailable: {error}");
-                                None
-                            }
-                        };
-                        if let Some(window) = window
-                            && window.end > candle_end
-                        {
-                            candle_end = window.end;
-                            match RequestBudget::new(1).and_then(|mut budget| {
-                                client.btc_usd_market_candles(window, &mut budget.scope())
-                            }) {
-                                Ok(response) => {
-                                    let result =
-                                        CandlePage::parse(window, response).and_then(|page| {
-                                            let mut cache = candles
-                                                .write()
-                                                .map_err(|_| "market candle lock poisoned")?;
-                                            cache.record(page)
-                                        });
-                                    if let Err(error) = result {
-                                        eprintln!("Coinbase market candle page rejected: {error}");
-                                    }
-                                }
-                                Err(
-                                    error @ (Error::RateLimited
-                                    | Error::GeoBlocked
-                                    | Error::HttpStatus(401 | 403)),
-                                ) => {
-                                    eprintln!("Coinbase market polling stopped: {error}");
-                                    break;
-                                }
-                                Err(error) => {
-                                    eprintln!("Coinbase market candles unavailable: {error}");
-                                }
-                            }
-                        }
-                        match RequestBudget::new(1).and_then(|mut budget| {
-                            client.btc_usd_market_trades(&mut budget.scope())
-                        }) {
-                            Ok(response) => {
-                                let result = TradePage::parse(response).and_then(|page| {
-                                    let mut cache = trades
-                                        .write()
-                                        .map_err(|_| "market trades lock poisoned")?;
-                                    cache.record(page)
-                                });
-                                if let Err(error) = result {
-                                    eprintln!("Coinbase market trade page rejected: {error}");
-                                }
-                            }
-                            Err(
-                                error @ (Error::RateLimited
-                                | Error::GeoBlocked
-                                | Error::HttpStatus(401 | 403)),
-                            ) => {
-                                eprintln!("Coinbase market polling stopped: {error}");
-                                break;
-                            }
-                            Err(error) => {
-                                eprintln!("Coinbase market trades unavailable: {error}");
-                            }
-                        }
-                        match RequestBudget::new(1)
-                            .and_then(|mut budget| client.btc_usd_market_stats(&mut budget.scope()))
-                        {
-                            Ok(response) => {
-                                let result = (|| {
-                                    let snapshot = Stats::parse(
-                                        &response.bytes,
-                                        i64::try_from(response.received_ms)?,
-                                    )?;
-                                    let mut cache =
-                                        stats.write().map_err(|_| "market stats lock poisoned")?;
-                                    snapshot.record(&mut cache)
-                                })();
-                                if let Err(error) = result {
-                                    eprintln!("Coinbase market stats rejected: {error}");
-                                }
-                            }
-                            Err(
-                                error @ (Error::RateLimited
-                                | Error::GeoBlocked
-                                | Error::HttpStatus(401 | 403)),
-                            ) => {
-                                eprintln!("Coinbase market polling stopped: {error}");
-                                break;
-                            }
-                            Err(error) => {
-                                eprintln!("Coinbase market stats unavailable: {error}");
+                        for (&pair, market) in polling.iter() {
+                            if market
+                                .poll(&mut client, candle_ends.entry(pair).or_default())
+                                .is_break()
+                            {
+                                return;
                             }
                         }
                         thread::sleep(POLL_INTERVAL.saturating_sub(started.elapsed()));
@@ -315,41 +198,167 @@ impl LiveMarkets {
     }
 
     pub(super) fn route(&self, path: &str, query: &str, now: i64) -> Result<Response> {
-        let minute = now / MINUTE * MINUTE;
-        let window = if path == "/api/markets/BTC-USD/quotes" {
-            let Some((size, window)) = quote_query(query) else {
-                return Ok(error(
-                    400,
-                    "expected positive base size and window=5m,15m,1h,4h,24h",
-                ));
-            };
-            Some((size, window))
-        } else {
-            None
+        if path == "/api/markets" {
+            if !query.is_empty() {
+                return Ok(error(400, "markets does not accept query parameters"));
+            }
+            let markets = self
+                .0
+                .values()
+                .map(LiveMarket::metadata)
+                .collect::<Vec<_>>();
+            return Ok((
+                200,
+                json!({
+                    "markets": markets, "mock": false,
+                    "retention_ms": RETENTION, "quote_sample_ms": MINUTE,
+                    "comparison": "Spot pairs from one source; up to 100 displayed levels per side",
+                }),
+            ));
+        }
+        let Some((pair, resource)) = path
+            .strip_prefix("/api/markets/")
+            .and_then(|route| route.split_once('/'))
+        else {
+            return Ok(error(404, "unknown market route"));
         };
-        let mut value = match path {
-            "/api/markets" if query.is_empty() => json!({
-                "markets": [{"pair": PAIR, "base": "BTC", "quote": "USD", "class": "crypto",
-                    "venues": [Venue::Coinbase.metadata()]}],
-                "retention_ms": RETENTION, "quote_sample_ms": MINUTE,
-                "comparison": "Coinbase BTC-USD spot only; up to 100 displayed levels per side",
-            }),
-            "/api/markets" => return Ok(error(400, "markets does not accept query parameters")),
-            "/api/markets/BTC-USD/venues/coinbase/book" if query.is_empty() => {
-                match self.latest(now)? {
-                    Some(observation) => {
-                        let mut view = observation.book.view(now)?;
-                        let fields = view.as_object_mut().ok_or("expected book object")?;
-                        drop(fields.insert("sequence".into(), json!(observation.sequence)));
-                        drop(
-                            fields.insert("received_at_ms".into(), json!(observation.received_ms)),
-                        );
-                        view
-                    }
-                    None => json!({"status": "missing"}),
+        match self.0.get(pair) {
+            Some(market) => market.route(resource, query, now),
+            None => Ok(error(404, "unknown market route")),
+        }
+    }
+}
+
+struct LiveMarket {
+    product: Product,
+    fee: Dec,
+    history: RwLock<History>,
+    candles: RwLock<CandleHistory>,
+    trades: RwLock<TradeHistory>,
+    stats: RwLock<StatsHistory>,
+}
+
+impl LiveMarket {
+    fn new(fee: Dec, product: Product) -> Self {
+        Self {
+            product,
+            fee,
+            history: RwLock::default(),
+            candles: RwLock::default(),
+            trades: RwLock::default(),
+            stats: RwLock::default(),
+        }
+    }
+
+    fn metadata(&self) -> Value {
+        json!({
+            "pair": self.product.id(), "base": self.product.base(), "quote": "USD",
+            "class": "crypto", "venues": [{
+                "id": ID, "kind": "clob", "symbol": self.product.id(),
+                "instrument": "spot", "native_quote_currency": "USD",
+            }],
+        })
+    }
+
+    fn poll(&self, client: &mut CoinbaseClient, candle_end: &mut u64) -> ControlFlow<()> {
+        let product = self.product;
+        let book = RequestBudget::new(1)
+            .and_then(|mut budget| client.market_book(product, &mut budget.scope()));
+        self.record_poll("book", book, |response| {
+            let snapshot =
+                Observation::parse(&response.bytes, i64::try_from(response.received_ms)?)?;
+            self.history
+                .write()
+                .map_err(|_| "market history lock poisoned")?
+                .record(snapshot)
+        })?;
+
+        let window = match crate::http::now_ms() {
+            Ok(now) => poll_window(now),
+            Err(error) => {
+                eprintln!("market candle clock unavailable: {error}");
+                None
+            }
+        };
+        if let Some(window) = window
+            && window.end > *candle_end
+        {
+            *candle_end = window.end;
+            let candles = RequestBudget::new(1)
+                .and_then(|mut budget| client.market_candles(product, window, &mut budget.scope()));
+            self.record_poll("candles", candles, |response| {
+                let page = CandlePage::parse(window, response)?;
+                self.candles
+                    .write()
+                    .map_err(|_| "market candle lock poisoned")?
+                    .record(page)
+            })?;
+        }
+
+        let trades = RequestBudget::new(1)
+            .and_then(|mut budget| client.market_trades(product, &mut budget.scope()));
+        self.record_poll("trades", trades, |response| {
+            let page = TradePage::parse(response)?;
+            self.trades
+                .write()
+                .map_err(|_| "market trades lock poisoned")?
+                .record(page)
+        })?;
+
+        let stats = RequestBudget::new(1)
+            .and_then(|mut budget| client.market_stats(product, &mut budget.scope()));
+        self.record_poll("stats", stats, |response| {
+            let snapshot = Stats::parse(
+                &response.bytes,
+                i64::try_from(response.received_ms)?,
+                product,
+            )?;
+            let mut cache = self
+                .stats
+                .write()
+                .map_err(|_| "market stats lock poisoned")?;
+            snapshot.record(&mut cache)
+        })
+    }
+
+    fn record_poll(
+        &self,
+        resource: &str,
+        response: std::result::Result<PageResponse, Error>,
+        record: impl FnOnce(PageResponse) -> Result<()>,
+    ) -> ControlFlow<()> {
+        let pair = self.product.id();
+        match response {
+            Ok(response) => {
+                if let Err(error) = record(response) {
+                    eprintln!("market {pair} {resource} rejected: {error}");
                 }
             }
-            "/api/markets/BTC-USD/venues/coinbase/stats" => {
+            Err(
+                error @ (Error::RateLimited | Error::GeoBlocked | Error::HttpStatus(401 | 403)),
+            ) => {
+                eprintln!("market polling stopped at {pair} {resource}: {error}");
+                return ControlFlow::Break(());
+            }
+            Err(error) => eprintln!("market {pair} {resource} unavailable: {error}"),
+        }
+        ControlFlow::Continue(())
+    }
+
+    fn route(&self, path: &str, query: &str, now: i64) -> Result<Response> {
+        let minute = now / MINUTE * MINUTE;
+        let mut value = match path {
+            "venues/coinbase/book" if query.is_empty() => match self.latest(now)? {
+                Some(observation) => {
+                    let mut view = observation.book.view(now)?;
+                    let fields = view.as_object_mut().ok_or("expected book object")?;
+                    drop(fields.insert("sequence".into(), json!(observation.sequence)));
+                    drop(fields.insert("received_at_ms".into(), json!(observation.received_ms)));
+                    view
+                }
+                None => json!({"status": "missing"}),
+            },
+            "venues/coinbase/stats" => {
                 let snapshot = self
                     .stats
                     .read()
@@ -364,7 +373,7 @@ impl LiveMarkets {
                     snapshot.sampled(now, window)
                 }
             }
-            "/api/markets/BTC-USD/venues/coinbase/trades" => {
+            "venues/coinbase/trades" => {
                 let cache = self
                     .trades
                     .read()
@@ -381,7 +390,7 @@ impl LiveMarkets {
                     snapshot.sampled(now, window)
                 }
             }
-            "/api/markets/BTC-USD/venues/coinbase/candles" => {
+            "venues/coinbase/candles" => {
                 let Some(interval) = query.strip_prefix("interval=").and_then(candle_interval)
                 else {
                     return Ok(error(400, "expected interval=5m,15m,1h,4h"));
@@ -392,14 +401,19 @@ impl LiveMarkets {
                     .map_err(|_| "market candle lock poisoned")?;
                 history.view(interval, now)?
             }
-            "/api/markets/BTC-USD/depth" if query.is_empty() => {
+            "depth" if query.is_empty() => {
                 self.depth(self.latest(now)?.as_deref().map(|obs| &obs.book), now)?
             }
-            "/api/markets/BTC-USD/quotes" => {
-                let (size, window) = window.ok_or("missing quote query")?;
+            "quotes" => {
+                let Some((size, window)) = quote_query(query) else {
+                    return Ok(error(
+                        400,
+                        "expected positive base size and window=5m,15m,1h,4h,24h",
+                    ));
+                };
                 self.quotes(now, minute, size, window)?
             }
-            "/api/markets/BTC-USD/depth" | "/api/markets/BTC-USD/venues/coinbase/book" => {
+            "depth" | "venues/coinbase/book" => {
                 return Ok(error(400, "resource does not accept query parameters"));
             }
             _ => return Ok(error(404, "unknown market route")),
@@ -426,14 +440,14 @@ impl LiveMarkets {
 
     fn depth(&self, book: Option<&Book>, now: i64) -> Result<Value> {
         let Some(book) = book else {
-            return Ok(json!({"pair": PAIR, "status": "missing",
+            return Ok(json!({"pair": self.product.id(), "status": "missing",
                 "reference_mid": {"venue": ID, "status": "missing"},
                 "venues": [{"venue": ID, "status": "missing", "fee": self.fee(),
                     "bids": [], "asks": []}]}));
         };
         let mid = book.mid()?;
         Ok(
-            json!({"pair": PAIR, "reference_mid": reference_view(book, mid, now),
+            json!({"pair": self.product.id(), "reference_mid": reference_view(book, mid, now),
             "venues": [{"venue": ID, "status": freshness(book.source_time_ms, now),
                 "source_time_ms": book.source_time_ms, "time_basis": book.time_basis,
                 "fee": self.fee(), "bids": depth_levels(&book.bids, mid)?,
@@ -502,7 +516,7 @@ impl LiveMarkets {
             |(book, mid)| ("ok", reference_view(book, mid, now)),
         );
         Ok(
-            json!({"pair": PAIR, "size": text(size), "window_ms": window,
+            json!({"pair": self.product.id(), "size": text(size), "window_ms": window,
             "status": status, "reference_mid": reference,
             "venues": [{"venue": ID, "fee": self.fee(), "points": points}], "ranking": ranking}),
         )

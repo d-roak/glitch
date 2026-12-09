@@ -82,8 +82,15 @@ impl MarketData {
         match (mock, live_fee.is_empty()) {
             (true, _) => MockMarkets::from_env().map(|markets| Some(Self::Mock(markets))),
             (false, true) => Ok(None),
-            (false, false) => live::LiveMarkets::start(parse_fee(&live_fee)?)
-                .map(|markets| Some(Self::Live(markets))),
+            (false, false) => {
+                let pairs =
+                    std::env::var("GLITCH_MARKET_SPOT_PAIRS").or_else(|failure| match failure {
+                        std::env::VarError::NotPresent => Ok("BTC-USD".into()),
+                        other => Err(other),
+                    })?;
+                live::LiveMarkets::start(parse_fee(&live_fee)?, &pairs)
+                    .map(|markets| Some(Self::Live(markets)))
+            }
         }
     }
 

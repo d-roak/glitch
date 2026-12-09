@@ -133,34 +133,38 @@ quotes crossing initialized ticks.
 - [Uniswap v2 periphery quote formulas](https://github.com/Uniswap/v2-periphery/blob/master/contracts/libraries/UniswapV2Library.sol)
 - [Uniswap v3 core swap-step vectors](https://github.com/Uniswap/v3-core/blob/v1.0.0/test/SwapMath.spec.ts)
 
-## Opt-in live Coinbase BTC-USD
+## Opt-in live spot markets
 
 In real mode, set `GLITCH_MARKET_COINBASE_TAKER_BPS` to an explicit decimal
 from 0 to 1,000 to enable the live market source. An empty value leaves the
 source off. Compose forwards the setting and mock mode uses its own settings.
 The configured number is a quote-currency taker fee assumption. It should
-reflect the intended research fee tier.
+reflect the intended research fee tier. Set `GLITCH_MARKET_SPOT_PAIRS`
+to a comma-separated selection from `BTC-USD,ETH-USD,SOL-USD`. The default is
+`BTC-USD`. Empty selections, duplicate pairs and unsupported pairs fail
+startup when the source is enabled. Compose forwards the pair setting.
+All selected pairs use the same fee assumption.
 
-A background worker makes one public HTTPS GET per
-minute to the fixed [Coinbase Exchange level-2 book endpoint](https://docs.cdp.coinbase.com/api-reference/exchange-api/rest-api/products/get-product-book).
+A background worker makes one public level-2 book request per configured
+pair each minute.
 It uses the shared Coinbase rate limiter and bounded response reader. The real-mode
 container stores limiter state under its writable archive. Requests
-to the feeds API only read the cache. HTTP 429, 451, 401 and 403 stop polling
+to the feeds API only read the cache. HTTP 429, 451, 401 and 403 stop polling for all configured pairs
 until operator restart. Malformed, auction, crossed and regressed snapshots
 leave the cache unchanged.
 
-The live catalog contains Coinbase BTC-USD spot. The book, quote and depth
+The live catalog lists the configured spot pairs. The book, quote and depth
 routes return `mock: false`, with venue timestamps for validated books. Each
 in-memory snapshot keeps at most the best 100 aggregated levels per side.
 Quotes beyond that visible size return `insufficient_depth`. Depth and quote
-ranking use the Coinbase midpoint.
+ranking use the midpoint for the requested pair.
 
 Each poll also makes one bounded request to the public
 [Coinbase Exchange trades endpoint](https://docs.cdp.coinbase.com/api-reference/exchange-api/rest-api/products/get-product-trades)
-for the latest 50 BTC-USD trades. The trades route serves the last validated
+for the latest 50 trades per pair. The trades route serves the last validated
 page from memory, in ascending source time with trade ID as a tie-breaker.
 Coinbase reports the maker side; the API exposes the opposite, aggressor
-side. Prices and BTC sizes are exact decimal strings. The response includes
+side. Prices and base-asset sizes are exact decimal strings. The response includes
 the newest venue timestamp and the page receipt timestamp separately.
 `coverage: "latest_page"` identifies a sampled page. Polls can miss trades,
 so the page cannot establish total market volume. Duplicate IDs within a page,
@@ -172,7 +176,7 @@ The cache starts empty after restart.
 Each cycle also polls the public
 [Coinbase Exchange product stats endpoint](https://docs.cdp.coinbase.com/api-reference/exchange-api/rest-api/products/get-product-stats)
 with a five-second deadline and the shared request limiter. The stats route
-reports Coinbase's 24-hour `volume` in BTC, preserving decimal precision.
+reports 24-hour `volume` in the requested pair’s base asset, preserving decimal precision.
 The response has no venue timestamp, so `time_basis: "receipt"` identifies
 the time used for freshness. Volume starts as `missing`, becomes `stale`
 after two minutes, and returns to `missing` after 24 hours without a valid
@@ -180,8 +184,8 @@ sample. Invalid responses keep the previous sample until it expires. Mark,
 oracle, funding, open interest and funding countdown return `not_supported`
 for this spot market.
 
-The same opt-in worker also fetches one public Coinbase BTC-USD candle
-page per completed five-minute bucket, allowing at least ten seconds for
+The same worker fetches one public candle page per configured pair per
+completed five-minute bucket, allowing at least ten seconds for
 publication. Each request covers up to 24 hours (288 native candles) with
 a five-second deadline. Validated pages merge by five-minute bucket in a
 rolling 24-hour in-memory cache. Sparse or unsuccessful polls preserve

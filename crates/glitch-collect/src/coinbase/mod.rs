@@ -42,6 +42,14 @@ pub enum Product {
 }
 
 impl Product {
+    pub fn base(self) -> &'static str {
+        match self {
+            Self::Btc => "BTC",
+            Self::Eth => "ETH",
+            Self::Sol => "SOL",
+        }
+    }
+
     pub fn id(self) -> &'static str {
         match self {
             Self::Btc => "BTC-USD",
@@ -162,40 +170,49 @@ impl CoinbaseClient {
         })
     }
 
-    /// Fetch an aggregated public BTC-USD book snapshot with the shared Coinbase budget.
-    pub fn btc_usd_book(&mut self, budget: &mut BudgetScope<'_>) -> Result<PageResponse, Error> {
-        self.fetch_public(
-            "https://api.exchange.coinbase.com/products/BTC-USD/book?level=2",
+    /// Fetch an aggregated public spot book with the shared request budget.
+    pub fn market_book(
+        &mut self,
+        product: Product,
+        budget: &mut BudgetScope<'_>,
+    ) -> Result<PageResponse, Error> {
+        self.market_get(product, "book?level=2", budget)
+    }
+
+    /// Maximum number of observations in a public spot trades request.
+    pub const MARKET_TRADE_LIMIT: usize = 50;
+
+    pub fn market_trades(
+        &mut self,
+        product: Product,
+        budget: &mut BudgetScope<'_>,
+    ) -> Result<PageResponse, Error> {
+        self.market_get(
+            product,
+            &format!("trades?limit={}", Self::MARKET_TRADE_LIMIT),
             budget,
-            Duration::from_secs(5),
         )
     }
 
-    /// Maximum number of observations in a public BTC-USD trades request.
-    pub const MARKET_TRADE_LIMIT: usize = 50;
-
-    /// Fetch the latest public BTC-USD trades in one bounded request.
-    pub fn btc_usd_market_trades(
+    pub fn market_stats(
         &mut self,
+        product: Product,
+        budget: &mut BudgetScope<'_>,
+    ) -> Result<PageResponse, Error> {
+        self.market_get(product, "stats", budget)
+    }
+
+    fn market_get(
+        &mut self,
+        product: Product,
+        resource: &str,
         budget: &mut BudgetScope<'_>,
     ) -> Result<PageResponse, Error> {
         let url = format!(
-            "https://api.exchange.coinbase.com/products/BTC-USD/trades?limit={}",
-            Self::MARKET_TRADE_LIMIT,
+            "https://api.exchange.coinbase.com/products/{}/{resource}",
+            product.id()
         );
         self.fetch_public(&url, budget, Duration::from_secs(5))
-    }
-
-    /// Fetch public BTC-USD product statistics in one bounded request.
-    pub fn btc_usd_market_stats(
-        &mut self,
-        budget: &mut BudgetScope<'_>,
-    ) -> Result<PageResponse, Error> {
-        self.fetch_public(
-            "https://api.exchange.coinbase.com/products/BTC-USD/stats",
-            budget,
-            Duration::from_secs(5),
-        )
     }
 
     /// Fetch one page from the declared public endpoint.
@@ -207,13 +224,14 @@ impl CoinbaseClient {
         self.fetch_page_with_timeout(request, budget, Duration::from_secs(120))
     }
 
-    /// Fetch completed five-minute BTC-USD candles without delaying book polling.
-    pub fn btc_usd_market_candles(
+    /// Fetch completed five-minute spot candles with a bounded polling deadline.
+    pub fn market_candles(
         &mut self,
+        product: Product,
         window: Window,
         budget: &mut BudgetScope<'_>,
     ) -> Result<PageResponse, Error> {
-        let request = Backfill::new(Product::Btc, 300, window.start, window.end)?;
+        let request = Backfill::new(product, 300, window.start, window.end)?;
         self.fetch_page_with_timeout(request, budget, Duration::from_secs(5))
     }
 
