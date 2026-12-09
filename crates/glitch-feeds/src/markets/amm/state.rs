@@ -275,7 +275,7 @@ fn sqrt_at_tick(tick: i32) -> BigUint {
     let mut ratio = BigUint::from(1u8) << 128usize;
     for (bit, factor) in FACTORS.into_iter().enumerate() {
         if tick.unsigned_abs() & (1 << bit) != 0 {
-            ratio = ratio * factor >> 128usize;
+            ratio = (ratio * factor) >> 128usize;
         }
     }
     if tick > 0 {

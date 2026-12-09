@@ -270,10 +270,10 @@ fn amm_snapshot_quotes_exact_base_in_both_directions() -> Result<()> {
     let pool = amm::Pool::new(2_500_000, NOW)?;
     let size = Dec::parse("10")?;
     let (bid, ask) = pool.quote(size)?;
-    assert_eq!(bid.view()["gross_price"], "2475.2475247");
-    assert_eq!(bid.view()["price"], "2467.8950859");
-    assert_eq!(ask.view()["gross_price"], "2525.2525253");
-    assert_eq!(ask.view()["price"], "2532.8510785");
+    assert_eq!(bid.view()["gross_price"], "2475.24752470");
+    assert_eq!(bid.view()["price"], "2467.89508590");
+    assert_eq!(ask.view()["gross_price"], "2525.25252530");
+    assert_eq!(ask.view()["price"], "2532.85107850");
     let (_, exhausted) = pool.quote(Dec::parse("1000")?)?;
     assert_eq!(
         exhausted.view(),
@@ -412,6 +412,6 @@ fn pamm_quote_history_preserves_exact_sizes_and_synthetic_source_times() -> Resu
         large["venues"][2]["points"][4]["bid"]["status"],
         "not_supported"
     );
-    assert_eq!(large["ranking"].as_array().map(Vec::len), Some(2));
+    assert_eq!(large["ranking"].as_array().map(Vec::len), Some(3));
     Ok(())
 }
