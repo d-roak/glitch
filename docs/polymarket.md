@@ -300,6 +300,33 @@ A rejected dataset publishes the validation error and re-raises it. A run
 directory with a declaration and no result marks an incomplete attempt.
 Use a fresh directory for each retry. Existing attempts are preserved.
 
+To replay a frozen local dataset from the shell, use:
+
+```sh
+uv run --locked python -m glitch.models.twap_proxy_cli study.json closes.csv reports/new-run
+```
+
+The declaration must contain exactly these fields:
+
+| Field | Required value |
+| --- | --- |
+| `asset` | `BTC`, `ETH`, or `SOL` |
+| `source` | `synthetic` or `hyperliquid_settlement_proxy` |
+| `first_close_ms`, `last_close_ms` | Inclusive UTC 15-minute trial boundaries as JSON integers |
+| `gap_tolerance` | Probability-gap threshold as fixed-point decimal text |
+| `recipe_id` | `fair_value.same_close_minute_proxy@1` |
+| `input_sha256` | Lowercase SHA-256 of the entire CSV file, including its header and line endings |
+| `source_reference` | A nonempty reference to the dataset's origin and minute-close construction |
+
+Use an ASCII CSV with header `as_of_ms,price`, UTC millisecond timestamps at
+completed minute boundaries, and fixed-point price text. Record the source
+reference and checksum before evaluation. The command freezes the declaration and
+the estimator list before opening the CSV. It checks the raw file checksum before
+parsing prices and records input failures in `result.json`. The report retains
+the existing separate digest of the observations consumed by the model. The
+source reference is supplied by the operator and requires independent verification
+for a historical study. Every local run remains exploratory.
+
 A historical proxy dataset run and a comparison against independently verified
 simultaneous venue books remain open. The tests use synthetic closes and
 exercise causal ordering, proxy scoring, unavailable trials and archive

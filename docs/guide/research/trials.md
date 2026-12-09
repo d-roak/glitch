@@ -20,4 +20,7 @@ The [same-close minute proxy replay](../../polymarket.md#chronological-minute-cl
 can retain each attempt in a new local directory. Its declaration is stored
 before replay. The result preserves all cells, including unavailable rows,
 or records why the input was rejected. An interrupted attempt keeps the
-declaration. Use a new directory for a retry and keep the original attempt.
+declaration. The offline command freezes the dataset reference and whole-file
+checksum alongside the recipe before it reads the minute-close CSV. Keep the
+original dataset for reproduction. Use a new directory for a retry and keep the
+original attempt.
