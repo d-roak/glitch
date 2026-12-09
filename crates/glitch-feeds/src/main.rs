@@ -144,7 +144,7 @@ fn main() -> Result<()> {
     let root = PathBuf::from(args.next().ok_or("missing archive root")?);
     let database = args.next().ok_or("missing jobs database")?;
     let options = ServeOptions::parse(args)?;
-    let markets = markets::MarketData::from_env(options.mock, now_ms()?)?;
+    let markets = markets::MarketData::from_env(options.mock, &root, now_ms()?)?;
     let bundle = options
         .web_dir
         .as_deref()

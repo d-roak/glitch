@@ -1157,6 +1157,81 @@ mod serving_tests {
     }
 
     #[test]
+    fn dispatch_requires_authorized_access_to_replay_depth() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let now = now_ms()?;
+        let weth = 1_000_000_000_000_000_000_000_u128;
+        let usdc = 2_500_000_000_000_u128;
+        let capture = json!({
+            "chain_id": 1,
+            "contract": "0xb4e16d0168e52d35cacd2c6185b44281ec28c9dc",
+            "snapshots": [{
+                "block_number": 20,
+                "block_hash": format!("0x{:064x}", 20),
+                "block_timestamp_ms": now / 1000 * 1000,
+                "get_reserves_result": format!("0x{usdc:064x}{weth:064x}{:064x}", 0),
+            }],
+        });
+        fs::write(root.path().join("market-replay.json"), capture.to_string())?;
+        let api = Api {
+            registry: Registry::parse(crate::tests::REGISTRY)?,
+            root: root.path().into(),
+            queue: Queue::new(rusqlite::Connection::open_in_memory()?)?,
+            min_free_bytes: 0,
+            markets: Some(crate::markets::MarketData::load_replay(
+                root.path(),
+                std::ffi::OsStr::new("market-replay.json"),
+                now,
+            )?),
+            mock: false,
+        };
+        let token = "a".repeat(64);
+        let wrong_token = "b".repeat(64);
+        let host = "glitch.example";
+        let origin = "https://glitch.example";
+        let access = Access::new("0.0.0.0:8080".parse()?, &[host.into()], Some(token.clone()));
+        for (request_host, request_origin, supplied_token, allowed) in [
+            (host, origin, None, false),
+            (host, origin, Some(wrong_token.as_str()), false),
+            (
+                "other.example",
+                "https://other.example",
+                Some(token.as_str()),
+                false,
+            ),
+            (host, "https://other.example", Some(token.as_str()), false),
+            (host, origin, Some(token.as_str()), true),
+        ] {
+            let mut raw = format!(
+                "GET /api/markets/ETH-USDC/depth HTTP/1.1\r\nHost: {request_host}\r\nOrigin: {request_origin}",
+            );
+            if let Some(value) = supplied_token {
+                raw.push_str(&format!("\r\nX-Glitch-Proxy-Token: {value}"));
+            }
+            let header = Header::parse(&raw).ok_or("invalid replay request fixture")?;
+            let mut output = Vec::new();
+            dispatch(&api, &header, b"", &access, None, &mut output)?;
+            let response = String::from_utf8(output)?;
+            if allowed {
+                assert!(response.starts_with("HTTP/1.1 200 OK"));
+                let (_, body) = response
+                    .split_once("\r\n\r\n")
+                    .ok_or("missing replay response body")?;
+                let data: Value = serde_json::from_str(body)?;
+                assert_eq!(data.get("captured"), Some(&json!(true)));
+                assert_eq!(
+                    data.pointer("/reference_mid/venue"),
+                    Some(&json!("uniswap-v2"))
+                );
+            } else {
+                assert!(response.starts_with("HTTP/1.1 403 Forbidden"));
+                assert!(!response.contains("reference_mid"));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
     fn proxy_origins_must_match_the_request_host() -> Result<()> {
         let access = Access::new(
             "127.0.0.1:8080".parse()?,

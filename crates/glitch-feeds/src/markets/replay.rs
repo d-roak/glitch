@@ -1,6 +1,8 @@
 //! Operator-provided, block-pinned public reserve evidence. No RPC on startup or request.
 
-use std::{ffi::OsString, fs::File, io::Read};
+use std::{ffi::OsStr, fs::File, io::Read, path::Path};
+
+use rustix::fs::{Mode, OFlags, open, openat};
 
 use serde::Deserialize;
 
@@ -45,17 +47,41 @@ pub(crate) struct Replay {
 }
 
 impl Replay {
-    pub(super) fn load(path: OsString, now: i64) -> Result<Self> {
-        if !std::fs::metadata(&path)?.is_file() {
+    pub(super) fn load(root: &Path, name: &OsStr, now: i64) -> Result<Self> {
+        const FILENAME: &str = "market-replay.json";
+        if name != OsStr::new(FILENAME) {
+            return Err("GLITCH_MARKET_REPLAY_FILE must be market-replay.json".into());
+        }
+        let directory = open(
+            root,
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+        )
+        .map_err(|_| "cannot open market replay data root")?;
+        let file = File::from(
+            openat(
+                &directory,
+                FILENAME,
+                OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK,
+                Mode::empty(),
+            )
+            .map_err(|_| "cannot open market replay file")?,
+        );
+        if !file
+            .metadata()
+            .map_err(|_| "cannot inspect market replay file")?
+            .is_file()
+        {
             return Err("market replay requires a regular file".into());
         }
-        let file = File::open(path)?;
         let mut bytes = Vec::new();
-        file.take(MAX_BYTES + 1).read_to_end(&mut bytes)?;
+        file.take(MAX_BYTES + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|_| "cannot read market replay file")?;
         if bytes.len() as u64 > MAX_BYTES {
             return Err("market replay exceeds 1 MiB".into());
         }
-        Self::parse(&bytes, now)
+        Self::parse(&bytes, now).map_err(|_| "invalid market replay capture".into())
     }
 
     fn parse(bytes: &[u8], now: i64) -> Result<Self> {
@@ -302,6 +328,30 @@ mod tests {
 
     fn capture(rows: Vec<Value>) -> Value {
         json!({"chain_id": 1, "contract": CONTRACT, "snapshots": rows})
+    }
+
+    #[test]
+    fn replay_load_confines_capture_and_hides_decoder_values() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let outside = tempfile::tempdir()?;
+        let capture_path = root.path().join("market-replay.json");
+        let outside_path = outside.path().join("market-replay.json");
+        let bytes = serde_json::to_vec(&capture(vec![snapshot(20, START, 2_500_000_000_000)]))?;
+        std::fs::write(&outside_path, &bytes)?;
+        std::os::unix::fs::symlink(&outside_path, &capture_path)?;
+        assert!(Replay::load(root.path(), OsStr::new("market-replay.json"), START).is_err());
+        assert!(Replay::load(root.path(), outside_path.as_os_str(), START).is_err());
+        assert!(Replay::load(root.path(), OsStr::new("../market-replay.json"), START).is_err());
+        std::fs::remove_file(&capture_path)?;
+
+        std::fs::write(&capture_path, br#"{"chain_id":"private-fixture-value"}"#)?;
+        let error = Replay::load(root.path(), OsStr::new("market-replay.json"), START)
+            .err()
+            .ok_or("malformed fixture was accepted")?;
+        assert_eq!(error.to_string(), "invalid market replay capture");
+        std::fs::write(capture_path, bytes)?;
+        assert!(Replay::load(root.path(), OsStr::new("market-replay.json"), START).is_ok());
+        Ok(())
     }
 
     #[test]

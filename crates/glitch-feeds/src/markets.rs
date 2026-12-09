@@ -1,4 +1,4 @@
-use std::cmp::Ordering;
+use std::{cmp::Ordering, ffi::OsStr, path::Path};
 
 use glitch_num::{Dec, RoundingMode};
 use serde::Serialize;
@@ -63,14 +63,18 @@ pub(crate) enum MarketData {
 }
 
 impl MarketData {
-    pub(crate) fn from_env(mock: bool, now: i64) -> Result<Option<Self>> {
+    pub(crate) fn from_env(mock: bool, root: &Path, now: i64) -> Result<Option<Self>> {
         let path = std::env::var_os("GLITCH_MARKET_REPLAY_FILE").filter(|path| !path.is_empty());
         match (mock, path) {
             (true, Some(_)) => Err("market replay requires real feeds mode".into()),
             (true, None) => Ok(Some(Self::Mock(Box::new(MockMarketData::from_env()?)))),
-            (false, Some(path)) => Ok(Some(Self::Replay(replay::Replay::load(path, now)?))),
+            (false, Some(path)) => Ok(Some(Self::load_replay(root, &path, now)?)),
             (false, None) => Ok(None),
         }
+    }
+
+    pub(crate) fn load_replay(root: &Path, name: &OsStr, now: i64) -> Result<Self> {
+        Ok(Self::Replay(replay::Replay::load(root, name, now)?))
     }
 
     pub(crate) fn route(&self, path: &str, query: &str, now: i64) -> Result<Response> {

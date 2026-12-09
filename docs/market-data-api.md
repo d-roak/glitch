@@ -123,9 +123,10 @@ unsupported because the fixture supplies reserve snapshots only.
 
 ## Operator-provided Uniswap V2 captures
 
-In real feeds mode, set `GLITCH_MARKET_REPLAY_FILE` to an operator-prepared
-JSON file readable inside the feeds container, for example
-`/var/lib/glitch/real/market-replay.json` in the existing feeds data volume.
+In real feeds mode, set `GLITCH_MARKET_REPLAY_FILE=market-replay.json` and
+place the operator-prepared file directly under the feeds archive root
+(`/var/lib/glitch/real` in Compose). The setting accepts only that basename.
+The reader opens it relative to the archive directory and refuses symlinks.
 The setting defaults to empty. The server validates and loads the file once
 at startup and refuses it in mock mode. Restart the feeds process to load a
 new capture. No provider, wallet, or network access is required by this reader.

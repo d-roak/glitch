@@ -584,6 +584,7 @@ dependencies = [
  "glitch-web",
  "num-bigint",
  "rusqlite",
+ "rustix",
  "serde",
  "serde_json",
  "tempfile",
