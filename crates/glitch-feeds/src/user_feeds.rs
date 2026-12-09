@@ -6,13 +6,15 @@ use serde_json::{Value, json};
 
 use crate::{
     Queue, Result,
-    coverage::{Feed, FetcherName, date, valid_id},
+    coverage::{Feed, FetcherName, Schedule, date, valid_id},
     custom_candles::{RestSettings, WireFormat},
 };
 
 pub(crate) const PREFIX: &str = "user-";
 pub(crate) const COINBASE: &str = "coinbase_candles";
 pub(crate) const BINANCE: &str = "binance_klines";
+const BINANCE_MARK: &str = "binance_usd_m_mark_price_klines";
+const BINANCE_FUNDING: &str = "binance_usd_m_funding";
 const BINANCE_USD_M: &str = "binance_usd_m_klines";
 pub(crate) const UNISWAP: &str = "uniswap_v3";
 const HYPERLIQUID: &str = "hyperliquid_candles";
@@ -134,7 +136,7 @@ const CONNECTORS: &[Connector] = &[
     Connector {
         kind: BINANCE_USD_M,
         fetcher: FetcherName::BinanceUsdMKlines,
-        label: "Binance USD-M",
+        label: "Binance USD-M trade candles",
         endpoint: "https://data.binance.vision",
         mock_only: false,
         custom: None,
@@ -167,6 +169,30 @@ const CONNECTORS: &[Connector] = &[
         earliest: "2023-01-01",
         terms: None,
     },
+    Connector {
+        kind: BINANCE_MARK,
+        fetcher: FetcherName::BinanceUsdMMarkPriceKlines,
+        label: "Binance USD-M mark-price candles",
+        endpoint: "https://data.binance.vision",
+        mock_only: false,
+        custom: None,
+        instrument: Instrument::Listed(USD_M_SYMBOLS),
+        intervals: BINANCE_INTERVALS,
+        earliest: "2019-09-08",
+        terms: Some(BINANCE_TERMS),
+    },
+    Connector {
+        kind: BINANCE_FUNDING,
+        fetcher: FetcherName::BinanceUsdMFunding,
+        label: "Binance USD-M funding (monthly archive)",
+        endpoint: "https://data.binance.vision",
+        mock_only: false,
+        custom: None,
+        instrument: Instrument::Listed(USD_M_SYMBOLS),
+        intervals: &[60],
+        earliest: "2019-10-01",
+        terms: Some(BINANCE_TERMS),
+    },
 ];
 
 #[derive(Deserialize)]
@@ -180,6 +206,8 @@ pub(crate) struct Create {
     terms_acceptance: Option<String>,
     endpoint: Option<String>,
     rest_settings: Option<RestSettings>,
+    #[serde(default)]
+    keep_fresh: bool,
 }
 
 #[derive(Deserialize)]
@@ -229,6 +257,8 @@ impl Create {
                 && self.start.as_str() >= connector.earliest
                 && date(&self.start).is_ok()
                 && self.terms_acceptance.as_deref() == connector.terms
+                && (!self.keep_fresh || (mock && connector.kind == HYPERLIQUID))
+                && (connector.kind != BINANCE_FUNDING || self.start.ends_with("-01"))
         })
     }
 
@@ -267,13 +297,20 @@ impl Create {
                     &page.bytes,
                 )?)?)
             }
-            BINANCE | BINANCE_USD_M => {
+            BINANCE | BINANCE_USD_M | BINANCE_MARK | BINANCE_FUNDING => {
                 let (feed, _) = crate::binance::declaration(
                     connector.fetcher,
                     &self.instrument,
                     self.interval_minutes,
                 )?;
-                Ok(glitch_collect::binance::Unit::new(feed, &self.start)?.mock_sample()?)
+                let period = if self.connector == BINANCE_FUNDING {
+                    self.start
+                        .strip_suffix("-01")
+                        .ok_or("expected a month start")?
+                } else {
+                    &self.start
+                };
+                Ok(glitch_collect::binance::Unit::new(feed, period)?.mock_sample()?)
             }
             _ => Err("unknown connector".into()),
         }
@@ -337,6 +374,9 @@ pub(crate) fn connectors(mock: bool) -> Value {
                 }
             })));
         }
+        if connector.kind == HYPERLIQUID {
+            drop(properties.insert("keep_fresh".into(), json!({"type": "boolean"})));
+        }
         if let Some(version) = connector.terms {
             required.push("terms_acceptance");
             drop(properties.insert("terms_acceptance".into(), json!({"const": version})));
@@ -361,13 +401,16 @@ pub(crate) fn connectors(mock: bool) -> Value {
 pub(crate) fn migrate(db: &mut rusqlite::Connection) -> Result<()> {
     let tx = db.transaction()?;
     let version: i64 = tx.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    tx.execute_batch(
-        "CREATE TABLE IF NOT EXISTS rest_candle_settings (
-        feed TEXT PRIMARY KEY NOT NULL,
-        settings TEXT NOT NULL
-    ) STRICT;",
-    )?;
-    if version >= 6 {
+    if version < 7 {
+        tx.execute_batch(
+            "CREATE TABLE IF NOT EXISTS rest_candle_settings (
+                feed TEXT PRIMARY KEY NOT NULL,
+                settings TEXT NOT NULL
+            ) STRICT;",
+        )?;
+        tx.pragma_update(None, "user_version", 7)?;
+    }
+    if version >= 8 {
         tx.commit()?;
         return Ok(());
     }
@@ -387,6 +430,7 @@ pub(crate) fn migrate(db: &mut rusqlite::Connection) -> Result<()> {
                 deleted INTEGER NOT NULL DEFAULT 0 CHECK(deleted IN (0, 1)),
                 terms_acceptance TEXT,
                 endpoint TEXT,
+                keep_fresh INTEGER NOT NULL DEFAULT 0 CHECK(keep_fresh=0 OR (keep_fresh=1 AND connector='hyperliquid_candles')),
                 CHECK(
                     (connector='coinbase_candles' AND endpoint IS NULL AND instrument IN ('BTC-USD','ETH-USD')
                        AND interval_minutes IN (1,60) AND terms_acceptance IS NULL)
@@ -396,8 +440,9 @@ pub(crate) fn migrate(db: &mut rusqlite::Connection) -> Result<()> {
                        AND interval_minutes IN (1,5,15,60,240,1440)
                        AND terms_acceptance IS 'binance-vision-v1')
                     OR
-                    (connector='binance_usd_m_klines' AND endpoint IS NULL
+                    (connector IN ('binance_usd_m_klines','binance_usd_m_mark_price_klines','binance_usd_m_funding') AND endpoint IS NULL
                        AND instrument IN ('BTCUSDT','ETHUSDT','SOLUSDT')
+                       AND (connector!='binance_usd_m_funding' OR (interval_minutes=60 AND start LIKE '____-__-01'))
                        AND interval_minutes IN (1,5,15,60,240,1440)
                        AND terms_acceptance IS 'binance-vision-v1')
                     OR
@@ -431,7 +476,7 @@ pub(crate) fn migrate(db: &mut rusqlite::Connection) -> Result<()> {
          DROP TABLE user_feeds;
          ALTER TABLE user_feeds_next RENAME TO user_feeds;"
     ))?;
-    tx.pragma_update(None, "user_version", 6)?;
+    tx.pragma_update(None, "user_version", 8)?;
     tx.commit()?;
     Ok(())
 }
@@ -456,7 +501,7 @@ impl Queue {
         let db = self.db()?;
         let mut query = db.prepare(
             "SELECT id, instrument, interval_minutes, start, enabled, connector, endpoint,
-             (SELECT settings FROM rest_candle_settings WHERE feed=user_feeds.id)
+             (SELECT settings FROM rest_candle_settings WHERE feed=user_feeds.id), keep_fresh
              FROM user_feeds WHERE deleted=0 OR (?1 AND EXISTS (
                  SELECT 1 FROM feed_jobs WHERE feed=user_feeds.id
              )) ORDER BY id",
@@ -487,6 +532,12 @@ impl Queue {
                     })
                 })
                 .transpose()?;
+            if row.get(8)? {
+                feed.keep_fresh = Some(Schedule {
+                    interval_minutes: feed.interval_minutes,
+                    poll_offset_ms: crate::mock::POLL_OFFSET_MS,
+                });
+            }
             Ok(UserFeed {
                 feed,
                 enabled: row.get(4)?,
@@ -515,8 +566,8 @@ impl Queue {
         }
         {
             let mut insert = tx.prepare(
-                "INSERT INTO user_feeds (id, connector, instrument, interval_minutes, start, terms_acceptance, endpoint)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) ON CONFLICT(id) DO NOTHING",
+                "INSERT INTO user_feeds (id, connector, instrument, interval_minutes, start, terms_acceptance, endpoint, keep_fresh)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) ON CONFLICT(id) DO NOTHING",
             )?;
             for input in inputs {
                 let inserted = insert.execute(params![
@@ -527,6 +578,7 @@ impl Queue {
                     input.start,
                     input.terms_acceptance,
                     input.endpoint,
+                    input.keep_fresh,
                 ])?;
                 if inserted == 0 {
                     return Ok(Some(Mutation::Conflict));

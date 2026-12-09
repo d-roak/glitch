@@ -1236,14 +1236,14 @@ fn rest_migration_keeps_v2_pool_endpoints_and_lifecycle_flags() -> Result<()> {
 }
 
 #[test]
-fn hyperliquid_migration_preserves_v4_and_v5_settings_and_tombstones() -> Result<()> {
-    for version in [4, 5] {
-        assert_hyperliquid_migration(version)?;
+fn managed_migration_preserves_v4_through_v7_settings_and_tombstones() -> Result<()> {
+    for version in [4, 5, 6, 7] {
+        assert_managed_migration(version)?;
     }
     Ok(())
 }
 
-fn assert_hyperliquid_migration(version: i64) -> Result<()> {
+fn assert_managed_migration(version: i64) -> Result<()> {
     use serde_json::json;
 
     let db = Connection::open_in_memory()?;
@@ -1262,14 +1262,32 @@ fn assert_hyperliquid_migration(version: i64) -> Result<()> {
              'binance-vision-v1',NULL);
         ",
     )?;
-    if version == 5 {
+    if version >= 5 {
         db.execute(
             "INSERT INTO user_feeds VALUES ('user-hl','hyperliquid_candles','BTC',5,'2024-01-01',1,0,NULL,NULL)",
             [],
         )?;
     }
+    let rest_settings = json!({
+        "path_template": "/ohlcv?symbol={symbol}&interval={interval}&start={start_ms}&end={end_ms}",
+        "rows": "/data", "time": "/0", "open": "/1", "high": "/2", "low": "/3",
+        "close": "/4", "volume": "/5", "pagination": "none"
+    });
+    if version >= 6 {
+        db.execute_batch(
+            "CREATE TABLE rest_candle_settings (feed TEXT PRIMARY KEY NOT NULL, settings TEXT NOT NULL) STRICT;",
+        )?;
+        db.execute(
+            "INSERT INTO rest_candle_settings VALUES ('user-rest', ?1)",
+            [rest_settings.to_string()],
+        )?;
+    }
     let queue = Queue::new(db)?;
-    let existing = if version == 5 { 2 } else { 1 };
+    let migrated: i64 = queue
+        .db()?
+        .pragma_query_value(None, "user_version", |row| row.get(0))?;
+    assert_eq!(migrated, 8);
+    let existing = if version >= 5 { 2 } else { 1 };
     let feeds = queue.user_feeds()?;
     let rest = feeds
         .iter()
@@ -1280,6 +1298,15 @@ fn assert_hyperliquid_migration(version: i64) -> Result<()> {
         rest.feed.endpoint.as_deref(),
         Some("https://candles.example/ohlcv")
     );
+    assert_eq!(
+        serde_json::to_value(&rest.feed.rest_settings)?,
+        if version >= 6 {
+            rest_settings
+        } else {
+            serde_json::Value::Null
+        }
+    );
+    assert!(feeds.iter().all(|user| user.feed.keep_fresh.is_none()));
     assert_eq!(feeds.len(), existing);
     let futures: user_feeds::Create = serde_json::from_value(json!({
         "id": "user-futures", "connector": "binance_usd_m_klines",
@@ -1955,5 +1982,129 @@ fn evm_quote_fixture_requires_mock_mode_and_authorized_origin() -> Result<()> {
         assert_eq!(statuses, ["quoted", "quoted", "unavailable"]);
         assert_eq!(side["depth"].as_array().map(Vec::len), Some(2));
     }
+    Ok(())
+}
+
+#[test]
+fn managed_binance_mark_funding_and_mock_follow_work_through_dashboard() -> Result<()> {
+    use serde_json::json;
+
+    let root = tempfile::tempdir()?;
+    let api = Api {
+        registry: Registry::parse("feeds = []")?,
+        root: root.path().into(),
+        queue: Queue::new(Connection::open_in_memory()?)?,
+        min_free_bytes: 0,
+        markets: None,
+        mock: true,
+    };
+    let request = |method: &str, path: &str, data: serde_json::Value| -> Result<_> {
+        let body = if data.is_null() {
+            Vec::new()
+        } else {
+            serde_json::to_vec(&data)?
+        };
+        Ok(api.respond(
+            &format!("{method} {path} HTTP/1.1\r\nHost: localhost\r\nOrigin: http://localhost\r\nContent-Type: application/json\r\nContent-Length: {}", body.len()),
+            &body,
+            "localhost",
+        ))
+    };
+
+    for (id, connector, period, count) in [
+        (
+            "user-mark",
+            "binance_usd_m_mark_price_klines",
+            "2024-02-01..2024-02-01",
+            24,
+        ),
+        ("user-settlements", "binance_usd_m_funding", "2024-02", 696),
+    ] {
+        let mut feed = json!({
+            "id": id, "connector": connector, "instrument": "BTCUSDT",
+            "interval_minutes": 60, "start": "2024-02-01"
+        });
+        assert_eq!(request("POST", "/api/feeds", feed.clone())?.0, 400);
+        drop(
+            feed.as_object_mut()
+                .ok_or("expected feed object")?
+                .insert("terms_acceptance".into(), json!("binance-vision-v1")),
+        );
+        assert_eq!(
+            request("POST", "/api/connectors/test", feed.clone())?.0,
+            200
+        );
+        assert_eq!(request("POST", "/api/feeds", feed)?.0, 201);
+        let sync = format!("/api/feeds/{id}/sync");
+        if connector == "binance_usd_m_funding" {
+            assert_eq!(
+                request("POST", &sync, json!({"period":"2024-02-01..2024-02-02"}))?.0,
+                409
+            );
+        }
+        let queued = request("POST", &sync, json!({"period":period}))?;
+        assert_eq!(queued.0, 202, "{queued:?}");
+        assert!(api.run_next()?);
+        let detail = request(
+            "GET",
+            &format!("/api/datasets/{id}?period={period}"),
+            json!(null),
+        )?;
+        assert_eq!(
+            detail.1.get("status"),
+            Some(&json!("complete")),
+            "{detail:?}"
+        );
+        assert_eq!(detail.1.get("covered_count"), Some(&json!(count)));
+    }
+
+    let feed = json!({
+        "id":"user-follow", "connector":"hyperliquid_candles", "instrument":"BTC",
+        "interval_minutes":5, "start":"2024-02-01", "keep_fresh":true
+    });
+    let definition: user_feeds::Create = serde_json::from_value(feed.clone())?;
+    assert!(!definition.valid(false));
+    assert_eq!(request("POST", "/api/feeds", feed)?.0, 201);
+    let now = now_ms()?;
+    api.run_scheduled(now, || Ok(true))?;
+    let detail = request("GET", "/api/feeds/user-follow", json!(null))?;
+    assert_eq!(detail.1.get("following"), Some(&json!(true)));
+    let windows = api.queue.windows("user-follow")?;
+    assert_eq!(windows.len(), 1);
+    assert_eq!(
+        detail.1.get("source_rtt_ms"),
+        Some(&json!(
+            windows
+                .first()
+                .ok_or("missing scheduled window")?
+                .source_rtt_ms
+        ))
+    );
+    assert_eq!(
+        request(
+            "PATCH",
+            "/api/feeds/user-follow/follow",
+            json!({"following":false})
+        )?
+        .0,
+        200
+    );
+    api.run_scheduled(now + 600_000, || Ok(true))?;
+    assert_eq!(api.queue.windows("user-follow")?.len(), 1);
+    assert_eq!(
+        request(
+            "PATCH",
+            "/api/feeds/user-follow/follow",
+            json!({"following":true})
+        )?
+        .0,
+        200
+    );
+    assert_eq!(
+        request("PATCH", "/api/feeds/user-follow", json!({"enabled":false}))?.0,
+        200
+    );
+    api.run_scheduled(now + 600_000, || Ok(true))?;
+    assert_eq!(api.queue.windows("user-follow")?.len(), 1);
     Ok(())
 }

@@ -23,6 +23,7 @@ export function AddFeed({ connectors, create, testEndpoint }: {
   const [instrument, setInstrument] = useState("")
   const [listedInstruments, setListedInstruments] = useState<string[]>([])
   const [intervals, setIntervals] = useState<number[]>([])
+  const [keepFresh, setKeepFresh] = useState(false)
   const [acceptedTerms, setAcceptedTerms] = useState(false)
   const [pending, setPending] = useState<"test" | "create" | null>(null)
   const [sample, setSample] = useState<Record<string, unknown>[] | null>(null)
@@ -31,6 +32,7 @@ export function AddFeed({ connectors, create, testEndpoint }: {
   const instrumentSchema = connector?.params_schema.properties.instrument
   const terms = connector?.terms_notice
   const restSchema = connector?.params_schema.properties.rest_settings?.properties
+  const monthlyFunding = connector?.kind === "binance_usd_m_funding"
   const instruments = instrumentSchema && "enum" in instrumentSchema
     ? instrumentSchema.enum.filter(value => listedInstruments.includes(value))
     : instrument.trim() ? instrument.split(",").map(value => value.trim()) : []
@@ -75,6 +77,10 @@ export function AddFeed({ connectors, create, testEndpoint }: {
           throw new Error("Check the format of each pair or pool.")
         }
       }
+      const start = String(fields.get("start"))
+      if (monthlyFunding && !start.endsWith("-01")) {
+        throw new Error("Choose the first UTC day of a month for the funding archive.")
+      }
       const id = String(fields.get("id"))
       if (count > 1 && id.length + String(count).length + 1 > 80) {
         throw new Error("Shorten the feed ID to leave room for the numbered suffixes.")
@@ -91,7 +97,8 @@ export function AddFeed({ connectors, create, testEndpoint }: {
         pagination: fields.get("pagination") === "offset" ? "offset" : "none",
       } satisfies RestSettings : undefined
       const inputs = instruments.flatMap(instrument => orderedIntervals.map(interval_minutes => ({
-        connector: connector.kind, instrument, interval_minutes, start: String(fields.get("start")),
+        connector: connector.kind, instrument, interval_minutes, start,
+        ...(keepFresh && { keep_fresh: true }),
         ...(rest_settings && { rest_settings }),
         ...(terms && { terms_acceptance: terms.version }),
         ...(connector.params_schema.properties.endpoint && { endpoint: String(fields.get("endpoint")) }),
@@ -116,6 +123,7 @@ export function AddFeed({ connectors, create, testEndpoint }: {
     <Dialog open={open} onOpenChange={next => {
       if (pending) return
       if (next) {
+        setKeepFresh(false)
         setAcceptedTerms(false)
         setChoices([])
         setSample(null)
@@ -137,6 +145,7 @@ export function AddFeed({ connectors, create, testEndpoint }: {
           <div className="grid gap-1.5">
             <label htmlFor="feed-connector">Connector</label>
             <Select value={kind} disabled={pending !== null || choices.length === 0} onValueChange={value => {
+              setKeepFresh(false)
               setAcceptedTerms(false)
               setSample(null)
               setKind(value)
@@ -208,7 +217,7 @@ export function AddFeed({ connectors, create, testEndpoint }: {
                     <label key={value} className="flex items-center gap-2">
                       <Checkbox checked={intervals.includes(value)} disabled={pending !== null}
                         onCheckedChange={checked => setIntervals(toggle(intervals, value, checked))} />
-                      {value}m
+                      {monthlyFunding ? "Hourly coverage" : `${value}m`}
                     </label>
                   ))}
                 </fieldset>
@@ -218,6 +227,13 @@ export function AddFeed({ connectors, create, testEndpoint }: {
               <label className="grid gap-1.5">Start date (UTC)
                 <Input type="date" name="start" min={connector.params_schema.properties.start.minimum_date} required disabled={pending !== null} />
               </label>
+              {monthlyFunding && <p className="text-sm text-muted-foreground">Start on the first day of a month. Sync a completed UTC calendar month.</p>}
+              {connector.params_schema.properties.keep_fresh && (
+                <label className="flex items-center gap-2">
+                  <Checkbox checked={keepFresh} onCheckedChange={checked => setKeepFresh(checked === true)} disabled={pending !== null} />
+                  Keep fresh in mock mode
+                </label>
+              )}
               {terms && (
                 <div className="grid gap-2 rounded-md border border-border p-3 text-sm">
                   <p>{terms.text}</p>

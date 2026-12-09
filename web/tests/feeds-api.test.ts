@@ -265,3 +265,33 @@ test("labels and removes an archive entry through the datasets resource", async 
     ["/api/datasets/cb-btc-1h", "DELETE", undefined],
   ])
 })
+
+test("validates REST settings and keep-fresh connector schemas", async () => {
+  const base = {
+    endpoint: "https://example.test", terms_notice: null,
+  }
+  const properties = {
+    id: { pattern: "^user-" }, instrument: { enum: ["BTC"] },
+    interval_minutes: { enum: [60] }, start: { minimum_date: "2024-01-01" },
+  }
+  const candle = {
+    ...base, kind: "hyperliquid_candles", label: "Hyperliquid candles",
+    params_schema: { properties: { ...properties, keep_fresh: { type: "boolean" } } },
+  }
+  const field = { default: "/value" }
+  const rest = {
+    ...base, kind: "rest_candles", label: "Generic REST candles",
+    params_schema: { properties: { ...properties, rest_settings: { properties: {
+      path_template: field, rows: field, time: field, open: field, high: field,
+      low: field, close: field, volume: field, pagination: { default: "none" },
+    } } } },
+  }
+  const clientFor = (connectors: unknown[]) => createFeedsClient(async () => json({ connectors }))
+  assert.deepEqual(await clientFor([rest, candle]).connectors(), [rest, candle])
+  await assert.rejects(clientFor([{
+    ...candle, params_schema: { properties: { ...properties, keep_fresh: { type: "string" } } },
+  }]).connectors(), /invalid connectors/i)
+  await assert.rejects(clientFor([{
+    ...rest, params_schema: { properties: { ...properties, rest_settings: { properties: {} } } },
+  }]).connectors(), /invalid connectors/i)
+})

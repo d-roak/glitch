@@ -258,10 +258,8 @@ outside this service.
 
 - Census and adapters for other operator archives, including native tick and
   snapshot formats, plus venue timezone, holiday and DST calendars.
-- Add Binance and Hyperliquid queue adapters, with the Binance Vision operator
-  acceptance gate and Hyperliquid retention-limited coverage.
-- Add a scheduled single-bucket path for venue adapters. Until then only `noop`
-  feeds accept `keep_fresh`.
+- Connect real Hyperliquid collection to the queue with retention-limited coverage.
+- Extend scheduled collection beyond the built-in and managed mock feeds.
 
 ## Binance USD-M futures archives
 
@@ -293,11 +291,25 @@ UTC month or day. A current month request tries completed daily units.
 Publication varies by dataset and cadence. Prefer monthly units for funding.
 An unpublished unit reports a missing archive and can be retried later.
 
-In the dashboard, choose **Binance USD-M** in Add feed for trade-price
-candles. Select a symbol and interval, then acknowledge the dataset terms.
-Sync collects completed UTC days from Binance Vision. It reports unpublished
-archives as missing. In mock mode, Test endpoint returns a parsed synthetic
-kline and Sync uses synthetic Binance ZIPs and checksum responses.
+In **Add feed**, choose Binance USD-M trade candles, mark-price candles or
+funding. Select one or more symbols and the applicable intervals. One create
+action adds the selected combinations, up to the managed registry limit.
+The operator must read and accept the linked dataset terms before the
+dashboard can create Binance feeds. Mock mode uses generated wire data and
+makes no Binance requests.
+
+Trade and mark-price candles backfill completed UTC days. Funding uses
+complete UTC calendar months. Set the start date to the first of a month
+and select a completed month in Archive. Funding coverage counts archive
+hours verified by the funding parser. Settlement timestamps and rates are
+preserved at their original cadence. Unpublished archives report a missing
+unit and can be retried after publication.
+
+For dashboard-managed Hyperliquid candles in mock mode, select **Keep fresh
+in mock mode** when adding a feed. The scheduler fetches the latest eligible
+closed bucket after a five-second offset. The Feeds detail shows follow
+state, ingest latency and source round-trip time. Use Stop following to
+pause the schedule or disable the feed to stop all collection.
 
 USD-M timestamps are in milliseconds. The spot-only January 2025 unit
 change does not apply. Both candle datasets enforce complete coverage,

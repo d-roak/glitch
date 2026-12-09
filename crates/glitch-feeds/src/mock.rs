@@ -113,6 +113,8 @@ fn check_tree(path: &Path, root: bool) -> Result<()> {
     Ok(())
 }
 
+pub(crate) const POLL_OFFSET_MS: i64 = 5_000;
+
 pub(crate) fn capabilities(feed: &Feed) -> Capabilities {
     let managed = feed.id.starts_with(PREFIX);
     Capabilities {
@@ -121,7 +123,9 @@ pub(crate) fn capabilities(feed: &Feed) -> Capabilities {
         } else {
             LiveCapability::Poll
         },
-        poll_offset_ms: feed.keep_fresh.map(|_| 5_000),
+        poll_offset_ms: feed
+            .keep_fresh
+            .and_then(|schedule| u64::try_from(schedule.poll_offset_ms).ok()),
         history_start: Some(feed.start.clone()),
         page_size: None,
         request_budget: None,

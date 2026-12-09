@@ -126,6 +126,7 @@ export interface Connector {
       instrument: ({ enum: string[] } | { pattern: string; placeholder?: string }) & { title?: string }
       endpoint?: { format: "uri"; title?: string }
       rest_settings?: { properties: Record<keyof RestSettings, { default: string }> }
+      keep_fresh?: { type: "boolean" }
       interval_minutes: { enum: number[] }
       start: { minimum_date: string }
     }
@@ -138,6 +139,7 @@ export interface CreateFeed {
   instrument: string
   interval_minutes: number
   start: string
+  keep_fresh?: boolean
   terms_acceptance?: string
   endpoint?: string
   rest_settings?: RestSettings
@@ -181,8 +183,9 @@ function isConnector(value: unknown): value is Connector {
   if (terms !== null && (!record(terms)
     || typeof terms.version !== "string" || typeof terms.text !== "string"
     || typeof terms.url !== "string" || !terms.url.startsWith("https://"))) return false
-  const { id, instrument, interval_minutes, start, endpoint, rest_settings } = value.params_schema.properties
-  return record(id) && typeof id.pattern === "string"
+  const { id, instrument, interval_minutes, start, endpoint, rest_settings, keep_fresh } = value.params_schema.properties
+  return (keep_fresh === undefined || (record(keep_fresh) && keep_fresh.type === "boolean"))
+    && record(id) && typeof id.pattern === "string"
     && record(instrument) && (instrument.title === undefined || typeof instrument.title === "string")
     && (instrument.placeholder === undefined || typeof instrument.placeholder === "string")
     && (rest_settings === undefined || validRestSchema(rest_settings))
