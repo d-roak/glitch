@@ -66,15 +66,17 @@ A buy uses ETH received as its base quantity. The opposite side is missing
 at that observation, and prices are never interpolated between observations.
 The response retains the block timestamp even as it ages, and labels the
 historical fixture stale when appropriate. The mock output amounts represent
-pool-fee-inclusive quotes. Quoter gas units are separate and do not estimate
-a USDC cost. Reverts appear in `failures` with their original input token and
+pool-fee-inclusive quotes. The book includes the pinned block hash, quoter gas
+units, and an estimated base-fee component in wei when the header provides a
+base fee. The estimate excludes priority fees and other transaction costs. Reverts appear in `failures` with their original input token and
 atomic input amount.
 
 The `mock-pamm-a` trades endpoint maps validated swap logs from the same
 synthetic block into ETH size and USDC per ETH, with sides from the pool
 taker's perspective. The response includes the block number and hash, the
 block timestamp, and its freshness. Rows are ordered by log index, with IDs
-formed from transaction hash and log index. This single-block observation is
+formed from transaction hash and log index. The costs label identifies the
+data as pool token deltas and marks transaction gas and itemized fees unavailable. This single-block observation is
 available as a stale sample once its timestamp ages. `mock-pamm-b` has no
 configured swap source and its trades endpoint returns `not_supported`.
 

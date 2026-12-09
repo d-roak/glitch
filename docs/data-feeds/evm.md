@@ -7,9 +7,11 @@ mock mode and accepts no URL, contract, ABI or size parameters.
 
 Two synthetic pAMMs each provide three exact-input samples per direction.
 A comparison reads the chain ID and block once, uses the block timestamp as
-source time, and pins every simulation to that block number. The fixture
-exercises the same JSON-RPC envelope and ABI parser as the sampler. A height
-pin alone does not disambiguate chain reorganizations on a real RPC.
+source time, and pins each simulation to the resolved header hash with EIP-1898
+`requireCanonical: true`. Swap logs use that same hash. A missing or malformed
+hash stops sampling. Providers that reject the hash selector produce a failed
+sample. The fixture exercises the JSON-RPC envelope and ABI parser used by
+the sampler.
 
 The first supported shape is
 [`IQuoterV2.quoteExactInputSingle`](https://github.com/Uniswap/v3-periphery/blob/main/contracts/interfaces/IQuoterV2.sol).
@@ -19,7 +21,11 @@ A quote returns the simulated token output and quoter-reported gas units as
 hex quantities. The input is a decimal string in raw token units. Configured
 fee pips (millionths) label the ABI parameter. They are not independent
 evidence of the fee charged, and the sampler does not deduct them again.
-Quoter gas units do not include a gas price or establish full transaction cost.
+When the header includes `baseFeePerGas`, the sampler multiplies the quoter's
+gas estimate by the block base fee and reports the result in wei. This is the
+base-fee component only. Priority fees, router overhead, and chain-specific
+charges are unavailable. If the header omits the base fee, the estimate is
+unavailable.
 
 A failed sample has a reason and no amount. JSON-RPC error code 3 on a call
 is classified as a revert. Other well-formed error codes remain RPC errors.
@@ -44,7 +50,8 @@ balance deltas. A successful empty block returns an empty list. Malformed or
 oversized batches are unavailable. Quote results survive log failures. A rate
 limit stops subsequent reads, including logs when it occurred during quoting.
 This is one-block fixture coverage. The logs do not establish execution costs
-or confirm the simulated quotes.
+or confirm the simulated quotes. Receipts and separately itemized swap fees
+are unavailable from the allowlisted event layout.
 
 ## Concentrated-liquidity replay
 

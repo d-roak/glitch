@@ -24,6 +24,61 @@ fn mock_ladders_share_block_and_preserve_reverts() {
 }
 
 #[test]
+fn simulations_and_logs_use_the_same_block_hash() {
+    let mut calls = 0;
+    let batch = sample(
+        &mut |request| {
+            match request["method"].as_str() {
+                Some("eth_call") => {
+                    calls += 1;
+                    assert_eq!(
+                        request["params"][1],
+                        json!({"blockHash": swaps::MOCK_BLOCK_HASH, "requireCanonical": true})
+                    );
+                }
+                Some("eth_getLogs") => {
+                    assert_eq!(request["params"][0]["blockHash"], swaps::MOCK_BLOCK_HASH);
+                }
+                _ => {}
+            }
+            mock_rpc(request)
+        },
+        1,
+        &MOCK_VENUES,
+        MOCK_DIRECTIONS,
+    )
+    .unwrap();
+    assert_eq!(calls, 12);
+    let body = json!(batch);
+    assert_eq!(body["block_hash"], swaps::MOCK_BLOCK_HASH);
+    assert_eq!(
+        body["samples"][0]["sample"]["quote"]["estimated_base_fee_wei"],
+        "1640000000000000"
+    );
+}
+
+#[test]
+fn missing_block_hash_stops_before_sampling() {
+    assert!(matches!(
+        sample(
+            &mut |request| {
+                assert_ne!(request["method"], "eth_call");
+                assert_ne!(request["method"], "eth_getLogs");
+                let mut reply = mock_rpc(request.clone())?;
+                if request["method"] == "eth_getBlockByNumber" {
+                    reply["result"]["hash"] = Value::Null;
+                }
+                Ok(reply)
+            },
+            1,
+            &MOCK_VENUES,
+            MOCK_DIRECTIONS,
+        ),
+        Err(Failure::InvalidResponse)
+    ));
+}
+
+#[test]
 fn rate_limit_stops_transport_and_preserves_ladder() {
     let mut calls = 0;
     let result = sample(
@@ -63,17 +118,23 @@ fn rejects_mismatched_chain_and_malformed_wire_responses() {
         ),
         Err(Failure::InvalidResponse)
     );
-    assert_eq!(reply_quote(&json!("0x01")), Err(Failure::InvalidResponse));
+    assert_eq!(
+        reply_quote(&json!("0x01"), None),
+        Err(Failure::InvalidResponse)
+    );
     let noncanonical_padding = format!("0x{}{}{}", "f".repeat(64), "f".repeat(64), "0".repeat(128));
     assert_eq!(
-        reply_quote(&json!(noncanonical_padding)),
+        reply_quote(&json!(noncanonical_padding), None),
         Err(Failure::InvalidResponse)
     );
     let full_width = format!("0x{}{}{:064x}", "f".repeat(64), "0".repeat(128), 82_000);
     assert_eq!(
-        reply_quote(&json!(full_width)).unwrap().amount_out,
+        reply_quote(&json!(full_width), None).unwrap().amount_out,
         format!("0x{}", "f".repeat(64))
     );
+    let quote = reply_quote(&json!(full_width), None).unwrap();
+    assert_eq!(quote.estimated_base_fee_wei, None);
+    assert_eq!(quote.quoter_gas_units, "0x14050");
 }
 
 #[test]
