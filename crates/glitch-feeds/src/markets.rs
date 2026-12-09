@@ -59,6 +59,11 @@ impl Venue {
     }
 }
 
+/// Company profiles can refer to crypto venue pages in the market catalog.
+pub(crate) fn company_market(pair: &str, venue: &str) -> bool {
+    pair == "BTC-USD" && VENUES.iter().any(|entry| entry.id() == venue)
+}
+
 /// Mock configuration is read once before the server starts.
 pub(crate) enum MarketData {
     Mock(MockMarkets),

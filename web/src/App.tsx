@@ -22,6 +22,7 @@ import { DashboardSidebar } from "./dashboard-sidebar"
 import { AssetClassFilter } from "./asset-class-filter"
 import { matchesAssetClass, type AssetClassSelection } from "@/lib/asset-class"
 
+const CompaniesPage = lazy(() => import("./markets/companies-page").then(module => ({ default: module.CompaniesPage })))
 const MarketsPage = lazy(() => import("./markets/markets-page").then(module => ({ default: module.MarketsPage })))
 const SystemPage = lazy(() => import("./system-page").then(module => ({ default: module.SystemPage })))
 const StrategiesPage = lazy(() => import("./strategies-page").then(module => ({ default: module.StrategiesPage })))
@@ -73,6 +74,7 @@ export default function App() {
   const id = feedId(path)
   const currentDetail = detailResult?.path === path && detailResult.period === period ? detailResult : null
   const dataTab = path.split("/")[2] ?? "feeds"
+  const companies = /^\/markets\/companies(?:\/([a-z0-9-]{1,80}))?$/.exec(path)
   const markets = marketRoute(path)
   const marketPlaceholder = marketSection(path)
   const marketPage = markets !== undefined || marketPlaceholder !== undefined
@@ -85,9 +87,9 @@ export default function App() {
   const mode = jobsPage ? "Jobs" : archive ? "Archive" : "Feeds"
   const dataTitle = dataPages.find(([key]) => key === dataTab)?.[1] ?? "Feeds"
   const title = system ? "Containers" : strategy !== undefined || study ? "Strategies"
-    : marketPlaceholder ?? (marketPage ? "Markets" : dataTitle)
+    : companies ? "Companies" : marketPlaceholder ?? (marketPage ? "Markets" : dataTitle)
   const active = system ? "/containers" : strategy !== undefined || study ? "/strategies"
-    : marketPage ? (marketPlaceholder ? path : "/markets") : `/data/${dataTab}`
+    : companies ? "/markets/companies" : marketPage ? (marketPlaceholder ? path : "/markets") : `/data/${dataTab}`
   const snapshot = loaded?.mode === mode ? loaded : null
 
   useEffect(() => {
@@ -179,7 +181,7 @@ export default function App() {
             <Breadcrumb><BreadcrumbList><BreadcrumbItem><BreadcrumbPage>{title}</BreadcrumbPage></BreadcrumbItem></BreadcrumbList></Breadcrumb>
             <div className="ml-auto flex flex-wrap items-center gap-2">
               <span data-dashboard-host className="hidden text-xs text-muted-foreground sm:inline">{window.location.host}</span>
-              {!system && <><Badge variant="outline">{study || quality || marketPage || strategy !== undefined ? "Research only" : loadError || snapshot?.errors.length ? "API error" : stalled.length ? "Stalled feeds" : snapshot ? "Research only" : "Loading"}</Badge>
+              {!system && <><Badge variant="outline">{study || quality || marketPage || companies || strategy !== undefined ? "Research only" : loadError || snapshot?.errors.length ? "API error" : stalled.length ? "Stalled feeds" : snapshot ? "Research only" : "Loading"}</Badge>
               <Badge variant="outline">Live eligibility: false</Badge></>}
             </div>
           </header>
@@ -188,6 +190,7 @@ export default function App() {
             {system ? <Suspense fallback={<Skeleton className="h-64 w-full" />}><SystemPage key={path} route={system} navigate={navigate} /></Suspense>
               : study ? <Suspense fallback={<Skeleton className="h-64 w-full" />}><StudyPage key={study} id={study} params={params} navigate={navigate} /></Suspense>
               : strategy !== undefined ? <Suspense fallback={<Skeleton className="h-64 w-full" />}><StrategiesPage id={strategy} params={params} navigate={navigate} /></Suspense>
+              : companies ? <Suspense fallback={<Skeleton className="h-64 w-full" />}><CompaniesPage key={path} id={companies[1] ?? null} /></Suspense>
               : marketPlaceholder ? <p className="text-sm text-muted-foreground">No crypto {marketPlaceholder === "News" ? "news" : "company profiles"} available.</p>
               : markets ? <Suspense fallback={<Skeleton className="h-64 w-full" />}><MarketsPage route={markets} navigate={navigate} /></Suspense>
               : quality ? <Suspense fallback={<Skeleton className="h-64 w-full" />}><LabPage path="/series-quality" /></Suspense> : <>

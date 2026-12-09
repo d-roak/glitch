@@ -13,7 +13,7 @@ export async function checkMarketBrowser({ base, execute, visit, until, assert }
   await until(() => execute('return location.pathname === "/markets/news" && document.body.innerText.includes("No crypto news available.") && !document.querySelector("[data-mobile=true]")'),
     5000, "Sidebar navigation did not open News and dismiss the phone drawer")
   await visit(`${base}/markets/companies`)
-  await until(() => execute('return document.body.innerText.includes("No crypto company profiles available.")'),
+  await until(() => execute('return document.body.innerText.includes("Example Crypto Exchange")'),
     5000, "Companies did not load directly")
   await execute('document.querySelector("[data-sidebar=trigger]").click()')
   await until(() => execute(`return ${dataGroup}?.getAttribute("aria-expanded") === "false"`),
@@ -80,4 +80,16 @@ export async function checkMarketBrowser({ base, execute, visit, until, assert }
         5000, "Pool without a swap source did not report unsupported trades")
     }
   }
+  await visit(`${base}/markets/companies`)
+  await until(() => execute('return document.body.innerText.includes("MOCK DATA") && document.body.innerText.includes("Example Crypto Exchange")'),
+    10000, "Companies directory did not render the mock feeds registry")
+  await visit(`${base}/markets/companies/mock-exchange`)
+  await until(() => execute(`return document.body.innerText.includes("Example Crypto Exchange")
+    && document.body.innerText.includes("Last checked (UTC)")
+    && document.body.innerText.includes("Recent news")
+    && document.querySelector('a[href$="/BTC-USD/coinbase"]') !== null
+    && document.querySelector('a[href="https://example.com/"]') !== null`),
+    10000, "Direct-load Companies profile did not render provenance and market links")
+  assert.equal(await execute('return document.documentElement.scrollWidth <= innerWidth'), true, "Company profile overflows on a phone")
+
 }

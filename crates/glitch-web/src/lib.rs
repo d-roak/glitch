@@ -82,6 +82,14 @@ impl WebBundle {
                 Some((pair, venue)) => market_segment(pair) && market_segment(venue),
                 None => market_segment(tail),
             });
+        let companies = clean == "/markets/companies"
+            || clean.strip_prefix("/markets/companies/").is_some_and(|id| {
+                !id.is_empty()
+                    && id.len() <= 80
+                    && id.bytes().all(|byte| {
+                        byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-'
+                    })
+            });
         let old_lab = clean
             .strip_prefix("/studies")
             .filter(|tail| tail.starts_with('/'))
@@ -124,6 +132,7 @@ impl WebBundle {
             || strategy
             || container
             || market
+            || companies
             || lab
         {
             return Some(&self.index);
