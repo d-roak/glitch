@@ -197,3 +197,144 @@ fn keeps_fold_when_purging_removes_all_training_rows() {
     assert_eq!(first.test, std::iter::once(1..2).collect::<Vec<_>>());
     assert_eq!(second.train, std::iter::once(0..1).collect::<Vec<_>>());
 }
+
+#[test]
+fn fold_features_fit_only_retained_past_rows_and_keep_missing_test_slots() {
+    use glitch_data::tick::order_flow::OrderFlow;
+    use glitch_lab::study::{OrderFlowFeatureError, OrderFlowInput};
+
+    let input = with_replay(
+        STUDY,
+        &"a".repeat(64),
+        "[100000, 200000, 700000, 900000, 1400000, 1500000, 2600000]",
+    );
+    let study = StudyDeclaration::from_toml(&input).unwrap();
+    let cell = study
+        .cells()
+        .iter()
+        .find(|cell| cell["feature"] == "integrated_ofi")
+        .unwrap();
+    let depth = |first: i64, second: i64| OrderFlow {
+        approximate: true,
+        normalized_numerators: [first, second, 0, 0, 0].map(Into::into),
+        depth_denominator: 1.into(),
+    };
+    let low = depth(1, 0);
+    let high = depth(3, 0);
+    let purged = depth(0, 1000);
+    let test = depth(5, 2000);
+    let mut rows = [
+        (100000, Some(&low)),
+        (200000, Some(&high)),
+        (700000, Some(&purged)),
+        (900000, Some(&purged)),
+        (1400000, Some(&test)),
+        (1500000, None),
+        (2600000, None),
+    ]
+    .map(|(decision_ms, fast_book)| OrderFlowInput {
+        decision_ms,
+        bbo: None,
+        trades: None,
+        fast_book,
+    });
+
+    let prepared = study.order_flow_features(cell, &rows).unwrap();
+    let fold = prepared.first().unwrap();
+    assert_eq!(fold.test_indices().collect::<Vec<_>>(), [4, 5]);
+    let features = fold.features.as_ref().unwrap();
+    let first = features.first().unwrap().as_ref().unwrap().unwrap();
+    assert_eq!(first.value.to_bits(), 5.0_f64.to_bits());
+    assert!(first.approximate);
+    assert!(features.get(1).unwrap().as_ref().unwrap().is_none());
+
+    rows.first_mut().unwrap().fast_book = None;
+    let prepared = study.order_flow_features(cell, &rows).unwrap();
+    let fold = prepared.first().unwrap();
+    assert_eq!(fold.test_indices().collect::<Vec<_>>(), [4, 5]);
+    assert!(matches!(
+        fold.features,
+        Err(glitch_stats::integrated_ofi::Error::InsufficientTraining)
+    ));
+    assert!(prepared.get(1).unwrap().features.is_ok());
+
+    rows.swap(0, 1);
+    assert!(matches!(
+        study.order_flow_features(cell, &rows),
+        Err(OrderFlowFeatureError::ScheduleMismatch)
+    ));
+    assert!(matches!(
+        study.order_flow_features(&Default::default(), &rows),
+        Err(OrderFlowFeatureError::UndeclaredCell)
+    ));
+}
+
+#[test]
+fn fixed_features_keep_invalid_and_missing_inputs_distinct() {
+    use glitch_data::tick::order_flow::{OrderFlow, TradeFlow};
+    use glitch_lab::study::{OrderFlowFeatureError, OrderFlowInput, OrderFlowRowError};
+
+    let input = with_replay(
+        STUDY,
+        &"a".repeat(64),
+        "[100000, 700000, 1300000, 1400000, 1900000]",
+    );
+    let study = StudyDeclaration::from_toml(&input).unwrap();
+    let bbo = OrderFlow {
+        approximate: true,
+        normalized_numerators: [1.into()],
+        depth_denominator: 2.into(),
+    };
+    let invalid = OrderFlow {
+        depth_denominator: 0.into(),
+        ..bbo.clone()
+    };
+    let signed = TradeFlow {
+        buy_volume: 3.into(),
+        sell_volume: 1.into(),
+        unknown_side_count: 7,
+    };
+    let no_classified_volume = TradeFlow {
+        buy_volume: 0.into(),
+        sell_volume: 0.into(),
+        unknown_side_count: 7,
+    };
+    let rows = [
+        (100000, None, None),
+        (700000, None, None),
+        (1300000, Some(&bbo), Some(&signed)),
+        (1400000, Some(&invalid), Some(&no_classified_volume)),
+        (1900000, None, None),
+    ]
+    .map(|(decision_ms, bbo, trades)| OrderFlowInput {
+        decision_ms,
+        bbo,
+        trades,
+        fast_book: None,
+    });
+
+    for (name, approximate) in [("bbo_ofi", true), ("trade_flow", false)] {
+        let cell = study
+            .cells()
+            .iter()
+            .find(|cell| cell["feature"] == name)
+            .unwrap();
+        assert!(matches!(
+            study.order_flow_features(cell, rows.get(..4).unwrap()),
+            Err(OrderFlowFeatureError::ScheduleMismatch)
+        ));
+        let folds = study.order_flow_features(cell, &rows).unwrap();
+        let slots = folds.first().unwrap().features.as_ref().unwrap();
+        let value = slots.first().unwrap().as_ref().unwrap().unwrap();
+        assert_eq!(value.value.to_bits(), 0.5_f64.to_bits());
+        assert_eq!(value.approximate, approximate);
+        let second = slots.get(1).unwrap();
+        if approximate {
+            assert!(matches!(second, Err(OrderFlowRowError::Flow(_))));
+        } else {
+            assert!(matches!(second, Ok(None)));
+        }
+        let last = folds.get(1).unwrap().features.as_ref().unwrap();
+        assert!(matches!(last.as_slice(), [Ok(None)]));
+    }
+}

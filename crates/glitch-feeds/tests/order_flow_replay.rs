@@ -139,6 +139,15 @@ fn archive_replay_uses_the_frozen_delay_and_preserves_unavailable_decisions() {
     assert!(stale.bbo.is_none());
     assert!(stale.queue_probe.is_none());
     assert!(stale.fast_book.is_some());
+    let covered_input = first.feature_input();
+    assert_eq!(covered_input.decision_ms, 3250);
+    assert_eq!(covered_input.bbo, Some(&covered.book));
+    assert_eq!(covered_input.trades, Some(&covered.trades));
+    assert_eq!(covered_input.fast_book, Some(&depth.book));
+    let stale_input = stale.feature_input();
+    assert!(stale_input.bbo.is_none());
+    assert!(stale_input.trades.is_none());
+    assert!(stale_input.fast_book.is_some());
     assert!(matches!(
         replay_order_flow_archive(&frozen, &"b".repeat(64), Path::new("does-not-exist")),
         Err(OrderFlowReplayError::UndeclaredArchive)
