@@ -22,6 +22,7 @@ mod mock_evidence;
 mod mock_reports;
 pub mod proxy_archive;
 pub mod registry_command;
+pub mod relative_drift_study;
 mod runner;
 pub mod seed_mock;
 pub mod series_quality;
