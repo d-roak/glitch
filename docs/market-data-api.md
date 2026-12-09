@@ -153,8 +153,21 @@ The live catalog contains Coinbase BTC-USD spot. The book, quote and depth
 routes return `mock: false`, with venue timestamps for validated books. Each
 in-memory snapshot keeps at most the best 100 aggregated levels per side.
 Quotes beyond that visible size return `insufficient_depth`. Depth and quote
-ranking use the Coinbase midpoint. Live trades and stats return
-`not_supported`.
+ranking use the Coinbase midpoint. Live market stats return `not_supported`.
+
+Each poll also makes one bounded request to the public
+[Coinbase Exchange trades endpoint](https://docs.cdp.coinbase.com/api-reference/exchange-api/rest-api/products/get-product-trades)
+for the latest 50 BTC-USD trades. The trades route serves the last validated
+page from memory, in ascending source time with trade ID as a tie-breaker.
+Coinbase reports the maker side; the API exposes the opposite, aggressor
+side. Prices and BTC sizes are exact decimal strings. The response includes
+the newest venue timestamp and the page receipt timestamp separately.
+`coverage: "latest_page"` identifies a sampled page. Polls can miss trades,
+so the page cannot establish total market volume. Duplicate IDs within a page,
+malformed rows and regressed pages leave the cache unchanged. A page is
+stale when its newest trade is over two minutes old. Rows older than 24 hours
+are omitted, and the route reports `missing` if no eligible page is visible.
+The cache starts empty after restart.
 
 The same opt-in worker also fetches one public Coinbase BTC-USD candle
 page per completed five-minute bucket, allowing at least ten seconds for

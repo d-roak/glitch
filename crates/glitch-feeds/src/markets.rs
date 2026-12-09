@@ -621,15 +621,18 @@ struct Trade {
     level: Level,
 }
 
+impl Trade {
+    fn view(&self) -> Value {
+        json!({
+            "id": self.id.to_string(), "source_time_ms": self.source_time_ms, "side": self.side,
+            "price": text(self.level.price), "size": text(self.level.size),
+        })
+    }
+}
+
 fn trades(venue: Venue, latest: i64) -> Result<Value> {
     let rows = sample_times(latest, 50 * MINUTE)
-        .map(|time| {
-            let trade = wire::trade(venue, time)?;
-            Ok(json!({
-                "id": trade.id.to_string(), "source_time_ms": trade.source_time_ms, "side": trade.side,
-                "price": text(trade.level.price), "size": text(trade.level.size),
-            }))
-        })
+        .map(|time| Ok(wire::trade(venue, time)?.view()))
         .collect::<Result<Vec<_>>>()?;
     Ok(json!({"trades": rows}))
 }

@@ -11,7 +11,9 @@ use serde::Deserialize;
 use super::*;
 
 mod candles;
+mod trades;
 use candles::{CandlePage, poll_window};
+use trades::TradePage;
 
 const POLL_INTERVAL: Duration = Duration::from_secs(60);
 const MAX_LEVELS: usize = 100;
@@ -60,7 +62,7 @@ fn source_time(raw: &str) -> Result<i64> {
         .strip_suffix('Z')
         .or_else(|| raw.strip_suffix("+00:00"))
         .and_then(|value| value.split_once('T'))
-        .ok_or("expected a UTC Coinbase book timestamp")?;
+        .ok_or("expected a UTC Coinbase timestamp")?;
     let (clock, fraction) = clock.split_once('.').unwrap_or((clock, "0"));
     let mut fields = clock.split(':');
     let mut part = |upper| -> Result<i64> {
@@ -148,6 +150,7 @@ pub(crate) struct LiveMarkets {
     fee: Dec,
     history: Arc<RwLock<History>>,
     candles: Arc<RwLock<Option<Arc<CandlePage>>>>,
+    trades: Arc<RwLock<Option<TradePage>>>,
 }
 
 impl LiveMarkets {
@@ -156,6 +159,7 @@ impl LiveMarkets {
             fee,
             history: Arc::default(),
             candles: Arc::default(),
+            trades: Arc::default(),
         }
     }
 
@@ -163,6 +167,7 @@ impl LiveMarkets {
         let markets = Self::new(fee);
         let history = Arc::clone(&markets.history);
         let candles = Arc::clone(&markets.candles);
+        let trades = Arc::clone(&markets.trades);
         let mut client = CoinbaseClient::new()?;
         drop(
             thread::Builder::new()
@@ -242,6 +247,32 @@ impl LiveMarkets {
                                 }
                             }
                         }
+                        match RequestBudget::new(1).and_then(|mut budget| {
+                            client.btc_usd_market_trades(&mut budget.scope())
+                        }) {
+                            Ok(response) => {
+                                let result = TradePage::parse(response).and_then(|page| {
+                                    let mut cache = trades
+                                        .write()
+                                        .map_err(|_| "market trades lock poisoned")?;
+                                    TradePage::record(&mut cache, page)
+                                });
+                                if let Err(error) = result {
+                                    eprintln!("Coinbase market trade page rejected: {error}");
+                                }
+                            }
+                            Err(
+                                error @ (Error::RateLimited
+                                | Error::GeoBlocked
+                                | Error::HttpStatus(401 | 403)),
+                            ) => {
+                                eprintln!("Coinbase market polling stopped: {error}");
+                                break;
+                            }
+                            Err(error) => {
+                                eprintln!("Coinbase market trades unavailable: {error}");
+                            }
+                        }
                         thread::sleep(POLL_INTERVAL.saturating_sub(started.elapsed()));
                     }
                 })?,
@@ -284,11 +315,13 @@ impl LiveMarkets {
                     None => json!({"status": "missing"}),
                 }
             }
-            "/api/markets/BTC-USD/venues/coinbase/stats"
-            | "/api/markets/BTC-USD/venues/coinbase/trades"
-                if query.is_empty() =>
-            {
-                unsupported()
+            "/api/markets/BTC-USD/venues/coinbase/stats" if query.is_empty() => unsupported(),
+            "/api/markets/BTC-USD/venues/coinbase/trades" if query.is_empty() => {
+                let page = self
+                    .trades
+                    .read()
+                    .map_err(|_| "market trades lock poisoned")?;
+                TradePage::view(page.as_ref(), now)
             }
             "/api/markets/BTC-USD/venues/coinbase/candles" => {
                 let Some(interval) = query.strip_prefix("interval=").and_then(candle_interval)
