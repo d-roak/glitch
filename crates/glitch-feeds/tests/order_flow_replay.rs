@@ -56,7 +56,10 @@ fn archive_replay_uses_the_frozen_delay_and_preserves_unavailable_decisions() {
         (1000, "message", fast_book(1000, "2")),
         (1900, "message", book(1900, "4")),
         (1900, "message", fast_book(1900, "4")),
-        (2001, "message", book(2001, "100")),
+        (2000, "message", book(2000, "8")),
+        (2001, "message", book(2001, "0.5")),
+        (2002, "message", book(2002, "7.999")),
+        (2500, "message", fast_book(2500, "6")),
     ]
     .map(|(received_ms, kind, payload)| {
         json!({
@@ -77,7 +80,7 @@ fn archive_replay_uses_the_frozen_delay_and_preserves_unavailable_decisions() {
         "live_eligible": false,
         "complete": false,
         "continuous_connection": false,
-        "records": 7,
+        "records": 10,
         "raw_bytes": records.len(),
         "trade_events": 0,
         "files": {"events-0000.jsonl.gz": {"bytes": gzip.len(), "sha256": glitch_canon::sha256_hex(&gzip)}}
@@ -88,7 +91,7 @@ fn archive_replay_uses_the_frozen_delay_and_preserves_unavailable_decisions() {
         .replace("window_ms = 10000", "window_ms = 1000")
         .replace("max_source_age_ms = 1000", "max_source_age_ms = 100");
     let frozen = StudyDeclaration::from_toml(&format!(
-        "{settings}\n[[order_flow.archives]]\nsummary_sha256 = \"{digest}\"\ndecision_ms = [3250, 3750]\n"
+        "{settings}\n[[order_flow.archives]]\nsummary_sha256 = \"{digest}\"\ndecision_ms = [3250, 3251, 3252, 3750]\n"
     )).unwrap();
     let replay = replay_order_flow_archive(&frozen, &digest, dir.path()).unwrap();
     assert_eq!(replay.study_sha256, frozen.sha256());
@@ -100,7 +103,7 @@ fn archive_replay_uses_the_frozen_delay_and_preserves_unavailable_decisions() {
             .iter()
             .map(|row| row.decision_ms)
             .collect::<Vec<_>>(),
-        [3250, 3750]
+        [3250, 3251, 3252, 3750]
     );
     let mut rows = replay.rows.iter();
     let first = rows.next().unwrap();
@@ -112,8 +115,11 @@ fn archive_replay_uses_the_frozen_delay_and_preserves_unavailable_decisions() {
             .normalized_numerators
             .each_ref()
             .map(ToString::to_string),
-        ["4"]
+        ["24"]
     );
+    let probe = first.queue_probe.unwrap();
+    assert_eq!(probe.received_ms, 2000);
+    assert_eq!(probe.call, Some(true));
     let depth = first.fast_book.as_ref().unwrap();
     assert!(depth.book.approximate);
     assert_eq!(
@@ -125,9 +131,14 @@ fn archive_replay_uses_the_frozen_delay_and_preserves_unavailable_decisions() {
         ["20"; 5]
     );
     assert!(replay.fast_book_requested);
+    let down = rows.next().unwrap().queue_probe.unwrap();
+    assert_eq!((down.received_ms, down.call), (2001, Some(false)));
+    let abstention = rows.next().unwrap().queue_probe.unwrap();
+    assert_eq!((abstention.received_ms, abstention.call), (2002, None));
     let stale = rows.next().unwrap();
     assert!(stale.bbo.is_none());
-    assert!(stale.fast_book.is_none());
+    assert!(stale.queue_probe.is_none());
+    assert!(stale.fast_book.is_some());
     assert!(matches!(
         replay_order_flow_archive(&frozen, &"b".repeat(64), Path::new("does-not-exist")),
         Err(OrderFlowReplayError::UndeclaredArchive)

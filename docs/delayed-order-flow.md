@@ -177,6 +177,14 @@ always returns the BBO and trade path and requests a separate fast-book
 scan when the grid includes integrated OFI. Each scan verifies the archive
 against the same digest.
 
+Each covered BBO row now carries a `queue_probe` using the last qualified
+quote at or before that row's delayed cutoff. The probe includes its quote
+receipt time. Calls use the inclusive ±0.6 queue imbalance thresholds. In
+exact decimal terms, a side must have at least four times the opposing
+size. An inside-threshold quote gives a covered abstention. An unavailable
+BBO window has no probe result, including when a fast-book row is covered.
+Pass only matched, covered probe calls to the paired scoring API.
+
 This API prepares feature inputs only. The evaluator still needs to bind its
 code manifest, construct verified labels and controls, apply the purged
 splits and permutation plan, and retain every scoring result in the ledger.

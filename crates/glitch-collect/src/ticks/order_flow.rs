@@ -48,6 +48,8 @@ pub struct FlowRequest<'a> {
 #[derive(Debug, PartialEq, Eq)]
 pub struct Features<const N: usize> {
     pub book: OrderFlow<N>,
+    /// Last qualified quote at or before the delayed cutoff.
+    pub cutoff_snapshot: Snapshot<N>,
     pub trades: TradeFlow,
     /// Repeated trade receipts within the feature window.
     pub duplicate_trades: usize,
@@ -182,11 +184,11 @@ impl<const N: usize> Segment<N> {
         cutoff: u64,
         request: FlowRequest<'_>,
     ) -> Result<Option<Features<N>>, Error> {
+        let Some(cutoff_snapshot) = self.books.last() else {
+            return Ok(None);
+        };
         if self.trades_ack_ms.is_none_or(|ack| ack > start)
-            || self
-                .books
-                .last()
-                .is_none_or(|book| cutoff - book.receipt_ms > request.max_quote_gap_ms)
+            || cutoff - cutoff_snapshot.receipt_ms > request.max_quote_gap_ms
             || self
                 .last_source_ms
                 .is_none_or(|source| !fresh(cutoff, source, request.max_source_age_ms))
@@ -214,6 +216,7 @@ impl<const N: usize> Segment<N> {
             .collect::<Result<Vec<_>, ArchiveError>>()?;
         Ok(Some(Features {
             book,
+            cutoff_snapshot: cutoff_snapshot.clone(),
             trades: trade_flow(window, &trades)?,
             duplicate_trades: self.duplicate_trades,
         }))
