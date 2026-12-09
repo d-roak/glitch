@@ -3,6 +3,9 @@
 
 use serde::{Deserialize, Serialize};
 
+mod study;
+pub use study::{Fold, Ledger, Study, StudyError, Trial, Variant, evaluate_study};
+
 use crate::scoring::{self, Dataset, IsotonicBlock, ScoreError};
 
 const MIN_SLOPE: f64 = 1.0 / 64.0;
