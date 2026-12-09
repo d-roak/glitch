@@ -10,7 +10,7 @@ instruments = ["BTC", "ETH", "SOL", "xyz:GOLD", "xyz:SILVER"]
 
 [venues.binance]
 real = false
-instruments = ["BTCUSDC", "ETHUSDC", "SOLUSDC"]
+instruments = ["BTCUSDC", "ETHUSDC", "SOLUSDC", "BTCUSDT", "ETHUSDT", "SOLUSDT"]
 
 [venues.coinbase]
 real = false

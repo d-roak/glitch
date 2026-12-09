@@ -1270,7 +1270,9 @@ mod tests {
         assert_eq!(binance.get("state"), Some(&json!("disabled")));
         assert_eq!(
             binance.get("instruments"),
-            Some(&json!(["BTCUSDC", "ETHUSDC", "SOLUSDC"]))
+            Some(&json!([
+                "BTCUSDC", "ETHUSDC", "SOLUSDC", "BTCUSDT", "ETHUSDT", "SOLUSDT"
+            ]))
         );
         assert_eq!(binance.get("requires_terms"), Some(&json!(true)));
         assert_eq!(binance.get("retention_hours"), Some(&json!(24)));
