@@ -1,3 +1,4 @@
+use glitch_collect::coinbase::Product;
 use serde::Deserialize;
 
 use super::*;
@@ -10,10 +11,11 @@ struct ProductStats {
 pub(super) struct Stats {
     received_ms: i64,
     volume: Dec,
+    product: Product,
 }
 
 impl Stats {
-    pub(super) fn parse(bytes: &[u8], received_ms: i64) -> Result<Self> {
+    pub(super) fn parse(bytes: &[u8], received_ms: i64, product: Product) -> Result<Self> {
         let wire: ProductStats = serde_json::from_slice(bytes)?;
         let volume = decimal(&wire.volume)
             .filter(|_| !wire.volume.starts_with('-'))
@@ -21,13 +23,14 @@ impl Stats {
         Ok(Self {
             received_ms,
             volume,
+            product,
         })
     }
 
     fn volume(&self, now: i64) -> Value {
         json!({
             "status": freshness(self.received_ms, now),
-            "value": text(self.volume), "unit": "BTC",
+            "value": text(self.volume), "unit": self.product.base(),
             "source_time_ms": self.received_ms, "time_basis": "receipt",
         })
     }
@@ -91,7 +94,8 @@ mod tests {
     fn retention_keeps_only_the_window_and_latest_value_edge_bucket() -> Result<()> {
         let mut history = StatsHistory::default();
         for index in 0..=1_441 {
-            Stats::parse(br#"{"volume":"1"}"#, index * MINUTE + 123)?.record(&mut history)?;
+            Stats::parse(br#"{"volume":"1"}"#, index * MINUTE + 123, Product::Btc)?
+                .record(&mut history)?;
         }
         assert_eq!(history.0.len(), 1_441);
         assert_eq!(

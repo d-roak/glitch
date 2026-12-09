@@ -68,7 +68,7 @@ pub(crate) fn company_market(pair: &str, venue: &str) -> bool {
 
 /// Mock configuration is read once before the server starts.
 pub(crate) enum MarketData {
-    Mock(MockMarkets),
+    Mock(Box<MockMarkets>),
     Live(live::LiveMarkets),
 }
 
@@ -80,10 +80,17 @@ impl MarketData {
                 other => Err(other),
             })?;
         match (mock, live_fee.is_empty()) {
-            (true, _) => MockMarkets::from_env().map(|markets| Some(Self::Mock(markets))),
+            (true, _) => MockMarkets::from_env().map(|markets| Some(Self::Mock(Box::new(markets)))),
             (false, true) => Ok(None),
-            (false, false) => live::LiveMarkets::start(parse_fee(&live_fee)?)
-                .map(|markets| Some(Self::Live(markets))),
+            (false, false) => {
+                let pairs =
+                    std::env::var("GLITCH_MARKET_SPOT_PAIRS").or_else(|failure| match failure {
+                        std::env::VarError::NotPresent => Ok("BTC-USD".into()),
+                        other => Err(other),
+                    })?;
+                live::LiveMarkets::start(parse_fee(&live_fee)?, &pairs)
+                    .map(|markets| Some(Self::Live(markets)))
+            }
         }
     }
 

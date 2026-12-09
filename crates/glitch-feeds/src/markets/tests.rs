@@ -5,7 +5,9 @@ use super::*;
 const NOW: i64 = 1_800_000_012_345;
 
 fn mock() -> Result<MarketData> {
-    MockMarkets::with_fees("4.5,10,60").map(MarketData::Mock)
+    MockMarkets::with_fees("4.5,10,60")
+        .map(Box::new)
+        .map(MarketData::Mock)
 }
 
 #[test]

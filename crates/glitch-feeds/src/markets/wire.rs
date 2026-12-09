@@ -378,6 +378,7 @@ pub(super) fn stats(venue: Venue, time: i64, now: i64) -> Result<Value> {
             let stats = super::coinbase_stats::Stats::parse(
                 br#"{"open":"64100","high":"64200","low":"63900","last":"64000","volume":"721.1","volume_30day":"22100"}"#,
                 time,
+                glitch_collect::coinbase::Product::Btc,
             )?;
             return Ok(super::coinbase_stats::Stats::view(Some(&stats), now));
         }
