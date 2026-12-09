@@ -25,8 +25,14 @@ RUN npm install --global pnpm@12.26.0 \
     && pnpm install --frozen-lockfile --ignore-scripts
 COPY web ./
 RUN pnpm run build
+COPY AGENTS.md Cargo.toml compose.yaml justfile rust-toolchain.toml /src/
+COPY crates /src/crates
+COPY config/data-feeds.toml /src/config/data-feeds.toml
+COPY deploy /src/deploy
 COPY docs /src/docs
+COPY python /src/python
 COPY .github/docs-content.json /src/.github/docs-content.json
+COPY .github/workflows/ci.yml /src/.github/workflows/ci.yml
 RUN --network=none pnpm run docs:build
 
 FROM docker.io/library/debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS runtime

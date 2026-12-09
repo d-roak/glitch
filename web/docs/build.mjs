@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto"
 import { execFile } from "node:child_process"
 import { isIP } from "node:net"
-import { mkdir, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises"
+import { mkdir, readFile, readdir, realpath, rm, stat, writeFile } from "node:fs/promises"
 import { dirname, join, normalize } from "node:path/posix"
 import { fileURLToPath } from "node:url"
 import { promisify } from "node:util"
@@ -9,7 +9,7 @@ import MarkdownIt from "markdown-it"
 import { parse } from "yaml"
 
 const guide = fileURLToPath(new URL("../../docs/guide/", import.meta.url))
-const archive = fileURLToPath(new URL("../../docs/", import.meta.url))
+const repository = fileURLToPath(new URL("../../", import.meta.url))
 const output = new URL("../dist/docs/", import.meta.url)
 const policy = JSON.parse(await readFile(new URL("../../.github/docs-content.json", import.meta.url), "utf8"))
 const patterns = Object.entries(policy.patterns).map(([label, pattern]) => [label, new RegExp(pattern, "im")])
@@ -47,6 +47,8 @@ async function collect(directory = "") {
   requireRule(entries.some(entry => entry.isFile() && entry.name === "index.md"), directory || "guide", "missing index.md")
   for (const entry of entries) {
     const path = join(directory, entry.name)
+    // This helper updates checked-in Markdown and runs outside the site build.
+    if (path === "strategies/generate_api.py" && entry.isFile()) continue
     requireRule(/^[a-z0-9/-]+(?:\.md)?$/.test(path), path, "use lowercase Markdown paths")
     if (entry.isDirectory()) {
       await collect(path)
@@ -75,7 +77,7 @@ function headingAnchors(tokens) {
   tokens.forEach((token, index) => {
     if (token.type !== "heading_open") return
     const heading = tokens[index + 1].children.map(child => child.content).join("")
-    const slug = heading.toLowerCase().replace(/[^\p{L}\p{N}\s-]/gu, "").trim().replace(/\s+/g, "-") || "section"
+    const slug = heading.toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, "").trim().replace(/\s+/g, "-") || "section"
     let anchor = slug
     for (let suffix = 1; anchors.has(anchor); suffix++) anchor = `${slug}-${suffix}`
     anchors.add(anchor)
@@ -84,18 +86,29 @@ function headingAnchors(tokens) {
   return anchors
 }
 
-async function archivePage(path) {
-  if (!path.startsWith("../") || !path.endsWith(".md")) return
-  const candidate = join(guide, path)
-  if (!candidate.startsWith(archive) || candidate.startsWith(guide)) return
+async function repositoryTarget(path, fragment) {
+  if (!path.startsWith("../")) return
+  const candidate = join(guide, path).replace(/\/$/, "")
+  if (!candidate.startsWith(repository) || `${candidate}/`.startsWith(guide)) return
+  const relative = candidate.slice(repository.length)
+  const rootFiles = ["AGENTS.md", "Cargo.toml", "compose.yaml", "justfile", "rust-toolchain.toml"]
+  const sourceDirectories = ["docs", "crates", "config", "deploy", "python", "web"]
+  const [directory, ...parts] = relative.split("/")
+  const sourcePath = (sourceDirectories.includes(directory) ||
+    (directory === ".github" && parts[0] === "workflows")) &&
+    parts.length > 0 && parts.every(part => /^[\w-][\w.-]*$/.test(part))
+  if (!rootFiles.includes(relative) && !sourcePath) return
   try {
     if (await realpath(candidate) !== candidate) return
-    const source = await readFile(candidate, "utf8")
-    const anchors = headingAnchors(md.parse(source, {}))
-    const file = candidate.slice(archive.length).split("/").map(encodeURIComponent).join("/")
-    return { url: `https://github.com/ziku-io/glitch/blob/main/docs/${file}`, anchors }
+    const metadata = await stat(candidate)
+    if (!metadata.isDirectory() && !metadata.isFile()) return
+    if (fragment && (!metadata.isFile() || !relative.endsWith(".md"))) return
+    const anchors = fragment ? headingAnchors(md.parse(await readFile(candidate, "utf8"), {})) : new Set()
+    const file = relative.split("/").map(encodeURIComponent).join("/")
+    const view = metadata.isDirectory() ? "tree" : "blob"
+    return { url: `https://github.com/ziku-io/glitch/${view}/main/${file}`, anchors }
   } catch (error) {
-    if (error.code !== "ENOENT") throw error
+    if (error.code !== "ENOENT" && error.code !== "ENOTDIR") throw error
   }
 }
 
@@ -108,7 +121,7 @@ async function validateLinks(page, tokens) {
         page.path, "links must be relative")
       const [file, fragment, extra] = href.split("#")
       const path = normalize(join(dirname(page.path), file))
-      const target = file ? pages.get(path) ?? await archivePage(path) : page
+      const target = file ? pages.get(path) ?? await repositoryTarget(path, fragment) : page
       requireRule(target && extra === undefined && (!fragment || target.anchors.has(fragment)),
         page.path, `unresolved link ${href}`)
       token.attrSet("href", target.url + (fragment ? `#${encodeURIComponent(fragment)}` : ""))

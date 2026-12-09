@@ -18,3 +18,15 @@ are paper-only and live eligibility is false.
 | [Troubleshooting](troubleshooting.md) | Diagnose feed, runner, and setup failures. |
 | [Contributing](contributing/index.md) | Set up a checkout and verify a change. |
 | [Research records](../README.md) | Find study declarations and preserved results. |
+
+## Browse the guide
+
+- [Concepts](concepts/index.md)
+- [Architecture](architecture/index.md)
+- [Strategies](strategies/index.md)
+- [Data](data/index.md)
+- [Research](research/index.md)
+- [Operations](operations/index.md)
+- [Reference](reference/index.md)
+- [Contributing](contributing/index.md)
+- [Glossary](glossary.md)
