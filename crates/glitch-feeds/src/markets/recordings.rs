@@ -10,9 +10,11 @@ use serde_json::{Map, Value, json};
 use super::{Book, Level, Side, Trade};
 use crate::{Result, http::Response};
 
+mod binance;
 mod coinbase;
 mod hyperliquid;
 
+pub(crate) use binance::import as import_binance;
 pub(crate) use coinbase::import as import_coinbase;
 pub(crate) use hyperliquid::import_frames;
 
