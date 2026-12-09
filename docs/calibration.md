@@ -247,3 +247,35 @@ The intervals are approximate and pointwise. They do not account for
 fitted-map uncertainty or simultaneous coverage across bins and trials.
 The existing isotonic diagnostic is separate. Interval endpoints and event
 rates are binary64 statistics. Counts, spans, and lags are integers.
+
+## Pooled Platt coefficient intervals
+
+Set `platt_coefficient_hac_lags` to a positive number of UTC-day lags in
+the split or walk-forward declaration to report approximate pointwise 95%
+intervals for the pooled Platt slope and intercept. Omitting the setting
+preserves the prior JSON output. Other variants keep their existing reports.
+
+With input log odds `x` and fitted probability `q`, differentiating the
+Platt loss twice gives the observed Hessian contribution
+`q(1 − q) (x, 1)(x, 1)ᵀ`. Centering `x` at its Hessian-weighted mean `m`
+diagonalizes the total Hessian. The slope diagonal is
+`S = sum(q(1 − q)(x − m)²)` and the centered-intercept diagonal is
+`W = sum(q(1 − q))`. For each fit forecast day, sum the gradient residual
+`q − y` and its product with `x − m`. Divide the latter sum by `S` to
+get the slope influence. Divide the former by `W` and subtract `m` times
+the slope influence to return to the original intercept. Apply the
+Bartlett covariance to each mean-centered daily influence series. The
+inverse total Hessian already supplies the sample-size scaling.
+[Affine sigmoid likelihood](https://arxiv.org/pdf/1706.04599)
+[Bartlett covariance, equations 4–5](https://users.ssc.wisc.edu/~behansen/718/NeweyWest1987.pdf#page=2)
+
+The fit block supplies all interval inputs, even when later test outcomes
+are available. Keep the point estimates and day coverage when an interval
+is unavailable. Withhold intervals at coefficient bounds, with numerically
+singular curvature, or under the same coverage, bandwidth, and variance
+guards as paired score intervals. Intervals are asymptotic and pointwise,
+and depend on the declared lag window capturing relevant dependence. They
+are not adjusted across coefficients, folds, or variants. Coefficients
+and interval endpoints use binary64. Lags and coverage counts are integers.
+This report covers the pooled fit. Asset and expiry buckets, partial pooling,
+and use for sizing require separate work.

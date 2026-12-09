@@ -33,6 +33,7 @@ fn config() -> Config {
         cutoff_ms: 200,
         paired_hac_lags: None,
         reliability_hac_lags: None,
+        platt_coefficient_hac_lags: None,
         scoring: scoring::Config {
             label_source: LabelSource::Synthetic,
             base_rate: 0.5,
@@ -596,6 +597,7 @@ fn study() -> calibration::Study {
         scoring: config().scoring,
         paired_hac_lags: None,
         reliability_hac_lags: None,
+        platt_coefficient_hac_lags: None,
         variants: vec![
             calibration::Variant::Temperature {},
             calibration::Variant::Isotonic {
@@ -918,4 +920,112 @@ fn reliability_uses_test_day_covariance_and_calibrated_bin_membership() {
     let mut encoded = serde_json::to_value(cfg).unwrap();
     encoded["reliability_hac_lags"] = 0.into();
     assert!(serde_json::from_value::<Config>(encoded).is_err());
+}
+
+const COEFFICIENT_DAY_MS: i64 = 86_400_000;
+
+fn coefficient_fit() -> Dataset {
+    let mut fit = block(0, 0.2, 0.8);
+    fit.rows = (0..32)
+        .flat_map(|day| {
+            (0..10).map(move |i| Row {
+                outcome: if i < 5 {
+                    i < if day % 4 < 2 { 0 } else { 2 }
+                } else {
+                    i - 5 < if day % 2 == 0 { 3 } else { 5 }
+                },
+                model: if i < 5 { 0.2 } else { 0.8 },
+                forecast_at_ms: day * COEFFICIENT_DAY_MS + i,
+                settles_at_ms: day * COEFFICIENT_DAY_MS + i + 1,
+                label_source: LabelSource::Synthetic,
+                market_mid: None,
+                market_ask: None,
+                normal_scenario: None,
+            })
+        })
+        .collect();
+    fit
+}
+
+#[test]
+fn platt_coefficient_intervals_use_only_earlier_fit_days() {
+    let mut fit = coefficient_fit();
+    let mut cfg = config();
+    cfg.cutoff_ms = 32 * COEFFICIENT_DAY_MS;
+    cfg.platt_coefficient_hac_lags = std::num::NonZeroUsize::new(1);
+    let mut test = block(cfg.cutoff_ms, 0.05, 0.95);
+    let result = calibration::evaluate_platt(&cfg, &fit, &test).unwrap();
+    let uncertainty = result.coefficient_uncertainty.unwrap();
+    assert_eq!((uncertainty.observed_days, uncertainty.span_days), (32, 32));
+    let slope = uncertainty.slope_95.unwrap();
+    let intercept = uncertainty.intercept_95.unwrap();
+    // At identity the Hessian is diagonal. For both daily residual series
+    // the sum of squares is 64 and the lag-1 cross-products are −32
+    // for slope and −28 for intercept. Lag 1 has Bartlett weight 1/2.
+    let x = 4.0_f64.ln();
+    let weight = 320.0 * 0.16;
+    let z = 1.959_963_984_540_054;
+    assert!((slope.upper - (1.0 + z * 32.0_f64.sqrt() / (weight * x))).abs() < 1e-12);
+    assert!((slope.lower - (1.0 - z * 32.0_f64.sqrt() / (weight * x))).abs() < 1e-12);
+    assert!((intercept.upper - z * 6.0 / weight).abs() < 1e-12);
+    assert!((intercept.lower + z * 6.0 / weight).abs() < 1e-12);
+
+    for row in &mut test.rows {
+        row.outcome = !row.outcome;
+        row.model = 0.99;
+    }
+    let changed = calibration::evaluate_platt(&cfg, &fit, &test).unwrap();
+    assert_eq!(
+        serde_json::to_value(changed.coefficient_uncertainty.unwrap()).unwrap(),
+        serde_json::to_value(uncertainty).unwrap()
+    );
+
+    fit.rows
+        .retain(|row| row.forecast_at_ms / COEFFICIENT_DAY_MS != 12);
+    let gapped = calibration::evaluate_platt(&cfg, &fit, &test)
+        .unwrap()
+        .coefficient_uncertainty
+        .unwrap();
+    assert_eq!((gapped.observed_days, gapped.span_days), (31, 32));
+    assert!(gapped.slope_95.is_none() && gapped.intercept_95.is_none());
+}
+
+#[test]
+fn platt_coefficient_intervals_are_withheld_at_a_bound() {
+    let mut fit = coefficient_fit();
+    for row in &mut fit.rows {
+        row.outcome = !row.outcome;
+    }
+    let mut cfg = config();
+    cfg.cutoff_ms = 32 * COEFFICIENT_DAY_MS;
+    cfg.platt_coefficient_hac_lags = std::num::NonZeroUsize::new(1);
+    let result = calibration::evaluate_platt(&cfg, &fit, &block(cfg.cutoff_ms, 0.8, 0.2)).unwrap();
+    assert!(result.slope_at_bound);
+    let uncertainty = result.coefficient_uncertainty.unwrap();
+    assert_eq!((uncertainty.observed_days, uncertainty.span_days), (32, 32));
+    assert!(uncertainty.slope_95.is_none() && uncertainty.intercept_95.is_none());
+}
+
+#[test]
+fn study_propagates_declared_platt_intervals_and_keeps_strict_schema() {
+    let mut declaration = study();
+    declaration.platt_coefficient_hac_lags = std::num::NonZeroUsize::new(1);
+    let ledger = calibration::evaluate_study(&declaration, &study_data()).unwrap();
+    let reports: Vec<_> = ledger
+        .folds
+        .iter()
+        .flat_map(|fold| &fold.trials)
+        .filter_map(|trial| match trial {
+            calibration::Trial::Platt(report) => report.coefficient_uncertainty.as_ref(),
+            _ => None,
+        })
+        .collect();
+    assert!(!reports.is_empty());
+    assert!(reports.iter().all(|report| report.hac_lags.get() == 1));
+    let mut invalid = serde_json::to_value(reports.first().unwrap()).unwrap();
+    invalid
+        .as_object_mut()
+        .unwrap()
+        .insert("unexpected".into(), true.into());
+    assert!(serde_json::from_value::<calibration::PlattCoefficientUncertainty>(invalid).is_err());
 }
