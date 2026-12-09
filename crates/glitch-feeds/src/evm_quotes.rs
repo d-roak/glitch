@@ -1,6 +1,7 @@
 //! Bounded, exact-input quote sampling through an allowlisted EVM ABI.
 //! The HTTP route uses only the offline transport.
 
+mod rpc;
 mod swaps;
 mod v3;
 
@@ -32,6 +33,7 @@ enum Failure {
     RpcError,
     Reverted,
     RateLimited,
+    Transport,
 }
 
 #[derive(Clone, Copy)]
@@ -177,6 +179,59 @@ struct QuoteRow<'a> {
     sample: Sample,
 }
 
+struct Snapshot {
+    block: Value,
+    height: u64,
+    header: Value,
+    source_time_ms: u64,
+}
+
+fn snapshot(rpc: &mut impl FnMut(Value) -> RpcResult<Value>, chain_id: u64) -> RpcResult<Snapshot> {
+    if quantity(Some(&read(rpc, Read::ChainId, json!([]))?))? != chain_id {
+        return Err(Failure::InvalidConfiguration);
+    }
+    let block = read(rpc, Read::BlockNumber, json!([]))?;
+    let height = quantity(Some(&block))?;
+    let header = read(rpc, Read::Block, json!([block, false]))?;
+    if quantity(header.get("number"))? != height {
+        return Err(Failure::InvalidResponse);
+    }
+    let source_time_ms = quantity(header.get("timestamp"))?
+        .checked_mul(1000)
+        .ok_or(Failure::InvalidResponse)?;
+
+    Ok(Snapshot {
+        block,
+        height,
+        header,
+        source_time_ms,
+    })
+}
+
+pub(crate) fn check_rpc(path: &std::path::Path) -> crate::Result<Value> {
+    use std::io::Read as _;
+
+    const MAX_CONFIG: u64 = 16 * 1024;
+    let mut text = String::new();
+    std::fs::File::open(path)
+        .and_then(|file| file.take(MAX_CONFIG + 1).read_to_string(&mut text))
+        .map_err(|_| "cannot read EVM RPC configuration")?;
+    if text.len() as u64 > MAX_CONFIG {
+        return Err("EVM RPC configuration exceeds size limit".into());
+    }
+    let report = || {
+        let mut transport = rpc::Transport::parse(&text)?;
+        let chain_id = transport.chain_id;
+        let snapshot = snapshot(&mut |request| transport.request(request), chain_id)?;
+        Ok(json!({
+            "chain_id": chain_id,
+            "block_number": snapshot.height,
+            "source_time_ms": snapshot.source_time_ms,
+        }))
+    };
+    report().map_err(|reason: Failure| format!("EVM RPC check failed: {reason:?}").into())
+}
+
 fn sample<'a>(
     rpc: &mut impl FnMut(Value) -> RpcResult<Value>,
     chain_id: u64,
@@ -204,18 +259,12 @@ fn sample<'a>(
             calldata(venue.abi, input, output, first)?;
         }
     }
-    if quantity(Some(&read(rpc, Read::ChainId, json!([]))?))? != chain_id {
-        return Err(Failure::InvalidConfiguration);
-    }
-    let block = read(rpc, Read::BlockNumber, json!([]))?;
-    let height = quantity(Some(&block))?;
-    let header = read(rpc, Read::Block, json!([block, false]))?;
-    if quantity(header.get("number"))? != height {
-        return Err(Failure::InvalidResponse);
-    }
-    let source_time_ms = quantity(header.get("timestamp"))?
-        .checked_mul(1000)
-        .ok_or(Failure::InvalidResponse)?;
+    let Snapshot {
+        block,
+        height,
+        header,
+        source_time_ms,
+    } = snapshot(rpc, chain_id)?;
 
     let block_hash = header
         .get("hash")
