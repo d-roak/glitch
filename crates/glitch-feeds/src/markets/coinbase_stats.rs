@@ -32,6 +32,16 @@ impl Stats {
         })
     }
 
+    pub(super) fn view(snapshot: Option<&Self>, now: i64) -> Value {
+        let volume = snapshot
+            .filter(|stats| (now - RETENTION..=now).contains(&stats.received_ms))
+            .map_or_else(|| json!({"status": "missing"}), |stats| stats.volume(now));
+        json!({
+            "mark": unsupported(), "oracle": unsupported(), "funding": unsupported(),
+            "open_interest": unsupported(), "funding_countdown": unsupported(), "volume_24h": volume,
+        })
+    }
+
     pub(super) fn record(self, cache: &mut StatsHistory) -> Result<()> {
         if cache
             .0
@@ -53,16 +63,8 @@ pub(super) struct StatsHistory(BTreeMap<i64, Stats>);
 
 impl StatsHistory {
     pub(super) fn latest(&self, now: i64) -> Value {
-        let volume = self
-            .0
-            .values()
-            .rev()
-            .find(|stats| (now - RETENTION..=now).contains(&stats.received_ms))
-            .map_or_else(|| json!({"status": "missing"}), |stats| stats.volume(now));
-        json!({
-            "mark": unsupported(), "oracle": unsupported(), "funding": unsupported(),
-            "open_interest": unsupported(), "funding_countdown": unsupported(), "volume_24h": volume,
-        })
+        let snapshot = self.0.values().rev().find(|stats| stats.received_ms <= now);
+        Stats::view(snapshot, now)
     }
 
     pub(super) fn sampled(&self, now: i64, window: i64) -> Value {
