@@ -156,3 +156,94 @@ fn rejects_unknown_declaration_and_variant_fields() {
         .insert("future".into(), true.into());
     assert!(serde_json::from_value::<Declaration<Parameters>>(input).is_err());
 }
+
+#[test]
+fn archived_trials_preserve_proxy_provenance_cutoff_and_failures() {
+    use glitch_stats::{
+        adaptive_scoring::ArchivedRow,
+        adaptive_trials::{ArchivedDeclaration, ArchivedReport, run_archived},
+    };
+
+    let declaration = ArchivedDeclaration {
+        label_source: LabelSource::HyperliquidProxy,
+        census: serde_json::from_value(declaration()).unwrap(),
+    };
+    let rows = [2, 3].map(|release| ArchivedRow {
+        observation: Observation {
+            decision_ms: release - 1,
+            feature: (),
+            released: Some(Released {
+                at_ms: release,
+                outcome: true,
+            }),
+        },
+        settles_at_ms: release,
+        label_source: LabelSource::HyperliquidProxy,
+        market: None,
+    });
+    let report = run_archived(declaration, &rows, build).unwrap();
+    assert_eq!(
+        report.declaration.label_source,
+        LabelSource::HyperliquidProxy
+    );
+    let [first, second, third] = report.results.as_slice() else {
+        unreachable!("one result per declaration");
+    };
+    assert!(matches!(
+        first.result,
+        TrialResult::InitializationFailed { .. }
+    ));
+    assert!(matches!(second.result, TrialResult::ScoringFailed { .. }));
+    let TrialResult::Scored { report: score } = &third.result else {
+        unreachable!("valid forecast should score");
+    };
+    assert_eq!(score.scoring.label_source, LabelSource::HyperliquidProxy);
+    assert_eq!(score.scoring.row_count, 1);
+    assert_eq!(score.released_at_or_after_cutoff, 1);
+    assert_eq!(score.scoring.model.brier, 0.5625);
+
+    let mut serialized = serde_json::to_value(report).unwrap();
+    serialized
+        .pointer_mut("/declaration")
+        .unwrap()
+        .as_object_mut()
+        .unwrap()
+        .insert("unexpected".into(), true.into());
+    assert!(serde_json::from_value::<ArchivedReport<Parameters>>(serialized).is_err());
+}
+
+#[test]
+fn archived_trials_reject_mixed_sources_in_every_initialized_variant() {
+    use glitch_stats::{
+        adaptive_scoring::ArchivedRow,
+        adaptive_trials::{ArchivedDeclaration, run_archived},
+    };
+
+    let declaration = ArchivedDeclaration {
+        label_source: LabelSource::PolymarketSettlement,
+        census: serde_json::from_value(declaration()).unwrap(),
+    };
+    let rows = [ArchivedRow {
+        observation: Observation {
+            decision_ms: 1,
+            feature: (),
+            released: None,
+        },
+        settles_at_ms: 2,
+        label_source: LabelSource::HyperliquidProxy,
+        market: None,
+    }];
+    let report = run_archived(declaration, &rows, build).unwrap();
+    let [first, second, third] = report.results.as_slice() else {
+        unreachable!("one result per declaration");
+    };
+    assert!(matches!(
+        first.result,
+        TrialResult::InitializationFailed { .. }
+    ));
+    for record in [second, third] {
+        assert!(
+            matches!(&record.result, TrialResult::ScoringFailed { reason } if reason.contains("label source"))
+        );
+    }
+}

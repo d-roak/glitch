@@ -185,3 +185,17 @@ code provenance, and independently verified label timing. Score metrics
 and probabilities use binary64. Timestamps and counts are integers.
 Parameter types define their own representation. No monetary inputs cross
 this interface.
+
+## Archived trial census
+
+`adaptive_trials::run_archived` adds a declared label source to the same
+ordered trial census. Each initialized learner is scored against the same
+archive and cutoff. Scoring failures, including a mismatch between the
+declared source and archived rows, retain their trial slots. The report
+keeps the declared source even when every trial fails.
+
+This is an in-memory report. An independently verified archive importer
+and the durable Lab ledger remain prerequisites for market studies.
+The regression fixtures use invented data. Probabilities and score
+diagnostics use binary64. Timestamps and counts are integers. No
+monetary amounts cross the interface.
