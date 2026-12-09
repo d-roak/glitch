@@ -171,7 +171,27 @@ statistics. The ledger records every signed variant. A cell with a missing
 required window or an invalid fold is untestable and records the reason.
 This fixture study verifies fitting, scoring and trial accounting.
 
-Remaining work includes UTC-day permutation, study integration for the
-other challenger families, and a separate cached-data study that binds
-causal baselines, features and settlement labels or explicit settlement
-proxies. Any run on previously inspected history is exploratory.
+### Whole-UTC-day permutation diagnostic
+
+`glitch_lab::bar_drift_study::run_daily_null` declares a separate study
+with the same eight signed bar variants, the split, a caller-supplied
+seed and nominal alpha, and 1,000 draws per fold. Each test fold must start
+at midnight UTC and contain at least two whole, contiguous UTC days of
+five-minute decisions. An incomplete fold makes that trial untestable and
+the ledger records the reason.
+
+The diagnostic holds the fold's trained predictions and 0.5 baseline fixed.
+It shuffles full days of labels within that held-out fold, preserving the
+order and UTC clock phase of observations within a day. No labels cross
+fold boundaries. For each draw, gain is baseline minus challenger mean
+Brier loss, rounded to integer billionths. This rounding is for ranking
+dimensionless statistics. The fold report includes the observed and null
+gains and the upper-tail Monte Carlo p-value numerator and denominator,
+counting ties in the tail. The null assumes exchangeable days in that fold.
+The nominal results are per-fold diagnostics without a correction across
+folds or variants. They provide no aggregate selection gate.
+
+Remaining work includes study integration for the other challenger families
+and a separate cached-data study that binds causal baselines, features and
+settlement labels or explicit settlement proxies. Any run on previously
+inspected history is exploratory.
