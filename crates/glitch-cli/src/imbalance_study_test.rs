@@ -161,6 +161,11 @@ fn retains_coverage_for_verified_archives_and_rejects_mismatched_hashes() {
         );
     }
     input["archive_summary_sha256"] = json!(summary_sha);
+    input["version"] = json!(2);
+    input["measured_latency_ms"] = json!(250);
+    for variant in input["variants"].as_array_mut().unwrap() {
+        variant["sampling"]["delay_ms"] = json!(1250);
+    }
     for evidence in evaluate(&input, "unavailable") {
         assert_eq!(evidence["status"], "evaluated");
         assert_eq!(
@@ -170,4 +175,80 @@ fn retains_coverage_for_verified_archives_and_rejects_mismatched_hashes() {
         assert_eq!(evidence["report"]["permutation"]["expected_rows"], 600);
         assert_eq!(evidence["report"]["permutation"]["matched_rows"], 0);
     }
+}
+
+#[test]
+fn measured_latency_is_frozen_and_short_delays_are_recorded_as_failed_trials() {
+    let dir = tempfile::tempdir().unwrap();
+    let artifacts = dir.path().join("artifacts");
+    let store = glitch_store::ArtifactStore::new(&artifacts);
+    let archive = dir.path().join("archive");
+    std::fs::create_dir(&archive).unwrap();
+    std::fs::write(archive.join("declaration.json"), b"fixture").unwrap();
+    let mut input = declaration();
+    input["version"] = json!(2);
+    input["measured_latency_ms"] = json!(250);
+    input["variants"][0]["sampling"]["delay_ms"] = json!(1249);
+    input["variants"][1]["sampling"]["delay_ms"] = json!(1250);
+    let execute = |input: &Value| {
+        run(
+            &serde_json::to_vec(input).unwrap(),
+            &archive,
+            &dir.path().join("registry.sqlite3"),
+            &artifacts,
+            &"c".repeat(64),
+            100,
+        )
+    };
+    let snapshot: Value = serde_json::from_str(&execute(&input).unwrap()).unwrap();
+    let manifest = super::canonical_json(&json!({
+        "evaluator_sha256": "c".repeat(64), "plan": input
+    }))
+    .unwrap();
+    assert_eq!(
+        store
+            .get(&glitch_canon::sha256_hex(manifest.as_bytes()))
+            .unwrap(),
+        manifest.as_bytes()
+    );
+    assert_eq!(snapshot["complete"], true);
+    let rows = snapshot["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    let reasons = rows
+        .iter()
+        .map(|row| {
+            assert_eq!(row["outcome"], "failed");
+            let evidence: Value = serde_json::from_slice(
+                &store.get(row["artifact_sha256"].as_str().unwrap()).unwrap(),
+            )
+            .unwrap();
+            evidence["reason"].as_str().unwrap().to_owned()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        reasons
+            .iter()
+            .filter(|reason| reason.contains("1000 ms plus measured latency"))
+            .count(),
+        1
+    );
+    assert!(
+        reasons
+            .iter()
+            .any(|reason| reason.contains("declaration.json"))
+    );
+
+    input["measured_latency_ms"] = json!(251);
+    let changed: Value = serde_json::from_str(&execute(&input).unwrap()).unwrap();
+    assert_ne!(
+        changed["declaration_sha256"],
+        snapshot["declaration_sha256"]
+    );
+    input.as_object_mut().unwrap().remove("measured_latency_ms");
+    assert!(execute(&input).is_err());
+    input["measured_latency_ms"] = json!(u64::MAX);
+    assert!(execute(&input).is_err());
+    input["version"] = json!(1);
+    input["measured_latency_ms"] = json!(250);
+    assert!(execute(&input).is_err());
 }
