@@ -22,6 +22,8 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(study::freeze_study, module)?)?;
     module.add_function(wrap_pyfunction!(study::plan_validation, module)?)?;
     module.add_function(wrap_pyfunction!(study::run_offline_study, module)?)?;
+    module.add_function(wrap_pyfunction!(study::start_proxy_archive, module)?)?;
+    module.add_function(wrap_pyfunction!(study::finish_proxy_archive, module)?)?;
     module.add_function(wrap_pyfunction!(hourly_replay::replay_hourly, module)?)?;
     Ok(())
 }

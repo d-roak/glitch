@@ -1,4 +1,7 @@
-use std::{collections::BTreeMap, path::Path};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
 
 use glitch_lab::{Cell, DatasetFiles, LabelInterval, Outcome, run_new_study};
 use pyo3::{exceptions::PyValueError, prelude::*, types::PyBytes};
@@ -68,4 +71,16 @@ pub(crate) fn run_offline_study(
 
 fn value_error(error: impl std::fmt::Display) -> PyErr {
     PyValueError::new_err(error.to_string())
+}
+
+#[pyfunction]
+pub(crate) fn start_proxy_archive(run: PathBuf, declaration: &[u8]) -> PyResult<()> {
+    glitch_lab::proxy_archive::start(&run, declaration)?;
+    Ok(())
+}
+
+#[pyfunction]
+pub(crate) fn finish_proxy_archive(run: PathBuf, result: &[u8]) -> PyResult<()> {
+    glitch_lab::proxy_archive::finish(&run, result)?;
+    Ok(())
 }

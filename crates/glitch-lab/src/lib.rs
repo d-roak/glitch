@@ -19,6 +19,7 @@ pub mod legacy;
 pub mod maker_report;
 mod mock_evidence;
 mod mock_reports;
+pub mod proxy_archive;
 pub mod registry_command;
 mod runner;
 pub mod seed_mock;
