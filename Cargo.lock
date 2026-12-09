@@ -576,6 +576,7 @@ dependencies = [
 name = "glitch-feeds"
 version = "0.1.0"
 dependencies = [
+ "flate2",
  "glitch-canon",
  "glitch-collect",
  "glitch-lab",
@@ -608,9 +609,7 @@ dependencies = [
 name = "glitch-lab"
 version = "0.1.0"
 dependencies = [
- "flate2",
  "glitch-canon",
- "glitch-collect",
  "glitch-data",
  "glitch-engine",
  "glitch-num",

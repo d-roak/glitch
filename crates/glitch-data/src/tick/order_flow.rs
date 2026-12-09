@@ -27,6 +27,9 @@ impl fmt::Display for FlowError {
 
 impl std::error::Error for FlowError {}
 
+/// Maximum number of delayed windows in one replay batch.
+pub const MAX_BATCH_DECISIONS: usize = 32;
+
 /// Shared half-open receipt window `(start_ms, cutoff_ms]`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Window {

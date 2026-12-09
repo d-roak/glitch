@@ -2,14 +2,11 @@
 
 use std::collections::BTreeSet;
 
-use glitch_collect::ticks::order_flow::MAX_BATCH_DECISIONS;
-use glitch_data::tick::order_flow::Window;
+use glitch_data::tick::order_flow::{MAX_BATCH_DECISIONS, Window};
 use glitch_stats::order_flow_challenger::{Direction, Variant};
 use serde::{Deserialize, Serialize};
 
 use crate::study::Cell;
-
-pub(super) mod replay;
 
 pub(super) const CONTROLS: [&str; 3] = ["executable", "no_signal", "queue_probe"];
 pub(super) const EMBARGO_UNIT_MS: u64 = 600_000;
@@ -59,6 +56,14 @@ impl OrderFlowStudy {
         self.archives
             .iter()
             .map(|archive| archive.summary_sha256.as_str())
+    }
+
+    /// Frozen decision times for a declared archive summary.
+    pub fn archive_decisions(&self, summary_sha256: &str) -> Option<&[u64]> {
+        self.archives
+            .iter()
+            .find(|schedule| schedule.summary_sha256 == summary_sha256)
+            .map(|schedule| schedule.decision_ms.as_slice())
     }
 
     pub(super) fn valid(&self) -> bool {

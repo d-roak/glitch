@@ -1,0 +1,32 @@
+id = "btc-delayed-order-flow"
+declared_trials = 6
+splitter = "purged_walk_forward"
+cost_cases = ["no_execution_probability_diagnostic"]
+delays = []
+controls = ["executable", "no_signal", "queue_probe"]
+layers = {}
+
+[thresholds]
+prior = "no_edge"
+
+[validation]
+groups = 4
+test_groups = 1
+initial_train_groups = 2
+embargo_ms = 600000
+max_label_horizon_ms = 300000
+
+[grid]
+feature = ["bbo_ofi", "trade_flow", "integrated_ofi"]
+direction = ["continuation", "reversal"]
+
+[order_flow]
+market = "BTC"
+window_ms = 10000
+horizon_ms = 300000
+delay_ms = 1250
+measured_latency_ms = 250
+max_quote_gap_ms = 2000
+max_source_age_ms = 1000
+max_clock_divergence_ms = 100
+haircut_bps = 2500

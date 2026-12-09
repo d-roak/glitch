@@ -165,8 +165,9 @@ array with 1–32 Unix receipt-clock decision times. Use distinct summaries
 and keep the decisions strictly increasing across tables. Declarations that
 omit archive tables keep their original canonical encoding.
 
-Call `glitch_lab::study::replay_order_flow_archive` with the declaration,
-one declared summary digest and the local archive directory. The caller
+Call `glitch_feeds::order_flow::replay_order_flow_archive` with the declaration,
+one declared summary digest and the local archive directory. This adapter
+lives in the feeds crate, which already depends on Lab and the collector. The caller
 supplies no market, schedule or timing overrides. Replay validates the archive
 and compares its verified summary digest before returning any rows. The
 summary commits to the collector declaration and compressed event chunks.

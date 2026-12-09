@@ -7,7 +7,7 @@ use glitch_collect::ticks::{
     order_flow::{self, Features, FlowRequest, replay_order_flow_batch},
 };
 
-use crate::study::{FeatureKind, StudyDeclaration};
+use glitch_lab::study::{FeatureKind, StudyDeclaration};
 
 #[derive(Debug, thiserror::Error)]
 pub enum OrderFlowReplayError {
@@ -46,13 +46,10 @@ pub fn replay_order_flow_archive(
     let study = declaration
         .order_flow()
         .ok_or(OrderFlowReplayError::UndeclaredArchive)?;
-    let schedule = study
-        .archives
-        .iter()
-        .find(|schedule| schedule.summary_sha256 == summary_sha256)
+    let decisions = study
+        .archive_decisions(summary_sha256)
         .ok_or(OrderFlowReplayError::UndeclaredArchive)?;
-    let requests: Vec<_> = schedule
-        .decision_ms
+    let requests: Vec<_> = decisions
         .iter()
         .map(|&decision_ms| FlowRequest {
             coin: study.market(),
