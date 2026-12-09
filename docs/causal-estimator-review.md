@@ -199,3 +199,20 @@ and the durable Lab ledger remain prerequisites for market studies.
 The regression fixtures use invented data. Probabilities and score
 diagnostics use binary64. Timestamps and counts are integers. No
 monetary amounts cross the interface.
+
+## Durable synthetic trial ledger
+
+[`adaptive_study::run_synthetic`](../crates/glitch-lab/src/adaptive_study.rs)
+freezes the full ordered trial list in a new Lab registry before initializing
+a learner. Every cell records its parameters, scoring settings, dataset and
+provenance digests. The caller supplies the evaluator digest covering the
+implementation and learner factory. The runner verifies the local files
+before replay. Decisions and observed label releases must lie inside the
+declared half-open coverage range. The exclusive scoring cutoff may coincide
+with the end of coverage.
+
+Scored cells store the existing strict scoring report under
+`synthetic_adaptive_v1`. Rejected inputs and trials retain their ledger slots
+and failure reasons. Probabilities and score diagnostics use binary64.
+Timestamps and counts are integers. The fixture contains no financial
+amounts, and this entry point is for synthetic research.

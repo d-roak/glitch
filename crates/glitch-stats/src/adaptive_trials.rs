@@ -76,6 +76,24 @@ pub enum TrialError {
     InvalidId { row: usize },
 }
 
+impl<P> Declaration<P> {
+    /// Require at least one trial with unique, nonempty, trimmed IDs.
+    pub fn validate(&self) -> Result<(), TrialError> {
+        if self.trials.is_empty() {
+            return Err(TrialError::Empty);
+        }
+        let mut ids = BTreeSet::new();
+        for (row, trial) in self.trials.iter().enumerate() {
+            let id = trial.id.as_str();
+            if id.is_empty() || id.trim() != id || !ids.insert(id) {
+                return Err(TrialError::InvalidId { row });
+            }
+        }
+
+        Ok(())
+    }
+}
+
 /// Validate the entire census before constructing a learner. Build fresh state
 /// for each declared variant and run every variant against the same rows and
 /// scoring configuration. The factory should use only the declared parameters.
@@ -126,16 +144,7 @@ fn run_trials<P, M, E: Display, S: Display>(
     mut build: impl FnMut(&P) -> Result<M, E>,
     mut score: impl FnMut(&adaptive_scoring::Config, M) -> Result<adaptive_scoring::Report, S>,
 ) -> Result<Vec<TrialRecord>, TrialError> {
-    if declaration.trials.is_empty() {
-        return Err(TrialError::Empty);
-    }
-    let mut ids = BTreeSet::new();
-    for (row, trial) in declaration.trials.iter().enumerate() {
-        let id = trial.id.as_str();
-        if id.is_empty() || id.trim() != id || !ids.insert(id) {
-            return Err(TrialError::InvalidId { row });
-        }
-    }
+    declaration.validate()?;
 
     Ok(declaration
         .trials
