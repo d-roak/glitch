@@ -125,6 +125,7 @@ impl WebBundle {
                 | "/data/archive"
                 | "/data/jobs"
                 | "/data/quality"
+                | "/data/live-sources"
                 | "/markets"
                 | "/data/markets"
                 | "/feeds"
@@ -373,6 +374,7 @@ mod tests {
             "/data/archive/btc-1m",
             "/data/jobs",
             "/data/quality",
+            "/data/live-sources",
             "/markets",
             "/markets/news",
             "/markets/companies",

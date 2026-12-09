@@ -50,10 +50,11 @@ fn normalizes_aggregates_and_rejects_bad_snapshots() -> Result<()> {
 
 #[test]
 fn routes_use_retained_books_and_keep_quote_gaps() -> Result<()> {
-    let market = LiveMarkets::new(parse_fee("10")?);
+    let markets = LiveMarkets::new(parse_fee("10")?, "BTC-USD")?;
+    let market = markets.0.get("BTC-USD").ok_or("missing test market")?;
     let path = "/api/markets/BTC-USD/venues/coinbase/book";
-    assert_eq!(market.route(path, "", START)?.1["status"], "missing");
-    assert_eq!(market.route("/api/markets", "", START)?.1["mock"], false);
+    assert_eq!(markets.route(path, "", START)?.1["status"], "missing");
+    assert_eq!(markets.route("/api/markets", "", START)?.1["mock"], false);
     market
         .history
         .write()
@@ -62,7 +63,7 @@ fn routes_use_retained_books_and_keep_quote_gaps() -> Result<()> {
 
     let now = START + 2_000;
     let quote_path = "/api/markets/BTC-USD/quotes";
-    let (_, quotes) = market.route(quote_path, "size=2&window=5m", now)?;
+    let (_, quotes) = markets.route(quote_path, "size=2&window=5m", now)?;
     assert_decimal(&quotes["reference_mid"]["price"], "100")?;
     assert_eq!(quotes["venues"][0]["fee"]["bps"], "10");
     let point = &quotes["venues"][0]["points"][4];
@@ -71,7 +72,7 @@ fn routes_use_retained_books_and_keep_quote_gaps() -> Result<()> {
     assert_decimal(&point["bid"]["price"], "98.901")?;
     assert_eq!(point["sample_time_ms"], START + 1_000);
     assert_eq!(quotes["ranking"][0]["venue"], ID);
-    let (_, large) = market.route(quote_path, "size=10&window=5m", now)?;
+    let (_, large) = markets.route(quote_path, "size=10&window=5m", now)?;
     assert_eq!(
         large["venues"][0]["points"][4]["ask"]["status"],
         "insufficient_depth"
@@ -81,24 +82,27 @@ fn routes_use_retained_books_and_keep_quote_gaps() -> Result<()> {
             .get("price")
             .is_none()
     );
-    let (_, gap) = market.route(quote_path, "size=2&window=5m", now + MINUTE)?;
+    let (_, gap) = markets.route(quote_path, "size=2&window=5m", now + MINUTE)?;
     assert_eq!(gap["venues"][0]["points"][4]["bid"]["status"], "missing");
     assert_eq!(gap["ranking"], json!([]));
-    let (_, depth) = market.route("/api/markets/BTC-USD/depth", "", now)?;
+    let (_, depth) = markets.route("/api/markets/BTC-USD/depth", "", now)?;
     assert_decimal(&depth["venues"][0]["asks"][1]["offset_bps"], "300")?;
     assert_decimal(&depth["venues"][0]["asks"][1]["cumulative_size"], "4")?;
     assert_eq!(
-        market.route(path, "", now + 3 * MINUTE)?.1["status"],
+        markets.route(path, "", now + 3 * MINUTE)?.1["status"],
         "stale"
     );
     assert_eq!(
-        market.route(path, "", now + RETENTION)?.1["status"],
+        markets.route(path, "", now + RETENTION)?.1["status"],
         "missing"
     );
-    assert_eq!(market.route(quote_path, "size=0&window=5m", now)?.0, 400);
-    assert_eq!(market.route("/api/markets/ETH-USDC/depth", "", now)?.0, 404);
+    assert_eq!(markets.route(quote_path, "size=0&window=5m", now)?.0, 400);
     assert_eq!(
-        market
+        markets.route("/api/markets/ETH-USDC/depth", "", now)?.0,
+        404
+    );
+    assert_eq!(
+        markets
             .route(
                 "/api/markets/BTC-USD/venues/coinbase/candles",
                 "interval=1h",
@@ -154,7 +158,8 @@ fn candle_route_aggregates_contiguous_buckets_and_preserves_gaps() -> Result<()>
         [start + 300, 98, 104, 100, 99, 0.2],
         [start, 99, 103, 101, 100, 0.1],
     ]);
-    let market = LiveMarkets::new(parse_fee("10")?);
+    let markets = LiveMarkets::new(parse_fee("10")?, "BTC-USD")?;
+    let market = markets.0.get("BTC-USD").ok_or("missing test market")?;
     let parse = |value: &Value| {
         CandlePage::parse(
             window,
@@ -174,12 +179,12 @@ fn candle_route_aggregates_contiguous_buckets_and_preserves_gaps() -> Result<()>
         .record(parse(&wire)?)?;
 
     let path = "/api/markets/BTC-USD/venues/coinbase/candles";
-    assert_eq!(market.route(path, "interval=1m", received)?.0, 400);
+    assert_eq!(markets.route(path, "interval=1m", received)?.0, 400);
     assert_eq!(
-        market.route(path, "interval=15m", received - 1)?.1["status"],
+        markets.route(path, "interval=15m", received - 1)?.1["status"],
         "missing"
     );
-    let (_, view) = market.route(path, "interval=15m", received)?;
+    let (_, view) = markets.route(path, "interval=15m", received)?;
     assert_eq!(view["mock"], false);
     assert_eq!(view["time_basis"], "bucket_end");
     assert_eq!(view["source_time_ms"], START + 15 * MINUTE);
@@ -199,14 +204,16 @@ fn candle_route_aggregates_contiguous_buckets_and_preserves_gaps() -> Result<()>
     assert_eq!(gap["start_ms"], START + 15 * MINUTE);
     assert_eq!(gap["status"], "missing");
     assert!(gap.get("volume").is_none());
-    let (_, native) = market.route(path, "interval=5m", received)?;
+    let (_, native) = markets.route(path, "interval=5m", received)?;
     assert_eq!(native["source_time_ms"], end);
     assert_eq!(
-        market.route(path, "interval=15m", received + 5 * MINUTE)?.1["status"],
+        markets
+            .route(path, "interval=15m", received + 5 * MINUTE)?
+            .1["status"],
         "stale"
     );
     assert_eq!(
-        market.route(path, "interval=15m", received + RETENTION)?.1["status"],
+        markets.route(path, "interval=15m", received + RETENTION)?.1["status"],
         "missing"
     );
     Ok(())
@@ -231,7 +238,8 @@ fn candle_history_merges_sparse_pages_and_preserves_receipt_times() -> Result<()
             },
         )
     };
-    let market = LiveMarkets::new(parse_fee("10")?);
+    let markets = LiveMarkets::new(parse_fee("10")?, "BTC-USD")?;
+    let market = markets.0.get("BTC-USD").ok_or("missing test market")?;
     {
         let mut history = market.candles.write().map_err(|_| "test candle lock")?;
         history.record(page(
@@ -247,7 +255,7 @@ fn candle_history_merges_sparse_pages_and_preserves_receipt_times() -> Result<()
     }
     let path = "/api/markets/BTC-USD/venues/coinbase/candles";
     let row_at = |interval, now, start| -> Result<Value> {
-        let (_, view) = market.route(path, interval, now)?;
+        let (_, view) = markets.route(path, interval, now)?;
         view["candles"]
             .as_array()
             .ok_or("missing candles")?
@@ -280,7 +288,7 @@ fn candle_history_merges_sparse_pages_and_preserves_receipt_times() -> Result<()
     assert_decimal(&row["close"], "100")?;
     assert_decimal(&row["volume"], "7")?;
     assert_eq!(
-        market.route(path, "interval=15m", third + RETENTION)?.1["status"],
+        markets.route(path, "interval=15m", third + RETENTION)?.1["status"],
         "missing"
     );
     Ok(())
@@ -288,10 +296,11 @@ fn candle_history_merges_sparse_pages_and_preserves_receipt_times() -> Result<()
 
 #[test]
 fn live_trades_expose_aggressor_side_and_source_freshness() -> Result<()> {
-    let market = LiveMarkets::new(parse_fee("10")?);
+    let markets = LiveMarkets::new(parse_fee("10")?, "BTC-USD")?;
+    let market = markets.0.get("BTC-USD").ok_or("missing test market")?;
     let path = "/api/markets/BTC-USD/venues/coinbase/trades";
-    assert_eq!(market.route(path, "", START)?.1["status"], "missing");
-    assert_eq!(market.route(path, "limit=2", START)?.0, 400);
+    assert_eq!(markets.route(path, "", START)?.1["status"], "missing");
+    assert_eq!(markets.route(path, "limit=2", START)?.0, 400);
 
     let mut rows = json!([
         {"trade_id": 12, "time": "2025-01-01T00:00:00.500Z", "price": "101.25", "size": "0.01", "side": "sell"},
@@ -325,8 +334,8 @@ fn live_trades_expose_aggressor_side_and_source_freshness() -> Result<()> {
     assert!(parse(&rows, receipt).is_err());
     drop(cache);
 
-    assert_eq!(market.route(path, "", START + 900)?.1["status"], "missing");
-    let (_, page) = market.route(path, "", START + 1_000)?;
+    assert_eq!(markets.route(path, "", START + 900)?.1["status"], "missing");
+    let (_, page) = markets.route(path, "", START + 1_000)?;
     assert_eq!(page["status"], "ok");
     assert_eq!(page["mock"], false);
     assert_eq!(page["coverage"], "latest_page");
@@ -336,15 +345,15 @@ fn live_trades_expose_aggressor_side_and_source_freshness() -> Result<()> {
     assert_eq!(page["trades"][1]["side"], "buy");
     assert_eq!(page["trades"][1]["price"], "101.25");
     assert_eq!(
-        market.route(path, "", START + 3 * MINUTE)?.1["status"],
+        markets.route(path, "", START + 3 * MINUTE)?.1["status"],
         "stale"
     );
-    let (_, partial) = market.route(path, "", START + RETENTION + 101)?;
+    let (_, partial) = markets.route(path, "", START + RETENTION + 101)?;
     assert_eq!(
         partial["trades"].as_array().ok_or("expected trades")?.len(),
         1
     );
-    let (_, expired) = market.route(path, "", START + RETENTION + 501)?;
+    let (_, expired) = markets.route(path, "", START + RETENTION + 501)?;
     assert_eq!(expired["status"], "missing");
     assert_eq!(expired["trades"], json!([]));
     Ok(())
@@ -352,14 +361,15 @@ fn live_trades_expose_aggressor_side_and_source_freshness() -> Result<()> {
 
 #[test]
 fn live_stats_report_venue_volume_with_receipt_time_and_expire() -> Result<()> {
-    let market = LiveMarkets::new(parse_fee("10")?);
+    let markets = LiveMarkets::new(parse_fee("10")?, "BTC-USD")?;
+    let market = markets.0.get("BTC-USD").ok_or("missing test market")?;
     let path = "/api/markets/BTC-USD/venues/coinbase/stats";
-    let view = |now| market.route(path, "", now).map(|(_, response)| response);
+    let view = |now| markets.route(path, "", now).map(|(_, response)| response);
     assert_eq!(view(START)?["volume_24h"], json!({"status": "missing"}));
-    assert_eq!(market.route(path, "window=1m", START)?.0, 400);
+    assert_eq!(markets.route(path, "window=1m", START)?.0, 400);
 
     let mut cache = market.stats.write().map_err(|_| "test stats lock")?;
-    Stats::parse(br#"{"volume":"0"}"#, START)?.record(&mut cache)?;
+    Stats::parse(br#"{"volume":"0"}"#, START, Product::Btc)?.record(&mut cache)?;
     for invalid in [
         r#"{"volume_30day":"700"}"#,
         r#"{"volume":0}"#,
@@ -368,10 +378,10 @@ fn live_stats_report_venue_volume_with_receipt_time_and_expire() -> Result<()> {
         r#"{"volume":"1e2"}"#,
         r#"{"volume":"1.000000001"}"#,
     ] {
-        assert!(Stats::parse(invalid.as_bytes(), START + 1).is_err());
+        assert!(Stats::parse(invalid.as_bytes(), START + 1, Product::Btc).is_err());
     }
     assert!(
-        Stats::parse(br#"{"volume":"800"}"#, START - 1)?
+        Stats::parse(br#"{"volume":"800"}"#, START - 1, Product::Btc)?
             .record(&mut cache)
             .is_err()
     );
@@ -383,6 +393,7 @@ fn live_stats_report_venue_volume_with_receipt_time_and_expire() -> Result<()> {
     let snapshot = Stats::parse(
         br#"{"volume":"53687.76764233","volume_30day":"786763.72930864","last":"6250.02","rfq_volume_24hour":"78.23"}"#,
         received,
+        Product::Btc,
     )?;
     let mut cache = market.stats.write().map_err(|_| "test stats lock")?;
     snapshot.record(&mut cache)?;
@@ -418,7 +429,8 @@ fn live_stats_report_venue_volume_with_receipt_time_and_expire() -> Result<()> {
 
 #[test]
 fn live_trade_history_deduplicates_visible_pages_by_trade_id() -> Result<()> {
-    let market = LiveMarkets::new(parse_fee("10")?);
+    let markets = LiveMarkets::new(parse_fee("10")?, "BTC-USD")?;
+    let market = markets.0.get("BTC-USD").ok_or("missing test market")?;
     let path = "/api/markets/BTC-USD/venues/coinbase/trades";
     let query = "window=5m";
     let observed = START + MINUTE + 1_000;
@@ -449,17 +461,17 @@ fn live_trade_history_deduplicates_visible_pages_by_trade_id() -> Result<()> {
             .map(|row| row["id"].clone())
             .collect())
     };
-    assert_eq!(market.route(path, "window=5m&limit=2", observed)?.0, 400);
+    assert_eq!(markets.route(path, "window=5m&limit=2", observed)?.0, 400);
     assert_eq!(
-        ids(market.route(path, query, observed - 1)?.1)?,
+        ids(markets.route(path, query, observed - 1)?.1)?,
         [json!("10"), json!("11")]
     );
     assert_eq!(
-        ids(market.route(path, "", observed)?.1)?,
+        ids(markets.route(path, "", observed)?.1)?,
         [json!("11"), json!("12")]
     );
 
-    let (_, sample) = market.route(path, query, observed)?;
+    let (_, sample) = markets.route(path, query, observed)?;
     assert_eq!(sample["status"], "ok");
     assert_eq!(sample["coverage"], "sampled_pages");
     assert_eq!(sample["source_time_ms"], START + MINUTE);
@@ -467,10 +479,10 @@ fn live_trade_history_deduplicates_visible_pages_by_trade_id() -> Result<()> {
     assert_eq!(sample["truncated"], false);
     assert_eq!(ids(sample)?, [json!("10"), json!("11"), json!("12")]);
 
-    let (_, stale) = market.route(path, query, START + 5 * MINUTE + 1)?;
+    let (_, stale) = markets.route(path, query, START + 5 * MINUTE + 1)?;
     assert_eq!(stale["status"], "stale");
     assert_eq!(ids(stale)?, [json!("12")]);
-    let (_, expired) = market.route(path, query, START + 6 * MINUTE + 1)?;
+    let (_, expired) = markets.route(path, query, START + 6 * MINUTE + 1)?;
     assert_eq!(expired["status"], "missing");
     assert!(ids(expired)?.is_empty());
     Ok(())
@@ -478,7 +490,8 @@ fn live_trade_history_deduplicates_visible_pages_by_trade_id() -> Result<()> {
 
 #[test]
 fn live_volume_history_preserves_gaps_and_receipt_times() -> Result<()> {
-    let market = LiveMarkets::new(parse_fee("10")?);
+    let markets = LiveMarkets::new(parse_fee("10")?, "BTC-USD")?;
+    let market = markets.0.get("BTC-USD").ok_or("missing test market")?;
     let path = "/api/markets/BTC-USD/venues/coinbase/stats";
     let mut cache = market.stats.write().map_err(|_| "test stats lock")?;
     for (offset, payload) in [
@@ -486,11 +499,11 @@ fn live_volume_history_preserves_gaps_and_receipt_times() -> Result<()> {
         (2, br#"{"volume":"0"}"#),
         (2 * MINUTE + 3, br#"{"volume":"7"}"#),
     ] {
-        Stats::parse(payload, START + offset)?.record(&mut cache)?;
+        Stats::parse(payload, START + offset, Product::Btc)?.record(&mut cache)?;
     }
     drop(cache);
 
-    let (_, history) = market.route(path, "window=5m", START + 2 * MINUTE + 3)?;
+    let (_, history) = markets.route(path, "window=5m", START + 2 * MINUTE + 3)?;
     assert_eq!(history.get("mock"), Some(&json!(false)));
     assert_eq!(
         history.pointer("/points/2"),
@@ -508,12 +521,12 @@ fn live_volume_history_preserves_gaps_and_receipt_times() -> Result<()> {
         Some(&json!("7"))
     );
 
-    let (_, before_receipt) = market.route(path, "window=5m", START + 2 * MINUTE + 2)?;
+    let (_, before_receipt) = markets.route(path, "window=5m", START + 2 * MINUTE + 2)?;
     assert_eq!(
         before_receipt.pointer("/points/4/volume_24h"),
         Some(&json!({"status": "missing"}))
     );
-    let (_, expired) = market.route(path, "window=24h", START + RETENTION + 3 * MINUTE)?;
+    let (_, expired) = markets.route(path, "window=24h", START + RETENTION + 3 * MINUTE)?;
     let points = expired
         .get("points")
         .and_then(Value::as_array)
@@ -524,5 +537,58 @@ fn live_volume_history_preserves_gaps_and_receipt_times() -> Result<()> {
             .iter()
             .all(|point| { point.pointer("/volume_24h/status") == Some(&json!("missing")) })
     );
+    Ok(())
+}
+
+#[test]
+fn configured_pairs_have_independent_routes_and_base_units() -> Result<()> {
+    let fee = parse_fee("10")?;
+    for pairs in ["", "ETH-USD,", "ETH-USD,ETH-USD", "BTC-USDC", "../ETH-USD"] {
+        assert!(LiveMarkets::new(fee, pairs).is_err(), "{pairs}");
+    }
+    let markets = LiveMarkets::new(fee, "SOL-USD,ETH-USD")?;
+    let (_, catalog) = markets.route("/api/markets", "", START)?;
+    assert_eq!(
+        catalog["markets"]
+            .as_array()
+            .ok_or("missing catalog")?
+            .len(),
+        2
+    );
+    assert_eq!(catalog["markets"][0]["pair"], "ETH-USD");
+    assert_eq!(catalog["markets"][0]["base"], "ETH");
+    assert_eq!(catalog["markets"][1]["venues"][0]["symbol"], "SOL-USD");
+    assert_eq!(
+        markets.route("/api/markets/BTC-USD/depth", "", START)?.0,
+        404
+    );
+
+    let eth = markets.0.get("ETH-USD").ok_or("missing configured pair")?;
+    eth.history
+        .write()
+        .map_err(|_| "test history lock")?
+        .record(observation(&fixture(), START + 1_000)?)?;
+    {
+        let mut stats = eth.stats.write().map_err(|_| "test stats lock")?;
+        Stats::parse(br#"{"volume":"25"}"#, START + 1_000, Product::Eth)?.record(&mut stats)?;
+    }
+
+    let now = START + 2_000;
+    let (_, quotes) = markets.route("/api/markets/ETH-USD/quotes", "size=2&window=5m", now)?;
+    assert_eq!(quotes["pair"], "ETH-USD");
+    assert_eq!(quotes["venues"][0]["points"][4]["ask"]["status"], "ok");
+    let (_, depth) = markets.route("/api/markets/SOL-USD/depth", "", now)?;
+    assert_eq!(depth["pair"], "SOL-USD");
+    assert_eq!(depth["status"], "missing");
+    for (pair, status) in [("ETH-USD", "ok"), ("SOL-USD", "missing")] {
+        let path = format!("/api/markets/{pair}/venues/{ID}/stats");
+        let (_, stats) = markets.route(&path, "", now)?;
+        assert_eq!(stats["volume_24h"]["status"], status);
+        if pair == "ETH-USD" {
+            assert_eq!(stats["volume_24h"]["unit"], "ETH");
+            let (_, history) = markets.route(&path, "window=5m", now)?;
+            assert_eq!(history["points"][4]["volume_24h"]["unit"], "ETH");
+        }
+    }
     Ok(())
 }

@@ -6,11 +6,17 @@ use std::num::NonZeroUsize;
 use serde::{Deserialize, Serialize};
 
 mod coefficients;
+mod expiry;
 mod paired;
 mod study;
 pub use coefficients::PlattCoefficientUncertainty;
+pub use expiry::{
+    Expiry, ExpiryBucket, ExpiryConfig, ExpiryReport, PlattCoefficients, evaluate_expiry_platt,
+};
 pub use paired::{Interval, PairedLoss, PairedReport};
-pub use study::{Fold, Ledger, Study, StudyError, Trial, Variant, evaluate_study};
+pub use study::{
+    Fold, Ledger, Study, StudyError, Trial, Variant, evaluate_study, evaluate_study_with_expiries,
+};
 
 use crate::scoring::{self, Dataset, IsotonicBlock, ScoreError};
 
@@ -162,6 +168,10 @@ pub enum Error {
     IsotonicMinimum,
     #[error("isotonic step has {rows} rows, below the declared minimum of {minimum}")]
     IsotonicStepTooSmall { rows: usize, minimum: usize },
+    #[error("expiry boundaries must be nonempty, positive and strictly increasing")]
+    ExpiryBounds,
+    #[error("each row needs a scheduled expiry after its forecast, known by forecast time")]
+    ExpiryMetadata,
     #[error(transparent)]
     Scoring(#[from] ScoreError),
 }
@@ -273,6 +283,34 @@ pub fn evaluate_platt(
     test: &Dataset,
 ) -> Result<PlattReport, Error> {
     validate_fit(config, fit)?;
+    let (slope, intercept) = fit_platt(fit)?;
+    let (before, after, paired) = score_pair(config, test, |p| apply_platt(p, slope, intercept))?;
+    let slope_at_bound = slope == 0.0 || slope == MAX_SLOPE;
+    let intercept_at_bound = intercept.abs() == MAX_INTERCEPT;
+    let coefficient_uncertainty = config.platt_coefficient_hac_lags.map(|lags| {
+        coefficients::estimate(
+            lags,
+            fit,
+            slope,
+            intercept,
+            slope_at_bound || intercept_at_bound,
+        )
+    });
+    Ok(PlattReport {
+        cutoff_ms: config.cutoff_ms,
+        fit_rows: fit.rows.len(),
+        slope,
+        intercept,
+        slope_at_bound,
+        intercept_at_bound,
+        before,
+        after,
+        paired,
+        coefficient_uncertainty,
+    })
+}
+
+fn fit_platt(fit: &Dataset) -> Result<(f64, f64), Error> {
     let points: Vec<_> = fit
         .rows
         .iter()
@@ -306,42 +344,21 @@ pub fn evaluate_platt(
             .sum()
     });
     let intercept = intercept_for(slope);
-    let (slope, intercept) = if (slope - 1.0).abs() <= 1e-12 && intercept.abs() <= 1e-12 {
-        (1.0, 0.0)
-    } else {
-        (slope, intercept)
-    };
-
-    let (before, after, paired) = score_pair(config, test, |p| {
-        validate_probability(p)?;
-        Ok(if slope == 1.0 && intercept == 0.0 {
-            p
+    Ok(
+        if (slope - 1.0).abs() <= 1e-12 && intercept.abs() <= 1e-12 {
+            (1.0, 0.0)
         } else {
-            open_probability(sigmoid(slope * log_odds(p) + intercept))
-        })
-    })?;
-    let slope_at_bound = slope == 0.0 || slope == MAX_SLOPE;
-    let intercept_at_bound = intercept.abs() == MAX_INTERCEPT;
-    let coefficient_uncertainty = config.platt_coefficient_hac_lags.map(|lags| {
-        coefficients::estimate(
-            lags,
-            fit,
-            slope,
-            intercept,
-            slope_at_bound || intercept_at_bound,
-        )
-    });
-    Ok(PlattReport {
-        cutoff_ms: config.cutoff_ms,
-        fit_rows: fit.rows.len(),
-        slope,
-        intercept,
-        slope_at_bound,
-        intercept_at_bound,
-        before,
-        after,
-        paired,
-        coefficient_uncertainty,
+            (slope, intercept)
+        },
+    )
+}
+
+fn apply_platt(p: f64, slope: f64, intercept: f64) -> Result<f64, Error> {
+    validate_probability(p)?;
+    Ok(if slope == 1.0 && intercept == 0.0 {
+        p
+    } else {
+        open_probability(sigmoid(slope * log_odds(p) + intercept))
     })
 }
 
@@ -503,6 +520,14 @@ fn score_pair(
     test: &Dataset,
     predict: impl Fn(f64) -> Result<f64, Error>,
 ) -> Result<(scoring::Report, scoring::Report, Option<PairedReport>), Error> {
+    score_pair_by_row(config, test, |_, probability| predict(probability))
+}
+
+fn score_pair_by_row(
+    config: &Config,
+    test: &Dataset,
+    predict: impl Fn(usize, f64) -> Result<f64, Error>,
+) -> Result<(scoring::Report, scoring::Report, Option<PairedReport>), Error> {
     if test
         .rows
         .iter()
@@ -511,8 +536,8 @@ fn score_pair(
         return Err(Error::Chronology);
     }
     let mut calibrated = test.clone();
-    for row in &mut calibrated.rows {
-        row.model = predict(row.model)?;
+    for (index, row) in calibrated.rows.iter_mut().enumerate() {
+        row.model = predict(index, row.model)?;
     }
     Ok((
         scoring::evaluate_with_reliability(&config.scoring, test, config.reliability_hac_lags)?,

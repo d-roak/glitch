@@ -6,11 +6,11 @@ payload_bytes_per_stream = 8388608
 
 [venues.hyperliquid]
 real = false
-instruments = ["BTC", "ETH", "SOL"]
+instruments = ["BTC", "ETH", "SOL", "xyz:GOLD", "xyz:SILVER"]
 
 [venues.binance]
 real = false
-instruments = ["BTCUSDC", "ETHUSDC", "SOLUSDC"]
+instruments = ["BTCUSDC", "ETHUSDC", "SOLUSDC", "BTCUSDT", "ETHUSDT", "SOLUSDT"]
 
 [venues.coinbase]
 real = false

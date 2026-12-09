@@ -10,7 +10,14 @@ use serde_json::{Map, Value, json};
 use super::{Book, Level, Side, Trade};
 use crate::{Result, http::Response};
 
+mod binance;
 pub(crate) mod bitget;
+mod coinbase;
+mod hyperliquid;
+
+pub(crate) use binance::import as import_binance;
+pub(crate) use coinbase::import as import_coinbase;
+pub(crate) use hyperliquid::import_frames;
 
 const HOUR: i64 = 3_600_000;
 const PAGE: usize = 50;
@@ -96,6 +103,10 @@ impl Sources {
                 let blocked = source.real && !mock;
                 json!({
                     "venue": venue, "real": source.real,
+                    "instruments": source.instruments,
+                    "requires_terms": venue == "binance",
+                    "retention_hours": self.recording.retention_hours,
+                    "payload_bytes_per_stream": self.recording.payload_bytes_per_stream,
                     "state": if blocked { "blocked" } else { "disabled" },
                     "blocked_reason": blocked.then_some("adapter_unavailable"),
                     "last_message_ms": null, "latency_ms": null,
@@ -134,12 +145,16 @@ enum Event {
     Ticker {
         price: String,
     },
+    Context {
+        mark: String,
+        funding: Option<String>,
+    },
     Gap {
         reason: GapReason,
     },
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct WireLevel {
     price: String,
@@ -149,6 +164,7 @@ struct WireLevel {
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum GapReason {
+    CaptureBoundary,
     Disconnect,
     Sequence,
     Checksum,
@@ -177,6 +193,7 @@ impl Record {
             Event::Book { .. } => "book",
             Event::Trade { .. } => "trade",
             Event::Ticker { .. } => "ticker",
+            Event::Context { .. } => "context",
             Event::Gap { .. } => "gap",
         }
     }
@@ -227,6 +244,14 @@ impl Record {
             Event::Ticker { price } => {
                 let price = recording_price(price)?;
                 json!({"price": super::text(price)})
+            }
+            Event::Context { mark, funding } => {
+                let mark = recording_price(mark)?;
+                let funding = funding
+                    .as_ref()
+                    .map(|raw| super::bounded_decimal(raw, 18, 18).ok_or("invalid funding rate"))
+                    .transpose()?;
+                json!({"mark": super::text(mark), "funding": funding.map(super::text)})
             }
             Event::Gap { reason } => json!({"reason": reason}),
         };

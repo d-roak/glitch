@@ -5,9 +5,9 @@ use std::num::NonZeroUsize;
 use serde::{Deserialize, Serialize};
 
 use super::{
-    BetaReport, Config, Error, IsotonicConfig, IsotonicReport, OnlineConfig, OnlineReport,
-    PlattReport, Report, evaluate, evaluate_beta, evaluate_isotonic, evaluate_online,
-    evaluate_platt,
+    BetaReport, Config, Error, Expiry, ExpiryConfig, ExpiryReport, IsotonicConfig, IsotonicReport,
+    OnlineConfig, OnlineReport, PlattReport, Report, evaluate, evaluate_beta,
+    evaluate_expiry_platt, evaluate_isotonic, evaluate_online, evaluate_platt,
 };
 use crate::{scoring, validation};
 
@@ -33,6 +33,7 @@ pub struct Study {
 pub enum Variant {
     Temperature {},
     Platt {},
+    ExpiryPlatt { config: ExpiryConfig },
     Beta {},
     Isotonic { min_rows_per_step: usize },
     Online { learning_rate: f64, retention: f64 },
@@ -75,6 +76,7 @@ pub struct Fold {
 pub enum Trial {
     Temperature(Report),
     Platt(PlattReport),
+    ExpiryPlatt(ExpiryReport),
     Beta(BetaReport),
     Isotonic(IsotonicReport),
     Online(OnlineReport),
@@ -83,8 +85,26 @@ pub enum Trial {
 
 /// Fit on the planner's retained earlier rows and score the entire next block.
 /// The input must already contain causally produced out-of-fold forecasts.
-#[allow(clippy::indexing_slicing)] // The planner constructs all indices from this dataset.
 pub fn evaluate_study(study: &Study, data: &scoring::Dataset) -> Result<Ledger, StudyError> {
+    run(study, data, None)
+}
+
+/// Supply forecast-time scheduled expiry metadata in dataset row order.
+pub fn evaluate_study_with_expiries(
+    study: &Study,
+    data: &scoring::Dataset,
+    expiries: &[Expiry],
+) -> Result<Ledger, StudyError> {
+    run(study, data, Some(expiries))
+}
+
+#[allow(clippy::indexing_slicing)] // The planner constructs all indices from this dataset.
+fn run(
+    study: &Study,
+    data: &scoring::Dataset,
+    expiries: Option<&[Expiry]>,
+) -> Result<Ledger, StudyError> {
+    let expiries = expiries.filter(|values| values.len() == data.rows.len());
     if study.variants.is_empty() {
         return Err(StudyError::NoVariants);
     }
@@ -136,15 +156,20 @@ pub fn evaluate_study(study: &Study, data: &scoring::Dataset) -> Result<Ledger, 
             reliability_hac_lags: study.reliability_hac_lags,
             platt_coefficient_hac_lags: study.platt_coefficient_hac_lags,
         };
+        let fit_expiry =
+            expiries.map(|values| split.train.iter().map(|&i| values[i]).collect::<Vec<_>>());
+        let expiry = fit_expiry
+            .as_deref()
+            .zip(expiries.map(|values| &values[block.rows.clone()]));
         let trials = study
             .variants
             .iter()
             .map(|variant| {
-                evaluate_variant(variant, &split_config, &fit, &test).unwrap_or_else(|error| {
-                    Trial::Failed {
+                evaluate_variant(variant, &split_config, &fit, &test, expiry).unwrap_or_else(
+                    |error| Trial::Failed {
                         reason: error.to_string(),
-                    }
-                })
+                    },
+                )
             })
             .collect();
         folds.push(Fold {
@@ -166,10 +191,18 @@ fn evaluate_variant(
     config: &Config,
     fit: &scoring::Dataset,
     test: &scoring::Dataset,
+    expiry: Option<(&[Expiry], &[Expiry])>,
 ) -> Result<Trial, Error> {
     match *variant {
         Variant::Temperature {} => evaluate(config, fit, test).map(Trial::Temperature),
         Variant::Platt {} => evaluate_platt(config, fit, test).map(Trial::Platt),
+        Variant::ExpiryPlatt {
+            config: ref declaration,
+        } => {
+            let (fit_expiry, test_expiry) = expiry.ok_or(Error::ExpiryMetadata)?;
+            evaluate_expiry_platt(config, declaration, (fit, fit_expiry), (test, test_expiry))
+                .map(Trial::ExpiryPlatt)
+        }
         Variant::Beta {} => evaluate_beta(config, fit, test).map(Trial::Beta),
         Variant::Isotonic { min_rows_per_step } => {
             let config = IsotonicConfig {

@@ -279,3 +279,39 @@ are not adjusted across coefficients, folds, or variants. Coefficients
 and interval endpoints use binary64. Lags and coverage counts are integers.
 This report covers the pooled fit. Asset and expiry buckets, partial pooling,
 and use for sizing require separate work.
+
+## Expiry-conditioned Platt recalibration
+
+Declare `Variant::ExpiryPlatt` alongside pooled Platt and temperature controls
+in a walk-forward study, then call `evaluate_study_with_expiries`. For one
+split, use `evaluate_expiry_platt`. Pass one schedule snapshot per forecast in
+dataset row order. The schedule must have been known by forecast time and its
+expiry must still be in the future at that point. The caller must verify the
+snapshot's lineage and row alignment. Label availability still governs
+purging and fit eligibility. It does not determine bucket membership.
+
+Declare positive, strictly increasing inclusive bounds in milliseconds, the
+minimum fit rows per bucket, the pooled weight in rows, and the coefficient
+HAC lag count before evaluation. The final bucket has no upper bound. Each
+fold fits the pooled map on the retained earlier rows and a local map on each
+eligible bucket, using the same affine sigmoid likelihood as pooled Platt.
+For a bucket with `n` fit rows and a declared pooled weight of `k` rows, the
+applied logit is a weighted average of the local and pooled logits with
+weights `n/(n+k)` and `k/(n+k)`. Collecting the log-odds and constant terms
+gives the same weighted average of each coefficient. This preserves
+nonnegative slopes and the identity when both fits recover it. The fixed
+weight is a local heuristic. [Affine sigmoid likelihood](https://arxiv.org/pdf/1706.04599)
+
+A bucket with too few fit rows or an unidentified local fit uses the pooled
+map. Empty buckets appear in the report. An unidentified pooled fit or invalid
+expiry metadata fails the trial and the walk-forward ledger retains the error.
+The report gives fit and test counts, local and applied coefficients, and
+fit-day HAC intervals for identifiable local coefficients under the same
+guards as pooled Platt. The local intervals exclude uncertainty in the pooled
+map and the applied blend. Scores and optional paired and reliability
+intervals use the full later block. Coefficients, blend weights, probabilities,
+and scores use binary64. Bounds, timestamps, and counts are integers. There
+are no monetary conversions.
+
+The tests use synthetic rows. Asset conditioning, uncertainty for the applied
+blend, and empirical-Bayes pooling are separate research work.

@@ -6,8 +6,10 @@ COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
 COPY crates ./crates
 COPY config/companies.toml config/live-sources.toml ./config/
 COPY python/src/glitch/techniques/breakout.py python/src/glitch/techniques/funding.py ./python/src/glitch/techniques/
-FROM rust-source AS feeds-build
+FROM rust-source AS feeds-binary
 RUN cargo build --locked --release -p glitch-feeds
+
+FROM feeds-binary AS feeds-build
 
 COPY --from=python-runtime /usr/local /usr/local
 COPY python ./python
@@ -39,6 +41,13 @@ FROM docker.io/library/debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff6
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates curl \
     && rm -rf /var/lib/apt/lists/*
+
+FROM runtime AS recordings-import
+COPY --from=feeds-binary /src/target/release/glitch-feeds /usr/local/bin/
+COPY config/live-sources.toml /opt/glitch/live-sources.toml
+COPY --chmod=0555 deploy/recordings-import.sh /usr/local/bin/recordings-import
+USER 10001:10001
+ENTRYPOINT ["/usr/local/bin/recordings-import"]
 
 FROM runtime AS lab
 RUN install -d -o 10001 -g 10001 -m 0750 /var/lib/glitch-lab \
