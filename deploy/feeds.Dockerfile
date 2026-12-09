@@ -60,7 +60,7 @@ ENTRYPOINT ["/usr/local/bin/feeds-entrypoint"]
 
 FROM feeds-build AS feeds-test-build
 COPY config/data-feeds.toml ./config/data-feeds.toml
-RUN cargo test --locked --release -p glitch-feeds --no-run --message-format=json-render-diagnostics > /tmp/feeds-tests.json \
+RUN cargo test --locked --release -p glitch-feeds --bin glitch-feeds --no-run --message-format=json-render-diagnostics > /tmp/feeds-tests.json \
     && python3 -c 'import json,shutil; artifacts = map(json.loads, open("/tmp/feeds-tests.json")); binary = next(a["executable"] for a in artifacts if a.get("executable") and a["target"]["name"] == "glitch-feeds" and a["profile"]["test"]); shutil.copy2(binary, "/tmp/glitch-feeds-tests")'
 
 FROM feeds AS feeds-test
