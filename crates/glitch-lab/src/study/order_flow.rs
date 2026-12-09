@@ -1,6 +1,8 @@
 //! Shared timing and feature choices for a frozen Hyperliquid order-flow study.
 
-use glitch_data::tick::order_flow::Window;
+use std::collections::BTreeSet;
+
+use glitch_data::tick::order_flow::{MAX_BATCH_DECISIONS, Window};
 use glitch_stats::order_flow_challenger::{Direction, Variant};
 use serde::{Deserialize, Serialize};
 
@@ -21,6 +23,15 @@ pub struct OrderFlowStudy {
     pub max_source_age_ms: u64,
     pub max_clock_divergence_ms: u64,
     haircut_bps: u16,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    archives: Vec<ArchiveSchedule>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct ArchiveSchedule {
+    summary_sha256: String,
+    decision_ms: Vec<u64>,
 }
 
 /// The three feature paths implemented by the delayed flow challenger.
@@ -40,6 +51,21 @@ impl OrderFlowStudy {
         self.horizon_ms
     }
 
+    /// Verified summary digests expected by the replay schedule, in decision order.
+    pub fn archive_digests(&self) -> impl ExactSizeIterator<Item = &str> {
+        self.archives
+            .iter()
+            .map(|archive| archive.summary_sha256.as_str())
+    }
+
+    /// Frozen decision times for a declared archive summary.
+    pub fn archive_decisions(&self, summary_sha256: &str) -> Option<&[u64]> {
+        self.archives
+            .iter()
+            .find(|schedule| schedule.summary_sha256 == summary_sha256)
+            .map(|schedule| schedule.decision_ms.as_slice())
+    }
+
     pub(super) fn valid(&self) -> bool {
         !self.market.is_empty()
             && !self.market.chars().any(char::is_whitespace)
@@ -54,6 +80,34 @@ impl OrderFlowStudy {
                 self.measured_latency_ms,
             )
             .is_ok()
+            && self.valid_archives()
+    }
+
+    fn valid_archives(&self) -> bool {
+        let mut digests = BTreeSet::new();
+        let mut previous = None;
+        self.archives.iter().all(|archive| {
+            archive.summary_sha256.len() == 64
+                && archive
+                    .summary_sha256
+                    .bytes()
+                    .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+                && digests.insert(&archive.summary_sha256)
+                && (1..=MAX_BATCH_DECISIONS).contains(&archive.decision_ms.len())
+                && archive.decision_ms.iter().copied().all(|decision| {
+                    let ascending = previous.is_none_or(|last| last < decision);
+                    previous = Some(decision);
+                    ascending
+                        && decision.checked_add(self.horizon_ms).is_some()
+                        && Window::new(
+                            decision,
+                            self.window_ms,
+                            self.delay_ms,
+                            self.measured_latency_ms,
+                        )
+                        .is_ok()
+                })
+        })
     }
 
     #[allow(clippy::float_arithmetic, clippy::disallowed_types)] // Dimensionless forecast haircut.

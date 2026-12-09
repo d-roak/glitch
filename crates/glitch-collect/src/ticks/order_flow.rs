@@ -15,8 +15,7 @@ use super::{
     archive::{Event, scan_archive},
 };
 
-/// Limit simultaneous window states during one archive scan.
-pub const MAX_BATCH_DECISIONS: usize = 32;
+pub use glitch_data::tick::order_flow::MAX_BATCH_DECISIONS;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {

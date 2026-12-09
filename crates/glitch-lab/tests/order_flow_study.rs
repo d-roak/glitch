@@ -5,40 +5,7 @@ use glitch_lab::{
     study::{StudyDeclaration, StudyError},
 };
 
-const STUDY: &str = r#"
-id = "btc-delayed-order-flow"
-declared_trials = 6
-splitter = "purged_walk_forward"
-cost_cases = ["no_execution_probability_diagnostic"]
-delays = []
-controls = ["executable", "no_signal", "queue_probe"]
-layers = {}
-
-[thresholds]
-prior = "no_edge"
-
-[validation]
-groups = 4
-test_groups = 1
-initial_train_groups = 2
-embargo_ms = 600000
-max_label_horizon_ms = 300000
-
-[grid]
-feature = ["bbo_ofi", "trade_flow", "integrated_ofi"]
-direction = ["continuation", "reversal"]
-
-[order_flow]
-market = "BTC"
-window_ms = 10000
-horizon_ms = 300000
-delay_ms = 1250
-measured_latency_ms = 250
-max_quote_gap_ms = 2000
-max_source_age_ms = 1000
-max_clock_divergence_ms = 100
-haircut_bps = 2500
-"#;
+const STUDY: &str = include_str!("fixtures/order-flow.toml");
 
 #[test]
 fn freezes_shared_settings_and_resolves_only_declared_cells() {
@@ -144,4 +111,38 @@ fn ledger_keeps_negative_outcomes_and_requires_every_cell() {
     for (cell, outcome) in study.cells().iter().zip(outcomes) {
         assert_eq!(persisted.get(cell), Some(&outcome));
     }
+}
+
+fn with_replay(study: &str, digest: &str, decisions: &str) -> String {
+    format!(
+        "{study}\n[[order_flow.archives]]\nsummary_sha256 = \"{digest}\"\ndecision_ms = {decisions}\n"
+    )
+}
+
+#[test]
+fn rejects_invalid_frozen_archive_schedules() {
+    let digest = "a".repeat(64);
+    for decisions in ["[]", "[11249]", "[12000, 12000]", "[15000, 12000]"] {
+        assert!(StudyDeclaration::from_toml(&with_replay(STUDY, &digest, decisions)).is_err());
+    }
+    assert!(StudyDeclaration::from_toml(&with_replay(STUDY, "bad", "[12000]")).is_err());
+    let first = with_replay(STUDY, &digest, "[12500]");
+    assert!(StudyDeclaration::from_toml(&with_replay(&first, &digest, "[15000]")).is_err());
+    assert!(StudyDeclaration::from_toml(&with_replay(&first, &"b".repeat(64), "[12500]")).is_err());
+    assert!(StudyDeclaration::from_toml(&format!("{first}unexpected = true")).is_err());
+    let oversized = format!("{:?}", (12000..12033).collect::<Vec<_>>());
+    assert!(StudyDeclaration::from_toml(&with_replay(STUDY, &digest, &oversized)).is_err());
+    let both = with_replay(&first, &"b".repeat(64), "[12501]");
+    assert_eq!(
+        StudyDeclaration::from_toml(&both)
+            .unwrap()
+            .order_flow()
+            .unwrap()
+            .archive_digests()
+            .collect::<Vec<_>>(),
+        [digest.clone(), "b".repeat(64)]
+    );
+    let first = StudyDeclaration::from_toml(&first).unwrap();
+    let second = StudyDeclaration::from_toml(&with_replay(STUDY, &digest, "[12501]")).unwrap();
+    assert_ne!(first.sha256(), second.sha256());
 }
