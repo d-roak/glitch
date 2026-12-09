@@ -103,13 +103,13 @@ impl Replay {
     }
 
     pub(super) fn route(&self, path: &str, query: &str, now: i64) -> Result<Response> {
-        let response = match path {
+        let mut response = match path {
             "/api/markets" if query.is_empty() => json!({
                 "markets": [{"pair": PAIR, "base": "ETH", "quote": "USDC", "venues": [{
                     "id": VENUE, "kind": "amm", "symbol": "WETH/USDC",
                     "name": "Uniswap V2", "instrument": "spot", "native_quote_currency": "USDC",
                 }]}],
-                "mock": false, "retention_ms": RETENTION, "quote_sample_ms": MINUTE,
+                "retention_ms": RETENTION, "quote_sample_ms": MINUTE,
                 "comparison": "Captured Ethereum mainnet WETH/USDC reserves. History ends at the newest captured block.",
             }),
             "/api/markets/ETH-USDC/quotes" => {
@@ -150,6 +150,10 @@ impl Replay {
             }
             _ => return Ok(error(404, "unknown market route")),
         };
+        let fields = response
+            .as_object_mut()
+            .ok_or("invalid market replay response")?;
+        drop(fields.insert("mock".into(), Value::Bool(false)));
         Ok((200, response))
     }
 
@@ -316,6 +320,7 @@ mod tests {
         assert_eq!(catalog.get("mock"), Some(&json!(false)));
 
         let (_, book) = data.route("/api/markets/ETH-USDC/venues/uniswap-v2/book", "", newest)?;
+        assert_eq!(book.get("mock"), Some(&json!(false)));
         assert_eq!(book.get("block"), Some(&json!("0x15")));
         assert_eq!(book.get("source_time_ms"), Some(&json!(newest)));
         assert_eq!(

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { getCatalog, marketEndpoint, marketRoute, parseCandles, readBook, readLadder, readQuotes } from "../src/markets/api.ts"
+import { getCatalog, marketEndpoint, marketRoute, parseCandles, readBook, readDepth, readLadder, readQuotes } from "../src/markets/api.ts"
 import { groupBook, latestQuote, limitPlot, rollingAverage } from "../src/markets/model.ts"
 
 test("market direct links are bounded to catalog, pair and optional venue", () => {
@@ -114,4 +114,22 @@ test("constant-product ladders read positive reserves from the existing payload"
   assert.deepEqual((await readLadder(route, signal)).data?.reserves, { base: 1000, quote: 2500100 })
   fetch.mock.mockImplementation(async () => Response.json({ ...snapshot, quote_reserve: "0" }))
   await assert.rejects(readLadder(route, signal), /Invalid market data response/)
+})
+
+test("captured pool depth retains stale provenance and canonical decimals", async t => {
+  const blockTime = 1767225600000
+  t.mock.method(globalThis, "fetch", async () => Response.json({
+    mock: false, captured: true,
+    reference_mid: { venue: "uniswap-v2", price: "2600", status: "stale", source_time_ms: blockTime },
+    venues: [{
+      venue: "uniswap-v2", status: "stale", source_time_ms: blockTime,
+      bids: [{ offset_bps: "-2E-7", cumulative_size: "0.01" }], asks: [],
+    }],
+  }))
+  const depth = await readDepth("/api/markets/ETH-USDC/depth", new AbortController().signal)
+  assert.equal(depth.mock, false)
+  assert.equal(depth.data?.captured, true)
+  assert.equal(depth.data?.reference.status, "stale")
+  assert.equal(depth.data?.venues[0].source_time_ms, blockTime)
+  assert.deepEqual(depth.data?.venues[0].bids, [{ offset_bps: -2e-7, cumulative_size: 0.01 }])
 })
