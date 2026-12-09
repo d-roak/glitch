@@ -140,7 +140,7 @@ impl<'a> Leaderboard<'a> {
             if study.cells().binary_search(&entry.cell).is_err()
                 || !matches!(
                     outcomes.get(&entry.cell),
-                    Some(TrialOutcome::Passed | TrialOutcome::Rejected)
+                    Some(TrialOutcome::Passed | TrialOutcome::Rejected | TrialOutcome::Scored)
                 )
                 || scores.contains_key(&entry.cell)
             {
@@ -169,7 +169,9 @@ impl<'a> Leaderboard<'a> {
             .map(|cell| {
                 let outcome = outcomes.get(cell).copied();
                 match outcome {
-                    Some(TrialOutcome::Passed | TrialOutcome::Rejected) => counts.n_completed += 1,
+                    Some(TrialOutcome::Passed | TrialOutcome::Rejected | TrialOutcome::Scored) => {
+                        counts.n_completed += 1
+                    }
                     Some(TrialOutcome::Failed) => counts.n_failed += 1,
                     Some(TrialOutcome::Unavailable) => counts.n_unavailable += 1,
                     Some(TrialOutcome::Untestable) => counts.n_untestable += 1,
@@ -332,6 +334,7 @@ impl<'a> Leaderboard<'a> {
             let outcome = match row.outcome {
                 None => "pending",
                 Some(TrialOutcome::Passed) => "passed",
+                Some(TrialOutcome::Scored) => "scored",
                 Some(TrialOutcome::Rejected) => "rejected",
                 Some(TrialOutcome::Failed) => "failed",
                 Some(TrialOutcome::Unavailable) => "unavailable",

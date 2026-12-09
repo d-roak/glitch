@@ -16,6 +16,7 @@ use crate::study::{Cell, StudyDeclaration, canonical_json};
 #[serde(rename_all = "snake_case")]
 pub enum TrialOutcome {
     Passed,
+    Scored,
     Rejected,
     Failed,
     Unavailable,
@@ -39,6 +40,8 @@ pub(crate) enum Event {
         outcome: TrialOutcome,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         daily_returns: Option<DailyReturns>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        artifact_sha256: Option<String>,
     },
     Gated {
         verdict: serde_json::Value,
@@ -97,7 +100,7 @@ impl<'a> TrialLedger<'a> {
         outcome: TrialOutcome,
         at_ms: i64,
     ) -> Result<(), EvidenceError> {
-        self.record_result(cell, outcome, None, at_ms)
+        self.record_result(cell, outcome, None, None, at_ms)
     }
 
     /// Append the outcome and its exact, contiguous UTC-day net returns together.
@@ -112,7 +115,17 @@ impl<'a> TrialLedger<'a> {
         at_ms: i64,
     ) -> Result<(), EvidenceError> {
         let series = DailyReturns::new(first_utc_day, net_returns)?;
-        self.record_result(cell, outcome, Some(series), at_ms)
+        self.record_result(cell, outcome, Some(series), None, at_ms)
+    }
+
+    pub(crate) fn record_artifact(
+        &mut self,
+        cell: &Cell,
+        outcome: TrialOutcome,
+        artifact_sha256: String,
+        at_ms: i64,
+    ) -> Result<(), EvidenceError> {
+        self.record_result(cell, outcome, None, Some(artifact_sha256), at_ms)
     }
 
     fn record_result(
@@ -120,6 +133,7 @@ impl<'a> TrialLedger<'a> {
         cell: &Cell,
         outcome: TrialOutcome,
         daily_returns: Option<DailyReturns>,
+        artifact_sha256: Option<String>,
         at_ms: i64,
     ) -> Result<(), EvidenceError> {
         let event = self.append(at_ms, |entries| {
@@ -136,6 +150,7 @@ impl<'a> TrialLedger<'a> {
                     cell: cell.clone(),
                     outcome,
                     daily_returns,
+                    artifact_sha256,
                 }
             }
         })?;
@@ -175,6 +190,8 @@ impl<'a> TrialLedger<'a> {
         struct Row<'a> {
             cell: &'a Cell,
             outcome: Option<TrialOutcome>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            artifact_sha256: Option<&'a str>,
         }
         #[derive(Serialize)]
         struct Snapshot<'a> {
@@ -192,6 +209,17 @@ impl<'a> TrialLedger<'a> {
         )
         .map_err(glitch_store::Error::from)?;
         let outcomes = outcomes(&entries);
+        let artifacts: BTreeMap<_, _> = entries
+            .iter()
+            .filter_map(|entry| match &entry.event {
+                Event::Recorded {
+                    cell,
+                    artifact_sha256: Some(digest),
+                    ..
+                } => Some((cell, digest.as_str())),
+                _ => None,
+            })
+            .collect();
         Ok(canonical_json(&Snapshot {
             version: 1,
             declaration_sha256: self.study.sha256(),
@@ -205,6 +233,7 @@ impl<'a> TrialLedger<'a> {
                 .map(|cell| Row {
                     cell,
                     outcome: outcomes.get(cell).copied(),
+                    artifact_sha256: artifacts.get(cell).copied(),
                 })
                 .collect(),
             rejections: entries
@@ -238,6 +267,7 @@ impl<'a> TrialLedger<'a> {
                     cell,
                     outcome,
                     daily_returns,
+                    ..
                 } => Some((cell, (*outcome, daily_returns.as_ref()))),
                 _ => None,
             })
