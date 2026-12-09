@@ -7,6 +7,7 @@ use glitch_data::lead_lag::{PairReplay, PairRequest, PairedQuotes, Quote, Verifi
 use glitch_num::{Dec, RoundingMode};
 use glitch_stats::lead_lag::{EstimateError, LagGrid, Sample, TrialOutcome, estimate};
 use serde::{Deserialize, Serialize};
+pub mod returns;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]

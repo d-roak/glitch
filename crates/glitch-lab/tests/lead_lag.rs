@@ -358,3 +358,100 @@ fn shifted_placebo_rejects_overlapping_grids_and_retains_unavailable_coverage() 
         .insert("extra".into(), json!(true));
     assert!(serde_json::from_value::<ShiftDeclaration>(encoded).is_err());
 }
+
+mod delayed_returns {
+    use super::*;
+    use glitch_lab::lead_lag::returns::{ReturnDeclaration, evaluate_returns};
+
+    fn plan() -> Value {
+        json!({
+            "request": {"follower":"ETH","start_ms":0,"end_ms":4100,"max_quote_gap_ms":1100,
+                        "max_source_age_ms":100,"max_clock_divergence_ms":1},
+            "decision_ms":3000,"delay_ms":1100,"measured_latency_ms":100,
+            "lookbacks_ms":[1000,1500],"horizon_ms":1000
+        })
+    }
+
+    fn input(book: Value) -> Value {
+        let q = |receipt_ms, source_ms, midpoint| json!({"receipt_ms":receipt_ms,"source_ms":source_ms,"midpoint":midpoint});
+        let mut input = replay(json!({
+            "btc":[q(850,850,"99"),q(950,950,"100"),q(1899,1899,"100.1"),
+                   q(1899,1899,"100.125"),book,q(2750,2750,"101"),
+                   q(3700,3700,"102"),q(4100,4100,"103")],
+            "follower":[q(100,100,"198"),q(1100,1100,"198"),q(2100,2100,"199"),
+                        q(3000,3000,"200"),q(3999,3999,"199.875"),q(4100,4100,"999")],
+            "max_receipt_age_ms":100,"max_clock_divergence_ms":1
+        }));
+        input["request"] = plan()["request"].clone();
+        input
+    }
+
+    #[test]
+    fn exact_returns_and_targets_use_separate_receipt_windows() {
+        let plan = serde_json::from_value(plan()).unwrap();
+        let mut raw = input(json!({"receipt_ms":1900,"source_ms":1800,"midpoint":"999"}));
+        raw["quotes"]["btc"][2]["source_ms"] = json!(1799);
+        raw["quotes"]["btc"][3]["source_ms"] = json!(1799);
+        let report = |value| {
+            let input = serde_json::from_value(value).unwrap();
+            serde_json::to_value(evaluate_returns(&plan, &input).unwrap()).unwrap()
+        };
+        let first = report(raw.clone());
+        assert_eq!(first["trials"][0]["lookback_ms"], 1000);
+        assert_eq!(
+            first["trials"][0]["btc_return"],
+            json!({
+                "start_receipt_ms":850,"end_receipt_ms":1899,"change":"1.125","base":"99"
+            })
+        );
+        assert_eq!(first["trials"][1]["lookback_ms"], 1500);
+        assert!(first["trials"][1]["btc_return"].is_null());
+        assert_eq!(
+            first["target"],
+            json!({
+                "start_receipt_ms":3000,"end_receipt_ms":3999,"change":"-0.125","base":"200"
+            })
+        );
+        raw["quotes"]["btc"][4]["midpoint"] = json!("invalid");
+        raw["quotes"]["follower"][4]["midpoint"] = json!("201");
+        let changed = report(raw);
+        assert_eq!(first["trials"], changed["trials"]);
+        assert_eq!(changed["target"]["change"], "1");
+    }
+
+    #[test]
+    fn declares_every_row_and_rejects_bad_plans_and_replays() {
+        let mut raw = input(json!({"receipt_ms":1900,"source_ms":1900,"midpoint":"999"}));
+        raw["quotes"] = Value::Null;
+        let empty = serde_json::from_value(raw.clone()).unwrap();
+        let valid = serde_json::from_value(plan()).unwrap();
+        let report = evaluate_returns(&valid, &empty).unwrap();
+        assert_eq!(report.trials.len(), 2);
+        assert!(report.trials.iter().all(|row| row.btc_return.is_none()));
+        assert!(report.target.is_none());
+
+        for (field, value) in [
+            ("delay_ms", json!(1099)),
+            ("lookbacks_ms", json!([1000, 1000])),
+            ("lookbacks_ms", json!([31000])),
+            ("horizon_ms", json!(u64::MAX)),
+        ] {
+            let mut invalid = plan();
+            invalid[field] = value;
+            assert!(evaluate_returns(&serde_json::from_value(invalid).unwrap(), &empty).is_err());
+        }
+
+        let mut invalid = plan();
+        invalid["extra"] = json!(true);
+        assert!(serde_json::from_value::<ReturnDeclaration>(invalid).is_err());
+        let mut serialized = serde_json::to_value(report).unwrap();
+        serialized["trials"][0]["extra"] = json!(true);
+        assert!(
+            serde_json::from_value::<glitch_lab::lead_lag::returns::ReturnReport>(serialized)
+                .is_err()
+        );
+
+        raw["request"]["follower"] = json!("SOL");
+        assert!(evaluate_returns(&valid, &serde_json::from_value(raw).unwrap()).is_err());
+    }
+}
