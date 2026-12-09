@@ -167,3 +167,21 @@ and counts are integers. No financial amounts cross this interface. The
 regression fixtures exercise archived row shapes with invented timestamps
 and outcomes. Market archive ingestion and study ledger integration remain
 open.
+
+## Synthetic trial census
+
+[`adaptive_trials::run_synthetic`](../crates/glitch-stats/src/adaptive_trials.rs)
+takes an ordered declaration of named variants with typed parameters and
+one scoring configuration. Validate trial IDs before initializing any
+learner. Each declared variant receives the same synthetic rows and gets
+one result in declaration order. Initialization errors and replay or
+scoring errors stay in the report alongside completed scores. The report
+includes the original declaration, including the parameters of failed
+variants. Use a strict parameter type with `serde(deny_unknown_fields)`.
+
+This in-memory report is a synthetic fixture for trial accounting. A
+market study still needs the durable Lab declaration and ledger, data and
+code provenance, and independently verified label timing. Score metrics
+and probabilities use binary64. Timestamps and counts are integers.
+Parameter types define their own representation. No monetary inputs cross
+this interface.
