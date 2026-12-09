@@ -1281,6 +1281,7 @@ mod serving_tests {
             "/data/markets",
             "/data/markets/ETH-USDC",
             "/data/markets/ETH-USDC/hyperliquid",
+            "/data/markets/ETH-USDC/uniswap-v2",
             "/containers/glitch-feeds/logs",
             "/containers/glitch-feeds/terminal",
         ] {

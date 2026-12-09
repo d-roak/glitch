@@ -11,6 +11,7 @@ use crate::{
 
 mod amm;
 mod pamm;
+mod replay;
 mod wire;
 
 const MINUTE: i64 = 60_000;
@@ -56,13 +57,36 @@ impl Venue {
     }
 }
 
-/// Mock configuration is read once before the server starts.
-pub(crate) struct MarketData {
-    fees: [Dec; 3],
+pub(crate) enum MarketData {
+    Mock(MockMarketData),
+    Replay(replay::Replay),
 }
 
 impl MarketData {
-    pub(crate) fn from_env() -> Result<Self> {
+    pub(crate) fn from_env(mock: bool, now: i64) -> Result<Option<Self>> {
+        let path = std::env::var_os("GLITCH_MARKET_REPLAY_FILE").filter(|path| !path.is_empty());
+        match (mock, path) {
+            (true, Some(_)) => Err("market replay requires real feeds mode".into()),
+            (true, None) => Ok(Some(Self::Mock(MockMarketData::from_env()?))),
+            (false, Some(path)) => Ok(Some(Self::Replay(replay::Replay::load(path, now)?))),
+            (false, None) => Ok(None),
+        }
+    }
+
+    pub(crate) fn route(&self, path: &str, query: &str, now: i64) -> Result<Response> {
+        match self {
+            Self::Mock(data) => data.route(path, query, now),
+            Self::Replay(data) => data.route(path, query, now),
+        }
+    }
+}
+
+pub(crate) struct MockMarketData {
+    fees: [Dec; 3],
+}
+
+impl MockMarketData {
+    fn from_env() -> Result<Self> {
         Self::with_fees(
             &std::env::var("GLITCH_MARKET_MOCK_TAKER_BPS").or_else(|failure| match failure {
                 std::env::VarError::NotPresent => Ok("4.5,10,60".to_owned()),

@@ -6,7 +6,7 @@ use super::{
 };
 
 pub(super) const ID: &str = "mock-amm";
-const SIZES: [&str; 5] = ["0.01", "0.1", "1", "10", "100"];
+pub(super) const SIZES: [&str; 5] = ["0.01", "0.1", "1", "10", "100"];
 const TIME_BASIS: &str = "synthetic_snapshot";
 
 pub(super) fn metadata() -> Value {
@@ -26,8 +26,8 @@ struct ReserveSnapshot {
 }
 
 pub(super) struct Pool {
-    base: Dec,
-    counter: Dec,
+    pub(super) base: Dec,
+    pub(super) counter: Dec,
     fee_bps: Dec,
     input_multiplier: Dec,
     source: i64,
@@ -45,12 +45,16 @@ impl Pool {
         if wire.source_time_ms < 0 {
             return Err("invalid snapshot time".into());
         }
+        Self::new(base, counter, fee_bps, wire.source_time_ms)
+    }
+
+    pub(super) fn new(base: Dec, counter: Dec, fee_bps: Dec, source: i64) -> Result<Self> {
         Ok(Self {
             base,
             counter,
             fee_bps,
             input_multiplier: fee_multiplier(fee_bps, false)?,
-            source: wire.source_time_ms,
+            source,
         })
     }
 
@@ -73,7 +77,7 @@ impl Pool {
         })
     }
 
-    fn mid(&self) -> Result<Dec> {
+    pub(super) fn mid(&self) -> Result<Dec> {
         Ok(self.counter.div_round(&self.base, -8, ROUND)?)
     }
 
@@ -94,26 +98,37 @@ impl Pool {
             let remaining = self.base.checked_sub(&size)?;
             Quote::Priced {
                 net: self.counter.div_round(
-                    &remaining.mul_round(&self.input_multiplier, -20, ROUND)?,
+                    &remaining.mul_round(&self.input_multiplier, -24, ROUND)?,
                     -8,
                     ROUND,
                 )?,
                 gross: self.counter.div_round(&remaining, -8, ROUND)?,
             }
         } else {
-            // Reserve exhaustion requires infinite input. Report the largest
-            // size accepted by the API (eight decimal places) below the reserve.
-            Quote::Insufficient(self.base.checked_sub(&Dec::parse("0.00000001")?)?)
+            // Reserve exhaustion requires infinite input. Round the available
+            // size down to a supported increment strictly below the reserve.
+            let step = Dec::parse("0.00000001")?;
+            let rounded = self.base.quantize(-8, glitch_num::RoundingMode::Floor)?;
+            let available = if rounded.compare(&self.base).is_eq() {
+                rounded.checked_sub(&step)?
+            } else {
+                rounded
+            };
+            Quote::Insufficient(available)
         };
         Ok((bid, ask))
     }
 
-    fn depth_side(&self, mid: Dec, buy: bool) -> Result<Vec<Value>> {
-        let invariant = self.base.mul_round(&self.counter, -16, ROUND)?;
+    pub(super) fn depth_side(&self, mid: Dec, buy: bool) -> Result<Vec<Value>> {
+        let invariant = self.base.mul_round(&self.counter, -36, ROUND)?;
         SIZES
             .into_iter()
+            .flat_map(|size| match Dec::parse(size) {
+                Ok(size) if buy && size.compare(&self.base).is_ge() => None,
+                result => Some(result),
+            })
             .map(|size| {
-                let size = Dec::parse(size)?;
+                let size = size?;
                 let remaining = if buy {
                     self.base.checked_sub(&size)?
                 } else {
@@ -122,7 +137,7 @@ impl Pool {
                 // The pre-fee marginal price is k divided by the squared base
                 // reserve after moving this cumulative amount along the curve.
                 let price = invariant.div_round(
-                    &remaining.mul_round(&remaining, -16, ROUND)?,
+                    &remaining.mul_round(&remaining, -36, ROUND)?,
                     -8,
                     ROUND,
                 )?;

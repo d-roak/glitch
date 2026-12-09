@@ -119,3 +119,42 @@ reference. Pool depth samples the pre-fee marginal price
 `x*y/(x±q)^2` at cumulative sizes 0.01, 0.1, 1, 10 and 100 ETH.
 These are points on the pool curve. Candle, trade and stats routes remain
 unsupported because the fixture supplies reserve snapshots only.
+
+## Operator-provided Uniswap V2 captures
+
+In real feeds mode, set `GLITCH_MARKET_REPLAY_FILE` to an operator-prepared
+JSON file readable inside the feeds container, for example
+`/var/lib/glitch/real/market-replay.json` in the existing feeds data volume.
+The setting defaults to empty. The server validates and loads the file once
+at startup and refuses it in mock mode. Restart the feeds process to load a
+new capture. No provider, wallet, or network access is required by this reader.
+
+The capture is an object containing `chain_id: 1`, `contract` (the Ethereum
+mainnet WETH/USDC pair `0xb4e16d0168e52d35cacd2c6185b44281ec28c9dc`), and
+`snapshots` (1–1,440 observations in increasing block and time order).
+Each observation has:
+
+| Field | Value |
+| --- | --- |
+| `block_number` | Positive JSON integer |
+| `block_hash` | 32-byte hexadecimal block hash with `0x` prefix |
+| `block_timestamp_ms` | Unix milliseconds derived from that block header |
+| `get_reserves_result` | Raw `eth_call` result for `getReserves()` at that same block hash |
+
+Supply independently verified captures from a trusted source. The reader
+validates their shape and pool identity but cannot authenticate historical
+block hashes or prove the RPC calls were pinned. The file is capped at 1 MiB.
+Reserve 0 is USDC (6 decimals), reserve 1 is WETH (18 decimals).
+Use the block header time for observation freshness. The contract's third
+return value is its wrapping last reserve update time.
+[Uniswap V2 Pair implementation](https://github.com/Uniswap/v2-core/blob/master/contracts/UniswapV2Pair.sol)
+
+The real catalog contains `ETH-USDC/uniswap-v2`. The quote ladder and reference
+depth use the newest captured block and retain its timestamp after it goes
+stale. The requested history window ends in the minute of the newest capture.
+Each minute uses its last observed block, and empty minutes have explicit
+missing sides. The indicative continuous curve includes the 30 bps pool fee
+in average quotes, excludes gas and on-chain atomic rounding, and reports
+pre-fee marginal depth. A stale snapshot is excluded from current rankings.
+Captures supply reserves only, so candles, trades, and market stats return
+`not_supported`.

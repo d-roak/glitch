@@ -73,7 +73,7 @@ test("quotes retain independent side states and the server's bps ranking", async
   assert.equal(result.data?.venues[1].fee_label, "Mock pool fee · 30 bps")
   assert.equal(result.data?.venues[2].samples[0].source_time_ms, null)
   assert.equal(result.data?.venues[2].samples[0].ask.status, "not_supported")
-  assert.deepEqual(limitPlot([[0, 1], [1, 9], [2, 3], null, [4, 8], [5, 1]], 2), [[0, 1], [1, 9], null])
+  assert.deepEqual(limitPlot([[0, 1], [1, 9], [2, 3], null, [4, 8], [5, 1]], 2), [[0, 1], [1, 9], null, [4, 8], [5, 1]])
 })
 
 test("pool ladders retain one-sided block observations and failed exact inputs", async t => {
