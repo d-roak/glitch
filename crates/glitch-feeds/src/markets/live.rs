@@ -15,7 +15,7 @@ use super::{
 
 mod candles;
 mod trades;
-use candles::{CandlePage, poll_window};
+use candles::{CandleHistory, CandlePage, poll_window};
 use trades::{TradeHistory, TradePage};
 
 const POLL_INTERVAL: Duration = Duration::from_secs(60);
@@ -152,7 +152,7 @@ impl History {
 pub(crate) struct LiveMarkets {
     fee: Dec,
     history: Arc<RwLock<History>>,
-    candles: Arc<RwLock<Option<Arc<CandlePage>>>>,
+    candles: Arc<RwLock<CandleHistory>>,
     trades: Arc<RwLock<TradeHistory>>,
     stats: Arc<RwLock<StatsHistory>>,
 }
@@ -233,8 +233,7 @@ impl LiveMarkets {
                                             let mut cache = candles
                                                 .write()
                                                 .map_err(|_| "market candle lock poisoned")?;
-                                            *cache = Some(Arc::new(page));
-                                            Ok(())
+                                            cache.record(page)
                                         });
                                     if let Err(error) = result {
                                         eprintln!("Coinbase market candle page rejected: {error}");
@@ -387,12 +386,11 @@ impl LiveMarkets {
                 else {
                     return Ok(error(400, "expected interval=5m,15m,1h,4h"));
                 };
-                let page = self
+                let history = self
                     .candles
                     .read()
-                    .map_err(|_| "market candle lock poisoned")?
-                    .clone();
-                CandlePage::view(page.as_deref(), interval, now)?
+                    .map_err(|_| "market candle lock poisoned")?;
+                history.view(interval, now)?
             }
             "/api/markets/BTC-USD/depth" if query.is_empty() => {
                 self.depth(self.latest(now)?.as_deref().map(|obs| &obs.book), now)?
