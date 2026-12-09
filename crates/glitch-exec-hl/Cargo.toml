@@ -15,3 +15,8 @@ glitch-journal = { version = "0.1.0", path = "../glitch-journal" }
 glitch-risk = { path = "../glitch-risk", version = "0.1.0" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
+rustix = { version = "1.1", features = ["fs"] }
+time = { version = "0.3.55", features = ["parsing", "formatting"] }
+
+[dev-dependencies]
+tempfile = "3"

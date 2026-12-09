@@ -9,6 +9,7 @@ pub use order_response::{OrderOutcome, OrderResponseError, TimeInForce, parse_or
 
 pub use reduce_ioc::{ReduceIoc, ReduceIocError, reconcile_reduce_ioc, submit_reduce_ioc};
 
+pub mod baseline;
 pub mod btc_replay;
 pub mod btc_signal;
 pub mod websocket;

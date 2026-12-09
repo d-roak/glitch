@@ -18,6 +18,14 @@ These REST requests are not an atomic exchange transaction. Equal bracketed read
 
 The callback is an operator/ledger attestation, not exchange-verified history. Reconstruct midnight equity and complete transfers before providing it. PnL is `current_equity - opening_equity - net_transfers`, so fees, funding and unrealized changes already included in exchange equity are counted once. Do not use a new mid-day balance as opening equity, reset the baseline on restart, or subtract fees/funding again. No callback implementation or zero-PnL fallback is supplied.
 
+### Rust UTC opening equity
+
+The native default-venue Rust adapter applies `glitch_exec_hl::baseline::BaselineStore` to an account obtained with `AccountReader::snapshot_without_baseline`. The [seed template](../examples/ema-vwap-baseline.json) uses the existing six-string JSON format. Seed equity must come from an operator-attested UTC opening. The store verifies that transfer history since the attested timestamp is empty before calculating PnL.
+
+Pass the same account-bound journal and seed path across restarts and strategy changes. The journal pins the opening by venue and UTC day. The store archives a new opening only when equal flat snapshots bracket midnight, no intents are unresolved, and the complete transfer, fill and funding responses are all empty. Without a journal the store can use and extend a seed or archive, and it skips the checkpoint.
+
+An unverified snapshot has no daily PnL. The baseline entry gate returns `awaiting_daily_baseline` for exposure-increasing orders. Reconciliation and separately validated reduce-only protection can use the observed account state. The offline BTC replay also pins its attested opening in its own journal. The first pin adds a table to the existing journal and retains its intents and halts.
+
 ### Clock bounds
 
 Acquisition must finish within 5 monotonic seconds. Local wall elapsed time must agree with monotonic elapsed time within 0.5 seconds. Initial and final exchange timestamps must be ordered and within 2 seconds of the relevant local observations. Every submission checks monotonic freshness, wall-clock drift, account/network binding and the UTC daily-loss boundary. GTC orders repeat freshness and risk checks after confirming their cancellation deadline.

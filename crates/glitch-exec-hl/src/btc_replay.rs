@@ -70,7 +70,7 @@ pub fn run(record_path: &Path, journal_path: &Path, mut output: impl Write) -> R
     if let Some(reason) = journal.halt_reason()? {
         return Err(format!("replay halted: {reason}").into());
     }
-    let report = match evaluate(record_path, &journal) {
+    let report = match evaluate(record_path, &mut journal) {
         Ok(report) => report,
         Err(error) => {
             journal.halt(&error.to_string())?;
@@ -82,7 +82,7 @@ pub fn run(record_path: &Path, journal_path: &Path, mut output: impl Write) -> R
     Ok(())
 }
 
-fn evaluate(path: &Path, journal: &Journal) -> Result<Value> {
+fn evaluate(path: &Path, journal: &mut Journal) -> Result<Value> {
     if !journal.unresolved()?.is_empty() {
         return Err("unresolved intents require verified client-ID reconciliation".into());
     }
@@ -99,7 +99,7 @@ fn evaluate(path: &Path, journal: &Journal) -> Result<Value> {
     if record.market != "BTC" {
         return Err("expected native BTC perpetual".into());
     }
-    let (price, available) = record.snapshot.validate(record.decision_ms)?;
+    let (price, available) = record.snapshot.validate(record.decision_ms, journal)?;
     let signal = signal(&record.candles, record.decision_ms)?;
     let mut entry = None;
     let mut conditional_bracket = None;
@@ -134,7 +134,7 @@ fn decimal_text(value: Dec) -> String {
 }
 
 impl Snapshot {
-    fn validate(&self, decision_ms: i64) -> Result<(Dec, Dec)> {
+    fn validate(&self, decision_ms: i64, journal: &mut Journal) -> Result<(Dec, Dec)> {
         if self.observed_ms <= 0
             || !(0..=MAX_SNAPSHOT_AGE_MS).contains(&decision_ms.saturating_sub(self.observed_ms))
             || self.observed_ms / DAY_MS != decision_ms / DAY_MS
@@ -182,6 +182,11 @@ impl Snapshot {
             transfers_through_ms: self.baseline.transfers_through_ms,
         };
         let pnl = baseline.pnl(equity, self.observed_ms, &binding, Venue::Default)?;
+        journal.pin_daily_opening(
+            Venue::Default.dex(),
+            baseline.utc_day,
+            baseline.opening_equity,
+        )?;
         let loss_floor =
             baseline
                 .opening_equity
