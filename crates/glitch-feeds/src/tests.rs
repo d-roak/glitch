@@ -1578,7 +1578,12 @@ fn mock_connectors_parse_test_and_sync_through_the_dashboard_api() -> Result<()>
         (&definitions[3], "PROVIDER_AUTH"),
     ] {
         let mut input = definition.clone();
-        input["auth_ref"] = json!(auth_ref);
+        drop(
+            input
+                .as_object_mut()
+                .ok_or("invalid test definition")?
+                .insert("auth_ref".into(), json!(auth_ref)),
+        );
         let body = serde_json::to_vec(&input)?;
         assert_eq!(request("POST", "/api/connectors/test", &body).0, 400);
         assert_eq!(request("POST", "/api/feeds", &body).0, 400);
