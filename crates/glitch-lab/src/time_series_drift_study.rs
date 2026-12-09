@@ -4,19 +4,23 @@
 use std::{collections::BTreeMap, ops::Range, path::Path};
 
 use glitch_stats::{
+    permutation::{PermutationPlan, PermutationReport},
     relative_drift::ReturnWindow,
     time_series_drift::{Scale, TRIALS, Trial, feature, window_return},
     validation,
 };
 use serde::{Deserialize, Serialize};
 
-pub use crate::bar_drift_study::Config;
+pub use crate::bar_drift_study::{Config, DailyNullConfig};
 use crate::{
     Cell, CellInput, DatasetFiles, DatasetRecord, Outcome, StudyError,
-    bar_drift_study::{ScoreFormat, Scores, brier, plan_fixture},
+    bar_drift_study::{
+        DailyNull, ScoreFormat, Scores, brier, daily_plan, plan_fixture, score_null,
+    },
     run_new_study,
 };
 
+const DAILY_REPORT_KEY: &str = "synthetic_time_series_drift_daily_null_v1";
 const REPORT_KEY: &str = "synthetic_time_series_drift_v1";
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
@@ -24,6 +28,8 @@ const REPORT_KEY: &str = "synthetic_time_series_drift_v1";
 struct CellConfig {
     split: Config,
     trial: Trial,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    daily_null: Option<DailyNull>,
 }
 
 #[derive(Deserialize)]
@@ -64,6 +70,8 @@ pub struct FoldReport {
     pub scale_through_ms: u64,
     pub sigma: f64,
     pub result: Scores,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub daily_null: Option<PermutationReport>,
 }
 
 /// Declare both signs of both horizons before fitting on the verified fixture.
@@ -75,16 +83,62 @@ pub fn run(
     files: &DatasetFiles,
     config: Config,
 ) -> Result<Vec<String>, StudyError> {
+    run_study(
+        registry_path,
+        declared_at_ms,
+        evaluator_sha256,
+        dataset,
+        files,
+        config,
+        None,
+    )
+}
+
+/// Declare the signed grid with a within-fold, whole-UTC-day label null.
+pub fn run_daily_null(
+    registry_path: &Path,
+    declared_at_ms: i64,
+    evaluator_sha256: &str,
+    dataset: &DatasetRecord,
+    files: &DatasetFiles,
+    config: DailyNullConfig,
+) -> Result<Vec<String>, StudyError> {
+    run_study(
+        registry_path,
+        declared_at_ms,
+        evaluator_sha256,
+        dataset,
+        files,
+        config.split,
+        Some(config.into()),
+    )
+}
+
+fn run_study(
+    registry_path: &Path,
+    declared_at_ms: i64,
+    evaluator_sha256: &str,
+    dataset: &DatasetRecord,
+    files: &DatasetFiles,
+    config: Config,
+    daily_null: Option<DailyNull>,
+) -> Result<Vec<String>, StudyError> {
+    let report_key = if daily_null.is_some() {
+        DAILY_REPORT_KEY
+    } else {
+        REPORT_KEY
+    };
     let cells = TRIALS
         .into_iter()
         .map(|trial| {
             let name = serde_json::from_value::<String>(serde_json::to_value(trial)?)?;
             Ok(Cell {
-                id: format!("{REPORT_KEY}/{name}"),
+                id: format!("{report_key}/{name}"),
                 dataset: dataset.clone(),
                 config: serde_json::to_value(CellConfig {
                     split: config,
                     trial,
+                    daily_null,
                 })?,
             })
         })
@@ -99,7 +153,7 @@ pub fn run(
             .and_then(|report| serde_json::to_value(report).map_err(|error| error.to_string()))
         {
             Ok(report) => Outcome::Completed {
-                metrics: BTreeMap::from([(REPORT_KEY.to_owned(), report)]),
+                metrics: BTreeMap::from([(report_key.to_owned(), report)]),
             },
             Err(reason) => Outcome::Untestable { reason },
         },
@@ -122,7 +176,7 @@ fn evaluate(input: CellInput<'_>) -> Result<Report, String> {
         .iter()
         .enumerate()
         .map(|(index, fold)| {
-            evaluate_fold(&rows, fold, config.trial, &coverage)
+            evaluate_fold(&rows, fold, config, &coverage, &input.cell.id)
                 .map_err(|error| format!("walk-forward fold {}: {error}", index + 1))
         })
         .collect::<Result<_, _>>()?;
@@ -137,27 +191,47 @@ fn evaluate(input: CellInput<'_>) -> Result<Report, String> {
 fn evaluate_fold(
     rows: &[Row],
     fold: &validation::Split,
-    trial: Trial,
+    config: CellConfig,
     coverage: &Range<u64>,
+    cell_id: &str,
 ) -> Result<FoldReport, String> {
     let [block] = fold.test.as_slice() else {
         return Err("expected one test block".into());
     };
     let test = &rows[block.rows.clone()];
     let cutoff_ms = rows[block.rows.start].decision_ms;
+    let null_plan: Option<PermutationPlan> = config
+        .daily_null
+        .map(|settings| daily_plan(test.iter().map(|row| row.decision_ms), cell_id, settings))
+        .transpose()?;
+    let trial = config.trial;
     let scale = fit_scale(rows, &fold.train, trial, coverage)?;
-    let squared_error = test.iter().try_fold(0.0, |sum, row| {
+    let mut probabilities = Vec::new();
+    let mut squared_error = 0.0;
+    for row in test {
         let logit = feature(row.decision_ms, trial, row.window(trial, coverage)?, scale)
             .map_err(|error| format!("decision {}: {error}", row.decision_ms))?;
         let probability = 1.0 / (1.0 + (-logit).exp());
-        Ok::<_, String>(sum + brier(probability, row.up))
-    })?;
+        squared_error += brier(probability, row.up);
+        if null_plan.is_some() {
+            probabilities.push(probability);
+        }
+    }
     Ok(FoldReport {
         cutoff_ms,
         train_rows: fold.train.len(),
         test_rows: test.len(),
         scale_through_ms: scale.through_ms,
         sigma: scale.sigma,
+        daily_null: null_plan
+            .map(|plan| {
+                score_null(
+                    &plan,
+                    &test.iter().map(|row| row.up).collect::<Vec<_>>(),
+                    &probabilities,
+                )
+            })
+            .transpose()?,
         result: Scores {
             baseline_brier: 0.25,
             challenger_brier: squared_error / test.len() as f64,

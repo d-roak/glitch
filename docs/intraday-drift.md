@@ -216,7 +216,18 @@ mean Brier losses. Returns, sigma, log odds, probabilities and losses use
 dimensionless IEEE-754 binary64. Missing or invalid input for either
 horizon is ledgered as untestable for its two signs.
 
-This study tests fixture accounting and causal scale fitting. Applying
-the day-permutation diagnostic to time-series drift and integrating the
-other challenger families, causal market baselines and verified labels or
-explicit settlement proxies remain separate work.
+### Time-series UTC-day permutation diagnostic
+
+`glitch_lab::time_series_drift_study::run_daily_null` declares a separate
+study with the same four signed variants, the split, a seed, nominal alpha
+and 1,000 draws per fold. It uses the same held-out UTC-day alignment,
+label shuffle, integer gain scale and upper-tail diagnostic as the bar
+study. Each fold fits its scale once on the purged training rows and holds
+its predictions fixed while permuting labels. Every signed trial receives
+a ledger outcome, including an untestable result with the fold and reason
+if a test block lacks complete aligned UTC days.
+
+These synthetic studies verify accounting and causal fitting. Remaining work
+includes integrating relative, UTC-hour and funding-clock variants into
+studies and evaluating the grid on cached data with causal market baselines
+and verified settlement labels or explicit settlement proxies.
