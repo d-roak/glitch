@@ -94,3 +94,104 @@ def test_proxy_command_rejects_duplicate_and_unknown_fields(tmp_path: Path, repl
     declaration.write_text(declaration.read_text().replace('"asset": "BTC"', replacement))
     assert main([str(declaration), str(csv), str(run)]) == 1
     assert not run.exists()
+
+
+def _candle_inputs(tmp_path: Path) -> tuple[Path, Path, Path, list[dict[str, object]]]:
+    declaration, _, run = _inputs(tmp_path)
+    candles = [
+        {
+            "t": minute * 60_000,
+            "T": (minute + 1) * 60_000 - 1,
+            "s": "BTC",
+            "i": "1m",
+            "o": "100",
+            "h": "108",
+            "l": "100",
+            "c": str(100 + (minute + 1) % 9),
+            "v": "1",
+            "n": 1,
+        }
+        for minute in range(255)
+    ]
+    return declaration, tmp_path / "response.json", run, candles
+
+
+def _write_candles(declaration: Path, raw: Path, candles: list[dict[str, object]]) -> None:
+    raw.write_text(json.dumps(candles))
+    payload = json.loads(declaration.read_text())
+    payload.update(
+        source="hyperliquid_settlement_proxy",
+        input_format="hyperliquid_candle_snapshot_1m",
+        retrieved_at_ms=15_300_000,
+        input_sha256=sha256(raw.read_bytes()).hexdigest(),
+    )
+    declaration.write_text(json.dumps(payload))
+
+
+def test_raw_snapshot_replay_preserves_close_boundaries_and_proxy_provenance(tmp_path: Path) -> None:
+    declaration, raw, run, candles = _candle_inputs(tmp_path)
+    payload = json.loads(declaration.read_text())
+    payload.update(first_close_ms=15_300_000, last_close_ms=15_300_000)
+    declaration.write_text(json.dumps(payload))
+    _write_candles(declaration, raw, candles)
+
+    assert main([str(declaration), str(raw), str(run)]) == 0
+    frozen = json.loads((run / "declaration.json").read_text())
+    assert frozen["input_format"] == "hyperliquid_candle_snapshot_1m"
+    assert frozen["retrieved_at_ms"] == 15_300_000
+    assert frozen["input_sha256"] == sha256(raw.read_bytes()).hexdigest()
+    report = json.loads((run / "result.json").read_text())["report"]
+    assert report["evidence"] == "exploratory"
+    assert report["declaration"]["source"] == "hyperliquid_settlement_proxy"
+    assert len(report["rows"]) == 2
+    for row in report["rows"]:
+        assert row["as_of_ms"] == 15_000_000
+        assert row["terminal_proxy"] == "103"
+        assert [horizon["strike_proxy"] for horizon in row["horizons"]] == ["107", "106", "106"]
+        assert row["horizons"][0]["brier"] == "0.25"
+
+
+@pytest.mark.parametrize(
+    ("updates", "expected_error"),
+    [
+        ({"s": "ETH"}, "asset"),
+        ({"i": "5m"}, "interval"),
+        ({"T": 15_300_000}, "window"),
+        ({"t": 15_300_000, "T": 15_359_999}, "retrieval"),
+        ({"t": 15_180_000, "T": 15_239_999}, "contiguous"),
+        ({"unexpected": True}, "fields"),
+        ({"c": "109"}, "OHLC"),
+        ({"v": "0"}, "volume"),
+    ],
+)
+def test_raw_snapshot_rejects_bad_candle_and_records_failure(
+    tmp_path: Path, updates: dict[str, object], expected_error: str
+) -> None:
+    declaration, raw, run, candles = _candle_inputs(tmp_path)
+    candles[-1].update(updates)
+    _write_candles(declaration, raw, candles)
+
+    assert main([str(declaration), str(raw), str(run)]) == 1
+    result = json.loads((run / "result.json").read_text())
+    assert result["status"] == "rejected"
+    assert expected_error in result["error"]
+
+
+@pytest.mark.parametrize(
+    "updates",
+    [
+        {"source": "synthetic"},
+        {"retrieved_at_ms": True},
+        {"retrieved_at_ms": None},
+        {"input_format": "unknown"},
+    ],
+)
+def test_raw_snapshot_requires_explicit_proxy_provenance(tmp_path: Path, updates: dict[str, object]) -> None:
+    declaration, raw, run, candles = _candle_inputs(tmp_path)
+    _write_candles(declaration, raw, candles)
+    payload = json.loads(declaration.read_text())
+    payload.update(updates)
+    declaration.write_text(json.dumps(payload))
+
+    assert main([str(declaration), str(raw), str(run)]) == 1
+    assert not run.exists()

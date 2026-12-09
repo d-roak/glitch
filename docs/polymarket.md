@@ -327,6 +327,24 @@ the existing separate digest of the observations consumed by the model. The
 source reference is supplied by the operator and requires independent verification
 for a historical study. Every local run remains exploratory.
 
+For a raw archived Hyperliquid one-minute candle response, pass its
+`response.json` in place of the CSV and add these two declaration fields:
+
+| Field | Required value |
+| --- | --- |
+| `input_format` | `hyperliquid_candle_snapshot_1m` |
+| `retrieved_at_ms` | Archive retrieval time from the capture manifest, as a UTC millisecond JSON integer |
+
+Use `hyperliquid_settlement_proxy` as the source and freeze the SHA-256 of
+the raw response bytes. Record the original capture reference and use the
+retrieval time from that capture. Each row must match the declared asset,
+carry interval `1m`, and be an aligned, completed candle in a contiguous
+sequence. The venue's inclusive last millisecond `T` becomes the completed
+minute boundary `T + 1`. The replay rejects candles completing after the
+declared retrieval time. Forecasts still assume historical availability at
+the minute boundary. The capture timestamp documents when the archive was
+retrieved.
+
 A historical proxy dataset run and a comparison against independently verified
 simultaneous venue books remain open. The tests use synthetic closes and
 exercise causal ordering, proxy scoring, unavailable trials and archive
