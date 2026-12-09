@@ -5,8 +5,14 @@ mod rpc;
 mod swaps;
 mod v3;
 
+use num_bigint::BigUint;
 use serde::Serialize;
 use serde_json::{Value, json};
+
+const QUOTE_COST_LABEL: &str =
+    "Quoter gas units × block base fee only. Excludes priority fee and other transaction costs.";
+const SWAP_COST_LABEL: &str =
+    "Pool token deltas. Transaction gas and a separate pool fee are unavailable.";
 
 const SELECTOR: &str = "c6a5026a";
 const MAX_RUNGS: usize = 8;
@@ -120,9 +126,10 @@ struct Quote {
     // Canonical hex quantities preserve full ABI uint256 values in JSON.
     amount_out: String,
     quoter_gas_units: String,
+    estimated_base_fee_wei: Option<String>,
 }
 
-fn reply_quote(result: &Value) -> RpcResult<Quote> {
+fn reply_quote(result: &Value, base_fee: Option<u64>) -> RpcResult<Quote> {
     let words = result
         .as_str()
         .and_then(|s| s.strip_prefix("0x"))
@@ -144,9 +151,18 @@ fn reply_quote(result: &Value) -> RpcResult<Quote> {
     if amount_out == "0x0" {
         return Err(Failure::InvalidResponse);
     }
+    let gas_word = word(192..256)?;
+    let estimated_base_fee_wei = base_fee
+        .map(|fee| -> RpcResult<String> {
+            let gas =
+                BigUint::parse_bytes(gas_word.as_bytes(), 16).ok_or(Failure::InvalidResponse)?;
+            Ok((gas * fee).to_string())
+        })
+        .transpose()?;
     Ok(Quote {
         amount_out,
-        quoter_gas_units: hex_quantity(word(192..256)?),
+        quoter_gas_units: hex_quantity(gas_word),
+        estimated_base_fee_wei,
     })
 }
 
@@ -161,6 +177,8 @@ enum Sample {
 struct QuoteBatch<'a> {
     chain_id: u64,
     block: Value,
+    block_hash: String,
+    block_base_fee_wei: Option<String>,
     source_time_ms: u64,
     samples: Vec<QuoteRow<'a>>,
     swap_logs: Vec<swaps::Batch<'a>>,
@@ -238,7 +256,12 @@ fn sample<'a>(
     venues: &[Venue<'a>],
     directions: [(&'a str, &'a str, &[u128]); 2],
 ) -> RpcResult<QuoteBatch<'a>> {
-    if venues.is_empty() || venues.len() > 8 {
+    let [(base, quote, _), (reverse_in, reverse_out, _)] = directions;
+    if venues.is_empty()
+        || venues.len() > 8
+        || !base.eq_ignore_ascii_case(reverse_out)
+        || !quote.eq_ignore_ascii_case(reverse_in)
+    {
         return Err(Failure::InvalidConfiguration);
     }
     for (input, output, sizes) in directions {
@@ -269,7 +292,13 @@ fn sample<'a>(
     let block_hash = header
         .get("hash")
         .and_then(Value::as_str)
-        .filter(|hash| swaps::valid_hash(hash));
+        .filter(|hash| swaps::valid_hash(hash))
+        .ok_or(Failure::InvalidResponse)?;
+    let call_block = json!({"blockHash": block_hash, "requireCanonical": true});
+    let base_fee = header
+        .get("baseFeePerGas")
+        .map(|value| quantity(Some(value)))
+        .transpose()?;
     let mut rows = Vec::new();
     let mut rate_limited = false;
     for venue in venues {
@@ -283,9 +312,9 @@ fn sample<'a>(
                     read(
                         rpc,
                         Read::Call,
-                        json!([{"to": venue.contract, "data": data}, block]),
+                        json!([{"to": venue.contract, "data": data}, call_block]),
                     )
-                    .and_then(|value| reply_quote(&value))
+                    .and_then(|value| reply_quote(&value, base_fee))
                 };
                 rate_limited |= result == Err(Failure::RateLimited);
                 let sample = match result {
@@ -312,7 +341,7 @@ fn sample<'a>(
         swap_logs.push(swaps::Batch {
             venue: venue.id,
             block: block.clone(),
-            block_hash: block_hash.map(str::to_owned),
+            block_hash: block_hash.to_owned(),
             source_time_ms,
             observation,
         });
@@ -320,6 +349,8 @@ fn sample<'a>(
     Ok(QuoteBatch {
         chain_id,
         block,
+        block_hash: block_hash.to_owned(),
+        block_base_fee_wei: base_fee.map(|fee| fee.to_string()),
         source_time_ms,
         samples: rows,
         swap_logs,
@@ -363,6 +394,11 @@ pub(crate) fn mock_quotes() -> crate::http::Response {
         Ok((Value::Object(mut body), v3)) => {
             body.extend([
                 ("label".into(), json!("MOCK DATA")),
+                ("cost_labels".into(), json!({
+                    "quote_gas": QUOTE_COST_LABEL,
+                    "quote_fee": "Configured fee pips are a quoter ABI argument. Mock outputs include the synthetic pool fee.",
+                    "swaps": SWAP_COST_LABEL,
+                })),
                 ("concentrated_pool".into(), v3),
                 ("live_eligible".into(), json!(false)),
                 ("pair".into(), json!("ETH/USDC")),
@@ -434,6 +470,7 @@ pub(crate) fn market_ladder(id: &str, now: i64) -> crate::Result<Value> {
                     json!({
                         "size": size.to_canonical_string(), "source_time_ms": source,
                         "bid": bid, "ask": ask, "quoter_gas_units": quote.quoter_gas_units,
+                        "estimated_base_fee_wei": quote.estimated_base_fee_wei,
                     }),
                 ));
             }
@@ -453,7 +490,9 @@ pub(crate) fn market_ladder(id: &str, now: i64) -> crate::Result<Value> {
     Ok(json!({
         "status": crate::markets::freshness(source, now), "source_time_ms": source,
         "time_basis": "block", "block": batch.block, "quotes": quotes, "failures": failures,
-        "fee": { "configured_fee_pips": fee_pips, "label": "Mock pool fee included in sampled amounts; gas units shown separately" },
+        "block_hash": batch.block_hash, "block_base_fee_wei": batch.block_base_fee_wei,
+        "fee": { "configured_fee_pips": fee_pips, "label": "Mock pool fee included in sampled amounts" },
+        "gas": { "label": QUOTE_COST_LABEL },
     }))
 }
 
@@ -483,6 +522,7 @@ pub(crate) fn market_trades(id: &str, now: i64) -> crate::Result<Value> {
     Ok(json!({
         "status": crate::markets::freshness(source, now), "source_time_ms": source,
         "time_basis": "block", "block": logs.block, "block_hash": logs.block_hash, "trades": trades,
+        "costs": { "label": SWAP_COST_LABEL },
     }))
 }
 
@@ -498,10 +538,14 @@ fn mock_rpc(request: Value) -> RpcResult<Value> {
         (Some("eth_getBlockByNumber"), [block, transactions])
             if block == "0x1500000" && transactions == false =>
         {
-            json!({"number": "0x1500000", "timestamp": "0x67748580", "hash": swaps::MOCK_BLOCK_HASH})
+            json!({"number": "0x1500000", "timestamp": "0x67748580", "hash": swaps::MOCK_BLOCK_HASH, "baseFeePerGas": "0x4a817c800"})
         }
         (Some("eth_getLogs"), [filter]) => swaps::mock_logs(filter)?,
-        (Some("eth_call"), [call, block]) if block == "0x1500000" => mock_call(call)?,
+        (Some("eth_call"), [call, block])
+            if *block == json!({"blockHash": swaps::MOCK_BLOCK_HASH, "requireCanonical": true}) =>
+        {
+            mock_call(call)?
+        }
         _ => return Err(Failure::InvalidResponse),
     };
     if result.is_null() {
