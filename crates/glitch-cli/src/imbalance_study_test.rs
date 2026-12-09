@@ -1,6 +1,6 @@
 #![allow(clippy::indexing_slicing, clippy::unwrap_used)]
 
-use glitch_lab::imbalance_study::run;
+use super::run;
 use serde_json::{Value, json};
 
 fn declaration() -> Value {

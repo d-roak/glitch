@@ -118,7 +118,8 @@ impl<'a> TrialLedger<'a> {
         self.record_result(cell, outcome, Some(series), None, at_ms)
     }
 
-    pub(crate) fn record_artifact(
+    /// Append a terminal outcome linked to an artifact already stored by the caller.
+    pub fn record_artifact(
         &mut self,
         cell: &Cell,
         outcome: TrialOutcome,
@@ -283,7 +284,8 @@ impl<'a> TrialLedger<'a> {
         })
     }
 
-    pub(crate) fn recorded_outcomes(&self) -> Result<BTreeMap<Cell, TrialOutcome>, EvidenceError> {
+    /// Return the terminal outcome of each recorded cell.
+    pub fn recorded_outcomes(&self) -> Result<BTreeMap<Cell, TrialOutcome>, EvidenceError> {
         let entries = entries(
             self.registry.records(Table::LedgerEntries)?,
             self.study.sha256(),

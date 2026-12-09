@@ -91,22 +91,6 @@ fn main() -> ExitCode {
             }
         };
     }
-    if args
-        .peek()
-        .is_some_and(|command| command == "queue-imbalance")
-    {
-        let paths: Vec<_> = args.skip(1).map(PathBuf::from).collect();
-        return match queue_imbalance(&paths) {
-            Ok(report) => {
-                println!("{report}");
-                ExitCode::SUCCESS
-            }
-            Err(error) => {
-                eprintln!("glitch-lab: {error}");
-                ExitCode::FAILURE
-            }
-        };
-    }
     if args.peek().is_some_and(|command| command == "declare") {
         let options: Vec<_> = args.skip(1).map(PathBuf::from).collect();
         return match declare_command::run(&options) {
@@ -380,30 +364,4 @@ fn maker_competition(paths: &[PathBuf]) -> Result<(), Box<dyn std::error::Error>
         _ => return Err(format!("Usage: {MAKER_USAGE}").into()),
     }
     Ok(())
-}
-
-fn queue_imbalance(paths: &[PathBuf]) -> Result<String, Box<dyn std::error::Error>> {
-    const USAGE: &str =
-        "Usage: glitch-lab queue-imbalance <plan.json> <capture> <registry.sqlite3> <artifacts>";
-    if matches!(paths, [flag] if flag == std::path::Path::new("--help") || flag == std::path::Path::new("-h"))
-    {
-        return Ok(USAGE.into());
-    }
-    let [plan, capture, registry, artifacts] = paths else {
-        return Err(USAGE.into());
-    };
-    let digest = glitch_canon::sha256_file(std::env::current_exe()?)?;
-    let at_ms = i64::try_from(
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)?
-            .as_millis(),
-    )?;
-    glitch_lab::imbalance_study::run(
-        &std::fs::read(plan)?,
-        capture,
-        registry,
-        artifacts,
-        &digest,
-        at_ms,
-    )
 }

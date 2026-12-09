@@ -2,7 +2,7 @@
 
 use std::{collections::BTreeMap, path::Path};
 
-use glitch_canon::{Strict, sha256_hex};
+use glitch_canon::{Jcs, Strict, sha256_file, sha256_hex};
 use glitch_collect::ticks::{
     imbalance::{
         GuardedArchiveReport, LogisticPlan, PermutationOutcome, evaluate_archive_with_permutation,
@@ -15,9 +15,9 @@ use glitch_store::ArtifactStore;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::{
+use glitch_lab::{
     evidence::{EvidenceError, TrialLedger, TrialOutcome},
-    study::{StudyDeclaration, canonical_json},
+    study::StudyDeclaration,
 };
 
 #[derive(Deserialize, Serialize)]
@@ -53,7 +53,7 @@ fn valid_digest(digest: &str) -> bool {
 
 /// Freeze all variants and the evaluator identity before opening the capture.
 /// A terminal result is immutable. A corrected input needs a new declaration.
-pub fn run(
+fn run(
     input: &[u8],
     capture: &Path,
     registry: &Path,
@@ -152,3 +152,35 @@ fn evaluate(capture: &Path, plan: &Plan, variant: &Variant) -> (TrialOutcome, Ev
     };
     (TrialOutcome::Failed, Evidence::Failed { reason })
 }
+
+fn canonical_json(value: &impl Serialize) -> Result<String, Box<dyn std::error::Error>> {
+    Ok(Jcs::encode(&Strict::value(&serde_json::to_vec(value)?)?)?)
+}
+
+pub(crate) fn command(
+    plan: &Path,
+    capture: &Path,
+    registry: &Path,
+    artifacts: &Path,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let digest = sha256_file(std::env::current_exe()?)?;
+    let at_ms = i64::try_from(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_millis(),
+    )?;
+    let report = run(
+        &std::fs::read(plan)?,
+        capture,
+        registry,
+        artifacts,
+        &digest,
+        at_ms,
+    )?;
+    println!("{report}");
+    Ok(())
+}
+
+#[cfg(test)]
+#[path = "imbalance_study_test.rs"]
+mod tests;
