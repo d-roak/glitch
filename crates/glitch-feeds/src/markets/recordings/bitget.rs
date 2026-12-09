@@ -226,7 +226,7 @@ fn session(instrument: &str, depth: usize) -> Session<'_> {
     Session {
         symbol,
         product,
-        depth: depth,
+        depth,
         sequence: None,
         bids: Vec::new(),
         asks: Vec::new(),
