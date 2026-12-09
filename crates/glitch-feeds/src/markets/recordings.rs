@@ -1,11 +1,11 @@
 //! Indexed replay of normalized observations, independent of transport.
 
-use std::{io::Read, path::Path};
+use std::{collections::BTreeSet, io::Read, path::Path};
 
 use glitch_num::Dec;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use super::{Book, Level, Side, Trade};
 use crate::{Result, http::Response};
@@ -58,15 +58,12 @@ impl Sources {
                 .get(venue)
                 .ok_or("unknown live venue")?
                 .instruments;
+            let mut seen = BTreeSet::new();
             if source.instruments.is_empty()
                 || source
                     .instruments
                     .iter()
-                    .enumerate()
-                    .any(|(index, symbol)| {
-                        !instruments.contains(symbol)
-                            || source.instruments[..index].contains(symbol)
-                    })
+                    .any(|symbol| !instruments.contains(symbol) || !seen.insert(symbol))
             {
                 return Err("invalid live source instrument list".into());
             }
@@ -172,14 +169,14 @@ impl Record {
         }
     }
 
-    fn view(&self, depth: usize) -> Result<Value> {
+    fn view(&self, depth: usize) -> Result<Map<String, Value>> {
         let time = self.venue_ms.unwrap_or(self.received_ms);
         let basis = if self.venue_ms.is_some() {
             "venue"
         } else {
             "receipt"
         };
-        let mut view = match &self.event {
+        let view = match &self.event {
             Event::Book { bids, asks } => {
                 let levels = |rows: &[WireLevel]| -> Result<Vec<Level>> {
                     if rows.len() > depth {
@@ -221,11 +218,16 @@ impl Record {
             }
             Event::Gap { reason } => json!({"reason": reason}),
         };
-        view["kind"] = json!(self.kind());
-        view["received_ms"] = json!(self.received_ms);
-        view["venue_ms"] = json!(self.venue_ms);
-        view["source_time_ms"] = json!(time);
-        view["time_basis"] = json!(basis);
+        let Value::Object(mut view) = view else {
+            return Err("invalid recording response".into());
+        };
+        view.extend([
+            ("kind".into(), json!(self.kind())),
+            ("received_ms".into(), json!(self.received_ms)),
+            ("venue_ms".into(), json!(self.venue_ms)),
+            ("source_time_ms".into(), json!(time)),
+            ("time_basis".into(), json!(basis)),
+        ]);
         Ok(view)
     }
 }
@@ -344,7 +346,7 @@ pub(crate) fn replay(
     query: &str,
     now: i64,
 ) -> Result<Response> {
-    let [venue, instrument] = path.split('/').collect::<Vec<_>>().as_slice() else {
+    let Some((venue, instrument)) = path.split_once('/') else {
         return Ok(crate::http::error(404, "unknown recording stream"));
     };
     if !sources.supports(venue, instrument) {
@@ -420,9 +422,9 @@ pub(crate) fn replay(
                 ));
             }
             let mut view = serde_json::from_slice::<Record>(&payload)?.view(100)?;
-            view["cursor"] = json!(id);
-            view["window_ms"] = json!(window);
-            events.push(view);
+            view.insert("cursor".into(), json!(id));
+            view.insert("window_ms".into(), json!(window));
+            events.push(Value::Object(view));
         }
     }
     Ok((

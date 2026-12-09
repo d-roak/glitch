@@ -797,11 +797,11 @@ impl Api {
             let freshness = self.freshness(feed, now, archive.as_ref(), &windows)?;
             feeds.extend(health_entry(&feed.id, &freshness));
         }
-        let mut health = json!({"feeds": feeds});
-        if !self.mock && self.live_sources.is_some() {
-            health["live_venues"] = self.live_venues();
-        }
-        Ok(health)
+        Ok(if !self.mock && self.live_sources.is_some() {
+            json!({"feeds": feeds, "live_venues": self.live_venues()})
+        } else {
+            json!({"feeds": feeds})
+        })
     }
 
     fn freshness(
@@ -1246,7 +1246,7 @@ mod tests {
         };
         let request = |api: &Api, method, path| {
             api.respond(
-                &format!("{method} {path} HTTP/1.1\r\nHost: localhost"),
+                &format!("{method} {path} HTTP/1.1\r\nHost: localhost\r\nOrigin: http://localhost"),
                 &[],
                 "localhost",
             )
