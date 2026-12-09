@@ -121,6 +121,7 @@ allow = ["Unicode-3.0"]
 multiple-versions = "deny"
 wildcards = "deny"
 skip = [
+    { crate = "base64@0.22.1", reason = "The WebSocket transport requires base64 0.22 for its HTTP upgrade" },
     { crate = "syn@2.0.119", reason = "Android JNI macro dependencies" },
     { crate = "rand_core@0.9.5", reason = "rand_chacha 0.9 requires rand_core 0.9 for deterministic statistics" },
 ]

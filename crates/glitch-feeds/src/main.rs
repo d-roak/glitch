@@ -39,7 +39,7 @@ use rusqlite::Connection;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
-const USAGE: &str = "usage: glitch-feeds recordings-import LIVE_SOURCES.toml ARCHIVE_ROOT VENUE INSTRUMENT [--hyperliquid-wire] < events.ndjson\n       glitch-feeds recordings-import-binance LIVE_SOURCES.toml ARCHIVE_ROOT INSTRUMENT < capture.ndjson\n       glitch-feeds recordings-import-coinbase LIVE_SOURCES.toml ARCHIVE_ROOT INSTRUMENT < frames.ndjson\n       glitch-feeds recordings-import-bitget LIVE_SOURCES.toml ARCHIVE_ROOT INSTRUMENT < frames.ndjson\n       glitch-feeds evm-rpc-check CONFIG.toml\n       glitch-feeds evm-pamm-sample RPC.toml LADDER.toml\n       glitch-feeds serve REGISTRY ARCHIVE_ROOT JOBS.sqlite3 [BIND] [WORKERS] [MIN_FREE_BYTES] [--allowed-host HOST]... [--web-dir DIR] [--live-sources FILE] [--allow-wildcard --proxy-token-file FILE] [--research-registry FILE | --mock]";
+const USAGE: &str = "usage: glitch-feeds recordings-import LIVE_SOURCES.toml ARCHIVE_ROOT VENUE INSTRUMENT [--hyperliquid-wire] < events.ndjson\n       glitch-feeds recordings-import-binance LIVE_SOURCES.toml ARCHIVE_ROOT INSTRUMENT < capture.ndjson\n       glitch-feeds recordings-import-coinbase LIVE_SOURCES.toml ARCHIVE_ROOT INSTRUMENT < frames.ndjson\n       glitch-feeds recordings-import-bitget LIVE_SOURCES.toml ARCHIVE_ROOT INSTRUMENT < frames.ndjson\n       glitch-feeds recordings-capture-bitget LIVE_SOURCES.toml ARCHIVE_ROOT INSTRUMENT SECONDS\n       glitch-feeds evm-rpc-check CONFIG.toml\n       glitch-feeds evm-pamm-sample RPC.toml LADDER.toml\n       glitch-feeds serve REGISTRY ARCHIVE_ROOT JOBS.sqlite3 [BIND] [WORKERS] [MIN_FREE_BYTES] [--allowed-host HOST]... [--web-dir DIR] [--live-sources FILE] [--allow-wildcard --proxy-token-file FILE] [--research-registry FILE | --mock]";
 
 struct ServeOptions {
     bind: SocketAddr,
@@ -211,6 +211,25 @@ fn main() -> Result<()> {
                 std::io::stdin().lock(),
             )?;
             println!("{count} Bitget records imported");
+            return Ok(());
+        }
+        Some("recordings-capture-bitget") => {
+            let config = args.next().ok_or(USAGE)?;
+            let root = args.next().ok_or(USAGE)?;
+            let instrument = args.next().ok_or(USAGE)?;
+            let seconds = args.next().ok_or(USAGE)?.parse()?;
+            if args.next().is_some() {
+                return Err(USAGE.into());
+            }
+            let sources = Sources::load(Some(Path::new(&config)))?;
+            let health =
+                recordings::bitget::live::record(Path::new(&root), &sources, &instrument, seconds)?;
+            println!("{}", serde_json::to_string(&health)?);
+            if !health.completed() {
+                return Err(
+                    "Bitget capture ended without usable completion; see capture status".into(),
+                );
+            }
             return Ok(());
         }
         Some("evm-rpc-check") => {

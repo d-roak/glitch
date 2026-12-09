@@ -77,10 +77,43 @@ or one-sided books, legacy trade snapshots and sequence resets. Bitget
 removed the v3 checksum field in May 2026. Sequence continuity is the
 documented integrity check.
 
-This command reads local input only. Bitget's real mode has no collector
-and remains disabled by default.
+This command reads local input only and works with collection disabled.
 
 [Bitget v3 protocol references](../../data-feeds.md#bitget-v3-protocol-references)
+
+## Capture Bitget public WebSocket data
+
+Set `real = true` in `[venues.bitget]` in a local copy of the source
+configuration. Use an existing real archive directory and choose one
+configured spot or USDT perpetual instrument per run. Collection is disabled
+in the checked-in configuration.
+
+```sh
+glitch-feeds recordings-capture-bitget LIVE_SOURCES.toml ARCHIVE_ROOT BTCUSDT-PERP 120
+```
+
+The command accepts 1–300 seconds and closes the socket and flushes data on
+expiry, Ctrl-C or SIGTERM. It uses Bitget's fixed public TLS endpoint and
+sends one subscription request for `books` and `publicTrade` per connection.
+Each run is limited to eight connection attempts, with exponential backoff
+and jitter between attempts. For HTTP 429 or 451 the command reports
+`blocked` with the HTTP reason and exits immediately. Run one collector per
+archive instrument.
+
+The collector sends a text ping every 30 seconds. A missing pong after
+five seconds or 45 seconds without a valid book triggers a stale gap. A
+disconnect or rejected update also writes a gap. Each reconnect starts with
+an empty book and requires a fresh snapshot before applying diffs. The
+collector uses the same decimal and sequence validation as the importer.
+It reads frames serially, caps frames and assembled messages at 256 KiB,
+and flushes the bounded archive batch every second or when full. Socket
+backpressure slows reads. Oversized messages trigger a gap and resubscription.
+
+Replay uses the existing recording endpoint and configured top depth, age
+and logical payload caps. The command's final JSON includes record counts,
+last observation time, receipt-minus-venue time, gaps and reconnects.
+Dashboard health still describes the server's collector availability.
+The standalone capture command does not start with the server or in mock mode.
 
 ## Live sources
 
