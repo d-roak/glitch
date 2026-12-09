@@ -398,11 +398,15 @@ mod tests {
     fn capture_rejects_bad_identity_order_and_abi() -> Result<()> {
         let row = || snapshot(20, START, 2_500_000_000_000);
         let mut wrong_chain = capture(vec![row()]);
-        wrong_chain["chain_id"] = json!(10);
+        *wrong_chain
+            .get_mut("chain_id")
+            .ok_or("missing chain field")? = json!(10);
         let mut wrong_pool = capture(vec![row()]);
-        wrong_pool["contract"] = json!("0x00");
+        *wrong_pool.get_mut("contract").ok_or("missing pool field")? = json!("0x00");
         let mut invalid_abi = row();
-        invalid_abi["get_reserves_result"] =
+        *invalid_abi
+            .get_mut("get_reserves_result")
+            .ok_or("missing reserves field")? =
             json!(format!("0x{1:064x}{1:064x}{0:064x}", 1_u64 << 32, 1));
         for invalid in [
             wrong_chain,
