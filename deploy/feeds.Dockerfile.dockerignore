@@ -15,6 +15,7 @@ web/node_modules/
 web/dist/
 web/.env*
 !config/
+!config/live-sources.toml
 !config/data-feeds.toml
 !config/companies.toml
 !config/live-sources.toml
@@ -27,6 +28,7 @@ web/.env*
 !.github/workflows/
 !.github/workflows/ci.yml
 !deploy/
+!deploy/recordings-import.sh
 !deploy/feeds-entrypoint.sh
 !deploy/check-feeds-container.sh
 !deploy/terminal/

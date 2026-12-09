@@ -114,3 +114,5 @@ backtest through the proxy, stops the runner to verify that backtests fail
 closed, and starts it again to verify recovery. The fixture uses plain HTTP
 with no published ports. The operator's HTTPS and client authentication
 configuration is specific to the deployment.
+
+See [offline market recording imports](recordings-container.md) for the optional recording archive overlay.
