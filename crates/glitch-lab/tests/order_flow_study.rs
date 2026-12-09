@@ -340,7 +340,8 @@ fn fixed_features_keep_invalid_and_missing_inputs_distinct() {
 }
 
 #[test]
-fn forecast_rows_pair_on_the_frozen_schedule_and_keep_unavailable_decisions() {
+fn forecast_rows_pair_on_the_frozen_schedule_and_keep_unavailable_decisions() -> Result<(), String>
+{
     use glitch_data::tick::order_flow::OrderFlow;
     use glitch_lab::study::{
         OrderFlowForecastError, OrderFlowForecastInput, OrderFlowForecastSlot, OrderFlowInput,
@@ -409,7 +410,7 @@ fn forecast_rows_pair_on_the_frozen_schedule_and_keep_unavailable_decisions() {
         OrderFlowForecastSlot::MissingTarget,
     ] = first.as_slice()
     else {
-        panic!("unexpected held-out census: {first:?}");
+        return Err(format!("unexpected held-out census: {first:?}"));
     };
     assert_eq!(row.forecast.label_source, LabelSource::HyperliquidProxy);
     assert_eq!(row.forecast.decision_at_ms, 1300000);
@@ -439,7 +440,10 @@ fn forecast_rows_pair_on_the_frozen_schedule_and_keep_unavailable_decisions() {
     paired.queue_probe.as_mut().unwrap().call = None;
     let valid_target = paired.target.clone().unwrap();
     let mut unknown_field = serde_json::to_value(&valid_target).unwrap();
-    unknown_field["extra"] = true.into();
+    unknown_field
+        .as_object_mut()
+        .unwrap()
+        .insert("extra".into(), true.into());
     assert!(serde_json::from_value::<OrderFlowTarget>(unknown_field).is_err());
     for target in [
         OrderFlowTarget {
@@ -459,7 +463,7 @@ fn forecast_rows_pair_on_the_frozen_schedule_and_keep_unavailable_decisions() {
             ..valid_target.clone()
         },
         OrderFlowTarget {
-            executable_baseline: f64::NAN,
+            executable_baseline: "NaN".parse().unwrap(),
             ..valid_target.clone()
         },
     ] {
@@ -492,4 +496,5 @@ fn forecast_rows_pair_on_the_frozen_schedule_and_keep_unavailable_decisions() {
         folds.first().unwrap().rows.as_ref().unwrap().first().unwrap(),
         OrderFlowForecastSlot::Paired(row) if row.queue_call.is_none()
     ));
+    Ok(())
 }
