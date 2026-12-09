@@ -158,12 +158,21 @@ fn http_uses_shared_access_checks_and_disables_market_sources_outside_mock() -> 
         markets: None,
     };
     let get = "GET /api/markets HTTP/1.1\r\nHost: localhost";
+    let (status, catalog) = api.respond(get, b"", "localhost");
+    assert_eq!(status, 200);
+    assert_eq!(catalog["mock"], false);
+    assert_eq!(catalog["status"], "not_supported");
+    assert!(catalog["markets"].as_array().is_some_and(|pairs| {
+        !pairs.is_empty() && pairs.iter().all(|pair| pair["class"] == "rwa")
+    }));
     assert_eq!(
-        api.respond(get, b"", "localhost"),
-        (
-            200,
-            json!({"markets": [], "mock": false, "status": "not_supported"})
+        api.respond(
+            "GET /api/markets/BTC-USD/quotes HTTP/1.1\r\nHost: localhost",
+            b"",
+            "localhost",
         )
+        .0,
+        404
     );
     api.mock = true;
     api.markets = Some(mock()?);

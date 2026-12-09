@@ -75,13 +75,13 @@ impl WebBundle {
                     .bytes()
                     .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
         });
-        let market =
-            clean
-                .strip_prefix("/data/markets/")
-                .is_some_and(|tail| match tail.split_once('/') {
-                    Some((pair, venue)) => market_segment(pair) && market_segment(venue),
-                    None => market_segment(tail),
-                });
+        let market = clean
+            .strip_prefix("/markets/")
+            .or_else(|| clean.strip_prefix("/data/markets/"))
+            .is_some_and(|tail| match tail.split_once('/') {
+                Some((pair, venue)) => market_segment(pair) && market_segment(venue),
+                None => market_segment(tail),
+            });
         let old_lab = clean
             .strip_prefix("/studies")
             .filter(|tail| tail.starts_with('/'))
@@ -115,6 +115,7 @@ impl WebBundle {
                 | "/data/archive"
                 | "/data/jobs"
                 | "/data/quality"
+                | "/markets"
                 | "/data/markets"
                 | "/feeds"
                 | "/archive"
@@ -331,6 +332,11 @@ mod tests {
             "/data/archive/btc-1m",
             "/data/jobs",
             "/data/quality",
+            "/markets",
+            "/markets/news",
+            "/markets/companies",
+            "/markets/ETH-USDC",
+            "/markets/ETH-USDC/amm.v1/",
             "/data/markets",
             "/data/markets/ETH-USDC",
             "/data/markets/ETH-USDC/amm.v1/",
@@ -349,6 +355,9 @@ mod tests {
             "/system//",
             "/api/system/containers",
             "/data/other",
+            "/markets//venue",
+            "/markets/ETH-USDC/%2e%2e",
+            "/markets/ETH-USDC/venue/extra",
             "/data/markets//venue",
             "/data/markets/ETH-USDC/%2e%2e",
             "/data/markets/ETH-USDC/venue/extra",

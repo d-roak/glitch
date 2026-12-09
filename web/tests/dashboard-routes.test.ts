@@ -13,9 +13,13 @@ test("legacy links open their new navigation context", () => {
     ["/series-quality", "/data/quality"],
     ["/system/logs", "/containers"],
     ["/system/terminal", "/containers"],
+    ["/data/markets", "/markets"],
+    ["/data/markets/ETH-USDC/", "/markets/ETH-USDC"],
+    ["/data/markets/ETH-USDC/amm.v1", "/markets/ETH-USDC/amm.v1"],
     ["/data", "/data/feeds"],
     ["//", "/strategies"],
   ]) assert.equal(canonicalDashboardLocation(old, ""), target)
+  assert.equal(canonicalDashboardLocation("/data/markets/BTC-USD", "?window=5m"), "/markets/BTC-USD?window=5m")
   assert.equal(canonicalDashboardLocation("/archive/btc-1m", "?period=2024-02"),
     "/data/archive/btc-1m?period=2024-02")
 })

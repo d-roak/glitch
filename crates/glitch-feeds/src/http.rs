@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 
 use crate::{
     Period, Queue, Registry, Result, coinbase,
-    coverage::{ArchiveCoverage, Buckets, Feed, FetcherName, valid_id},
+    coverage::{ArchiveCoverage, AssetClass, Buckets, Feed, FetcherName, valid_id},
     freshness::{FetchedWindow, Freshness, calculate, history},
     queue::{Cancel, Job, Noop},
     user_feeds::{self, Create, CreateRequest, Edit, Mutation},
@@ -219,7 +219,7 @@ impl Api {
             if header.method != "GET" || !body.is_empty() {
                 return error(405, "market routes are read-only");
             }
-            return match &self.markets {
+            let response = match &self.markets {
                 Some(markets) => internal(now_ms().and_then(|now| markets.route(path, query, now))),
                 None if path == "/api/markets" && query.is_empty() => (
                     200,
@@ -227,6 +227,10 @@ impl Api {
                 ),
                 None => error(404, "market data source is not enabled"),
             };
+            if path == "/api/markets" && query.is_empty() && !self.mock {
+                return internal(crate::markets::with_rwa_archives(self, response));
+            }
+            return response;
         }
         if research_path(path) {
             if matches!(header.method, "POST" | "PUT")
@@ -504,7 +508,7 @@ impl Api {
             .registry
             .0
             .values()
-            .filter(|feed| feed.keep_fresh.is_some())
+            .filter(|feed| feed.keep_fresh.is_some() || feed.asset_class == AssetClass::Rwa)
             .map(|feed| (feed, None))
             .chain(users.iter().map(|user| (&user.feed, Some(user.enabled))));
         let now = now_ms()?;
@@ -1056,7 +1060,7 @@ fn dispatch(
     body: &[u8],
     access: &Access,
     bundle: Option<&WebBundle>,
-    output: impl Write,
+    mut output: impl Write,
 ) -> io::Result<()> {
     if !access.authorizes(header) {
         return reply(output, error(403, "request not authorized"));
@@ -1066,6 +1070,16 @@ fn dispatch(
         && body.is_empty()
         && let Some(file) = bundle.and_then(|bundle| bundle.get(path))
     {
+        let clean = path.trim_end_matches('/');
+        if (clean == "/data/markets" || clean.starts_with("/data/markets/"))
+            && header.target.bytes().all(|byte| byte.is_ascii_graphic())
+        {
+            let destination = header.target.strip_prefix("/data").unwrap_or(header.target);
+            return write!(
+                output,
+                "HTTP/1.1 308 Permanent Redirect\r\nLocation: {destination}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            );
+        }
         return file.write_response(output);
     }
     reply(output, api.route(header, body))
@@ -1099,6 +1113,54 @@ fn reply(mut output: impl Write, (code, body): Response) -> io::Result<()> {
 mod tests {
     use super::*;
     use crate::freshness::Policy;
+
+    #[test]
+    fn rwa_registry_is_visible_without_live_market_sources() -> Result<()> {
+        let api = Api {
+            registry: Registry::parse(include_str!("../../../config/data-feeds.toml"))?,
+            root: PathBuf::new(),
+            queue: Queue::new(rusqlite::Connection::open_in_memory()?)?,
+            min_free_bytes: 0,
+            markets: None,
+            mock: false,
+        };
+        let request = |target| {
+            api.respond(
+                &format!("GET {target} HTTP/1.1\r\nHost: localhost"),
+                &[],
+                "localhost",
+            )
+        };
+        let (status, feed) = request("/api/feeds/hl-xyz-gold-1h");
+        assert_eq!(status, 200);
+        assert_eq!(
+            feed.pointer("/feed/class").and_then(Value::as_str),
+            Some("rwa")
+        );
+        let (status, archive) = request("/api/datasets/hl-xyz-gold-1h?period=2026-03");
+        assert_eq!(status, 200);
+        assert_eq!(
+            archive.pointer("/feed/class").and_then(Value::as_str),
+            Some("rwa")
+        );
+        let (status, catalog) = request("/api/markets");
+        assert_eq!(status, 200);
+        let gold = catalog
+            .get("markets")
+            .and_then(Value::as_array)
+            .and_then(|rows| {
+                rows.iter()
+                    .find(|row| row.get("pair").and_then(Value::as_str) == Some("xyz-GOLD-USD"))
+            })
+            .ok_or("missing gold registry market")?;
+        assert_eq!(gold.get("class").and_then(Value::as_str), Some("rwa"));
+        assert_eq!(
+            gold.pointer("/venues/0/archives"),
+            Some(&json!(["hl-xyz-gold-1h", "hl-xyz-gold-5m"]))
+        );
+        assert_eq!(request("/api/markets/xyz-GOLD-USD/quotes").0, 404);
+        Ok(())
+    }
 
     #[test]
     fn health_includes_only_affected_feeds_and_age() {
@@ -1278,9 +1340,11 @@ mod serving_tests {
             "/studies/",
             "/run/1",
             "/data/quality",
-            "/data/markets",
-            "/data/markets/ETH-USDC",
-            "/data/markets/ETH-USDC/hyperliquid",
+            "/markets",
+            "/markets/news",
+            "/markets/companies",
+            "/markets/ETH-USDC",
+            "/markets/ETH-USDC/hyperliquid",
             "/containers/glitch-feeds/logs",
             "/containers/glitch-feeds/terminal",
         ] {
@@ -1288,6 +1352,21 @@ mod serving_tests {
             assert!(strategy.starts_with("HTTP/1.1 200"), "{target}");
             assert!(strategy.contains("script-src 'self'"));
             assert!(strategy.ends_with("\r\n\r\ndashboard"));
+        }
+        for (old, destination) in [
+            ("/data/markets", "/markets"),
+            (
+                "/data/markets/ETH-USDC?window=5m",
+                "/markets/ETH-USDC?window=5m",
+            ),
+            (
+                "/data/markets/ETH-USDC/hyperliquid",
+                "/markets/ETH-USDC/hyperliquid",
+            ),
+        ] {
+            let response = request(old, "glitch.droak.sh")?;
+            assert!(response.starts_with("HTTP/1.1 308"));
+            assert!(response.contains(&format!("Location: {destination}\r\n")));
         }
         let asset = request("/assets/app-B4A1Cd23.js", "glitch.droak.sh")?;
         assert!(asset.contains("Content-Type: text/javascript"));
