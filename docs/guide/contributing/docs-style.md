@@ -12,7 +12,7 @@ order: 101
 4. Verify each statement against the code on main and run every example. Document shipped behavior and record any in-flight dependencies in the pull request.
 5. Define each shared term once in the glossary and reuse it consistently. Explain decisions in plain language and use small worked examples, lists or tables.
 
-Keep research records in their existing locations. Keep the guide crypto-first. Cover real-world assets on crypto venues as market data. Guide examples are for research and paper workflows. State their limits and omit advice, profit claims, or performance claims.
+Link to existing records with a relative path, such as the [documentation archive index](../../README.md). Guide links to archive pages open the source record in the repository. Keep research records in their existing locations. Keep the guide crypto-first. Cover real-world assets on crypto venues as market data. Guide examples are for research and paper workflows. State their limits and omit advice, profit claims, or performance claims.
 
 Use placeholders, `example.net`, or documentation IP ranges. Omit private infrastructure details, credentials, and comparisons to other products. CI checks the guide against a separate content policy.
 

@@ -15,8 +15,8 @@ web/.env*
 !config/data-feeds.toml
 !config/companies.toml
 !docs/
-!docs/guide/
-!docs/guide/**
+!docs/**/
+!docs/**/*.md
 !.github/
 !.github/docs-content.json
 !deploy/

@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto"
 import { execFile } from "node:child_process"
 import { isIP } from "node:net"
-import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises"
+import { mkdir, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises"
 import { dirname, join, normalize } from "node:path/posix"
 import { fileURLToPath } from "node:url"
 import { promisify } from "node:util"
@@ -9,6 +9,7 @@ import MarkdownIt from "markdown-it"
 import { parse } from "yaml"
 
 const guide = fileURLToPath(new URL("../../docs/guide/", import.meta.url))
+const archive = fileURLToPath(new URL("../../docs/", import.meta.url))
 const output = new URL("../dist/docs/", import.meta.url)
 const policy = JSON.parse(await readFile(new URL("../../.github/docs-content.json", import.meta.url), "utf8"))
 const patterns = Object.entries(policy.patterns).map(([label, pattern]) => [label, new RegExp(pattern, "im")])
@@ -64,21 +65,41 @@ async function collect(directory = "") {
     requireRule(Number.isSafeInteger(meta.order) && meta.order >= 0, path, "order must be a nonnegative integer")
     const body = front[2].trim()
     const tokens = md.parse(body, {})
-    const anchors = new Set()
-    tokens.forEach((token, index) => {
-      if (token.type !== "heading_open") return
-      const heading = tokens[index + 1].children.map(child => child.content).join("")
-      const slug = heading.toLowerCase().replace(/[^\p{L}\p{N}\s-]/gu, "").trim().replace(/\s+/g, "-") || "section"
-      let anchor = slug
-      for (let suffix = 2; anchors.has(anchor); suffix++) anchor = `${slug}-${suffix}`
-      anchors.add(anchor)
-      token.attrSet("id", anchor)
-    })
+    const anchors = headingAnchors(tokens)
     pages.set(path, { ...meta, path, body, tokens, anchors, url: `/docs/${path.replace(/\.md$/, ".html")}` })
   }
 }
 
-function validateLinks(page, tokens) {
+function headingAnchors(tokens) {
+  const anchors = new Set()
+  tokens.forEach((token, index) => {
+    if (token.type !== "heading_open") return
+    const heading = tokens[index + 1].children.map(child => child.content).join("")
+    const slug = heading.toLowerCase().replace(/[^\p{L}\p{N}\s-]/gu, "").trim().replace(/\s+/g, "-") || "section"
+    let anchor = slug
+    for (let suffix = 1; anchors.has(anchor); suffix++) anchor = `${slug}-${suffix}`
+    anchors.add(anchor)
+    token.attrSet("id", anchor)
+  })
+  return anchors
+}
+
+async function archivePage(path) {
+  if (!path.startsWith("../") || !path.endsWith(".md")) return
+  const candidate = join(guide, path)
+  if (!candidate.startsWith(archive) || candidate.startsWith(guide)) return
+  try {
+    if (await realpath(candidate) !== candidate) return
+    const source = await readFile(candidate, "utf8")
+    const anchors = headingAnchors(md.parse(source, {}))
+    const file = candidate.slice(archive.length).split("/").map(encodeURIComponent).join("/")
+    return { url: `https://github.com/ziku-io/glitch/blob/main/docs/${file}`, anchors }
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error
+  }
+}
+
+async function validateLinks(page, tokens) {
   for (const token of tokens) {
     if (token.type === "image") throw new Error(`${page.path}: use text or tables in the guide`)
     if (token.type === "link_open") {
@@ -86,12 +107,13 @@ function validateLinks(page, tokens) {
       requireRule(!/^(?:\/|[\w+.-]+:)|[\\?]/.test(href) && [...href].every(char => char.charCodeAt(0) >= 32),
         page.path, "links must be relative")
       const [file, fragment, extra] = href.split("#")
-      const target = file ? pages.get(normalize(join(dirname(page.path), file))) : page
+      const path = normalize(join(dirname(page.path), file))
+      const target = file ? pages.get(path) ?? await archivePage(path) : page
       requireRule(target && extra === undefined && (!fragment || target.anchors.has(fragment)),
         page.path, `unresolved link ${href}`)
       token.attrSet("href", target.url + (fragment ? `#${encodeURIComponent(fragment)}` : ""))
     }
-    if (token.children) validateLinks(page, token.children)
+    if (token.children) await validateLinks(page, token.children)
   }
 }
 
@@ -141,7 +163,7 @@ async function emit(name, content) {
 await collect()
 const ordered = [...pages.values()].sort((a, b) => a.order - b.order || (a.path < b.path ? -1 : 1))
 for (const page of ordered) {
-  validateLinks(page, page.tokens)
+  await validateLinks(page, page.tokens)
   await checkExamples(page)
 }
 await rm(output, { force: true, recursive: true })

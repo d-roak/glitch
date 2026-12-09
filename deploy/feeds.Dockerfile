@@ -25,7 +25,7 @@ RUN npm install --global pnpm@12.26.0 \
     && pnpm install --frozen-lockfile --ignore-scripts
 COPY web ./
 RUN pnpm run build
-COPY docs/guide /src/docs/guide
+COPY docs /src/docs
 COPY .github/docs-content.json /src/.github/docs-content.json
 RUN --network=none pnpm run docs:build
 

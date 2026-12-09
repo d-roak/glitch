@@ -15,6 +15,7 @@ test("guide build emits static pages and rejects invalid contributions", async t
     mkdir(fixture(".github")),
     mkdir(fixture("docs/guide"), { recursive: true }),
   ])
+  await writeFile(fixture("docs/record.md"), "# Historical record\n")
   await symlink(fileURLToPath(new URL("../node_modules", import.meta.url)), fixture("web/node_modules"))
   await cp(new URL("../../.github/docs-content.json", import.meta.url), fixture(".github/docs-content.json"))
   const front = "---\ntitle: Guide\ndescription: A checked guide.\norder: 0\n---\n\n"
@@ -22,10 +23,11 @@ test("guide build emits static pages and rejects invalid contributions", async t
     await writeFile(fixture("docs/guide/index.md"), source)
     return spawnSync(process.execPath, [fixture("web/docs/build.mjs")], { encoding: "utf8", timeout: 10_000 })
   }
-  const clean = await build(front + "## Detail\n\n[Jump](#detail)\n\n```js # check\nassert.ok(mock)\n```\n")
+  const clean = await build(front + "## Detail\n\n[Jump](#detail)\n\n[Archive](../record.md#historical-record)\n\n```js # check\nassert.ok(mock)\n```\n")
   assert.equal(clean.status, 0, clean.stderr)
   const html = await readFile(fixture("web/dist/docs/index.html"), "utf8")
   assert.match(html, /href="\/docs\/index\.html#detail"/)
+  assert.match(html, /blob\/main\/docs\/record\.md#historical-record/)
   assert.match(html, /<script src="\/docs\/search\.js" defer>/)
   assert.match(await readFile(fixture("web/dist/docs/llms.txt"), "utf8"), /\[Guide\]\(\/docs\/index\.html\): A checked guide\./)
   assert.match(await readFile(fixture("web/dist/docs/llms-full.txt"), "utf8"), /## Detail/)
