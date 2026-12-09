@@ -10,7 +10,7 @@ Open **Run log** on a failed trial before retrying. Keep the failed trial in the
 record. The checks below point to the repository's mock tests and deployment
 configuration.
 
-| Symptom | Cause and fix | Reproduction |
+| Symptom | Cause and fix | Verification |
 | --- | --- | --- |
 | **No hourly archives with coverage** | The filter excludes the feed, or the archive lacks a published range with at least two consecutive hours. Clear the asset-class filter and wait for an hourly archive sync to publish coverage. | The [archive catalog implementation](../../crates/glitch-feeds/src/backtests/archives.rs) omits feeds with empty coverage. |
 | **Unknown hourly candle archive** | The selected feed is unavailable for hourly replay. Reload **Backtests** and choose a feed from **Hourly candle feed**. | The [backtest lifecycle test](../../crates/glitch-feeds/src/backtests.rs) submits a five-minute feed and receives 404. |

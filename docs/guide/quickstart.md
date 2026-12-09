@@ -7,8 +7,12 @@ order: 2
 # Quickstart
 
 Allow about five minutes for a first run once dependencies or containers are
-ready. A cold build takes additional time. Clone this repository and work from
-the checkout root.
+ready. A cold build takes additional time.
+
+```sh
+git clone --depth 1 https://github.com/ziku-io/glitch.git
+cd glitch
+```
 
 ## Dashboard
 
@@ -37,7 +41,7 @@ run this offline replay over four mock hourly candles. It uses a fixed signal
 vector so the entry, exit, and fees can be checked by hand.
 
 ```sh
-uv run --locked --no-dev --with glitch python - <<'PY'
+uv run --locked --no-dev --package glitch python - <<'PY'
 import json
 from decimal import Decimal
 from glitch.engine import replay_hourly
