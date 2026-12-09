@@ -86,6 +86,4 @@ restart from a fresh snapshot. Depth output is capped at 100 levels per side.
 Input payloads are limited to 1 MiB and the reconstructed book holds at most
 10,000 levels per side.
 
-- [Spot diff depth and snapshot procedure](https://github.com/binance/binance-spot-api-docs/blob/master/web-socket-streams.md#how-to-manage-a-local-order-book-correctly)
-- [USD-M diff depth and snapshot procedure](https://developers.binance.com/docs/derivatives/usds-margined-futures/websocket-market-streams/How-to-manage-a-local-order-book-correctly)
-- [Binance Terms of Use](https://www.binance.com/en/about-legal/terms)
+[Protocol references](../../data-feeds/binance.md#websocket-depth)

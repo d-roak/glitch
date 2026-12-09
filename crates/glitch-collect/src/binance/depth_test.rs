@@ -69,7 +69,7 @@ fn rejects_crosses_bad_input_clock_reversal_and_oversized_messages() {
 #[test]
 fn full_snapshot_cannot_certify_levels_beyond_its_boundary() {
     let mut book = Depth::new(Market::UsdM, "BTCUSDT", 2).unwrap();
-    let bids: Vec<_> = (1..=1000)
+    let bids: Vec<_> = (2..=1001)
         .rev()
         .map(|price| [price.to_string(), "1".into()])
         .collect();
@@ -78,7 +78,7 @@ fn full_snapshot_cannot_certify_levels_beyond_its_boundary() {
             .to_string();
     book.snapshot(snapshot.as_bytes(), FUTURES_BRIDGE).unwrap();
     book.apply(FUTURES_BRIDGE, 2001).unwrap();
-    let mut removals: Vec<_> = (2..=1000)
+    let mut removals: Vec<_> = (3..=1001)
         .map(|price| [price.to_string(), "0".into()])
         .collect();
     removals.push(["1".into(), "1".into()]);
