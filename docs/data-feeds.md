@@ -401,3 +401,46 @@ redirect. The real catalog lists registered Hyperliquid xyz RWA markets with
 links to their archive datasets, even when live providers are disabled. Those
 archive entries do not supply streaming market data. The offline mock market
 catalog contains crypto pairs only.
+
+## Operator EVM RPC check
+
+The feeds server keeps AMM and pAMM market routes on offline fixtures. To
+verify an operator-selected EVM endpoint separately, create a local TOML file
+and run the explicit read-only check.
+
+```toml
+chain_id = 1
+endpoint = "https://rpc.example.com/ethereum"
+contracts = ["0x0000000000000000000000000000000000000001"]
+```
+
+```sh
+glitch-feeds evm-rpc-check /path/to/evm-rpc.toml
+```
+
+Replace the placeholder endpoint and contract with operator-verified values.
+Use the numeric EVM chain ID and list each permitted pool, quoter or log
+emitter address. There is no default configuration. Keep the file outside
+version control and restrict its permissions if the provider URL contains a
+path or query credential. The check verifies the reported chain ID, fetches a
+block number and checks that the returned header has that number. It prints
+only chain ID, block number and source time. It does not call any contract.
+
+The shared transport accepts only `eth_chainId`, `eth_blockNumber`,
+`eth_getBlockByNumber` without expanded transactions, `eth_call` with
+calldata and a numeric block, and `eth_getLogs` for one configured contract,
+block hash and event topic. A quote batch reads the height once and pins
+each quote to that height. When the header supplies a valid hash, the
+sampler uses that hash to pin the corresponding log read. The check and
+sampler trust the operator's provider for the contents of the returned
+chain data.
+
+The client uses HTTPS with certificate validation and does not follow
+redirects or use proxy settings. It rejects nonpublic IP literals and DNS
+answers, including mixed public and private answers, and passes only the
+validated addresses to the connector. All transport instances in the
+process serialize requests with at least 250 ms between starts. Each
+request has a five-second network deadline and a 1 MiB response cap. The
+first HTTP 429 stops further reads on that client instance without retrying.
+RPC diagnostics use fixed error categories and omit the URL and provider
+error text.

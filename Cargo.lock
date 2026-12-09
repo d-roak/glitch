@@ -583,10 +583,12 @@ dependencies = [
  "glitch-store",
  "glitch-web",
  "num-bigint",
+ "reqwest",
  "rusqlite",
  "serde",
  "serde_json",
  "tempfile",
+ "tokio",
  "toml",
  "url",
 ]
