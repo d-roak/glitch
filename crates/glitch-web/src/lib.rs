@@ -22,7 +22,7 @@ impl WebBundle {
         let mut files = BTreeMap::new();
         load_assets(root, "", &mut files)?;
         for prefix in ["assets/", "docs/"] {
-            let directory = root.join(prefix);
+            let directory = root.join(prefix.trim_end_matches('/'));
             match fs::symlink_metadata(&directory) {
                 Ok(metadata) if metadata.is_dir() => load_assets(&directory, prefix, &mut files)?,
                 Ok(_) => {}
