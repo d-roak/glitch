@@ -25,8 +25,9 @@ fn words(data: &str, count: usize) -> Result<Vec<BigUint>> {
     if data.len() != 64 * count || !data.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return Err("invalid ABI word length or digits".into());
     }
-    data.as_bytes()
-        .chunks_exact(64)
+    let (words, _) = data.as_bytes().as_chunks::<64>();
+    words
+        .iter()
         .map(|word| BigUint::parse_bytes(word, 16).ok_or_else(|| "invalid ABI word".into()))
         .collect()
 }
