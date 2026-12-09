@@ -55,8 +55,7 @@ the attempt in N, even if the required inputs turn out to be unavailable.
 - Backtesting.py, [AGPL license](https://github.com/kernc/backtesting.py/blob/master/LICENSE.md).
   Its [broker and simulation loop](https://github.com/kernc/backtesting.py/blob/master/backtesting/backtesting.py)
   illustrates why signal time and fill time must be stated independently.
-- Zipline, [Apache 2.0 license](https://github.com/quantopian/zipline/blob/master/LICENSE).
-  Its [asset lookup and lifetimes](https://github.com/quantopian/zipline/blob/master/zipline/assets/assets.py)
+- Point-in-time universes. Backtesting libraries that model asset lifetimes
   illustrate why universe membership and symbol identity need dates.
 
 ## Journal, freeze and gate
