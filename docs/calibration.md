@@ -187,3 +187,34 @@ or study-level error. The runner does not check upstream forecast lineage
 or whether the supplied history was already inspected. Treat reused history
 as exploratory. Scores and map parameters use binary64. Timestamps,
 counts, and group indices are integers.
+
+## Paired score intervals
+
+Predeclare a positive `paired_hac_lags` (in UTC days) in the study or
+single-split config to report paired loss differences and approximate 95%
+intervals. Omitting the setting preserves the existing score reports. Each
+successful variant uses its frozen map and the same forecast rows and
+outcomes for both scores. For Brier and clipped log loss, let `d_i` be
+calibrated loss minus raw loss. Negative values favor calibration. The
+reported mean is `sum(d_i) / N`, so days with more scored rows contribute
+proportionally more.
+
+Group the residuals by forecast UTC day. Day `t` contributes
+`u_t = sum(d_i on day t) - n_t * mean`, where `n_t` is its row count.
+The estimating equation for the row mean has day-level derivative `-n_t`,
+so the sandwich variance divides by `N²`. Reuse the Bartlett-weighted
+covariance sum from the paired predictive-score gate (#67):
+`S = sum(u_t²) + 2 * sum_j [(1 - j/(L+1)) * sum_t(u_t * u_(t-j))]`,
+where `j = 1..L` and only observed lag pairs enter each sum. The
+two-sided normal interval is `mean ± 1.959964 * sqrt(S) / N` (the implementation
+uses the binary64 normal quantile).
+[Newey and West (1987), equations 4–5](https://users.ssc.wisc.edu/~behansen/718/NeweyWest1987.pdf#page=2)
+
+Keep the mean and withhold the interval if there are fewer than 30 observed
+days, any missing day between the first and last observed date, more than
+one declared lag per four observed days, or degenerate covariance. The day
+counts measure presence of forecasts and allow partial boundary days. The
+interval assumes the declared lags capture the relevant serial dependence.
+It is conditional on the fitted map and evaluated rows and has no
+multiple-trial correction. Each fold reports its own results in the ledger.
+Scores and interval endpoints are binary64. Lags and day counts are integers.

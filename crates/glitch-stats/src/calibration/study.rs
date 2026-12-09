@@ -1,5 +1,7 @@
 //! Evaluate declared calibration alternatives on the purged walk-forward folds.
 
+use std::num::NonZeroUsize;
+
 use serde::{Deserialize, Serialize};
 
 use super::{
@@ -14,6 +16,9 @@ use crate::{scoring, validation};
 pub struct Study {
     pub validation: validation::Config,
     pub scoring: scoring::Config,
+    /// Apply one predeclared bandwidth to every trial and fold.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paired_hac_lags: Option<NonZeroUsize>,
     pub variants: Vec<Variant>,
 }
 
@@ -121,6 +126,7 @@ pub fn evaluate_study(study: &Study, data: &scoring::Dataset) -> Result<Ledger, 
         let split_config = Config {
             cutoff_ms: data.rows[block.rows.start].forecast_at_ms,
             scoring: study.scoring.clone(),
+            paired_hac_lags: study.paired_hac_lags,
         };
         let trials = study
             .variants

@@ -1,9 +1,13 @@
 //! Offline pooled binary calibration on a frozen chronological split.
 #![allow(clippy::disallowed_types, clippy::float_arithmetic)]
 
+use std::num::NonZeroUsize;
+
 use serde::{Deserialize, Serialize};
 
+mod paired;
 mod study;
+pub use paired::{Interval, PairedLoss, PairedReport};
 pub use study::{Fold, Ledger, Study, StudyError, Trial, Variant, evaluate_study};
 
 use crate::scoring::{self, Dataset, IsotonicBlock, ScoreError};
@@ -20,6 +24,9 @@ pub struct Config {
     /// forecasts must be available at or after it.
     pub cutoff_ms: i64,
     pub scoring: scoring::Config,
+    /// Enable paired intervals using this many UTC-day lags.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paired_hac_lags: Option<NonZeroUsize>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -34,6 +41,8 @@ pub struct Report {
     pub slope_at_bound: bool,
     pub before: scoring::Report,
     pub after: scoring::Report,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paired: Option<PairedReport>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -49,6 +58,8 @@ pub struct PlattReport {
     pub intercept_at_bound: bool,
     pub before: scoring::Report,
     pub after: scoring::Report,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paired: Option<PairedReport>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -67,6 +78,8 @@ pub struct BetaReport {
     pub intercept_at_bound: bool,
     pub before: scoring::Report,
     pub after: scoring::Report,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paired: Option<PairedReport>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -93,6 +106,8 @@ pub struct OnlineReport {
     pub intercept_at_bound: bool,
     pub before: scoring::Report,
     pub after: scoring::Report,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paired: Option<PairedReport>,
 }
 
 /// A single, predeclared isotonic trial.
@@ -113,6 +128,8 @@ pub struct IsotonicReport {
     pub steps: Vec<IsotonicBlock>,
     pub before: scoring::Report,
     pub after: scoring::Report,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paired: Option<PairedReport>,
 }
 
 #[derive(Debug, Eq, PartialEq, thiserror::Error)]
@@ -188,7 +205,7 @@ pub fn evaluate_online(
     if (slope - 1.0).abs() <= 1e-12 && intercept.abs() <= 1e-12 {
         (slope, intercept) = (1.0, 0.0);
     }
-    let (before, after) = score_pair(&config.split, test, |p| {
+    let (before, after, paired) = score_pair(&config.split, test, |p| {
         validate_probability(p)?;
         Ok(if (slope, intercept) == (1.0, 0.0) {
             p
@@ -208,6 +225,7 @@ pub fn evaluate_online(
         intercept_at_bound: intercept.abs() == MAX_INTERCEPT,
         before,
         after,
+        paired,
     })
 }
 
@@ -215,7 +233,7 @@ pub fn evaluate_online(
 /// The caller supplies verified point-in-time forecasts and settled outcomes.
 pub fn evaluate(config: &Config, fit: &Dataset, test: &Dataset) -> Result<Report, Error> {
     let slope = fit_slope(config, fit)?;
-    let (before, after) = score_pair(config, test, |p| {
+    let (before, after, paired) = score_pair(config, test, |p| {
         validate_probability(p)?;
         let logit = log_odds(p);
         Ok(if slope == 1.0 {
@@ -233,6 +251,7 @@ pub fn evaluate(config: &Config, fit: &Dataset, test: &Dataset) -> Result<Report
         slope_at_bound: slope == MIN_SLOPE || slope == MAX_SLOPE,
         before,
         after,
+        paired,
     })
 }
 
@@ -283,7 +302,7 @@ pub fn evaluate_platt(
         (slope, intercept)
     };
 
-    let (before, after) = score_pair(config, test, |p| {
+    let (before, after, paired) = score_pair(config, test, |p| {
         validate_probability(p)?;
         Ok(if slope == 1.0 && intercept == 0.0 {
             p
@@ -300,6 +319,7 @@ pub fn evaluate_platt(
         intercept_at_bound: intercept.abs() == MAX_INTERCEPT,
         before,
         after,
+        paired,
     })
 }
 
@@ -308,7 +328,7 @@ pub fn evaluate_platt(
 pub fn evaluate_beta(config: &Config, fit: &Dataset, test: &Dataset) -> Result<BetaReport, Error> {
     validate_fit(config, fit)?;
     let (a, b, intercept) = fit_beta(fit)?;
-    let (before, after) = score_pair(config, test, |p| {
+    let (before, after, paired) = score_pair(config, test, |p| {
         validate_probability(p)?;
         Ok(if (a, b, intercept) == (1.0, 1.0, 0.0) {
             p
@@ -327,6 +347,7 @@ pub fn evaluate_beta(config: &Config, fit: &Dataset, test: &Dataset) -> Result<B
         intercept_at_bound: intercept.abs() == MAX_INTERCEPT,
         before,
         after,
+        paired,
     })
 }
 
@@ -433,7 +454,7 @@ pub fn evaluate_isotonic(
             minimum,
         });
     }
-    let (before, after) = score_pair(&config.split, test, |p| {
+    let (before, after, paired) = score_pair(&config.split, test, |p| {
         validate_probability(p)?;
         // Change steps at the next observed lower bound and extend the outer
         // steps beyond the observed support.
@@ -451,6 +472,7 @@ pub fn evaluate_isotonic(
         steps,
         before,
         after,
+        paired,
     })
 }
 
@@ -458,7 +480,7 @@ fn score_pair(
     config: &Config,
     test: &Dataset,
     predict: impl Fn(f64) -> Result<f64, Error>,
-) -> Result<(scoring::Report, scoring::Report), Error> {
+) -> Result<(scoring::Report, scoring::Report, Option<PairedReport>), Error> {
     if test
         .rows
         .iter()
@@ -473,6 +495,9 @@ fn score_pair(
     Ok((
         scoring::evaluate(&config.scoring, test)?,
         scoring::evaluate(&config.scoring, &calibrated)?,
+        config
+            .paired_hac_lags
+            .map(|lags| paired::compare(lags, test, &calibrated)),
     ))
 }
 
