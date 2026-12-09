@@ -88,8 +88,10 @@ requires Python 3 and uses the same `unzip` reader as live archive collection.
 
 ## License
 
-Glitch is licensed under the [Creative Commons Attribution-NonCommercial-NoDerivatives 4.0 International License](https://creativecommons.org/licenses/by-nc-nd/4.0/) (CC BY-NC-ND 4.0). That is the default license: you may share the work with attribution, for non-commercial purposes, without modifications. The full text is in [LICENSE](LICENSE).
+Glitch is licensed under the [Business Source License 1.1](LICENSE) (BUSL-1.1). That is the default license. You may copy, modify, redistribute and make non-production use of it, and the Additional Use Grant in [LICENSE](LICENSE) also permits production use for non-commercial purposes (personal use, education, and academic or non-profit research). Any other production use, including by or for a for-profit entity, needs a commercial license.
 
-Commercial licenses, and permission for derivative works, may be granted on request. Contact the repository owner through GitHub.
+On **2030-01-01** (or the fourth anniversary of a version's first public distribution, whichever comes first) each version converts to the Apache License 2.0.
+
+Commercial licenses may be granted on request. Contact the repository owner through GitHub.
 
 Third-party components keep their own licenses; see [docs/ui.md](docs/ui.md) and the dependency manifests.
