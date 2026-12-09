@@ -1,0 +1,15 @@
+---
+title: Trial counting and multiple testing
+description: Keep the full census of attempted comparisons and account for selection when evaluating the surviving ideas.
+order: 4
+---
+
+Each new candidate, combination, parameter set, universe or separate performance replication adds to the research trial count (`N`). Keep rejected, unavailable, interrupted and abandoned attempts. Count each identity once across cohorts and preserve the original verdict. An exact reproduction for an accounting check supplies no new independent evidence.
+
+The shared Lab ledger counts reserved attempts and recorded trial cells. The current gate reserves eight trials before it reads either archive, one candidate plus seven baseline rules. Its delayed replay is a control inside that reservation. A hypothesis that dies before a reservation or cell exists still counts in the file-backed journal. Reconcile both records at validation time. If the gate cannot reflect the true `N`, retain its verdict and block approval.
+
+The [new-pair ledger](../../experiments/solana-new-pair-001-ledger.md) has 3 rules × 3 delays × 2 cost settings × 2 windows = 36 declared cells. All 36 were unavailable at preflight. There is no measured result to summarize, and the unavailable cells remain in the census.
+
+As more rules are tried, the best observed score can rise by chance. Shared histories can make trial scores dependent, so the raw count is a ledger total. The gate uses this count for deflated Sharpe without a correlation discount.
+
+The separate [multiple-testing report](../../multitest-report.md) expects every declared trial on the same chronological score grid and a common benchmark. It estimates how often the in-sample winner ranks poorly in held-out blocks, tests the best trial against the benchmark using a block bootstrap, and reports adjusted comparisons and false discovery rate flags. Missing scores make the report unavailable. Keep missing trials and their reasons. These diagnostics have no promotion effect.

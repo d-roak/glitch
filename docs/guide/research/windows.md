@@ -1,0 +1,15 @@
+---
+title: Validation windows and sealed holdouts
+description: Separate strategy development from the owner-controlled holdout and keep a permanent record of access.
+order: 3
+---
+
+Freeze data identities and ranges before evaluation. In the current gate a 400-bar declaration assigns 280 bars to development and the final 120 to the holdout. Both archives warm up independently. Trades cannot cross the split.
+
+- **Development** is where you design and test the rule. The gate evaluates that fixed rule in six chronological test blocks with expanding training coverage and no refitting. Purging removes training labels whose intervals overlap test labels. An embargo excludes nearby training labels after the test interval.
+- **Holdout** is the final reserved window. Keep it outside development and tuning. Use a stable source identity across snapshots and the same inspection ledger across studies. Only the owner can authorize unsealing an exact sealed window. The gate records the read before opening the archive. A read consumes the window even if evaluation subsequently fails.
+- **Proposer cutoff** is the documented knowledge cutoff of the exact model that proposed the idea. If the holdout or any walk-forward evaluation window begins strictly before it, the verdict is `CONTAMINATED` and usable only as exploratory evidence. Walk-forward starts use the earliest label input timestamp in the window, including delayed-replay lookback.
+
+The [initial screen](../../experiments/initial-screen.md#holdout-results) used a different, 60% / 20% / 20% split. The BTC rule was selected on validation return, then returned −2.55% net on seven simulated holdout round trips. Its [reproduction record](../../experiments/initial-screen.md#reproduction) marks the holdout as already inspected. Keep that evidence for accounting checks and use fresh data for a new unseen evaluation.
+
+See the [inspection implementation](../../../crates/glitch-lab/src/evidence/inspection.rs) and [gate archive contract](../../../crates/glitch-lab/README.md#paper-validation-gates) for access and input details.
