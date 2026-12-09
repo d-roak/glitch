@@ -244,6 +244,8 @@ pub(crate) struct Feed {
     pub keep_fresh: Option<Schedule>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub endpoint: Option<String>,
+    #[serde(skip)]
+    pub rest_settings: Option<crate::custom_candles::RestSettings>,
     parent: Option<String>,
 }
 
@@ -294,6 +296,7 @@ impl Feed {
             byte_budget: Some(2 * 1024 * 1024 * 1024),
             keep_fresh: None,
             endpoint,
+            rest_settings: None,
             parent: None,
         }
     }
