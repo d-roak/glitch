@@ -13,10 +13,10 @@ order: 10
 | Dataset | The named collection a consumer selects. A backtest also fixes a time window and hashes the replay input. |
 
 **Worked example (mock).** The `hl-btc-1h` feed specifies BTC candles at
-60-minute intervals. Its mock replay archive holds 48 hourly candles from
-February 27, 2026 at 00:00 UTC through March 1 at 00:00 UTC, end exclusive.
-Selecting the first 24 hours of that dataset gives 24 inputs. A gap in a
-requested hourly archive window blocks replay.
+60-minute intervals. In the archive fixture, a March 2026 backfill publishes
+hourly records. The backtest catalog selects a 48-hour window from available
+coverage, and replay loads 48 candles from the named dataset. A requested
+window that crosses an archive gap fails.
 
 See the [backtest archive implementation](../../../crates/glitch-feeds/src/backtests/archives.rs)
 and [archive reference](../../data-feeds.md).

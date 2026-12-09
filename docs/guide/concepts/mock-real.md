@@ -11,10 +11,10 @@ Use it to check interfaces and paper accounting. Real mode uses configured
 sources or supplied artifacts. Check coverage and provenance before making an
 evidence claim.
 
-**Worked example (mock).** Copy the 48-candle hourly mock replay file into a
-real archive root in a thought experiment. The file still carries its mock
-marker and synthetic source identity. The real replay worker rejects it,
-so the copy supplies zero eligible replay candles.
+**Worked example (mock).** The archive loader fixture contains four hourly
+candles. Loading it as a real archive fails because it carries a mock
+marker. Removing the marker still fails the source identity check.
+The copied file supplies zero eligible replay candles.
 
-See the [hourly archive reference](../../data-feeds.md) and
+See the [archive loader fixture](../../../python/tests/feeds_backtest_test.py) and
 [Lab snapshot modes](../../container-deploy.md).
