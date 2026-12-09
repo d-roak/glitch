@@ -138,6 +138,18 @@ fn client_builder() -> reqwest::ClientBuilder {
         .timeout(REQUEST_TIMEOUT)
 }
 
+/// EIP-1898 selector pinning a call to one canonical block hash.
+fn canonical_block_hash(block: &Value) -> bool {
+    block.as_object().is_some_and(|obj| {
+        obj.len() == 2
+            && obj.get("requireCanonical").and_then(Value::as_bool) == Some(true)
+            && obj
+                .get("blockHash")
+                .and_then(Value::as_str)
+                .is_some_and(swaps::valid_hash)
+    })
+}
+
 fn allowed_request(request: &Value, contracts: &HashSet<String>) -> bool {
     let Some(params) = request
         .get("params")
@@ -164,7 +176,7 @@ fn allowed_request(request: &Value, contracts: &HashSet<String>) -> bool {
             quantity(Some(block)).is_ok() && txs.as_bool() == Some(false)
         }
         [call, block] if method == Some(Read::Call.method()) => {
-            quantity(Some(block)).is_ok()
+            (quantity(Some(block)).is_ok() || canonical_block_hash(block))
                 && call.as_object().is_some_and(|obj| obj.len() == 2)
                 && allowed_contract(call, "to")
                 && call

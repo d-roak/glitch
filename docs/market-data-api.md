@@ -101,27 +101,37 @@ and trades endpoints continue to show their separate block-pinned fixtures.
 Current quotes with both sides enter the spread ranking against the AMM
 reserve midpoint.
 
-## Mock public AMM
+## Mock public AMMs
 
-`ETH-USDC` also lists `mock-amm`, a synthetic constant-product pool. The
-backend parses timestamped reserve snapshots with 1,000 ETH and a deterministic
-USDC reserve. `time_basis: "synthetic_snapshot"` identifies their minute-aligned
-source times. Its `book` response includes both reserves and a two-sided
-exact-base quote ladder. The `quotes` endpoint samples the same curve once per
-minute in the requested rolling window. pAMM depth rows report
-`not_supported`.
+The ETH-USDC catalog lists two WETH/USDC pools. Both use local JSON-RPC
+`eth_call` reply fixtures with ABI-encoded words and a fixed synthetic block
+tag. API source times are minute-aligned synthetic snapshot times. The v2
+reserve varies deterministically by minute, and the same v3 state is repeated
+throughout the mock window. The pool book routes expose exact-base quote
+ladders. The comparison quote route uses the requested exact WETH amount in
+each direction, spending WETH on a sell and receiving WETH on a buy.
 
-The fixture assumes a 30 bps input fee. With base reserve `x`, quote reserve
-`y`, requested base size `q` and fee multiplier `m = 0.997`, the net average
-sell price is `y*m/(x+q*m)` and the net average buy price is `y/((x-q)*m)`.
-The gross price uses `m = 1`. Gas is excluded. Buys at or above the base
-reserve return `insufficient_depth`.
+| Venue | Pool state | Quote rounding | Cumulative depth |
+| --- | --- | --- | --- |
+| `mock-amm` | V2 `getReserves`, 30 bps input fee | Output floors to atomic USDC, exact-output input divides and adds one atomic USDC | Pre-fee marginal curve at 0.01, 0.1, 1, 10 and 100 WETH |
+| `mock-v3` | V3 `slot0`, active liquidity, fee tier, tick spacing, one bitmap word and initialized ticks | Each swap step rounds input and fee up and output down, then updates active liquidity at the tick | Pre-fee cumulative WETH and marginal price at initialized boundaries in the fixture |
 
-Quotes and depth use the current pre-fee reserve ratio `y/x` as their
-reference. Pool depth samples the pre-fee marginal price
-`x*y/(x±q)^2` at cumulative sizes 0.01, 0.1, 1, 10 and 100 ETH.
-These are points on the pool curve. Candle, trade and stats routes remain
-unsupported because the fixture supplies reserve snapshots only.
+The API converts atomic USDC amounts to average prices rounded to eight
+decimal places. Gross prices rerun the same size without fees. When a
+fee-inclusive v3 sell fits but its fee-free counterpart exceeds the window,
+only the net price is available. Sizes outside supported liquidity return
+`insufficient_depth`; sells that round down to zero USDC report
+`not_supported`. Depth offsets use the v2 pre-fee reserve midpoint as a common
+reference. Pool trades, candles and stats remain unsupported.
+
+The mock v3 decoder covers one WETH/USDC bitmap word with positions closing
+inside that word on both sides. Collection across words, live RPC access, gas,
+transfer taxes, hooks and other curves are outside this fixture. Tests check
+v2 library rounding, published v3 swap-step vectors and independent rational
+quotes crossing initialized ticks.
+
+- [Uniswap v2 periphery quote formulas](https://github.com/Uniswap/v2-periphery/blob/master/contracts/libraries/UniswapV2Library.sol)
+- [Uniswap v3 core swap-step vectors](https://github.com/Uniswap/v3-core/blob/v1.0.0/test/SwapMath.spec.ts)
 
 ## Opt-in live Coinbase BTC-USD
 
