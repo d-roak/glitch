@@ -73,6 +73,8 @@ jobs:
           cargo fetch --locked --manifest-path crates/glitch-parity/Cargo.toml
       - name: Verify
         run: just verify
+      - name: Check generated operator CLI reference
+        run: just reference-cli --check
       - name: Audit dependencies
         run: just audit
 
