@@ -2012,6 +2012,7 @@ fn managed_binance_mark_funding_and_mock_follow_work_through_dashboard() -> Resu
         queue: Queue::new(Connection::open_in_memory()?)?,
         min_free_bytes: 0,
         markets: None,
+        news: None,
         mock: true,
     };
     let request = |method: &str, path: &str, data: serde_json::Value| -> Result<_> {

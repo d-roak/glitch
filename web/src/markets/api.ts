@@ -144,7 +144,7 @@ async function get(path: string, signal: AbortSignal) {
 export async function getCatalog(path: string, signal: AbortSignal): Promise<Catalog> {
   const { value, mock } = await get(path, signal)
   const displayNames = new Map([["hyperliquid", "Hyperliquid"], ["binance", "Binance"], ["coinbase", "Coinbase"]])
-  const pairs = list<Pair>(value.markets, row => {
+  const pairs = list(value.markets, row => {
     const base = text(row.base), quote = text(row.quote)
     const assetClass = row.class === undefined ? "crypto" : row.class
     if (!isAssetClass(assetClass)) invalid()

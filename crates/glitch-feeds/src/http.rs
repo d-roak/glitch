@@ -1195,6 +1195,7 @@ mod tests {
             queue: Queue::new(rusqlite::Connection::open_in_memory()?)?,
             min_free_bytes: 0,
             markets: None,
+            news: None,
             mock: false,
         };
         let request = |target| {
@@ -1367,6 +1368,7 @@ mod serving_tests {
             queue: Queue::new(rusqlite::Connection::open_in_memory()?)?,
             min_free_bytes: 0,
             markets: None,
+            news: None,
             mock: true,
         };
         let request = |method, path| {
