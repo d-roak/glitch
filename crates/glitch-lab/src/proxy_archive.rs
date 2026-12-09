@@ -37,23 +37,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn rejects_missing_declaration_and_preserves_existing_result() {
-        let root = tempfile::tempdir().unwrap();
+    fn rejects_missing_declaration_and_preserves_existing_result() -> io::Result<()> {
+        let root = tempfile::tempdir()?;
         let run = root.path().join("run");
-        assert_eq!(
-            finish(&run, b"missing declaration").unwrap_err().kind(),
-            io::ErrorKind::NotFound
+        assert!(
+            finish(&run, b"missing declaration")
+                .is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
         );
-        start(&run, b"declaration").unwrap();
-        finish(&run, b"result").unwrap();
-        assert_eq!(
-            finish(&run, b"replacement").unwrap_err().kind(),
-            io::ErrorKind::AlreadyExists
+        start(&run, b"declaration")?;
+        finish(&run, b"result")?;
+        assert!(
+            finish(&run, b"replacement")
+                .is_err_and(|error| error.kind() == io::ErrorKind::AlreadyExists)
         );
-        assert_eq!(
-            fs::read(run.join("declaration.json")).unwrap(),
-            b"declaration"
-        );
-        assert_eq!(fs::read(run.join("result.json")).unwrap(), b"result");
+        assert_eq!(fs::read(run.join("declaration.json"))?, b"declaration");
+        assert_eq!(fs::read(run.join("result.json"))?, b"result");
+        Ok(())
     }
 }
