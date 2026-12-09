@@ -3,7 +3,7 @@
 
 mod rpc;
 mod swaps;
-mod v3;
+pub(crate) mod v3;
 
 use num_bigint::BigUint;
 use serde::Serialize;
@@ -33,7 +33,7 @@ struct Venue<'a> {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
-enum Failure {
+pub(crate) enum Failure {
     InvalidConfiguration,
     InvalidResponse,
     RpcError,
@@ -43,7 +43,7 @@ enum Failure {
 }
 
 #[derive(Clone, Copy)]
-enum Read {
+pub(crate) enum Read {
     ChainId,
     BlockNumber,
     Block,
@@ -63,9 +63,9 @@ impl Read {
     }
 }
 
-type RpcResult<T> = Result<T, Failure>;
+pub(crate) type RpcResult<T> = Result<T, Failure>;
 
-fn read(
+pub(crate) fn read(
     rpc: &mut impl FnMut(Value) -> RpcResult<Value>,
     method: Read,
     params: Value,

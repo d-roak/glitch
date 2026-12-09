@@ -2,6 +2,7 @@
 
 pub mod adaptive_replay;
 pub mod adaptive_scoring;
+pub mod adaptive_trials;
 pub mod bar_drift;
 pub mod calibration;
 pub mod funding_clock;

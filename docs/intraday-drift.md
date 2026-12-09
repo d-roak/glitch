@@ -151,7 +151,27 @@ are dimensionless `f64` statistics. No financial amounts cross this API.
 Hyperliquid candles must be identified as proxies for Chainlink or Binance
 settlement. Fixture tests cover arithmetic and rejection.
 
-Remaining work includes a concrete study declaration, baseline and label
-binding, a purged evaluator with UTC-day permutation, durable ledger entries
-including failed trials, and an eligible cached-data run. Any run on
-previously inspected history is exploratory.
+## Synthetic walk-forward and ledger
+
+`glitch_lab::bar_drift_study::run` freezes all eight bar variants in a new
+local registry before fitting. The dataset record binds a local JSON fixture
+and its provenance by SHA-256. A fixture is one synthetic series of ordered
+five-minute decisions with a boolean `up` label, `label_available_ms` within
+one bar after the decision, and optional `bar1`, `bar3`, `bar6` and `bar12`
+feature values. Each value uses the bar feature schema above. The caller
+supplies the group count, initial training groups, embargo and evaluator
+digest. The split uses expanding windows and treats the decision through
+label availability as a closed interval for purge. Each fold fits from
+scratch on the retained training rows.
+
+For each test fold the report includes its cutoff, train and test counts,
+and mean Brier loss for the challenger and a fixed 0.5 baseline on the same
+labels. Log odds, probabilities and Brier losses are IEEE-754 binary64
+statistics. The ledger records every signed variant. A cell with a missing
+required window or an invalid fold is untestable and records the reason.
+This fixture study verifies fitting, scoring and trial accounting.
+
+Remaining work includes UTC-day permutation, study integration for the
+other challenger families, and a separate cached-data study that binds
+causal baselines, features and settlement labels or explicit settlement
+proxies. Any run on previously inspected history is exploratory.

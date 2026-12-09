@@ -36,3 +36,41 @@ fn rest_parser_checks_identity_order_alignment_and_candle_values() -> Result<()>
     }
     Ok(())
 }
+
+#[test]
+fn uniswap_pool_days_are_bound_to_the_requested_pool_and_window() -> Result<()> {
+    let pool = "0x0000000000000000000000000000000000001234";
+    let request = pool_request(pool, 1440, 2880);
+    assert_eq!(
+        request.get("variables"),
+        Some(&json!({"pool": pool, "start": 86400, "end": 172800}))
+    );
+    let fixture = br#"{"data":{"poolDayDatas":[{"date":86400,"pool":{"id":"0x0000000000000000000000000000000000001234"},"open":"1.01","high":"1.30","low":"1.00","close":"1.25","volumeUSD":"10.2501"}]}}"#;
+    let rows = WireFormat::Uniswap.rows(fixture, pool, DAY, 1440, 2880)?;
+    assert_eq!(
+        rows.first().and_then(|row| row.volume_usd.as_deref()),
+        Some("10.2501")
+    );
+    assert!(
+        WireFormat::Uniswap
+            .rows(fixture, "other", DAY, 1440, 2880)
+            .is_err()
+    );
+    assert!(
+        WireFormat::Uniswap
+            .rows(fixture, pool, DAY, 0, 1440)
+            .is_err()
+    );
+    assert!(
+        WireFormat::Uniswap
+            .rows(
+                br#"{"data":{"poolDayDatas":[]},"errors":[{"message":"indexing error"}]}"#,
+                pool,
+                DAY,
+                1440,
+                2880
+            )
+            .is_err()
+    );
+    Ok(())
+}

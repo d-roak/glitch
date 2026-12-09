@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use crate::{
     Queue, Result,
     coverage::{Feed, FetcherName, date, valid_id},
-    custom_candles::WireFormat,
+    custom_candles::{RestSettings, WireFormat},
 };
 
 pub(crate) const PREFIX: &str = "user-";
@@ -179,6 +179,7 @@ pub(crate) struct Create {
     start: String,
     terms_acceptance: Option<String>,
     endpoint: Option<String>,
+    rest_settings: Option<RestSettings>,
 }
 
 #[derive(Deserialize)]
@@ -190,14 +191,14 @@ pub(crate) struct Batch {
 #[derive(Deserialize)]
 #[serde(untagged)]
 pub(crate) enum CreateRequest {
-    Single(Create),
+    Single(Box<Create>),
     Batch(Batch),
 }
 
 impl CreateRequest {
     pub fn into_feeds(self) -> Vec<Create> {
         match self {
-            Self::Single(feed) => vec![feed],
+            Self::Single(feed) => vec![*feed],
             Self::Batch(batch) => batch.feeds,
         }
     }
@@ -213,6 +214,13 @@ impl Create {
                 } else {
                     self.endpoint.is_none()
                 }
+                && self.rest_settings.as_ref().is_none_or(|settings| {
+                    connector.kind == REST
+                        && self
+                            .endpoint
+                            .as_deref()
+                            .is_some_and(|endpoint| settings.valid(endpoint))
+                })
                 && self.id.starts_with(PREFIX)
                 && self.id.len() > PREFIX.len()
                 && valid_id(&self.id)
@@ -232,7 +240,13 @@ impl Create {
             .find(|connector| connector.kind == self.connector)
             .ok_or("unknown connector")?;
         if let Some((_, format)) = connector.custom {
-            return format.sample(&self.instrument, self.interval_minutes, start);
+            return format.sample(
+                self.endpoint.as_deref(),
+                self.rest_settings.as_ref(),
+                &self.instrument,
+                self.interval_minutes,
+                start,
+            );
         }
         match self.connector.as_str() {
             HYPERLIQUID => {
@@ -306,6 +320,23 @@ pub(crate) fn connectors(mock: bool) -> Value {
             required.push("endpoint");
             drop(properties.insert("endpoint".into(), json!({"type": "string", "format": "uri", "title": title})));
         }
+        if connector.kind == REST {
+            drop(properties.insert("rest_settings".into(), json!({
+                "type": "object", "additionalProperties": false,
+                "required": ["path_template", "rows", "time", "open", "high", "low", "close", "volume", "pagination"],
+                "properties": {
+                    "path_template": {"type": "string", "default": "/candles?symbol={symbol}&interval={interval}&start={start_ms}&end={end_ms}"},
+                    "rows": {"type": "string", "default": "/candles"},
+                    "time": {"type": "string", "default": "/start_ms"},
+                    "open": {"type": "string", "default": "/open"},
+                    "high": {"type": "string", "default": "/high"},
+                    "low": {"type": "string", "default": "/low"},
+                    "close": {"type": "string", "default": "/close"},
+                    "volume": {"type": "string", "default": "/volume"},
+                    "pagination": {"type": "string", "enum": ["none", "offset"], "default": "none"}
+                }
+            })));
+        }
         if let Some(version) = connector.terms {
             required.push("terms_acceptance");
             drop(properties.insert("terms_acceptance".into(), json!({"const": version})));
@@ -330,6 +361,12 @@ pub(crate) fn connectors(mock: bool) -> Value {
 pub(crate) fn migrate(db: &mut rusqlite::Connection) -> Result<()> {
     let tx = db.transaction()?;
     let version: i64 = tx.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    tx.execute_batch(
+        "CREATE TABLE IF NOT EXISTS rest_candle_settings (
+        feed TEXT PRIMARY KEY NOT NULL,
+        settings TEXT NOT NULL
+    ) STRICT;",
+    )?;
     if version >= 6 {
         tx.commit()?;
         return Ok(());
@@ -418,7 +455,8 @@ impl Queue {
     pub fn user_series(&self, archive: bool) -> Result<Vec<UserFeed>> {
         let db = self.db()?;
         let mut query = db.prepare(
-            "SELECT id, instrument, interval_minutes, start, enabled, connector, endpoint
+            "SELECT id, instrument, interval_minutes, start, enabled, connector, endpoint,
+             (SELECT settings FROM rest_candle_settings WHERE feed=user_feeds.id)
              FROM user_feeds WHERE deleted=0 OR (?1 AND EXISTS (
                  SELECT 1 FROM feed_jobs WHERE feed=user_feeds.id
              )) ORDER BY id",
@@ -429,15 +467,28 @@ impl Queue {
                 .iter()
                 .find(|connector| connector.kind == kind)
                 .ok_or(rusqlite::Error::InvalidQuery)?;
+            let mut feed = Feed::managed(
+                row.get(0)?,
+                row.get(1)?,
+                row.get(2)?,
+                row.get(3)?,
+                connector.fetcher,
+                row.get(6)?,
+            );
+            feed.rest_settings = row
+                .get::<_, Option<String>>(7)?
+                .map(|settings| {
+                    serde_json::from_str(&settings).map_err(|error| {
+                        rusqlite::Error::FromSqlConversionFailure(
+                            7,
+                            rusqlite::types::Type::Text,
+                            Box::new(error),
+                        )
+                    })
+                })
+                .transpose()?;
             Ok(UserFeed {
-                feed: Feed::managed(
-                    row.get(0)?,
-                    row.get(1)?,
-                    row.get(2)?,
-                    row.get(3)?,
-                    connector.fetcher,
-                    row.get(6)?,
-                ),
+                feed,
                 enabled: row.get(4)?,
             })
         })?;
@@ -479,6 +530,12 @@ impl Queue {
                 ])?;
                 if inserted == 0 {
                     return Ok(Some(Mutation::Conflict));
+                }
+                if let Some(settings) = &input.rest_settings {
+                    tx.execute(
+                        "INSERT INTO rest_candle_settings (feed, settings) VALUES (?1, ?2)",
+                        params![input.id, serde_json::to_string(settings)?],
+                    )?;
                 }
             }
         }

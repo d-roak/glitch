@@ -163,7 +163,11 @@ impl MockMarkets {
             if !query.is_empty() {
                 return Ok(error(400, "markets does not accept query parameters"));
             }
-            let eth_venues = [evm_quotes::market_venues().as_slice(), &[amm::metadata()]].concat();
+            let eth_venues = [
+                evm_quotes::market_venues().as_slice(),
+                &[amm::metadata(amm::ID), amm::metadata(amm::V3_ID)],
+            ]
+            .concat();
             return Ok(mock_response(json!({
                 "markets": [{"pair": "BTC-USD", "base": "BTC", "quote": "USD", "class": "crypto",
                     "venues": VENUES.map(Venue::metadata)},
@@ -189,12 +193,15 @@ impl MockMarkets {
             }
             [evm_quotes::MOCK_PAIR, "depth"] if query.is_empty() => amm::depth(now, latest)?,
             [evm_quotes::MOCK_PAIR, "venues", venue, resource]
-                if *venue == amm::ID || evm_quotes::has_market_venue(venue) =>
+                if matches!(*venue, amm::ID | amm::V3_ID)
+                    || evm_quotes::has_market_venue(venue) =>
             {
                 match *resource {
-                    "book" if query.is_empty() && *venue == amm::ID => amm::ladder(now, latest)?,
+                    "book" if query.is_empty() && matches!(*venue, amm::ID | amm::V3_ID) => {
+                        amm::ladder(venue, now, latest)?
+                    }
                     "book" if query.is_empty() => evm_quotes::market_ladder(venue, now)?,
-                    "trades" if query.is_empty() && *venue != amm::ID => {
+                    "trades" if query.is_empty() && !matches!(*venue, amm::ID | amm::V3_ID) => {
                         evm_quotes::market_trades(venue, now)?
                     }
                     "trades" | "stats" if query.is_empty() => unsupported(),
@@ -536,18 +543,28 @@ fn fee_label(fee: Dec) -> Value {
     json!({"kind": "assumed_quote_currency_taker_fee", "bps": text(fee), "label": "MOCK assumption"})
 }
 
+#[derive(Clone, Copy)]
 enum Quote {
     Priced { net: Dec, gross: Dec },
+    NetOnly(Dec),
     Insufficient(Dec),
     Unavailable(&'static str),
 }
 
 impl Quote {
+    fn net(&self) -> Option<Dec> {
+        match *self {
+            Self::Priced { net, .. } | Self::NetOnly(net) => Some(net),
+            _ => None,
+        }
+    }
+
     fn view(&self) -> Value {
         match *self {
             Self::Priced { net, gross } => json!({
                 "status": "ok", "price": text(net), "gross_price": text(gross),
             }),
+            Self::NetOnly(net) => json!({"status": "ok", "price": text(net)}),
             Self::Insufficient(size) => json!({
                 "status": "insufficient_depth", "available_size": text(size),
             }),

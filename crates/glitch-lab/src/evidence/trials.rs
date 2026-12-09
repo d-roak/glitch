@@ -284,7 +284,7 @@ impl<'a> TrialLedger<'a> {
         })
     }
 
-    /// Return the terminal outcome of each recorded cell.
+    /// Read the recorded outcome for each completed cell, including failures.
     pub fn recorded_outcomes(&self) -> Result<BTreeMap<Cell, TrialOutcome>, EvidenceError> {
         let entries = entries(
             self.registry.records(Table::LedgerEntries)?,

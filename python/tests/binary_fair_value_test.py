@@ -7,9 +7,11 @@ import pytest
 from glitch.models.binary_fair_value import TECHNIQUE_ID, ProbabilityBounds, scenario_up
 from glitch.models.volatility import (
     MinuteClose,
+    MinuteOHLC,
     MinuteRange,
     bipower_forecasts,
     forecasts,
+    garman_klass_forecasts,
     medrv_forecasts,
     minrv_forecasts,
     parkinson_forecasts,
@@ -99,5 +101,12 @@ def test_scenario_accepts_causal_volatility_in_price_units_per_sqrt_second() -> 
 def test_scenario_accepts_parkinson_sigma() -> None:
     bars = tuple(MinuteRange(index * 60_000, D(100), D(102), D(98)) for index in range(61))
     sigma = parkinson_forecasts(bars)[0][1].sigma
+    assert sigma is not None
+    assert bounds(Market(), volatility=sigma).label == "uncalibrated_normal_scenario"
+
+
+def test_scenario_accepts_garman_klass_sigma() -> None:
+    bars = tuple(MinuteOHLC(index * 60_000, D(100), D(102), D(98), D(99)) for index in range(61))
+    sigma = garman_klass_forecasts(bars)[0][1].sigma
     assert sigma is not None
     assert bounds(Market(), volatility=sigma).label == "uncalibrated_normal_scenario"

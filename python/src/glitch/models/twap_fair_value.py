@@ -148,8 +148,13 @@ def twap_up_diagnostic(
             displacement = WINDOW_MS * (closing.point - market.strike)
             effective_seconds = (window_start_ms - closing.as_of_ms) / 1000 + WINDOW_MS / 3000
 
-    scale = WINDOW_MS * _estimator_input(volatility_per_sqrt_second) * sqrt(effective_seconds)
-    probability = Decimal(str(NormalDist().cdf(_estimator_input(displacement) / scale)))
+    probability = _twap_probability(displacement, effective_seconds, volatility_per_sqrt_second)
     return ConditionalTwapDiagnostic(
         market.condition_id, market.rule_hash, closing.as_of_ms, closing.received_ms, closing.source, probability
     )
+
+
+def _twap_probability(displacement: Decimal, effective_seconds: float, volatility: Decimal) -> Decimal:
+    """Apply the shared Gaussian TWAP model to a price × millisecond displacement."""
+    scale = WINDOW_MS * _estimator_input(volatility) * sqrt(effective_seconds)
+    return Decimal(str(NormalDist().cdf(_estimator_input(displacement) / scale)))

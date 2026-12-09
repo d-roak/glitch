@@ -36,6 +36,12 @@ export async function checkMarketBrowser({ base, execute, visit, until, assert }
       && document.body.innerText.includes("Average swap prices") && document.body.innerText.includes("Reserve-ratio reference")`),
     10000, "AMM reserves, ladder and pool depth did not render")
   assert.equal(await execute('return document.documentElement.scrollWidth <= innerWidth'), true, "AMM view overflows on a phone")
+  await visit(`${base}/markets/ETH-USDC/mock-v3`)
+  await until(() => execute(`const ladder = document.querySelector('[aria-label="Pool quote ladder"]');
+    return ladder?.querySelectorAll('tbody tr').length === 5 && ladder.textContent.includes("Bid (USDC/ETH)")
+      && document.body.innerText.includes("pre-fee marginal prices")`),
+    10000, "Concentrated-liquidity ladder and pool depth did not render")
+  assert.equal(await execute('return document.documentElement.scrollWidth <= innerWidth'), true, "V3 view overflows on a phone")
   await visit(`${base}/markets/BTC-USD`)
   await until(() => execute('return document.body.innerText.includes("Tightest") && Boolean(document.querySelector(\'[aria-label="Ranked venue quotes"]\'))'),
     10000, "Cross-venue rankings did not load")

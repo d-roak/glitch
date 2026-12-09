@@ -581,3 +581,162 @@ fn online_rejects_leakage_and_unknown_fields() {
         Err(Error::Chronology)
     ));
 }
+
+fn study() -> calibration::Study {
+    calibration::Study {
+        validation: glitch_stats::validation::Config {
+            groups: 3,
+            test_groups: 1,
+            initial_train_groups: 1,
+            embargo_ms: 20,
+            max_label_horizon_ms: 20,
+        },
+        scoring: config().scoring,
+        variants: vec![
+            calibration::Variant::Temperature {},
+            calibration::Variant::Isotonic {
+                min_rows_per_step: 200,
+            },
+            calibration::Variant::Platt {},
+        ],
+    }
+}
+
+fn study_data() -> Dataset {
+    let mut data = block(0, 0.1, 0.9);
+    data.rows.extend(block(200, 0.1, 0.9).rows);
+    data.rows.extend(block(400, 0.1, 0.9).rows);
+    // This earlier forecast settles on the first evaluation timestamp.
+    data.rows.get_mut(99).unwrap().settles_at_ms = 200;
+    data.rows.get_mut(99).unwrap().forecast_at_ms = 199;
+    data
+}
+
+#[test]
+#[allow(clippy::panic)] // Unexpected trial outcomes should fail with context.
+fn study_keeps_all_trials_and_scores_only_fold_rows() {
+    let ledger = calibration::evaluate_study(&study(), &study_data()).unwrap();
+    assert_eq!(ledger.folds.len(), 2);
+    let first = ledger.folds.first().unwrap();
+    assert_eq!(
+        (first.cutoff_ms, first.fit_rows, first.test_rows),
+        (200, 99, 100)
+    );
+    let [
+        calibration::Trial::Temperature(report),
+        calibration::Trial::Failed { reason },
+        calibration::Trial::Platt(_),
+    ] = first.trials.as_slice()
+    else {
+        panic!("expected successful temperature and Platt trials around an isotonic rejection");
+    };
+    assert!(reason.contains("below the declared minimum"));
+    assert_eq!(report.before.row_count, 100);
+    assert_eq!(report.after.row_count, 100);
+    assert!((report.before.model.brier - 0.17).abs() < 1e-12);
+    assert!(report.after.model.brier < report.before.model.brier);
+    let second = ledger.folds.last().unwrap();
+    assert_eq!(
+        (second.cutoff_ms, second.fit_rows, second.test_rows),
+        (400, 200, 100)
+    );
+    assert_eq!(second.trials.len(), 3);
+    let encoded = serde_json::to_value(&ledger).unwrap();
+    assert!(serde_json::from_value::<calibration::Ledger>(encoded).is_ok());
+}
+
+#[test]
+#[allow(clippy::panic)] // Unexpected trial outcomes should fail with context.
+fn study_cannot_fit_on_purged_or_current_test_forecasts() {
+    let mut data = study_data();
+    let run = |data: &Dataset| {
+        let ledger = calibration::evaluate_study(&study(), data).unwrap();
+        let Some(calibration::Trial::Temperature(report)) =
+            ledger.folds.first().unwrap().trials.first()
+        else {
+            panic!("expected temperature trial");
+        };
+        (report.slope.to_bits(), report.after.model.brier.to_bits())
+    };
+    let (slope, score) = run(&data);
+    for row in data.rows.iter_mut().skip(99).take(101) {
+        row.model = 0.999;
+        row.outcome = !row.outcome;
+    }
+    let (adversarial_slope, adversarial_score) = run(&data);
+    assert_eq!(slope, adversarial_slope);
+    assert_ne!(score, adversarial_score);
+}
+
+fn add_unknown_field(value: &mut serde_json::Value, path: &str) {
+    value
+        .pointer_mut(path)
+        .unwrap()
+        .as_object_mut()
+        .unwrap()
+        .insert("unexpected".into(), true.into());
+}
+
+#[test]
+fn study_rejects_bad_declarations_and_timeline() {
+    let mut declaration = study();
+    declaration
+        .variants
+        .push(calibration::Variant::Temperature {});
+    assert!(calibration::evaluate_study(&declaration, &study_data()).is_err());
+    declaration.variants.clear();
+    assert!(calibration::evaluate_study(&declaration, &study_data()).is_err());
+
+    let mut data = study_data();
+    data.rows.get_mut(99).unwrap().forecast_at_ms = -1;
+    assert!(calibration::evaluate_study(&study(), &data).is_err());
+
+    let mut encoded = serde_json::to_value(study()).unwrap();
+    add_unknown_field(&mut encoded, "/variants/0");
+    assert!(serde_json::from_value::<calibration::Study>(encoded).is_err());
+    let mut encoded = serde_json::to_value(study()).unwrap();
+    add_unknown_field(&mut encoded, "");
+    assert!(serde_json::from_value::<calibration::Study>(encoded).is_err());
+}
+
+#[test]
+fn study_records_empty_fit_and_runs_later_folds() {
+    let mut declaration = study();
+    declaration.variants = vec![
+        calibration::Variant::Beta {},
+        calibration::Variant::Online {
+            learning_rate: 0.5,
+            retention: 0.8,
+        },
+    ];
+    let mut data = study_data();
+    for row in data.rows.iter_mut().take(100) {
+        row.forecast_at_ms = 190;
+        row.settles_at_ms = 200;
+    }
+    let ledger = calibration::evaluate_study(&declaration, &data).unwrap();
+    let first = ledger.folds.first().unwrap();
+    assert_eq!(first.fit_rows, 0);
+    assert!(matches!(
+        first.trials.as_slice(),
+        [
+            calibration::Trial::Failed { .. },
+            calibration::Trial::Failed { .. }
+        ]
+    ));
+    let second = ledger.folds.last().unwrap();
+    // Two distinct forecast values cannot identify beta. Online still scores the fold.
+    assert!(matches!(
+        second.trials.as_slice(),
+        [
+            calibration::Trial::Failed { .. },
+            calibration::Trial::Online(_)
+        ]
+    ));
+    let mut encoded = serde_json::to_value(&ledger).unwrap();
+    add_unknown_field(&mut encoded, "/folds/0");
+    assert!(serde_json::from_value::<calibration::Ledger>(encoded).is_err());
+    let mut encoded = serde_json::to_value(&ledger).unwrap();
+    add_unknown_field(&mut encoded, "/folds/0/trials/0/failed");
+    assert!(serde_json::from_value::<calibration::Ledger>(encoded).is_err());
+}

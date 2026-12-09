@@ -71,6 +71,22 @@ fn read_gate_limits_rpc_methods_contracts_and_parameter_shapes() {
         "eth_getLogs",
         json!([{"address": TARGET, "blockHash": hash, "topics": [hash]}])
     ));
+    assert!(accept(
+        "eth_call",
+        json!([{"to": TARGET, "data": "0xabcd"}, {"blockHash": hash, "requireCanonical": true}])
+    ));
+    for selector in [
+        json!({"blockHash": hash}),
+        json!({"blockHash": hash, "requireCanonical": false}),
+        json!({"blockHash": "0x12", "requireCanonical": true}),
+        json!({"blockNumber": "0x12", "requireCanonical": true}),
+        json!({"blockHash": hash, "requireCanonical": true, "extra": 1}),
+    ] {
+        assert!(!accept(
+            "eth_call",
+            json!([{"to": TARGET, "data": "0xabcd"}, selector])
+        ));
+    }
 
     assert!(!accept("eth_sendRawTransaction", json!(["0xabcd"])));
     assert!(!accept("eth_getBlockByNumber", json!(["latest", false])));

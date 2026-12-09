@@ -259,6 +259,44 @@ events still require independent verification of strikes, windows, receipt
 times and settlement rules. The historical walk-forward, append-only trial
 ledger, labelled Hyperliquid proxy and synchronized archive study remain open.
 
+#### Chronological minute-close proxy replay
+
+`glitch.models.twap_proxy.replay_proxy` takes a frozen `ProxyDeclaration` and
+contiguous `MinuteClose` observations. Declare the asset, provenance, inclusive
+UTC 15-minute close range and a Decimal probability-gap tolerance before
+looking at results. The fixed recipe evaluates the existing trailing
+60-return and EWMA 0.94 estimators at every declared close, five minutes
+before settlement. Both use only closes through the forecast timestamp.
+The earliest warm-up starts at the first declared 4h opening. The recipe
+keeps both variants and every timestamp, including unavailable estimates.
+
+A completed minute close stands in for each opening or terminal average.
+The forecast-time close stands in for the current point. At this lead the
+Brownian TWAP benchmark uses 260 effective seconds (240 to the last minute
+plus 60/3). The event used for scoring compares the terminal close proxy
+against each horizon's opening close proxy, with Up on equality. This
+approximates the observation process and assumes availability at the
+minute boundary. The 5m strike proxy equals the forecast-time point by
+construction, so its forecast is always 0.5 when volatility is available.
+The 4h windows overlap, so the trial rows are dependent.
+
+The typed report includes a digest of the consumed timestamp/price pairs,
+the two trials per close, three per-horizon Brier contributions per trial,
+and the largest breach of the shared-close strike ordering. A breach must
+strictly exceed the declared tolerance to be flagged. This tolerance is
+a model diagnostic threshold. Venue fees and executable depth belong to
+the separate archived-book diagnostic. Prices and gaps are Decimal, and
+Brier contributions use 28-digit Decimal arithmetic. The report lists
+the float quantities used by the volatility and TWAP estimators. Incoming
+prices, displacement and sigma are checked at the float boundary.
+
+Every report is exploratory and labels Hyperliquid inputs
+`hyperliquid_settlement_proxy`. The typed API emits a complete per-run trial
+ledger. Persisting declarations and results across runs in an append-only
+archive, evaluating a historical dataset, and comparing against independently
+verified simultaneous venue books remain open. The tests use synthetic closes
+and exercise causal ordering, proxy scoring and unavailable trials.
+
 #### Conditional forecast versus archived books
 
 The Rust `horizon_model_book_gap` diagnostic compares a supplied
