@@ -129,8 +129,15 @@ fn receive(stream: &mut TcpStream) -> Value {
 }
 
 #[test]
-fn http_wire_drives_pinned_snapshot_and_429_stops_the_client() {
+fn http_wire_drives_pinned_quote_batch_and_429_stops_the_client() {
+    use super::super::{MOCK_DIRECTIONS, MOCK_VENUES, Sample, calldata, sample};
+
     let (listener, mut transport) = mock_server();
+    let venue = MOCK_VENUES.first().unwrap();
+    let (input, output, sizes) = MOCK_DIRECTIONS.first().unwrap();
+    let data = calldata(venue.abi, input, output, *sizes.first().unwrap()).unwrap();
+    let call = request("eth_call", json!([{"to": TARGET, "data": data}, "0x12"]));
+    let expected_call = call.clone();
     let server = thread::spawn(move || {
         for (method, params, result) in [
             ("eth_chainId", json!([]), json!("0x1")),
@@ -152,25 +159,27 @@ fn http_wire_drives_pinned_snapshot_and_429_stops_the_client() {
             .unwrap();
         }
         let (mut stream, _) = listener.accept().unwrap();
-        assert_eq!(
-            receive(&mut stream),
-            request(
-                "eth_call",
-                json!([{"to": TARGET, "data": "0xabcd"}, "0x12"])
-            )
-        );
+        assert_eq!(receive(&mut stream), expected_call);
         stream
             .write_all(b"HTTP/1.1 429 Too Many Requests\r\nContent-Length: 0\r\n\r\n")
             .unwrap();
     });
     let chain_id = transport.chain_id;
-    let snapshot = super::super::snapshot(&mut |value| transport.request(value), chain_id).unwrap();
-    assert_eq!(snapshot.height, 18);
-    let call = request(
-        "eth_call",
-        json!([{"to": TARGET, "data": "0xabcd"}, snapshot.block]),
-    );
-    assert_eq!(transport.request(call.clone()), Err(Failure::RateLimited));
+    let batch = sample(
+        &mut |value| transport.request(value),
+        chain_id,
+        std::slice::from_ref(venue),
+        MOCK_DIRECTIONS,
+    )
+    .unwrap();
+    assert_eq!(batch.block, "0x12");
+    assert_eq!(batch.samples.len(), 6);
+    assert!(batch.samples.iter().all(|row| matches!(
+        row.sample,
+        Sample::Unavailable {
+            reason: Failure::RateLimited
+        }
+    )));
     server.join().unwrap();
     assert_eq!(transport.request(call), Err(Failure::RateLimited));
 }

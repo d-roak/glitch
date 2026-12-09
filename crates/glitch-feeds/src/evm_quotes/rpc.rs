@@ -173,7 +173,7 @@ fn allowed_request(request: &Value, contracts: &HashSet<String>) -> bool {
                     .and_then(|data| data.strip_prefix("0x"))
                     .is_some_and(|hex| {
                         hex.len() <= 8192
-                            && hex.len() % 2 == 0
+                            && hex.len().is_multiple_of(2)
                             && hex.bytes().all(|byte| byte.is_ascii_hexdigit())
                     })
         }
