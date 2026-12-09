@@ -232,3 +232,63 @@ on restart. It contains at most 1,440 returned minute buckets. Each observed
 value is the upstream trailing 24-hour volume at receipt time. These values
 overlap and cannot be summed to calculate volume over the selected window.
 The request does not trigger an upstream call.
+
+## Normalized recording and replay
+
+The embedded `config/live-sources.toml` defaults every venue's `real` flag to
+false. Pass `--live-sources FILE` to `serve` to load a validated replacement.
+The loader rejects `real = true` for Binance until live-feed terms acceptance
+can be recorded. Archive terms acceptance does not enable live collection.
+`GET /api/live/venues` lists configured venues, and non-mock `GET /api/health`
+includes the same list as `live_venues`. A requested real connection reports
+`blocked` with `adapter_unavailable` until an adapter is installed. Replay
+does not update connection counters or clocks.
+
+Import a local batch into an existing archive root with
+`glitch-feeds recordings-import config/live-sources.toml ARCHIVE_ROOT hyperliquid BTC < events.ndjson`.
+Use the same config and archive root for import and serving. Each line contains
+`received_ms`, optional `venue_ms`, and an `event` object. Event variants are:
+
+| Kind | Fields |
+| --- | --- |
+| `book` | `bids` and `asks`, each containing ordered levels with string `price` and `size` |
+| `trade` | Nonnegative integer `id`, optional aggressor `side` (`buy` or `sell`), string `price` and `size` |
+| `ticker` | String `price` |
+| `gap` | `reason` of `disconnect`, `sequence`, `checksum`, `stale`, `overflow` or `malformed` |
+
+A batch commits atomically. Receipt time is nondecreasing across a stream.
+Venue time is nondecreasing within each event kind until a gap resets the
+venue clock checks. Gap records use the receipt clock. Books represent complete
+normalized top-of-book ladders and must satisfy the configured depth limit.
+Prices and sizes are positive exact decimals with up to 18 digits on each side of the decimal point. Preserve wire-level diff and
+snapshot handling in the future adapter before it emits a normalized book.
+
+`GET /api/markets/recordings/{venue}/{instrument}` returns up to 50 records in
+append order, with receive time, venue time, time basis, UTC hour start
+(`window_ms`) and a `cursor`. Use `?after=<cursor>` for incremental reads.
+`next_after` is populated when another page is available. To poll after the
+last page, keep the last event’s cursor. A 409 means the cursor is unavailable. Restart replay without the cursor and clear any retained book. A client must also clear its book at a gap.
+Replay applies the current depth limit to stored books and computes book
+statistics from the levels it returns.
+The endpoint serves historical observations independently of current quotes
+and is disabled in mock mode.
+
+The local SQLite archive indexes stream and UTC window, caps each import at
+256 KiB and each record at 32 KiB, and prunes the oldest retained payloads
+when a stream exceeds its byte budget. Age is enforced at read time and old
+rows are pruned on import. The budget counts NDJSON payload bytes and does
+not include database pages, journal space or the high-water file allocation.
+Use a filesystem quota where a physical disk limit is required.
+
+### Adding a streaming venue
+
+1. Verify the public host, instrument IDs, channel schemas, and documented
+   snapshot, diff and validation rules against the venue's API documentation.
+2. Bound frame and message sizes, request and subscription rates, and the
+   queue. Treat an overflow, stale stream, sequence break or checksum mismatch
+   as a gap. Emit a fresh validated snapshot before resuming the book.
+3. Confirm timestamp units and aggressor-side semantics. Leave missing venue
+   times and sides empty and preserve the receipt clock for every event.
+4. Test wire messages, reconnects, heartbeats, shutdown, and terminal 429/451
+   failures with a localhost-only fixture. Keep real collection disabled by
+   default and publish connection health independently of replay.

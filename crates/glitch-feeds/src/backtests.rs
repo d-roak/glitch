@@ -522,6 +522,7 @@ mod tests {
             queue,
             min_free_bytes: 0,
             markets: None,
+            live_sources: None,
             news: None,
             mock,
         })

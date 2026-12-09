@@ -1,7 +1,7 @@
 use std::{cmp::Ordering, collections::BTreeMap};
 
 use glitch_num::{Dec, RoundingMode};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::{
@@ -15,6 +15,7 @@ mod amm;
 mod coinbase_stats;
 mod live;
 mod pamm;
+pub(crate) mod recordings;
 mod wire;
 
 const MINUTE: i64 = 60_000;
@@ -393,11 +394,15 @@ fn quote_query(query: &str) -> Option<(Dec, i64)> {
 }
 
 fn decimal(raw: &str) -> Option<Dec> {
+    bounded_decimal(raw, 14, 8)
+}
+
+fn bounded_decimal(raw: &str, whole_digits: usize, fractional_digits: usize) -> Option<Dec> {
     let digits = raw.strip_prefix('-').unwrap_or(raw);
     let (whole, fraction) = digits.split_once('.').unwrap_or((digits, ""));
     if whole.is_empty()
-        || whole.len() > 14
-        || fraction.len() > 8
+        || whole.len() > whole_digits
+        || fraction.len() > fractional_digits
         || digits.ends_with('.')
         || !whole
             .bytes()
@@ -610,7 +615,7 @@ fn depth_levels(levels: &[Level], mid: Dec) -> Result<Vec<Value>> {
     }).collect()
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 enum Side {
     Buy,
