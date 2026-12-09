@@ -87,9 +87,9 @@ and overlap counts from the trial rows when interpreting identical peaks.
 The comparison is descriptive and carries an explicit exploratory label.
 
 Synthetic fixtures check distinct source and receipt peaks, changes across
-blocks, and failure retention. Delayed cross-asset features and targets,
-shuffled-day placebos and 10-minute blocked permutations, durable trial
-registration, and evaluation on real recordings remain open.
+blocks, and failure retention. The companion `lead_lag::returns` API builds
+delayed BTC returns and best-book OFI with future ETH or SOL midpoint targets.
+Durable trial registration and evaluation on real recordings remain open.
 
 ## Shifted-timestamp placebo
 
@@ -112,3 +112,30 @@ The exploratory report records the original replay and its clock diagnostics
 along with all declared shifts and lags. A failed clock retains its rows,
 including invalid samples if a translated timestamp cannot fit in an i64.
 The synthetic regression checks interval accounting.
+
+## Ten-minute follower-block placebo
+
+Freeze a `blocked::BlockDeclaration` with the estimator, two or more
+nonoverlapping UTC-aligned 10-minute receipt windows from one finalized
+capture, and the follower orders to try. All windows use the same follower
+and coverage limits. Each order lists the source follower bin index for
+each destination BTC bin. For two bins, `[[1, 0]]` is the only placebo
+order. The report evaluates the identity order separately. Duplicate
+orders, malformed permutations, and lags at least as large as a bin are
+rejected.
+
+Use `read_pair` for every declared window, in order, and pass the replays
+to `blocked::evaluate_blocks`. Each replay must match its request and
+the common archive provenance. Translate the selected follower bin's
+source and receipt timestamps by destination start minus source start.
+This preserves the within-bin sampling intervals and source-to-receipt
+differences. Compute the existing normalized HY contrast separately for
+each destination pair on both clocks. No increment or overlap calculation
+joins observations from successive bins.
+
+The report includes the observed replay diagnostics and every declared
+order × destination bin × clock × lag result, including unavailable rows.
+It is a descriptive comparison. Exchangeability of these bins, an
+aggregate permutation statistic and inference, and shuffled-day placebos
+remain unverified. Hyperliquid quotes are venue-local proxies for external
+settlement sources.

@@ -7,6 +7,7 @@ use glitch_data::lead_lag::{PairReplay, PairRequest, PairedQuotes, Quote, Verifi
 use glitch_num::{Dec, RoundingMode};
 use glitch_stats::lead_lag::{EstimateError, LagGrid, Sample, TrialOutcome, estimate};
 use serde::{Deserialize, Serialize};
+pub mod blocked;
 pub mod returns;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -77,6 +78,12 @@ pub enum StudyError {
     MismatchedReplay,
     #[error("timestamp shifts must be nonempty, strictly increasing and outside the lag-grid span")]
     ShiftGrid,
+    #[error(
+        "block windows must be distinct ordered UTC-aligned 10-minute bins with common limits and shorter lags"
+    )]
+    BlockWindows,
+    #[error("follower orders must be distinct nonidentity permutations of all declared blocks")]
+    BlockOrders,
     #[error(transparent)]
     Grid(#[from] EstimateError),
     #[error("declared quantum is outside the decimal arithmetic range")]
@@ -135,18 +142,18 @@ fn levels(
 
 fn evaluate_clock(
     declaration: &Declaration,
-    quotes: &PairedQuotes,
+    (btc, follower): (&[Quote], &[Quote]),
     clock: Clock,
     quantum: &Dec,
     zero: &Dec,
-    follower_shift_ms: i64,
+    follower_shift_ms: i128,
 ) -> Option<glitch_stats::lead_lag::Report> {
     let to_levels = |quotes| levels(quotes, clock, declaration.quantum_exponent, quantum, zero);
-    let mut follower = to_levels(&quotes.follower)?;
+    let mut follower = to_levels(follower)?;
     for sample in &mut follower {
-        sample.time_ms = sample.time_ms.checked_add(follower_shift_ms)?;
+        sample.time_ms = i64::try_from(i128::from(sample.time_ms) + follower_shift_ms).ok()?;
     }
-    estimate(&declaration.grid, &to_levels(&quotes.btc)?, &follower).ok()
+    estimate(&declaration.grid, &to_levels(btc)?, &follower).ok()
 }
 
 fn failed_clock(grid: &LagGrid, clock: Clock, outcome: Outcome) -> ClockReport {
@@ -164,12 +171,16 @@ fn failed_clock(grid: &LagGrid, clock: Clock, outcome: Outcome) -> ClockReport {
     }
 }
 
+fn quote_streams(quotes: &PairedQuotes) -> (&[Quote], &[Quote]) {
+    (&quotes.btc, &quotes.follower)
+}
+
 fn evaluate_clocks(
     declaration: &Declaration,
-    quotes: Option<&PairedQuotes>,
+    quotes: Option<(&[Quote], &[Quote])>,
     quantum: &Dec,
     zero: &Dec,
-    follower_shift_ms: i64,
+    follower_shift_ms: i128,
 ) -> [ClockReport; 2] {
     [Clock::Source, Clock::Receipt].map(|clock| {
         let Some(quotes) = quotes else {
@@ -205,7 +216,7 @@ pub fn evaluate(declaration: &Declaration, replay: &PairReplay) -> Result<Report
     let quantum = declaration.quantum()?;
     let zero = Dec::parse("0").map_err(StudyError::Quantum)?;
     let quotes = replay.quotes.as_ref();
-    let clocks = evaluate_clocks(declaration, quotes, &quantum, &zero, 0);
+    let clocks = evaluate_clocks(declaration, quotes.map(quote_streams), &quantum, &zero, 0);
     Ok(Report {
         declaration: declaration.clone(),
         archive: replay.archive.clone(),
@@ -387,7 +398,13 @@ pub fn evaluate_shifts(
         .iter()
         .map(|&follower_shift_ms| ShiftTrial {
             follower_shift_ms,
-            clocks: evaluate_clocks(estimator, quotes, &quantum, &zero, follower_shift_ms),
+            clocks: evaluate_clocks(
+                estimator,
+                quotes.map(quote_streams),
+                &quantum,
+                &zero,
+                i128::from(follower_shift_ms),
+            ),
         })
         .collect();
     Ok(ShiftReport {
