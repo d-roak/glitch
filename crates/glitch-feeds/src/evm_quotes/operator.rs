@@ -191,15 +191,35 @@ token0_is_base = false
         let ladder: Ladder = toml::from_str(&ladder).unwrap();
         let venues = ladder.venues(&transport).unwrap();
         let report = observe(&ladder, &venues, transport.chain_id, &mut mock_rpc).unwrap();
-        let batch = &report["observation"];
-        assert_eq!(batch["block_hash"], swaps::MOCK_BLOCK_HASH);
-        assert_eq!(batch["samples"].as_array().unwrap().len(), 6);
-        assert_eq!(batch["samples"][0]["venue"], "test-venue");
-        assert_eq!(batch["samples"][0]["sample"]["status"], "quoted");
-        assert_eq!(batch["samples"][3]["token_in"], USDC);
-        assert_eq!(batch["swap_logs"][0]["status"], "observed");
-        assert_eq!(batch["swap_logs"][0]["block_hash"], batch["block_hash"]);
-        assert!(report["cost_labels"]["quote_gas"].is_string());
+        let batch = report.get("observation").unwrap();
+        assert_eq!(
+            batch.get("block_hash"),
+            Some(&json!(swaps::MOCK_BLOCK_HASH))
+        );
+        let samples = batch.get("samples").and_then(Value::as_array).unwrap();
+        assert_eq!(samples.len(), 6);
+        assert_eq!(
+            batch.pointer("/samples/0/venue"),
+            Some(&json!("test-venue"))
+        );
+        assert_eq!(
+            batch.pointer("/samples/0/sample/status"),
+            Some(&json!("quoted"))
+        );
+        assert_eq!(batch.pointer("/samples/3/token_in"), Some(&json!(USDC)));
+        assert_eq!(
+            batch.pointer("/swap_logs/0/status"),
+            Some(&json!("observed"))
+        );
+        assert_eq!(
+            batch.pointer("/swap_logs/0/block_hash"),
+            batch.get("block_hash")
+        );
+        assert!(
+            report
+                .pointer("/cost_labels/quote_gas")
+                .is_some_and(Value::is_string)
+        );
         assert!(!report.to_string().contains("example.com"));
     }
 
