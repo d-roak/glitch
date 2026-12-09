@@ -10,8 +10,9 @@ use crate::splitter::{NamedSplitter, SplitError, SplitPlan, SplitWindow, Splitte
 mod order_flow;
 
 pub use order_flow::{
-    FeatureKind, OrderFlowFeatureError, OrderFlowFoldFeatures, OrderFlowInput, OrderFlowRowError,
-    OrderFlowStudy,
+    FeatureKind, OrderFlowFeatureError, OrderFlowFoldFeatures, OrderFlowFoldForecasts,
+    OrderFlowForecastError, OrderFlowForecastInput, OrderFlowForecastSlot, OrderFlowInput,
+    OrderFlowPairedRow, OrderFlowQueueProbe, OrderFlowRowError, OrderFlowStudy, OrderFlowTarget,
 };
 
 pub type Cell = BTreeMap<String, String>;

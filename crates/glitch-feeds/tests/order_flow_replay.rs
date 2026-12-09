@@ -120,6 +120,7 @@ fn archive_replay_uses_the_frozen_delay_and_preserves_unavailable_decisions() {
     let probe = first.queue_probe.unwrap();
     assert_eq!(probe.received_ms, 2000);
     assert_eq!(probe.call, Some(true));
+    assert_eq!(first.forecast_input(None).queue_probe, Some(probe));
     let depth = first.fast_book.as_ref().unwrap();
     assert!(depth.book.approximate);
     assert_eq!(
@@ -138,6 +139,7 @@ fn archive_replay_uses_the_frozen_delay_and_preserves_unavailable_decisions() {
     let stale = rows.next().unwrap();
     assert!(stale.bbo.is_none());
     assert!(stale.queue_probe.is_none());
+    assert!(stale.forecast_input(None).queue_probe.is_none());
     assert!(stale.fast_book.is_some());
     let covered_input = first.feature_input();
     assert_eq!(covered_input.decision_ms, 3250);

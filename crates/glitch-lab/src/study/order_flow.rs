@@ -13,9 +13,15 @@ use crate::{
 };
 
 mod features;
+mod forecasts;
 
 pub use features::{
     OrderFlowFeatureError, OrderFlowFoldFeatures, OrderFlowInput, OrderFlowRowError,
+};
+
+pub use forecasts::{
+    OrderFlowFoldForecasts, OrderFlowForecastError, OrderFlowForecastInput, OrderFlowForecastSlot,
+    OrderFlowPairedRow, OrderFlowQueueProbe, OrderFlowTarget,
 };
 
 pub(super) const CONTROLS: [&str; 3] = ["executable", "no_signal", "queue_probe"];
