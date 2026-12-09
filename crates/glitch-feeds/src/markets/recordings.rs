@@ -53,6 +53,9 @@ impl Sources {
             return Err("invalid live source limits or venue list".into());
         }
         for (venue, source) in &config.venues {
+            if venue == "binance" && source.real {
+                return Err("Binance real mode requires recorded terms acceptance".into());
+            }
             let instruments = &allowed
                 .venues
                 .get(venue)
@@ -179,14 +182,14 @@ impl Record {
         let view = match &self.event {
             Event::Book { bids, asks } => {
                 let levels = |rows: &[WireLevel]| -> Result<Vec<Level>> {
-                    if rows.len() > depth {
-                        return Err("book exceeds configured depth".into());
-                    }
                     rows.iter()
                         .map(|row| recording_level(&row.price, &row.size))
                         .collect()
                 };
-                Book::new(time, basis, levels(bids)?, levels(asks)?)?.view(self.received_ms)?
+                let mut book = Book::new(time, basis, levels(bids)?, levels(asks)?)?;
+                book.bids.truncate(depth);
+                book.asks.truncate(depth);
+                book.view(self.received_ms)?
             }
             Event::Trade {
                 id,
@@ -263,7 +266,10 @@ pub(crate) fn append(
     }
     let archive = root.join(ARCHIVE);
     let _archive_guard = crate::mock::prepare(root, &archive, false)?;
-    let mut connection = Connection::open(archive)?;
+    let mut connection = Connection::open_with_flags(
+        archive,
+        OpenFlags::default() | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+    )?;
     connection.execute_batch("PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL;")?;
     connection.execute_batch(SCHEMA)?;
     let tx = connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
@@ -284,7 +290,13 @@ pub(crate) fn append(
         {
             return Err("invalid recording time".into());
         }
-        record.view(sources.recording.depth)?;
+        let depth = sources.recording.depth;
+        if let Event::Book { bids, asks } = &record.event
+            && (bids.len() > depth || asks.len() > depth)
+        {
+            return Err("book exceeds configured depth".into());
+        }
+        record.view(depth)?;
         let last_receipt: Option<i64> = tx.query_row(
             "SELECT received_ms FROM recording WHERE venue=?1 AND instrument=?2 ORDER BY id DESC LIMIT 1",
             params![venue, instrument], |row| row.get(0),
@@ -368,7 +380,11 @@ pub(crate) fn replay(
     };
     let archive = root.join(ARCHIVE);
     let mut events = Vec::new();
-    let exists = archive.try_exists()?;
+    let exists = match archive.symlink_metadata() {
+        Ok(_) => true,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+        Err(error) => return Err(error.into()),
+    };
     if !exists && after != 0 {
         return Ok(crate::http::error(
             409,
@@ -376,7 +392,10 @@ pub(crate) fn replay(
         ));
     }
     if exists {
-        let connection = Connection::open_with_flags(archive, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        let connection = Connection::open_with_flags(
+            archive,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+        )?;
         let snapshot = connection.unchecked_transaction()?;
         if after != 0
             && !snapshot.query_row(
@@ -421,7 +440,8 @@ pub(crate) fn replay(
                     json!({"mode": "replay", "events": events, "next_after": next}),
                 ));
             }
-            let mut view = serde_json::from_slice::<Record>(&payload)?.view(100)?;
+            let mut view =
+                serde_json::from_slice::<Record>(&payload)?.view(sources.recording.depth)?;
             view.insert("cursor".into(), json!(id));
             view.insert("window_ms".into(), json!(window));
             events.push(Value::Object(view));
@@ -552,6 +572,75 @@ mod tests {
         let float = trade(HOUR, 200).replace("\"0.001\"", "0.001");
         assert!(store(dir.path(), &sources, HOUR, &float).is_err());
         assert_eq!(events(dir.path(), &sources, HOUR, "")["events"], json!([]));
+    }
+
+    #[test]
+    fn rejects_binance_real_mode_without_recorded_terms() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("sources.toml");
+        let defaults = include_str!("../../../../config/live-sources.toml");
+        fs::write(
+            &config,
+            defaults.replace(
+                "[venues.binance]\nreal = false",
+                "[venues.binance]\nreal = true",
+            ),
+        )
+        .unwrap();
+        let error = Sources::load(Some(&config)).err().unwrap();
+        assert_eq!(
+            error.to_string(),
+            "Binance real mode requires recorded terms acceptance"
+        );
+    }
+
+    #[test]
+    fn replay_applies_reduced_depth_to_retained_books() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let mut sources = Sources::load(None).unwrap();
+        let input = json!({
+            "received_ms": HOUR,
+            "event": {"kind": "book",
+                "bids": [{"price": "10", "size": "2"}, {"price": "9", "size": "20"}],
+                "asks": [{"price": "11", "size": "2"}, {"price": "12", "size": "3"}]},
+        })
+        .to_string();
+        store(root, &sources, HOUR, &input).unwrap();
+        sources.recording.depth = 1;
+        assert!(store(root, &sources, HOUR, &input).is_err());
+        let page = events(root, &sources, HOUR, "");
+        let book = &page["events"][0];
+        assert_eq!(
+            book["bids"],
+            json!([{"price": "10", "size": "2", "cumulative_size": "2"}])
+        );
+        assert_eq!(
+            book["asks"],
+            json!([{"price": "11", "size": "2", "cumulative_size": "2"}])
+        );
+        assert_eq!(
+            super::super::decimal(book["imbalance"].as_str().unwrap())
+                .unwrap()
+                .compare(&Dec::parse("0").unwrap()),
+            std::cmp::Ordering::Equal
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn import_and_replay_reject_a_symlink_archive() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let sources = Sources::load(None).unwrap();
+        let input = trade(HOUR, HOUR);
+        store(root, &sources, HOUR, &input).unwrap();
+        let archive = root.join(ARCHIVE);
+        let target = root.join("other.sqlite3");
+        fs::rename(&archive, &target).unwrap();
+        std::os::unix::fs::symlink(&target, archive).unwrap();
+        assert!(store(root, &sources, HOUR, &input).is_err());
+        assert!(replay(root, &sources, "hyperliquid/BTC", "", HOUR).is_err());
     }
 
     #[test]

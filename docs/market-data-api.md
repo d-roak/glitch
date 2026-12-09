@@ -237,6 +237,8 @@ The request does not trigger an upstream call.
 
 The embedded `config/live-sources.toml` defaults every venue's `real` flag to
 false. Pass `--live-sources FILE` to `serve` to load a validated replacement.
+The loader rejects `real = true` for Binance until live-feed terms acceptance
+can be recorded. Archive terms acceptance does not enable live collection.
 `GET /api/live/venues` lists configured venues, and non-mock `GET /api/health`
 includes the same list as `live_venues`. A requested real connection reports
 `blocked` with `adapter_unavailable` until an adapter is installed. Replay
@@ -266,6 +268,8 @@ append order, with receive time, venue time, time basis, UTC hour start
 (`window_ms`) and a `cursor`. Use `?after=<cursor>` for incremental reads.
 `next_after` is populated when another page is available. To poll after the
 last page, keep the last event’s cursor. A 409 means the cursor is unavailable. Restart replay without the cursor and clear any retained book. A client must also clear its book at a gap.
+Replay applies the current depth limit to stored books and computes book
+statistics from the levels it returns.
 The endpoint serves historical observations independently of current quotes
 and is disabled in mock mode.
 
