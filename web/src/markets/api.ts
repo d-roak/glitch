@@ -1,3 +1,5 @@
+import { isAssetClass, type AssetClass } from "../lib/asset-class.ts"
+import { marketSection } from "../lib/dashboard-routes.ts"
 export type VenueKind = "clob" | "amm" | "pamm"
 export type Interval = "5m" | "15m" | "1h" | "4h"
 
@@ -8,11 +10,13 @@ export interface Venue {
   symbol: string
   instrument: string
   nativeQuote: string
+  archives?: string[]
 }
 
 export interface Pair {
   id: string
   label: string
+  class: AssetClass
   base: string
   quote: string
   venues: Venue[]
@@ -63,12 +67,13 @@ export type Ladder = {
 export const marketSegment = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/
 
 export function marketPath(pair?: string, venue?: string) {
-  return ["/data/markets", pair, venue].filter(Boolean).join("/")
+  return ["/markets", pair, venue].filter(Boolean).join("/")
 }
 
 export function marketRoute(path: string) {
   if (path === marketPath()) return {}
-  const match = /^\/data\/markets\/([^/]+)(?:\/([^/]+))?$/.exec(path)
+  if (marketSection(path)) return undefined
+  const match = /^\/markets\/([^/]+)(?:\/([^/]+))?$/.exec(path)
   if (match && marketSegment.test(match[1]) && (!match[2] || marketSegment.test(match[2]))) {
     return { pair: match[1], venue: match[2] }
   }
@@ -141,13 +146,18 @@ export async function getCatalog(path: string, signal: AbortSignal): Promise<Cat
   const displayNames = new Map([["hyperliquid", "Hyperliquid"], ["binance", "Binance"], ["coinbase", "Coinbase"]])
   const pairs = list(value.markets, row => {
     const base = text(row.base), quote = text(row.quote)
+    const assetClass = row.class === undefined ? "crypto" : row.class
+    if (!isAssetClass(assetClass)) invalid()
     return {
-      id: id(row.pair), base, quote, label: `${base}/${quote}`,
+      id: id(row.pair), base, quote, class: assetClass, label: `${base}/${quote}`,
       venues: list<Venue>(row.venues, venue => {
         const { kind } = venue
         if (kind !== "clob" && kind !== "amm" && kind !== "pamm") invalid()
         const venueId = id(venue.id)
-        return { id: venueId, kind, name: typeof venue.name === "string" ? venue.name : displayNames.get(venueId) ?? venueId,
+        const archives = venue.archives
+        if (archives !== undefined && (!Array.isArray(archives) || !archives.length
+          || !archives.every(item => typeof item === "string" && /^[a-z0-9-]{1,80}$/.test(item)))) invalid()
+        return { id: venueId, kind, ...(archives !== undefined && { archives }), name: typeof venue.name === "string" ? venue.name : displayNames.get(venueId) ?? venueId,
           symbol: text(venue.symbol), instrument: text(venue.instrument), nativeQuote: text(venue.native_quote_currency) }
       }),
     }

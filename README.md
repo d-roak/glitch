@@ -12,7 +12,7 @@ Run `uv run glitch-lab --help` for lab commands and
 `uv run glitch-lab research-polymarket --output reports/polymarket-scenarios.json`
 to generate synthetic diagnostics in an existing output directory.
 
-Hyperliquid perpetual and international Polymarket research with cost-aware tests and controlled execution libraries.
+Glitch is crypto-first. Market data and research include real-world assets (RWAs) on crypto venues, alongside Hyperliquid crypto perpetuals and Polymarket crypto up/down contracts. News and company profiles cover crypto only.
 
 No strategy has demonstrated live profitability. The expanded screen tested 14 candidates across 10 markets; none met the declared consistency gates. Historical results do not authorize trading.
 

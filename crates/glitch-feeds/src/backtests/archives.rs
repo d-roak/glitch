@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use super::{Archive, HOUR_MS, Work};
 use crate::{
     Result,
-    coverage::{Feed, FetcherName, date_label},
+    coverage::{AssetClass, Feed, FetcherName, date_label},
     freshness::MINUTE_MS,
     http::{Api, Response},
 };
@@ -65,6 +65,8 @@ fn ranges(spans: impl IntoIterator<Item = (i64, i64)>) -> Vec<(i64, i64)> {
 #[derive(Serialize)]
 struct CatalogEntry<'a> {
     id: &'a str,
+    #[serde(rename = "class")]
+    asset_class: AssetClass,
     ranges: Vec<[i64; 2]>,
     start: i64,
     end: i64,
@@ -120,6 +122,7 @@ pub(crate) fn catalog(api: &Api) -> Result<Response> {
         };
         archives.push(CatalogEntry {
             id: &feed.id,
+            asset_class: feed.asset_class,
             ranges: coverage
                 .into_iter()
                 .map(|(start, end)| [start * MINUTE_MS, end * MINUTE_MS])
@@ -440,6 +443,7 @@ mod tests {
                 .iter()
                 .find(|entry| entry["id"] == id)
                 .ok_or("hourly dataset missing from catalog")?;
+            assert_eq!(entry["class"], "crypto");
             let start = entry["start"].as_i64().ok_or("missing start")?;
             let end = entry["end"].as_i64().ok_or("missing end")?;
             let archive = super::super::ArchiveSelector::select(&api, id)?

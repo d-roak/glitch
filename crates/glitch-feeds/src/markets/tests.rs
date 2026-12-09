@@ -158,12 +158,21 @@ fn http_uses_shared_access_checks_and_disables_market_sources_outside_mock() -> 
         markets: None,
     };
     let get = "GET /api/markets HTTP/1.1\r\nHost: localhost";
+    let (status, catalog) = api.respond(get, b"", "localhost");
+    assert_eq!(status, 200);
+    assert_eq!(catalog["mock"], false);
+    assert_eq!(catalog["status"], "not_supported");
+    assert!(catalog["markets"].as_array().is_some_and(|pairs| {
+        !pairs.is_empty() && pairs.iter().all(|pair| pair["class"] == "rwa")
+    }));
     assert_eq!(
-        api.respond(get, b"", "localhost"),
-        (
-            200,
-            json!({"markets": [], "mock": false, "status": "not_supported"})
+        api.respond(
+            "GET /api/markets/BTC-USD/quotes HTTP/1.1\r\nHost: localhost",
+            b"",
+            "localhost",
         )
+        .0,
+        404
     );
     api.mock = true;
     api.markets = Some(mock()?);
@@ -187,6 +196,12 @@ fn pamm_ladder_preserves_observed_sizes_and_block_time() -> Result<()> {
     assert_eq!(book["status"], "stale");
     assert_eq!(book["source_time_ms"], 1_735_689_600_000_i64);
     assert_eq!(book["block"], "0x1500000");
+    assert_eq!(book["block_hash"], format!("0x{}", "11".repeat(32)));
+    assert_eq!(book["block_base_fee_wei"], "20000000000");
+    assert_eq!(
+        book["quotes"][0]["estimated_base_fee_wei"],
+        "1640000000000000"
+    );
     assert_eq!(book["quotes"].as_array().map(Vec::len), Some(4));
     assert_eq!(book["quotes"][0]["size"], "0.098000000000000000");
     assert_eq!(book["quotes"][0]["ask"]["price"], "2551.02040816");
@@ -230,6 +245,8 @@ fn pamm_trades_report_block_order_token_units_and_freshness() -> Result<()> {
     assert_eq!(response["source_time_ms"], source);
     assert_eq!(response["time_basis"], "block");
     assert_eq!(response["block"], "0x1500000");
+    assert_eq!(response["block_hash"], format!("0x{}", "11".repeat(32)));
+    assert!(response["costs"]["label"].as_str().is_some());
     let rows = response["trades"].as_array().ok_or("missing trades")?;
     assert_eq!(rows.len(), 2);
     for (row, (side, price, index)) in rows

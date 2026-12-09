@@ -219,10 +219,20 @@ impl FetcherName {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum AssetClass {
+    #[default]
+    Crypto,
+    Rwa,
+}
+
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Feed {
     pub id: String,
+    #[serde(default, rename = "class")]
+    pub asset_class: AssetClass,
     source: String,
     pub venue: String,
     pub instrument: String,
@@ -278,6 +288,7 @@ impl Feed {
         };
         Self {
             id,
+            asset_class: AssetClass::Crypto,
             source: source.into(),
             venue: venue.into(),
             instrument,
@@ -625,6 +636,7 @@ impl Registry {
                     || parent.is_coinbase()
                     || feed.source != parent.source
                     || feed.instrument != parent.instrument
+                    || feed.asset_class != parent.asset_class
                     || feed.dataset != parent.dataset
                     || feed.session != parent.session
                     || feed.start < parent.start

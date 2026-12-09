@@ -4,6 +4,7 @@ FROM docker.io/library/rust:1.100.1-bookworm@sha256:e8e9a26557403bec5a37ba8b0c3f
 WORKDIR /src
 COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
 COPY crates ./crates
+COPY config/companies.toml ./config/companies.toml
 COPY python/src/glitch/techniques/breakout.py python/src/glitch/techniques/funding.py ./python/src/glitch/techniques/
 FROM rust-source AS feeds-build
 RUN cargo build --locked --release -p glitch-feeds

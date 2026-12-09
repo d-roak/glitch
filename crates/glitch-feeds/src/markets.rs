@@ -1,12 +1,14 @@
-use std::cmp::Ordering;
+use std::{cmp::Ordering, collections::BTreeMap};
 
 use glitch_num::{Dec, RoundingMode};
 use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::{
-    Result, evm_quotes,
-    http::{Response, error},
+    Result,
+    coverage::AssetClass,
+    evm_quotes,
+    http::{Api, Response, error},
 };
 
 mod amm;
@@ -57,6 +59,11 @@ impl Venue {
     }
 }
 
+/// Company profiles can refer to crypto venue pages in the market catalog.
+pub(crate) fn company_market(pair: &str, venue: &str) -> bool {
+    pair == "BTC-USD" && VENUES.iter().any(|entry| entry.id() == venue)
+}
+
 /// Mock configuration is read once before the server starts.
 pub(crate) enum MarketData {
     Mock(MockMarkets),
@@ -84,6 +91,38 @@ impl MarketData {
             Self::Live(markets) => markets.route(path, query, now),
         }
     }
+}
+
+/// Advertise registry-backed markets separately from configured quote providers.
+pub(crate) fn with_rwa_archives(api: &Api, (code, mut response): Response) -> Result<Response> {
+    let Some(markets) = response.get_mut("markets").and_then(Value::as_array_mut) else {
+        return Ok((code, response));
+    };
+    let visibility = api.queue.dataset_catalog()?;
+    let mut by_symbol = BTreeMap::<_, Vec<_>>::new();
+    for feed in api.registry.0.values() {
+        if feed.asset_class == AssetClass::Rwa
+            && feed.venue == "hyperliquid"
+            && let Some(base) = feed.instrument.strip_prefix("xyz:")
+            && !base.is_empty()
+            && base.len() <= 120
+            && base.bytes().all(|byte| byte.is_ascii_alphanumeric())
+            && !visibility.get(&feed.id).is_some_and(|entry| entry.hidden)
+        {
+            by_symbol.entry(base).or_default().push(&feed.id);
+        }
+    }
+    for (base, archives) in by_symbol {
+        markets.push(json!({
+            "pair": format!("xyz-{base}-USD"), "base": base, "quote": "USD", "class": "rwa",
+            "venues": [{
+                "id": "hyperliquid", "kind": "clob", "instrument": "perpetual",
+                "symbol": format!("xyz:{base}"), "native_quote_currency": "USD",
+                "archives": archives,
+            }],
+        }));
+    }
+    Ok((code, response))
 }
 
 fn parse_fee(raw: &str) -> Result<Dec> {
@@ -126,9 +165,9 @@ impl MockMarkets {
             }
             let eth_venues = [evm_quotes::market_venues().as_slice(), &[amm::metadata()]].concat();
             return Ok(mock_response(json!({
-                "markets": [{"pair": "BTC-USD", "base": "BTC", "quote": "USD",
+                "markets": [{"pair": "BTC-USD", "base": "BTC", "quote": "USD", "class": "crypto",
                     "venues": VENUES.map(Venue::metadata)},
-                    {"pair": evm_quotes::MOCK_PAIR, "base": "ETH", "quote": "USDC",
+                    {"pair": evm_quotes::MOCK_PAIR, "base": "ETH", "quote": "USDC", "class": "crypto",
                     "venues": eth_venues}],
                 "retention_ms": RETENTION, "quote_sample_ms": MINUTE,
                 "comparison": "BTC-USD uses synthetic USD; mock Binance USDC valued at 1 USD; spot and perpetual are distinct instruments",

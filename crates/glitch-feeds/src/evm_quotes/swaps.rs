@@ -21,7 +21,7 @@ pub(super) enum Source<'a> {
 pub(super) struct Batch<'a> {
     pub(super) venue: &'a str,
     pub(super) block: Value,
-    pub(super) block_hash: Option<String>,
+    pub(super) block_hash: String,
     pub(super) source_time_ms: u64,
     #[serde(flatten)]
     pub(super) observation: Observation<'a>,
@@ -72,7 +72,7 @@ pub(super) fn valid_hash(hash: &str) -> bool {
 pub(super) fn observe<'a>(
     rpc: &mut impl FnMut(Value) -> RpcResult<Value>,
     source: Option<Source<'a>>,
-    block_hash: Option<&str>,
+    block_hash: &str,
     height: u64,
     rate_limited: &mut bool,
 ) -> Observation<'a> {
@@ -105,7 +105,7 @@ fn fetch<'a>(
         token0,
         token1,
     }: Source<'a>,
-    block_hash: Option<&str>,
+    block_hash: &str,
     height: u64,
 ) -> RpcResult<Vec<Swap<'a>>> {
     if [contract, token0, token1]
@@ -115,7 +115,6 @@ fn fetch<'a>(
     {
         return Err(Failure::InvalidConfiguration);
     }
-    let block_hash = block_hash.ok_or(Failure::InvalidResponse)?;
     let result = read(rpc, Read::Logs, json!([filter(contract, block_hash)]))?;
     let logs = result
         .as_array()

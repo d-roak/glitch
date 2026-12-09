@@ -1,3 +1,4 @@
+import { isAssetClass, type AssetClass } from "./asset-class.ts"
 export type Id = string | number
 export type RunState = "queued" | "running" | "done" | "failed" | "cancelled"
 
@@ -31,6 +32,7 @@ export interface StrategyDetail extends Strategy {
 
 export interface BacktestArchive {
   id: string
+  class?: AssetClass
   start: number
   end: number
   ranges: [number, number][]
@@ -275,7 +277,7 @@ export function createStrategiesClient(fetcher: typeof fetch = (...args) => fetc
       if (!record(result) || typeof result.mock !== "boolean") invalid("backtest archives")
       const archives = entries(result, "archives")
       if (!archives.every((archive): archive is BacktestArchive =>
-        record(archive) && strategyId(archive.id) && Number.isSafeInteger(archive.start)
+        record(archive) && strategyId(archive.id) && (archive.class === undefined || isAssetClass(archive.class)) && Number.isSafeInteger(archive.start)
         && Number.isSafeInteger(archive.end) && Array.isArray(archive.ranges)
         && archive.ranges.every(range => Array.isArray(range) && range.length === 2 && range.every(Number.isSafeInteger)),
       )) invalid("backtest archives")
