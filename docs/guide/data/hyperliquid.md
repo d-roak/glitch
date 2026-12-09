@@ -44,4 +44,5 @@ can use the normalized importer to archive an explicit gap before
 importing a new batch after a disconnect. Live connection, automatic gap
 handling, spot markets and Lighter are outside this import path.
 
-[Hyperliquid WebSocket subscriptions](https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/api/websocket/subscriptions)
+See the [public collector reference](../../data-feeds/hyperliquid.md#websocket-frame-reference)
+for the venue message definitions.
