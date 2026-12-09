@@ -96,3 +96,46 @@ day into windows of up to 300 buckets. A one-minute job can spend at most
 records the successful window after its file is durable, then advances the
 progress counter. A failed or quarantined page leaves a gap. Empty responses
 add coverage and timing evidence without creating candle observations.
+
+## Offline Exchange WebSocket replay
+
+`glitch-feeds recordings-import-coinbase LIVE_SOURCES.toml ARCHIVE_ROOT INSTRUMENT`
+reads a bounded single-product NDJSON capture from stdin. It starts no network
+client. Use only a capture you are authorized to keep under the market data
+terms above, and honor the geographic restrictions that apply to your
+location. The supported spot products are BTC-USD, ETH-USD and SOL-USD.
+
+The wire format follows the [Exchange WebSocket channels](https://docs.cdp.coinbase.com/exchange/websocket-feed/channels).
+Public `level2_batch` uses the `level2` schema. The snapshot initializes the
+full in-memory book. An update replaces the size at a price, and a zero size
+removes the level. Replay exposes the configured top-N on each side. Locked,
+crossed and one-sided books are rejected. The `matches` channel gives the
+maker side, which the importer reverses to record the aggressor. `last_match`
+seeds the expected trade ID without creating a trade. A discontinuity in
+observed trade IDs records a gap. The book messages do not carry a sequence
+or checksum. Missing book frames and missing trailing trades cannot be
+inferred from a capture alone.
+
+Each line has a UTC receipt timestamp in epoch milliseconds and an
+observation. For a data frame put the original text JSON in `payload`. Use a
+disconnect observation when the capture detects a break. For example, the
+following synthetic frames use illustrative receipt times.
+
+```json
+{"received_ms":1767225601000,"observation":{"kind":"frame","payload":"{\"type\":\"snapshot\",\"product_id\":\"BTC-USD\",\"bids\":[[\"10\",\"2\"]],\"asks\":[[\"11\",\"3\"]]}"}}
+{"received_ms":1767225602000,"observation":{"kind":"disconnect"}}
+```
+
+Receipts must be ordered and within the configured archive retention window.
+Venue times on updates and trades preserve millisecond precision and are
+checked independently. Snapshots and gaps use receipt time. Each import
+starts with a capture boundary and resets prior sequence and venue clocks.
+A gap clears the in-memory book, so a new snapshot must precede further
+updates. Channel messages without an importer handler are skipped.
+
+The input cap is 8 MiB, the decoded frame cap is 2 MiB and the local book cap
+is 32,768 price levels per side. Oversized frames or books record an overflow
+gap. The existing recording layer applies its 256 KiB normalized batch cap
+and configured age and payload retention. A capture that exceeds the batch
+cap or has invalid receipt metadata is rejected in full. Submit shorter
+captures starting from fresh snapshots when needed.
