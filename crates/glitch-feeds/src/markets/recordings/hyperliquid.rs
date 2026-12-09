@@ -149,12 +149,12 @@ impl Frame {
 pub(crate) fn import_frames(
     root: &Path,
     sources: &Sources,
-    venue: &str,
     instrument: &str,
-    now: i64,
+    now: impl FnOnce() -> Result<i64>,
     input: impl Read,
 ) -> Result<usize> {
-    if venue != "hyperliquid" || !sources.supports(venue, instrument) {
+    let venue = "hyperliquid";
+    if !sources.supports(venue, instrument) {
         return Err("unknown Hyperliquid recording stream".into());
     }
     let mut batch = Vec::new();
@@ -162,6 +162,7 @@ pub(crate) fn import_frames(
     if batch.is_empty() || batch.len() as u64 > MAX_BATCH {
         return Err("invalid wire batch size".into());
     }
+    let now = now()?;
     let mut normalized = Vec::new();
     let mut last_receipt = sources.cutoff(now).max(0);
     for line in batch

@@ -8,14 +8,7 @@ const TRADES: &str = r#"{"received_ms":106,"frame":{"channel":"trades","data":[{
 const CONTEXT: &str = r#"{"received_ms":107,"frame":{"channel":"activeAssetCtx","data":{"coin":"xyz:GOLD","ctx":{"markPx":"120.5","funding":"-0.000000000000000001"}}}}"#;
 
 fn import(root: &Path, sources: &Sources, input: &str) -> Result<usize> {
-    import_frames(
-        root,
-        sources,
-        "hyperliquid",
-        "xyz:GOLD",
-        110,
-        Cursor::new(input),
-    )
+    import_frames(root, sources, "xyz:GOLD", || Ok(110), Cursor::new(input))
 }
 
 fn payloads(root: &Path) -> Vec<String> {
@@ -113,4 +106,31 @@ fn explicit_gap_allows_a_fresh_snapshot_after_a_clock_reset() -> Result<()> {
     assert!(gap.contains("disconnect"));
     assert!(!next.contains("119"));
     Ok(())
+}
+
+#[test]
+fn receipt_cutoff_is_sampled_after_stdin_is_read() {
+    struct Batch<'a> {
+        data: Cursor<&'a str>,
+        clock: &'a std::cell::Cell<i64>,
+    }
+
+    impl Read for Batch<'_> {
+        fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+            self.clock.set(110);
+            self.data.read(buffer)
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let sources = Sources::load(None).unwrap();
+    let clock = std::cell::Cell::new(104);
+    let input = Batch {
+        data: Cursor::new(BOOK),
+        clock: &clock,
+    };
+    assert_eq!(
+        import_frames(dir.path(), &sources, "xyz:GOLD", || Ok(clock.get()), input).unwrap(),
+        1
+    );
 }

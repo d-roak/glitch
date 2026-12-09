@@ -162,19 +162,13 @@ fn main() -> Result<()> {
                 _ => return Err(USAGE.into()),
             };
             let sources = Sources::load(Some(Path::new(&config)))?;
-            let import = if wire {
-                recordings::import_frames
+            let input = std::io::stdin().lock();
+            let root = Path::new(&root);
+            let count = if wire {
+                recordings::import_frames(root, &sources, &instrument, now_ms, input)?
             } else {
-                recordings::append
+                recordings::append(root, &sources, &venue, &instrument, now_ms()?, input)?
             };
-            let count = import(
-                Path::new(&root),
-                &sources,
-                &venue,
-                &instrument,
-                now_ms()?,
-                std::io::stdin().lock(),
-            )?;
             println!("{count} records imported");
             return Ok(());
         }
