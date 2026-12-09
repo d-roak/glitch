@@ -1,3 +1,9 @@
+#![allow(
+    clippy::indexing_slicing,
+    clippy::unwrap_used,
+    reason = "fixed signal fixtures"
+)]
+
 use glitch_exec_hl::btc_signal::{Candle, Direction, Strategy, evaluate};
 use glitch_num::Dec;
 

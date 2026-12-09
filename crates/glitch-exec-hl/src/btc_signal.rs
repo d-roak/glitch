@@ -67,10 +67,10 @@ pub fn evaluate(strategy: Strategy, candles: &[Candle]) -> Result<Vec<Signal>> {
 }
 
 fn validate(candles: &[Candle]) -> Result<()> {
-    if candles.len() < 3 {
+    let [first, _, _, ..] = candles else {
         return Err("at least three candles are required".into());
-    }
-    let mut expected = candles[0].start_ms;
+    };
+    let mut expected = first.start_ms;
     for candle in candles {
         if candle.start_ms < 0 || candle.start_ms % STEP_MS != 0 || candle.start_ms != expected {
             return Err("candles must be aligned, ordered and contiguous".into());
@@ -98,9 +98,12 @@ fn momentum(candles: &[Candle]) -> Vec<Signal> {
         .iter()
         .enumerate()
         .map(|(index, candle)| {
-            let target = index.checked_sub(20).map_or(Direction::Flat, |reference| {
-                candle.close.compare(&candles[reference].close).into()
-            });
+            let target = index
+                .checked_sub(20)
+                .and_then(|reference| candles.get(reference))
+                .map_or(Direction::Flat, |reference| {
+                    candle.close.compare(&reference.close).into()
+                });
             let entry = if target == previous {
                 Direction::Flat
             } else {
@@ -129,10 +132,9 @@ fn ema_vwap(candles: &[Candle]) -> Result<Vec<Signal>> {
         .enumerate()
         .map(|(index, candle)| {
             let day = candle.start_ms / DAY_MS;
-            ema = if index < 3 {
+            ema = if let Some(count) = ["1", "2", "3"].get(index) {
                 seed = ctx.add(&seed, &candle.close)?;
-                let count = Dec::parse(["1", "2", "3"][index])?;
-                ctx.div(&seed, &count)?
+                ctx.div(&seed, &Dec::parse(count)?)?
             } else {
                 update_ema(&ctx, ema, candle.close, alpha)?
             };
