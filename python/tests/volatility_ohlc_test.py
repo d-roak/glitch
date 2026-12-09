@@ -9,7 +9,9 @@ from glitch.models.volatility import (
     MinuteOHLC,
     Source,
     benchmark_garman_klass,
+    benchmark_rogers_satchell,
     garman_klass_forecasts,
+    rogers_satchell_forecasts,
 )
 
 D = Decimal
@@ -79,3 +81,56 @@ def test_garman_klass_preserves_zero_trial_and_rolls_off_old_bars() -> None:
     assert flat_ranges.trials[1].scored == 0
     assert flat_ranges.trials[1].zero_variance == 2
     assert flat_ranges.paired is None
+
+
+def test_rogers_satchell_rejects_noncontiguous_bars() -> None:
+    tape = bars(63)
+    with pytest.raises(ValueError, match="contiguous"):
+        benchmark_rogers_satchell(Asset.BTC, Source.SYNTHETIC, (*tape[:61], tape[62]))
+
+
+def test_rogers_satchell_forecasts_are_prefix_invariant() -> None:
+    tape = tuple(replace(bar, open=bar.low + D(index % 5)) for index, bar in enumerate(bars(105)))
+    expected = rogers_satchell_forecasts(tape)
+    for end in range(len(tape) + 1):
+        assert rogers_satchell_forecasts(tape[:end]) == expected[: max(0, end - 60)]
+
+
+def test_rogers_satchell_scores_the_next_close() -> None:
+    tape = bars(62)
+    target = replace(tape[-1], high=D(1000), price=D(290))
+    fixture = (*tape[:-1], target)
+    # (102 - 100) * (102 - 99) + (98 - 100) * (98 - 99)
+    control, candidate = rogers_satchell_forecasts(fixture)[0]
+    assert control.variance == 9
+    assert candidate.estimator.value == "rogers_satchell_arithmetic_60@1"
+    assert candidate.variance == 8
+    assert candidate.sigma == D(str(sqrt(8 / 60)))
+
+    report = benchmark_rogers_satchell(Asset.ETH, Source.HYPERLIQUID, fixture)
+    assert report.source is Source.HYPERLIQUID
+    assert report.first_forecast_ms == tape[-2].as_of_ms
+    assert report.last_target_ms == target.as_of_ms
+    baseline, trial = report.trials
+    assert baseline.scored == trial.scored == 1
+    assert trial.qlike == pytest.approx(log(8) + 100 / 8)
+    assert trial.mse == (100 - 8) ** 2
+    assert report.paired is not None
+    assert report.paired.mse.mean_difference == (100 - 8) ** 2 - (100 - 9) ** 2
+
+
+def test_rogers_satchell_retains_zero_variance_after_first_bar_rolls_out() -> None:
+    tape = tuple(replace(bar, open=bar.low, high=bar.price) for bar in bars(63))
+    # A monotone low-to-high path contributes zero even with a nonzero range.
+    anchor = replace(tape[0], high=D(200))
+    wide = replace(tape[1], high=tape[1].price + D(6))
+    report = benchmark_rogers_satchell(Asset.SOL, Source.SYNTHETIC, (anchor, wide, *tape[2:]))
+    control, trial = report.trials
+    assert control.scored == trial.scored == 1
+    assert trial.zero_variance == 1
+    assert trial.mse == pytest.approx((9 - 48 / 60) ** 2)
+
+    unscored = benchmark_rogers_satchell(Asset.SOL, Source.SYNTHETIC, tape)
+    assert unscored.trials[1].scored == 0
+    assert unscored.trials[1].zero_variance == 2
+    assert unscored.paired is None
