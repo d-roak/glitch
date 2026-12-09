@@ -19,10 +19,41 @@ pub enum OrderFlowReplayError {
     Replay(#[from] order_flow::Error),
 }
 
+/// Queue-probe result from the qualified BBO at the delayed cutoff.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct QueueProbe {
+    pub received_ms: u64,
+    /// `Some(true)` calls up, `Some(false)` calls down, and `None` abstains.
+    pub call: Option<bool>,
+}
+
+impl QueueProbe {
+    fn from_bbo(features: &Features<1>) -> Self {
+        let snapshot = &features.cutoff_snapshot;
+        let [bid] = &snapshot.book.bids;
+        let [ask] = &snapshot.book.asks;
+        // For positive sizes, (bid - ask) / (bid + ask) >= 0.6 iff bid >= 4 ask.
+        // The symmetric down condition also includes its threshold.
+        let call = if bid.size >= &ask.size * 4u64 {
+            Some(true)
+        } else if ask.size >= &bid.size * 4u64 {
+            Some(false)
+        } else {
+            None
+        };
+        Self {
+            received_ms: snapshot.receipt_ms,
+            call,
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct OrderFlowReplayRow {
     pub decision_ms: u64,
     pub bbo: Option<Features<1>>,
+    /// Absent when BBO replay cannot cover this decision.
+    pub queue_probe: Option<QueueProbe>,
     pub fast_book: Option<Features<5>>,
 }
 
@@ -75,6 +106,7 @@ pub fn replay_order_flow_archive(
         .into_iter()
         .map(|row| OrderFlowReplayRow {
             decision_ms: row.decision_ms,
+            queue_probe: row.features.as_ref().map(QueueProbe::from_bbo),
             bbo: row.features,
             fast_book: None,
         })
