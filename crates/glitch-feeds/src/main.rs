@@ -1,6 +1,7 @@
 mod backtests;
 mod binance;
 mod coinbase;
+mod companies;
 mod coverage;
 mod custom_candles;
 mod evm_quotes;
@@ -210,6 +211,7 @@ fn main() -> Result<()> {
             }
         }
     }
+    companies::validate_configuration(options.mock)?;
     let api = Arc::new(Api {
         registry,
         root,

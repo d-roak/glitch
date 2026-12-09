@@ -103,3 +103,23 @@ The UI expects the following wire shapes pending #520 integration:
 
 There is no container demo response. The development server can render the page
 shell, but inventories, logs, and the terminal link require the admin API.
+
+## Crypto companies
+
+The feeds dashboard serves `/markets/companies` and `/markets/companies/{id}`.
+The directory is informational. Equity tickers are profile identifiers.
+
+- Running feeds with `--mock` serves an offline fixture and marks responses and
+  pages **MOCK DATA**. For a regular feeds process, set
+  `GLITCH_COMPANIES_ENABLED=1` in its environment to serve the curated snapshot.
+  The snapshot does not poll external sources.
+- Edit `config/companies.toml` and rebuild to change the curated snapshot. Each
+  displayed fact has a source and a UTC check date. For `unknown`, the source
+  records what was reviewed without establishing the value. IDs and asset
+  class are registry metadata. Jurisdiction refers to the profile entity,
+  rather than every entity operating the brand.
+- `GET /api/companies` accepts `type` and `q`. Search matches the ID, name,
+  aliases, token symbols and equity identifier. `GET /api/companies/{id}`
+  returns the profile, related venue references and up to five recent articles
+  from the News API's company filter. `recent_news: null` means the News API was
+  unavailable. Venue data availability follows the dashboard's market configuration.

@@ -210,11 +210,43 @@ impl Api {
         (code, response)
     }
 
+    fn company_news(&self, id: &str) -> Value {
+        // Use the same read-only interface as the Markets News page. Older builds
+        // without the News slice return an unavailable section.
+        let target = format!("/api/news?company={id}");
+        let (status, news) = self.route_inner(
+            &Header {
+                method: "GET",
+                target: &target,
+                fields: BTreeMap::new(),
+                length: 0,
+            },
+            &[],
+        );
+        if status != 200 {
+            return Value::Null;
+        }
+        let items: Vec<_> = news
+            .get("items")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .take(5)
+            .collect();
+        json!(items)
+    }
+
     fn route_inner(&self, header: &Header<'_>, body: &[u8]) -> Response {
         if body.len() != header.length {
             return error(400, "invalid body length");
         }
         let (path, query) = header.target.split_once('?').unwrap_or((header.target, ""));
+        if path == "/api/companies" || path.starts_with("/api/companies/") {
+            if header.method != "GET" || !body.is_empty() {
+                return error(405, "company routes are read-only");
+            }
+            return crate::companies::route(self.mock, path, query, |id| self.company_news(id));
+        }
         if path == "/api/markets" || path.starts_with("/api/markets/") {
             if header.method != "GET" || !body.is_empty() {
                 return error(405, "market routes are read-only");
@@ -1286,6 +1318,38 @@ mod serving_tests {
     }
 
     #[test]
+    fn companies_api_is_read_only_and_returns_server_side_fixtures() -> Result<()> {
+        let api = Api {
+            registry: Registry::parse(crate::tests::REGISTRY)?,
+            root: PathBuf::new(),
+            queue: Queue::new(rusqlite::Connection::open_in_memory()?)?,
+            min_free_bytes: 0,
+            markets: None,
+            mock: true,
+        };
+        let request = |method, path| {
+            api.respond(
+                &format!("{method} {path} HTTP/1.1\r\nHost: localhost\r\nOrigin: http://localhost"),
+                &[],
+                "localhost",
+            )
+        };
+        let (status, list) = request("GET", "/api/companies?type=exchange&q=Example");
+        assert_eq!(status, 200);
+        assert_eq!(
+            list.pointer("/companies/0/id"),
+            Some(&json!("mock-exchange"))
+        );
+        let (status, detail) = request("GET", "/api/companies/mock-exchange");
+        assert_eq!(status, 200);
+        assert_eq!(detail.pointer("/company/class"), Some(&json!("crypto")));
+        assert!(detail.get("recent_news").is_some());
+        assert_eq!(request("GET", "/api/companies/unknown").0, 404);
+        assert_eq!(request("POST", "/api/companies/mock-exchange").0, 405);
+        Ok(())
+    }
+
+    #[test]
     fn dashboard_reserves_api_and_study_routes_and_serves_safe_assets() -> Result<()> {
         let root = tempfile::tempdir()?;
         fs::write(root.path().join("index.html"), "dashboard")?;
@@ -1345,6 +1409,7 @@ mod serving_tests {
             "/markets/companies",
             "/markets/ETH-USDC",
             "/markets/ETH-USDC/hyperliquid",
+            "/markets/companies/mock-exchange",
             "/containers/glitch-feeds/logs",
             "/containers/glitch-feeds/terminal",
         ] {
@@ -1373,6 +1438,8 @@ mod serving_tests {
         assert!(asset.ends_with("export {};"));
         for target in [
             "/api/unknown",
+            "/markets/companies/%2e%2e",
+            "/markets/companies/mock-exchange/extra",
             "/strategies/1/edit",
             "/strategies/%2e%2e",
             "/studies/unknown",
