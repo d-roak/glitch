@@ -1,6 +1,7 @@
 mod backtests;
 mod binance;
 mod coinbase;
+mod companies;
 mod coverage;
 mod custom_candles;
 mod evm_quotes;
@@ -37,7 +38,7 @@ use rusqlite::Connection;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
-const USAGE: &str = "usage: glitch-feeds serve REGISTRY ARCHIVE_ROOT JOBS.sqlite3 [BIND] [WORKERS] [MIN_FREE_BYTES] [--allowed-host HOST]... [--web-dir DIR] [--allow-wildcard --proxy-token-file FILE] [--research-registry FILE | --mock]";
+const USAGE: &str = "usage: glitch-feeds evm-rpc-check CONFIG.toml\n       glitch-feeds serve REGISTRY ARCHIVE_ROOT JOBS.sqlite3 [BIND] [WORKERS] [MIN_FREE_BYTES] [--allowed-host HOST]... [--web-dir DIR] [--allow-wildcard --proxy-token-file FILE] [--research-registry FILE | --mock]";
 
 struct ServeOptions {
     bind: SocketAddr,
@@ -136,8 +137,17 @@ impl ServeOptions {
 
 fn main() -> Result<()> {
     let mut args = env::args().skip(1);
-    if args.next().as_deref() != Some("serve") {
-        return Err(USAGE.into());
+    match args.next().as_deref() {
+        Some("evm-rpc-check") => {
+            let path = args.next().ok_or(USAGE)?;
+            if args.next().is_some() {
+                return Err(USAGE.into());
+            }
+            println!("{}", evm_quotes::check_rpc(Path::new(&path))?);
+            return Ok(());
+        }
+        Some("serve") => {}
+        _ => return Err(USAGE.into()),
     }
     let mut registry =
         Registry::parse(&fs::read_to_string(args.next().ok_or("missing registry")?)?)?;
@@ -210,6 +220,7 @@ fn main() -> Result<()> {
             }
         }
     }
+    companies::validate_configuration(options.mock)?;
     let api = Arc::new(Api {
         registry,
         root,

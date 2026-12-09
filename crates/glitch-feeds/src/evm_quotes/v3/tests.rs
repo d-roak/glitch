@@ -130,3 +130,42 @@ fn empty_range_can_lead_to_liquidity_without_charging_input() -> RpcResult<()> {
     );
     Ok(())
 }
+
+#[test]
+fn exact_base_output_crosses_tick_and_rounds_quote_and_fee_up() -> RpcResult<()> {
+    // At 3Q96 -> 2Q96: floor(240*(3-2)) = 240 base out and
+    // ceil(240*(1/2-1/3)) = 40 quote in. The crossing leaves L=120.
+    // The last 10 base moves the price to about 23Q96/12 and takes
+    // ceil(120*(12/23-1/2)) = 3 quote. Each step charges one atomic fee.
+    let q96 = BigUint::from(1u128 << 96);
+    let path = Path {
+        start: &q96 * 3u32,
+        liquidity: 240,
+        fee_pips: 3000,
+        direction: Direction::ZeroForOne,
+        boundaries: vec![
+            Boundary {
+                sqrt_price: &q96 * 2u32,
+                liquidity_net: 120,
+            },
+            Boundary {
+                sqrt_price: q96.clone(),
+                liquidity_net: 120,
+            },
+        ],
+    };
+    path.validate_closed()?;
+    let (quote, price) = path
+        .trace(Some(250))?
+        .pop()
+        .ok_or(Failure::InvalidResponse)?;
+    assert_eq!(quote.input, 45u32.into());
+    assert_eq!(quote.output, 250u32.into());
+    assert_eq!(quote.fee, 2u32.into());
+    assert_eq!(price, &q96 * 2u32 - (&q96 + 11u32) / 12u32);
+    let (total, _) = path.trace(None)?.pop().ok_or(Failure::InvalidResponse)?;
+    assert_eq!(total.input, 102u32.into());
+    assert_eq!(total.output, 360u32.into());
+    assert!(path.trace(Some(361))?.is_empty());
+    Ok(())
+}

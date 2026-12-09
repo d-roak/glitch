@@ -1,3 +1,4 @@
+import { isAssetClass, type AssetClass } from "./asset-class.ts"
 export type FeedStatus = "complete" | "partial" | "syncing" | "empty" | "failed" | "no-fetcher" | "retention-limited" | "stale"
 export type FollowState = "live" | "lagging" | "stalled" | "not following" | "n/a"
 
@@ -24,6 +25,7 @@ export interface Job {
 export interface FeedSummary {
   feed: {
     id: string
+    class?: AssetClass
     source: string
     venue: string
     instrument: string
@@ -101,6 +103,18 @@ interface JobList {
   cancelRunning: boolean
 }
 
+export interface RestSettings {
+  path_template: string
+  rows: string
+  time: string
+  open: string
+  high: string
+  low: string
+  close: string
+  volume: string
+  pagination: "none" | "offset"
+}
+
 export interface Connector {
   kind: string
   label: string
@@ -111,6 +125,7 @@ export interface Connector {
       id: { pattern: string }
       instrument: ({ enum: string[] } | { pattern: string; placeholder?: string }) & { title?: string }
       endpoint?: { format: "uri"; title?: string }
+      rest_settings?: { properties: Record<keyof RestSettings, { default: string }> }
       interval_minutes: { enum: number[] }
       start: { minimum_date: string }
     }
@@ -125,6 +140,7 @@ export interface CreateFeed {
   start: string
   terms_acceptance?: string
   endpoint?: string
+  rest_settings?: RestSettings
 }
 
 interface SyncResult {
@@ -142,6 +158,7 @@ function isFeed(value: unknown): value is FeedSummary {
   const { feed, follow_state, live_eligible } = value
   return typeof feed.id === "string" && /^[a-z0-9-]{1,80}$/.test(feed.id)
     && [feed.venue, feed.instrument, feed.source, feed.dataset, feed.start].every((field) => typeof field === "string")
+    && (feed.class === undefined || isAssetClass(feed.class))
     && (feed.endpoint === undefined || typeof feed.endpoint === "string")
     && typeof feed.interval_minutes === "number" && feed.interval_minutes > 0
     && (feed.fetcher === null || typeof feed.fetcher === "string")
@@ -164,16 +181,26 @@ function isConnector(value: unknown): value is Connector {
   if (terms !== null && (!record(terms)
     || typeof terms.version !== "string" || typeof terms.text !== "string"
     || typeof terms.url !== "string" || !terms.url.startsWith("https://"))) return false
-  const { id, instrument, interval_minutes, start, endpoint } = value.params_schema.properties
+  const { id, instrument, interval_minutes, start, endpoint, rest_settings } = value.params_schema.properties
   return record(id) && typeof id.pattern === "string"
     && record(instrument) && (instrument.title === undefined || typeof instrument.title === "string")
     && (instrument.placeholder === undefined || typeof instrument.placeholder === "string")
+    && (rest_settings === undefined || validRestSchema(rest_settings))
     && (endpoint === undefined || (record(endpoint) && endpoint.format === "uri"
       && (endpoint.title === undefined || typeof endpoint.title === "string")))
     && (typeof instrument.pattern === "string"
       || (Array.isArray(instrument.enum) && instrument.enum.every(item => typeof item === "string")))
     && record(interval_minutes) && Array.isArray(interval_minutes.enum) && interval_minutes.enum.every(Number.isSafeInteger)
     && record(start) && typeof start.minimum_date === "string"
+}
+
+function validRestSchema(value: unknown): boolean {
+  if (!record(value) || !record(value.properties)) return false
+  const fields = value.properties
+  return ["path_template", "rows", "time", "open", "high", "low", "close", "volume", "pagination"].every(key => {
+    const field = fields[key]
+    return record(field) && typeof field.default === "string"
+  })
 }
 
 function isHistory(value: unknown): value is HistoryPoint[] {

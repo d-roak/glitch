@@ -188,6 +188,25 @@ impl CoinbaseClient {
         request: Backfill,
         budget: &mut BudgetScope<'_>,
     ) -> Result<PageResponse, Error> {
+        self.fetch_page_with_timeout(request, budget, Duration::from_secs(120))
+    }
+
+    /// Fetch completed five-minute BTC-USD candles without delaying book polling.
+    pub fn btc_usd_market_candles(
+        &mut self,
+        window: Window,
+        budget: &mut BudgetScope<'_>,
+    ) -> Result<PageResponse, Error> {
+        let request = Backfill::new(Product::Btc, 300, window.start, window.end)?;
+        self.fetch_page_with_timeout(request, budget, Duration::from_secs(5))
+    }
+
+    fn fetch_page_with_timeout(
+        &mut self,
+        request: Backfill,
+        budget: &mut BudgetScope<'_>,
+        timeout: Duration,
+    ) -> Result<PageResponse, Error> {
         request.check_page()?;
         let window = request.window;
         if window.end > epoch_ms()? / 1000 {
@@ -201,12 +220,9 @@ impl CoinbaseClient {
             // Exclude the next bucket even if the server treats its end as inclusive.
             iso8601(window.end - 1),
         );
-        let response = self.0.get_raw(
-            &url,
-            REQUEST_WEIGHT,
-            budget,
-            Instant::now() + Duration::from_secs(120),
-        )?;
+        let response = self
+            .0
+            .get_raw(&url, REQUEST_WEIGHT, budget, Instant::now() + timeout)?;
         let result = status(response.status, &response.bytes);
         if matches!(result, Err(Error::GeoBlocked)) {
             self.0.halt_geographic();

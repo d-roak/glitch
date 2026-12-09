@@ -1,0 +1,11 @@
+[[companies]]
+id = "mock-exchange"
+class = "crypto"
+name = { value = "Example Crypto Exchange", source = "https://example.com/", checked = "2026-12-09" }
+type = { value = "exchange", source = "https://example.com/", checked = "2026-12-09" }
+jurisdiction = { value = "unknown", source = "https://example.com/", checked = "2026-12-09" }
+website = { value = "https://example.com/", source = "https://example.com/", checked = "2026-12-09" }
+tokens = [{ value = "EXAMPLE", source = "https://example.com/", checked = "2026-12-09" }]
+aliases = [{ value = "Example Venue", source = "https://example.com/", checked = "2026-12-09" }]
+notes = { value = "Fictional directory fixture.", source = "https://example.com/", checked = "2026-12-09" }
+related_markets = [{ value = { pair = "BTC-USD", venue = "coinbase" }, source = "https://example.com/", checked = "2026-12-09" }]

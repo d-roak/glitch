@@ -22,6 +22,7 @@ export function canonicalDashboardLocation(path: string, search: string) {
   const old = clean.startsWith("/studies/") ? clean.slice("/studies".length) : clean
   const destination = (Object.hasOwn(legacy, old) ? legacy[old] : undefined)
     ?? (/^\/run\/[1-9]\d{0,18}$/.test(old) ? old.replace("/run/", "/strategies/lab/") : undefined)
+    ?? (/^\/data\/markets(?:\/[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}){0,2}$/.test(clean) ? clean.slice("/data".length) : undefined)
     ?? (/^\/(feeds|archive)\/[^/]+$/.test(clean) ? `/data${clean}` : clean)
   const [pathname, defaults] = destination.split("?")
   const params = new URLSearchParams(search)
@@ -36,6 +37,11 @@ export function containerRoute(path: string) {
   if (match) return { name: match[1], tab: match[2] ?? "overview" }
 }
 
-export const dataTabs = [
-  ["feeds", "Feeds"], ["markets", "Markets"], ["archive", "Archive"], ["jobs", "Jobs"], ["quality", "Quality"],
+export const dataPages = [
+  ["feeds", "Feeds"], ["archive", "Archive"], ["jobs", "Jobs"], ["quality", "Quality"],
 ] as const
+
+export function marketSection(path: string) {
+  if (path === "/markets/news") return "News"
+  if (path === "/markets/companies") return "Companies"
+}

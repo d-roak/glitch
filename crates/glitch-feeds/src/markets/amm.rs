@@ -1,69 +1,71 @@
-use serde::Deserialize;
+mod state;
+
+use num_bigint::BigUint;
 
 use super::{
-    Dec, MINUTE, Quote, ROUND, Result, Value, decimal, evm_quotes, fee_multiplier, freshness, json,
-    offset_bps, pamm, positive, ranking_row, sample_times, text,
+    Dec, MINUTE, Quote, ROUND, Result, Value, evm_quotes, freshness, json, offset_bps, pamm,
+    ranking_row, sample_times, text,
 };
+use crate::evm_quotes::v3::Path;
 
 pub(super) const ID: &str = "mock-amm";
+pub(super) const V3_ID: &str = "mock-v3";
 const SIZES: [&str; 5] = ["0.01", "0.1", "1", "10", "100"];
 const TIME_BASIS: &str = "synthetic_snapshot";
 
-pub(super) fn metadata() -> Value {
+pub(super) fn metadata(id: &str) -> Value {
     json!({
-        "id": ID, "kind": "amm", "symbol": evm_quotes::MOCK_PAIR,
+        "id": id, "kind": "amm", "symbol": evm_quotes::MOCK_PAIR,
         "instrument": "spot", "native_quote_currency": "USDC",
     })
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ReserveSnapshot {
-    base_reserve: String,
-    quote_reserve: String,
-    fee_bps: String,
-    source_time_ms: i64,
+fn decimal_units(amount: &BigUint, decimals: usize) -> Result<Dec> {
+    let digits = format!("{amount:0width$}", width = decimals + 1);
+    let (whole, fraction) = digits.split_at(digits.len() - decimals);
+    Ok(Dec::parse(&format!("{whole}.{fraction}"))?)
+}
+
+fn base_units(size: Dec) -> Result<u128> {
+    // The market query accepts up to eight fractional digits, so conversion
+    // to eighteen WETH decimals is exact even when Dec displays an exponent.
+    let scale = Dec::parse("1000000000000000000")?;
+    Ok(text(size.mul_round(&scale, 0, ROUND)?).parse()?)
+}
+
+fn price_ratio(numerator: BigUint, denominator: &BigUint) -> Result<Dec> {
+    // Rescale USDC/WETH atomic ratios to human prices with eight decimal places.
+    let scaled = numerator * 10u128.pow(20);
+    decimal_units(&((&scaled * 2u8 + denominator) / (denominator * 2u8)), 8)
+}
+
+fn fee(pips: u32) -> Result<Value> {
+    let bps = text(decimal_units(&BigUint::from(pips), 2)?);
+    Ok(json!({"kind": "pool_input_fee", "bps": bps,
+        "label": format!("MOCK pool input fee · {bps} bps · excludes gas")}))
 }
 
 pub(super) struct Pool {
-    base: Dec,
-    counter: Dec,
-    fee_bps: Dec,
-    input_multiplier: Dec,
+    base: BigUint,
+    counter: BigUint,
     source: i64,
 }
 
 impl Pool {
-    pub(super) fn parse(payload: &str) -> Result<Self> {
-        let wire: ReserveSnapshot = serde_json::from_str(payload)?;
-        let base = positive(&wire.base_reserve).ok_or("invalid base reserve")?;
-        let counter = positive(&wire.quote_reserve).ok_or("invalid quote reserve")?;
-        let max_fee = Dec::parse("1000")?;
-        let fee_bps = decimal(&wire.fee_bps)
-            .filter(|value| !wire.fee_bps.starts_with('-') && value.compare(&max_fee).is_le())
-            .ok_or("invalid pool fee")?;
-        if wire.source_time_ms < 0 {
-            return Err("invalid snapshot time".into());
-        }
+    fn mock(time: i64) -> Result<Self> {
+        Self::new(
+            2_500_000 + u64::try_from((time / MINUTE).rem_euclid(61))? * 100,
+            time,
+        )
+    }
+
+    pub(super) fn new(usdc: u64, source: i64) -> Result<Self> {
+        let (base, counter) = state::reserves(usdc)?;
         Ok(Self {
             base,
             counter,
-            fee_bps,
-            input_multiplier: fee_multiplier(fee_bps, false)?,
-            source: wire.source_time_ms,
+            source,
         })
-    }
-
-    fn mock(time: i64) -> Result<Self> {
-        let counter = 2_500_000 + (time / MINUTE).rem_euclid(61) * 100;
-        Self::parse(&format!(
-            r#"{{"base_reserve":"1000","quote_reserve":"{counter}","fee_bps":"30","source_time_ms":{time}}}"#
-        ))
-    }
-
-    fn fee(&self) -> Value {
-        json!({"kind": "assumed_pool_input_fee", "bps": text(self.fee_bps),
-            "label": format!("MOCK pool input fee · {} bps · excludes gas", text(self.fee_bps))})
     }
 
     fn reference(&self, now: i64, mid: Dec) -> Value {
@@ -74,78 +76,163 @@ impl Pool {
     }
 
     fn mid(&self) -> Result<Dec> {
-        Ok(self.counter.div_round(&self.base, -8, ROUND)?)
+        price_ratio(self.counter.clone(), &self.base)
     }
 
     pub(super) fn quote(&self, size: Dec) -> Result<(Quote, Quote)> {
-        // With x*y=k, divide each swap's quote amount by the exact base size.
-        // On sells the fee reduces base input; on buys it increases quote input.
-        let effective_base = size.mul_round(&self.input_multiplier, -20, ROUND)?;
-        let bid = Quote::Priced {
-            net: self
-                .counter
-                .mul_round(&self.input_multiplier, -20, ROUND)?
-                .div_round(&self.base.checked_add(&effective_base)?, -8, ROUND)?,
-            gross: self
-                .counter
-                .div_round(&self.base.checked_add(&size)?, -8, ROUND)?,
+        let base = BigUint::from(base_units(size)?);
+        let sell = |multiplier: u32| {
+            let input = &base * multiplier;
+            &self.counter * &input / (&self.base * 1000u32 + input)
         };
-        let ask = if size.compare(&self.base).is_lt() {
-            let remaining = self.base.checked_sub(&size)?;
-            Quote::Priced {
-                net: self.counter.div_round(
-                    &remaining.mul_round(&self.input_multiplier, -20, ROUND)?,
-                    -8,
-                    ROUND,
-                )?,
-                gross: self.counter.div_round(&remaining, -8, ROUND)?,
-            }
+        let bid = priced(sell(997), sell(1000), &base)?;
+        let ask = if base < self.base {
+            let buy = |multiplier: u32| {
+                // V2 getAmountIn always adds one, including exact divisions.
+                &self.counter * &base * 1000u32 / ((&self.base - &base) * multiplier) + 1u32
+            };
+            priced(buy(997), buy(1000), &base)?
         } else {
-            // Reserve exhaustion requires infinite input. Report the largest
-            // size accepted by the API (eight decimal places) below the reserve.
-            Quote::Insufficient(self.base.checked_sub(&Dec::parse("0.00000001")?)?)
+            Quote::Insufficient(size_on_api(&(&self.base - 1u8))?)
         };
         Ok((bid, ask))
     }
 
     fn depth_side(&self, mid: Dec, buy: bool) -> Result<Vec<Value>> {
-        let invariant = self.base.mul_round(&self.counter, -16, ROUND)?;
         SIZES
             .into_iter()
             .map(|size| {
                 let size = Dec::parse(size)?;
+                let units = BigUint::from(base_units(size)?);
                 let remaining = if buy {
-                    self.base.checked_sub(&size)?
+                    &self.base - units
                 } else {
-                    self.base.checked_add(&size)?
+                    &self.base + units
                 };
-                // The pre-fee marginal price is k divided by the squared base
-                // reserve after moving this cumulative amount along the curve.
-                let price = invariant.div_round(
-                    &remaining.mul_round(&remaining, -16, ROUND)?,
-                    -8,
-                    ROUND,
-                )?;
-                Ok(json!({
-                    "offset_bps": text(offset_bps(price.checked_sub(&mid)?, mid)?),
-                    "price": text(price), "cumulative_size": text(size),
-                }))
+                let price = price_ratio(&self.base * &self.counter, &(&remaining * &remaining))?;
+                depth_point(size, price, mid)
             })
             .collect()
     }
 }
 
-pub(super) fn ladder(now: i64, latest: i64) -> Result<Value> {
-    let pool = Pool::mock(latest)?;
-    let quotes = SIZES.into_iter().map(|size| {
-        let (bid, ask) = pool.quote(Dec::parse(size)?)?;
-        Ok(json!({"size": size, "source_time_ms": pool.source, "bid": bid.view(), "ask": ask.view()}))
-    }).collect::<Result<Vec<_>>>()?;
+fn priced(net: BigUint, gross: BigUint, base: &BigUint) -> Result<Quote> {
+    if net.bits() == 0 {
+        return Ok(Quote::Unavailable("not_supported"));
+    }
+    Ok(Quote::Priced {
+        net: price_ratio(net, base)?,
+        gross: price_ratio(gross, base)?,
+    })
+}
+
+fn size_on_api(base: &BigUint) -> Result<Dec> {
+    decimal_units(&(base / 10u64.pow(10)), 8)
+}
+
+fn depth_point(size: Dec, price: Dec, mid: Dec) -> Result<Value> {
     Ok(json!({
-        "status": freshness(pool.source, now), "source_time_ms": pool.source,
-        "time_basis": TIME_BASIS, "fee": pool.fee(), "quotes": quotes,
-        "base_reserve": text(pool.base), "quote_reserve": text(pool.counter),
-        "curve": "constant_product",
+        "offset_bps": text(offset_bps(price.checked_sub(&mid)?, mid)?),
+        "price": text(price), "cumulative_size": text(size),
+    }))
+}
+
+struct Concentrated {
+    buy: Path,
+    sell: Path,
+}
+
+impl Concentrated {
+    fn mock() -> Result<Self> {
+        let (buy, sell) = state::concentrated()?;
+        Ok(Self { buy, sell })
+    }
+
+    fn side(&self, path: &Path, size: u128, buy: bool) -> Result<Quote> {
+        let run = |path: &Path, limit| {
+            path.trace(limit)
+                .map_err(|error| format!("pool swap: {error:?}"))
+        };
+        let Some((net, _)) = run(path, Some(size))?.pop() else {
+            let (total, _) = run(path, None)?.pop().ok_or("missing depth")?;
+            return Ok(Quote::Insufficient(size_on_api(if buy {
+                &total.output
+            } else {
+                &total.input
+            })?));
+        };
+        let gross_path = Path {
+            fee_pips: 0,
+            ..path.clone()
+        };
+        let Some((gross, _)) = run(&gross_path, Some(size))?.pop() else {
+            // A fee-inclusive sell can fit even when the same fee-free input
+            // exceeds the fixture's supported liquidity.
+            let net = if buy { net.input } else { net.output };
+            return Ok(Quote::NetOnly(price_ratio(net, &size.into())?));
+        };
+        let (net, gross) = if buy {
+            (net.input, gross.input)
+        } else {
+            (net.output, gross.output)
+        };
+        priced(net, gross, &size.into())
+    }
+
+    fn quote(&self, size: Dec) -> Result<(Quote, Quote)> {
+        let size = base_units(size)?;
+        Ok((
+            self.side(&self.sell, size, false)?,
+            self.side(&self.buy, size, true)?,
+        ))
+    }
+
+    fn depth_side(&self, mid: Dec, buy: bool) -> Result<Vec<Value>> {
+        let path = if buy { &self.buy } else { &self.sell };
+        let path = Path {
+            fee_pips: 0,
+            ..path.clone()
+        };
+        let mut points = Vec::new();
+        let mut previous = BigUint::default();
+        for (total, sqrt) in path
+            .trace(None)
+            .map_err(|error| format!("pool depth: {error:?}"))?
+        {
+            let base = if buy { total.output } else { total.input };
+            if base > previous {
+                let price = price_ratio(BigUint::from(1u8) << 192usize, &(&sqrt * &sqrt))?;
+                points.push(depth_point(decimal_units(&base, 18)?, price, mid)?);
+                previous = base;
+            }
+        }
+        Ok(points)
+    }
+}
+
+pub(super) fn ladder(id: &str, now: i64, latest: i64) -> Result<Value> {
+    let quote_rows = |quote: &dyn Fn(Dec) -> Result<(Quote, Quote)>| -> Result<Vec<Value>> {
+        SIZES.into_iter().map(|size| {
+            let (bid, ask) = quote(Dec::parse(size)?)?;
+            Ok(json!({"size": size, "source_time_ms": latest, "bid": bid.view(), "ask": ask.view()}))
+        }).collect()
+    };
+    let status = freshness(latest, now);
+    if id == V3_ID {
+        let pool = Concentrated::mock()?;
+        return Ok(json!({
+            "status": status, "source_time_ms": latest, "time_basis": TIME_BASIS,
+            "curve": "concentrated_liquidity", "fee": fee(pool.buy.fee_pips)?,
+            "quotes": quote_rows(&|size| pool.quote(size))?,
+        }));
+    }
+    let pool = Pool::mock(latest)?;
+    Ok(json!({
+        "status": status, "source_time_ms": latest, "time_basis": TIME_BASIS,
+        "curve": "constant_product", "fee": fee(3000)?,
+        "quotes": quote_rows(&|size| pool.quote(size))?,
+        "base_reserve": text(decimal_units(&pool.base, 18)?),
+        "quote_reserve": text(decimal_units(&pool.counter, 6)?),
     }))
 }
 
@@ -153,31 +240,39 @@ pub(super) fn quotes(now: i64, latest: i64, size: Dec, window: i64) -> Result<Va
     let pool = Pool::mock(latest)?;
     let mid = pool.mid()?;
     let mut ranking = Vec::new();
-    let mut points = Vec::new();
-    for time in sample_times(latest, window) {
-        let snapshot = Pool::mock(time)?;
-        let status = freshness(snapshot.source, if time == latest { now } else { time });
-        let (bid, ask) = if status == "ok" {
-            snapshot.quote(size)?
-        } else {
-            (Quote::Unavailable(status), Quote::Unavailable(status))
-        };
-        if time == latest
-            && let (Quote::Priced { net: bid, .. }, Quote::Priced { net: ask, .. }) = (&bid, &ask)
-        {
-            ranking.push(ranking_row(ID, snapshot.source, *bid, *ask, mid)?);
+    let mut venues = Vec::new();
+    let concentrated = Concentrated::mock()?;
+    let v3_quote = concentrated.quote(size)?;
+    for (id, pips) in [(ID, 3000), (V3_ID, concentrated.buy.fee_pips)] {
+        let mut points = Vec::new();
+        for time in sample_times(latest, window) {
+            let status = freshness(time, if time == latest { now } else { time });
+            let (bid, ask) = if status != "ok" {
+                (Quote::Unavailable(status), Quote::Unavailable(status))
+            } else if id == V3_ID {
+                v3_quote
+            } else {
+                Pool::mock(time)?.quote(size)?
+            };
+            if time == latest
+                && let (Some(bid), Some(ask)) = (bid.net(), ask.net())
+            {
+                ranking.push(ranking_row(id, time, bid, ask, mid)?);
+            }
+            points.push(json!({
+                "sample_time_ms": time, "source_time_ms": time, "time_basis": TIME_BASIS,
+                "bid": bid.view(), "ask": ask.view(),
+            }));
         }
-        points.push(json!({
-            "sample_time_ms": time, "source_time_ms": snapshot.source, "time_basis": TIME_BASIS,
-            "bid": bid.view(), "ask": ask.view(),
-        }));
+        venues.push(json!({"venue": id, "fee": fee(pips)?, "points": points}));
     }
-    let mut venues = vec![json!({"venue": ID, "fee": pool.fee(), "points": points})];
+    let v3 = venues.pop().ok_or("missing v3 quote series")?;
     for venue in evm_quotes::market_venue_ids() {
         let (series, row) = pamm::quote_history(venue, now, latest, size, window, mid)?;
         venues.push(series);
         ranking.extend(row);
     }
+    venues.push(v3);
     ranking.sort_by(|(left, _), (right, _)| left.compare(right));
     let ranking: Vec<_> = ranking.into_iter().map(|(_, row)| row).collect();
     Ok(json!({
@@ -191,13 +286,19 @@ pub(super) fn depth(now: i64, latest: i64) -> Result<Value> {
     let mid = pool.mid()?;
     let mut venues = vec![json!({
         "venue": ID, "status": freshness(pool.source, now), "source_time_ms": pool.source,
-        "time_basis": TIME_BASIS, "fee": pool.fee(),
+        "time_basis": TIME_BASIS, "fee": fee(3000)?,
         "bids": pool.depth_side(mid, false)?, "asks": pool.depth_side(mid, true)?,
     })];
     venues.extend(evm_quotes::market_venue_ids().map(|venue| {
         json!({
             "venue": venue, "status": "not_supported", "bids": [], "asks": [],
         })
+    }));
+    let concentrated = Concentrated::mock()?;
+    venues.push(json!({
+        "venue": V3_ID, "status": freshness(latest, now), "source_time_ms": latest,
+        "time_basis": TIME_BASIS, "fee": fee(concentrated.buy.fee_pips)?,
+        "bids": concentrated.depth_side(mid, false)?, "asks": concentrated.depth_side(mid, true)?,
     }));
     Ok(
         json!({"pair": evm_quotes::MOCK_PAIR, "reference_mid": pool.reference(now, mid), "venues": venues}),

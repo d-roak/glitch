@@ -18,7 +18,7 @@ export function FeedsPage({ feeds, open, addFeed }: {
         <Button variant="link" className="h-auto p-0 font-semibold" onClick={() => open(feed.id)}>
           {feed.instrument} <ArrowUpRight aria-hidden="true" />
         </Button>
-        <div className="text-xs text-muted-foreground">{feed.venue} · {feed.interval_minutes}m</div>
+        <div className="text-xs text-muted-foreground">{feed.venue} · {feed.interval_minutes}m{feed.class === "rwa" && " · RWA"}</div>
       </>
     ) },
     { id: "live", header: "Live", cell: ({ row: { original: feed } }) => (
@@ -45,13 +45,13 @@ export function FeedsPage({ feeds, open, addFeed }: {
     <Card>
       <CardHeader>
         <div className="flex items-center justify-between gap-3">
-          <CardTitle className="text-lg">Live feeds</CardTitle>
+          <CardTitle className="text-lg">Feeds</CardTitle>
           {addFeed}
         </div>
       </CardHeader>
       <CardContent className="px-2 sm:px-5">
         <div className="overflow-hidden rounded-lg border">
-          <DashboardTable data={feeds} columns={columns} empty="No live feeds configured." openRow={row => open(row.feed.id)} />
+          <DashboardTable data={feeds} columns={columns} empty="No feeds match this asset class." openRow={row => open(row.feed.id)} />
         </div>
       </CardContent>
     </Card>

@@ -219,10 +219,20 @@ impl FetcherName {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum AssetClass {
+    #[default]
+    Crypto,
+    Rwa,
+}
+
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Feed {
     pub id: String,
+    #[serde(default, rename = "class")]
+    pub asset_class: AssetClass,
     source: String,
     pub venue: String,
     pub instrument: String,
@@ -244,6 +254,8 @@ pub(crate) struct Feed {
     pub keep_fresh: Option<Schedule>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub endpoint: Option<String>,
+    #[serde(skip)]
+    pub rest_settings: Option<crate::custom_candles::RestSettings>,
     parent: Option<String>,
 }
 
@@ -278,6 +290,7 @@ impl Feed {
         };
         Self {
             id,
+            asset_class: AssetClass::Crypto,
             source: source.into(),
             venue: venue.into(),
             instrument,
@@ -294,6 +307,7 @@ impl Feed {
             byte_budget: Some(2 * 1024 * 1024 * 1024),
             keep_fresh: None,
             endpoint,
+            rest_settings: None,
             parent: None,
         }
     }
@@ -625,6 +639,7 @@ impl Registry {
                     || parent.is_coinbase()
                     || feed.source != parent.source
                     || feed.instrument != parent.instrument
+                    || feed.asset_class != parent.asset_class
                     || feed.dataset != parent.dataset
                     || feed.session != parent.session
                     || feed.start < parent.start

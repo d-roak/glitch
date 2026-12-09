@@ -209,6 +209,24 @@ fn api_reads_archive_and_noop_cannot_create_coverage() -> Result<()> {
 #[test]
 fn committed_registry_parses() -> Result<()> {
     let registry = Registry::parse(include_str!("../../../config/data-feeds.toml"))?;
+    for feed in registry.0.values() {
+        let expected = if feed.id.starts_with("hl-xyz-") {
+            "rwa"
+        } else {
+            "crypto"
+        };
+        assert_eq!(
+            serde_json::json!(feed)
+                .get("class")
+                .and_then(serde_json::Value::as_str),
+            Some(expected),
+            "{}",
+            feed.id
+        );
+    }
+    let invalid = include_str!("../../../config/data-feeds.toml")
+        .replace("class = \"rwa\"", "class = \"other\"");
+    assert!(Registry::parse(&invalid).is_err());
     assert!(registry.0.contains_key("hl-btc-1h"));
     Ok(())
 }
@@ -1496,8 +1514,14 @@ fn mock_connectors_parse_test_and_sync_through_the_dashboard_api() -> Result<()>
             "interval_minutes":1440, "start":"2024-02-28",
             "endpoint":"https://subgraph.example/uniswap"}),
         json!({"id":"user-rest", "connector":"rest_candles",
-            "instrument":"ETH-USD", "interval_minutes":60, "start":"2024-02-28",
-            "endpoint":"https://candles.example/ohlcv"}),
+        "instrument":"ETH-USD", "interval_minutes":60, "start":"2024-02-28",
+        "endpoint":"https://candles.example",
+        "rest_settings": {
+            "path_template": "/ohlcv/{symbol}?interval={interval}&from={start_ms}&to={end_ms}&offset={offset}&limit={limit}",
+            "rows": "/data/results",
+            "time": "/0", "open": "/1", "high": "/2", "low": "/3", "close": "/4", "volume": "/5",
+            "pagination": "offset"
+        }}),
         json!({"id":"user-eth", "connector":"binance_klines", "instrument":"ETHUSDT",
             "interval_minutes":1440, "start":"2024-02-28", "terms_acceptance":"binance-vision-v1"}),
         json!({"id":"user-btc", "connector":"coinbase_candles", "instrument":"BTC-USD",
@@ -1509,6 +1533,15 @@ fn mock_connectors_parse_test_and_sync_through_the_dashboard_api() -> Result<()>
         json!({"id":"user-funding", "connector":"hyperliquid_funding",
             "instrument":"BTC", "interval_minutes":60, "start":"2024-02-28"}),
     ];
+    let mut invalid = definitions.get(1).ok_or("missing REST definition")?.clone();
+    *invalid
+        .pointer_mut("/rest_settings/path_template")
+        .ok_or("missing path template")? = json!(
+        "//other.example/?s={symbol}&i={interval}&from={start_ms}&to={end_ms}&offset={offset}&limit={limit}"
+    );
+    let body = serde_json::to_vec(&invalid)?;
+    assert_eq!(request("POST", "/api/connectors/test", &body).0, 400);
+    assert_eq!(request("POST", "/api/feeds", &body).0, 400);
     let funding: user_feeds::Create = serde_json::from_value(definitions[6].clone())?;
     assert!(funding.valid(true));
     assert!(!funding.valid(false));

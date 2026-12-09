@@ -67,15 +67,17 @@ A buy uses ETH received as its base quantity. The opposite side is missing
 at that observation, and prices are never interpolated between observations.
 The response retains the block timestamp even as it ages, and labels the
 historical fixture stale when appropriate. The mock output amounts represent
-pool-fee-inclusive quotes. Quoter gas units are separate and do not estimate
-a USDC cost. Reverts appear in `failures` with their original input token and
+pool-fee-inclusive quotes. The book includes the pinned block hash, quoter gas
+units, and an estimated base-fee component in wei when the header provides a
+base fee. The estimate excludes priority fees and other transaction costs. Reverts appear in `failures` with their original input token and
 atomic input amount.
 
 The `mock-pamm-a` trades endpoint maps validated swap logs from the same
 synthetic block into ETH size and USDC per ETH, with sides from the pool
 taker's perspective. The response includes the block number and hash, the
 block timestamp, and its freshness. Rows are ordered by log index, with IDs
-formed from transaction hash and log index. This single-block observation is
+formed from transaction hash and log index. The costs label identifies the
+data as pool token deltas and marks transaction gas and itemized fees unavailable. This single-block observation is
 available as a stale sample once its timestamp ages. `mock-pamm-b` has no
 configured swap source and its trades endpoint returns `not_supported`.
 
@@ -99,27 +101,37 @@ and trades endpoints continue to show their separate block-pinned fixtures.
 Current quotes with both sides enter the spread ranking against the AMM
 reserve midpoint.
 
-## Mock public AMM
+## Mock public AMMs
 
-`ETH-USDC` also lists `mock-amm`, a synthetic constant-product pool. The
-backend parses timestamped reserve snapshots with 1,000 ETH and a deterministic
-USDC reserve. `time_basis: "synthetic_snapshot"` identifies their minute-aligned
-source times. Its `book` response includes both reserves and a two-sided
-exact-base quote ladder. The `quotes` endpoint samples the same curve once per
-minute in the requested rolling window. pAMM depth rows report
-`not_supported`.
+The ETH-USDC catalog lists two WETH/USDC pools. Both use local JSON-RPC
+`eth_call` reply fixtures with ABI-encoded words and a fixed synthetic block
+tag. API source times are minute-aligned synthetic snapshot times. The v2
+reserve varies deterministically by minute, and the same v3 state is repeated
+throughout the mock window. The pool book routes expose exact-base quote
+ladders. The comparison quote route uses the requested exact WETH amount in
+each direction, spending WETH on a sell and receiving WETH on a buy.
 
-The fixture assumes a 30 bps input fee. With base reserve `x`, quote reserve
-`y`, requested base size `q` and fee multiplier `m = 0.997`, the net average
-sell price is `y*m/(x+q*m)` and the net average buy price is `y/((x-q)*m)`.
-The gross price uses `m = 1`. Gas is excluded. Buys at or above the base
-reserve return `insufficient_depth`.
+| Venue | Pool state | Quote rounding | Cumulative depth |
+| --- | --- | --- | --- |
+| `mock-amm` | V2 `getReserves`, 30 bps input fee | Output floors to atomic USDC, exact-output input divides and adds one atomic USDC | Pre-fee marginal curve at 0.01, 0.1, 1, 10 and 100 WETH |
+| `mock-v3` | V3 `slot0`, active liquidity, fee tier, tick spacing, one bitmap word and initialized ticks | Each swap step rounds input and fee up and output down, then updates active liquidity at the tick | Pre-fee cumulative WETH and marginal price at initialized boundaries in the fixture |
 
-Quotes and depth use the current pre-fee reserve ratio `y/x` as their
-reference. Pool depth samples the pre-fee marginal price
-`x*y/(x±q)^2` at cumulative sizes 0.01, 0.1, 1, 10 and 100 ETH.
-These are points on the pool curve. Candle, trade and stats routes remain
-unsupported because the fixture supplies reserve snapshots only.
+The API converts atomic USDC amounts to average prices rounded to eight
+decimal places. Gross prices rerun the same size without fees. When a
+fee-inclusive v3 sell fits but its fee-free counterpart exceeds the window,
+only the net price is available. Sizes outside supported liquidity return
+`insufficient_depth`; sells that round down to zero USDC report
+`not_supported`. Depth offsets use the v2 pre-fee reserve midpoint as a common
+reference. Pool trades, candles and stats remain unsupported.
+
+The mock v3 decoder covers one WETH/USDC bitmap word with positions closing
+inside that word on both sides. Collection across words, live RPC access, gas,
+transfer taxes, hooks and other curves are outside this fixture. Tests check
+v2 library rounding, published v3 swap-step vectors and independent rational
+quotes crossing initialized ticks.
+
+- [Uniswap v2 periphery quote formulas](https://github.com/Uniswap/v2-periphery/blob/master/contracts/libraries/UniswapV2Library.sol)
+- [Uniswap v3 core swap-step vectors](https://github.com/Uniswap/v3-core/blob/v1.0.0/test/SwapMath.spec.ts)
 
 ## Opt-in live Coinbase BTC-USD
 
@@ -141,8 +153,22 @@ The live catalog contains Coinbase BTC-USD spot. The book, quote and depth
 routes return `mock: false`, with venue timestamps for validated books. Each
 in-memory snapshot keeps at most the best 100 aggregated levels per side.
 Quotes beyond that visible size return `insufficient_depth`. Depth and quote
-ranking use the Coinbase midpoint. Live candles, trades and stats return
+ranking use the Coinbase midpoint. Live trades and stats return
 `not_supported`.
+
+The same opt-in worker also fetches one public Coinbase BTC-USD candle
+page per completed five-minute bucket, allowing at least ten seconds for
+publication. Each request covers up to 24 hours (288 native candles) with
+a five-second deadline. Reads serve only the latest validated in-memory
+page. An unsuccessful poll keeps the previous page, subject to the same
+24-hour read window. No cache survives a restart. Higher intervals
+(15m, 1h and 4h) combine complete, contiguous, UTC-aligned five-minute
+candles with exact decimal OHLC and base volume. Missing intervals
+produce explicit gap rows with no price or volume. Bucket end is the
+source time and the response separately reports page receipt time. If
+the latest expected interval is still missing after one five-minute
+step plus the publication grace, older candles are marked stale at the
+response level.
 
 History retains at most one snapshot per receipt minute for the latest 1,440
 minute buckets. It starts empty on restart. Quote points carry their actual

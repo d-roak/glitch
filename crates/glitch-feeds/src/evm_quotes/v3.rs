@@ -8,7 +8,7 @@ use super::{ETH, Failure, RpcResult, USDC};
 const FEE_DENOMINATOR: u32 = 1_000_000;
 
 #[derive(Clone, Copy)]
-enum Direction {
+pub(crate) enum Direction {
     ZeroForOne,
     OneForZero,
 }
@@ -21,9 +21,10 @@ impl Direction {
 
 /// A swap-loop boundary, including uninitialized bitmap-word boundaries.
 /// Liquidity delta uses the pool's increasing-price convention.
-struct Boundary {
-    sqrt_price: BigUint,
-    liquidity_net: i128,
+#[derive(Clone)]
+pub(crate) struct Boundary {
+    pub(crate) sqrt_price: BigUint,
+    pub(crate) liquidity_net: i128,
 }
 
 struct Step {
@@ -109,10 +110,39 @@ fn step(
     }
 }
 
-#[derive(Default)]
-struct Amounts {
-    input: BigUint,
-    output: BigUint,
+// Exact output of token1 (WETH) in the zero-for-one direction.
+fn exact_token1_out_step(
+    start: &BigUint,
+    target: &BigUint,
+    liquidity: u128,
+    fee_pips: u32,
+    remaining: &BigUint,
+) -> Step {
+    let liquidity = BigUint::from(liquidity);
+    let at_target = delta(start, target, &liquidity, false, false);
+    let sqrt_price = if remaining >= &at_target {
+        target.clone()
+    } else {
+        start - ceil_div(remaining << 96usize, &liquidity)
+    };
+    let input = delta(start, &sqrt_price, &liquidity, true, true);
+    let output = delta(start, &sqrt_price, &liquidity, false, false).min(remaining.clone());
+    let fee = ceil_div(
+        &input * fee_pips,
+        &BigUint::from(FEE_DENOMINATOR - fee_pips),
+    );
+    Step {
+        sqrt_price,
+        input,
+        output,
+        fee,
+    }
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct Amounts {
+    pub(crate) input: BigUint,
+    pub(crate) output: BigUint,
     fee: BigUint,
 }
 
@@ -133,12 +163,13 @@ impl Amounts {
     }
 }
 
-struct Path {
-    start: BigUint,
-    liquidity: u128,
-    fee_pips: u32,
-    direction: Direction,
-    boundaries: Vec<Boundary>,
+#[derive(Clone)]
+pub(crate) struct Path {
+    pub(crate) start: BigUint,
+    pub(crate) liquidity: u128,
+    pub(crate) fee_pips: u32,
+    pub(crate) direction: Direction,
+    pub(crate) boundaries: Vec<Boundary>,
 }
 
 impl Path {
@@ -173,6 +204,20 @@ impl Path {
         Ok(())
     }
 
+    pub(crate) fn validate_closed(&self) -> RpcResult<()> {
+        self.validate()?;
+        let liquidity = self
+            .boundaries
+            .iter()
+            .try_fold(self.liquidity, |liquidity, boundary| {
+                self.cross(liquidity, boundary)
+            })?;
+        if liquidity != 0 {
+            return Err(Failure::InvalidConfiguration);
+        }
+        Ok(())
+    }
+
     fn cross(&self, liquidity: u128, boundary: &Boundary) -> RpcResult<u128> {
         let net = boundary.liquidity_net;
         if (net < 0) ^ self.direction.zero_for_one() {
@@ -183,45 +228,74 @@ impl Path {
         .ok_or(Failure::InvalidConfiguration)
     }
 
-    /// With no input limit, accumulate depth at each boundary.
-    /// A finite quote is available only if the supplied path consumes all input.
-    fn walk(&self, limit: Option<u128>) -> RpcResult<Value> {
+    /// Trace exact-base swaps for the WETH (token1) market.
+    pub(crate) fn trace(&self, limit: Option<u128>) -> RpcResult<Vec<(Amounts, BigUint)>> {
+        self.swap(limit, self.direction.zero_for_one())
+    }
+
+    /// Collect every boundary for depth, or return the single terminal quote
+    /// after filling the entire specified amount. An exhausted path has no quote.
+    fn swap(&self, limit: Option<u128>, exact_out: bool) -> RpcResult<Vec<(Amounts, BigUint)>> {
         self.validate()?;
         let mut liquidity = self.liquidity;
         let mut start = &self.start;
         let mut amounts = Amounts::default();
-        let mut depth = Vec::new();
-        // 2^255-1 is greater than the maximum input required by any single
-        // step with uint128 liquidity and the validated price and fee bounds.
+        let mut points = Vec::new();
+        // Larger than any amount required by a single step in a validated path.
         let unlimited = (BigUint::from(1u32) << 255usize) - 1u32;
-        let mut remaining = limit.map_or(unlimited.clone(), BigUint::from);
+        let mut remaining = limit.map_or(unlimited, BigUint::from);
         for boundary in &self.boundaries {
-            let step = step(
-                start,
-                &boundary.sqrt_price,
-                liquidity,
-                self.fee_pips,
-                self.direction,
-                &remaining,
-            );
+            let step = if exact_out {
+                exact_token1_out_step(
+                    start,
+                    &boundary.sqrt_price,
+                    liquidity,
+                    self.fee_pips,
+                    &remaining,
+                )
+            } else {
+                step(
+                    start,
+                    &boundary.sqrt_price,
+                    liquidity,
+                    self.fee_pips,
+                    self.direction,
+                    &remaining,
+                )
+            };
             amounts.add(&step);
             if limit.is_some() {
-                remaining -= &step.input + &step.fee;
+                if exact_out {
+                    remaining -= &step.output;
+                } else {
+                    remaining -= &step.input + &step.fee;
+                }
                 if remaining.bits() == 0 {
-                    return Ok(
-                        json!({"status": "quoted", "quote": amounts.view(&step.sqrt_price)}),
-                    );
+                    points.push((amounts, step.sqrt_price));
+                    break;
                 }
             } else {
-                depth.push(amounts.view(&step.sqrt_price));
+                points.push((amounts.clone(), step.sqrt_price));
             }
             liquidity = self.cross(liquidity, boundary)?;
             start = &boundary.sqrt_price;
         }
+        Ok(points)
+    }
+
+    fn walk(&self, limit: Option<u128>) -> RpcResult<Value> {
+        let points = self.swap(limit, false)?;
+        let mut views = points
+            .into_iter()
+            .map(|(amounts, price)| amounts.view(&price));
         Ok(if limit.is_some() {
-            json!({"status": "unavailable", "reason": "tick_window_exhausted"})
+            if let Some(quote) = views.next() {
+                json!({"status": "quoted", "quote": quote})
+            } else {
+                json!({"status": "unavailable", "reason": "tick_window_exhausted"})
+            }
         } else {
-            json!(depth)
+            json!(views.collect::<Vec<_>>())
         })
     }
 }
