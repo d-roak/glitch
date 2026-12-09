@@ -19,3 +19,8 @@ For delayed order flow, prepare held-out features against the full frozen receip
 For tick lead–lag placebos, freeze the windows, follower permutations, lag grid, and optional across-bin summary together. Keep the two clock reports separate and withhold the grid maximum when any lag lacks a bin score. [Aggregate contrast across complete bins](../../hayashi-yoshida.md#aggregate-contrast-across-complete-bins).
 
 Use the [exhaustive permutation rank](../../hayashi-yoshida.md#exhaustive-permutation-rank) to compare the observed grid maximum with every declared follower order. The upper-tail count requires a measured maximum for every order on that clock.
+
+For synthetic UTC-hour drift, split on the closed interval from hour start
+through return availability. Refit the hour means for every fold and
+record both signs in the ledger, including untestable variants. See the
+[synthetic UTC-hour fixture contract](../../intraday-drift.md#synthetic-utc-hour-walk-forward).

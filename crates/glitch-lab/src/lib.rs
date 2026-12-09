@@ -14,6 +14,7 @@ pub mod compare;
 pub mod declaration;
 pub mod evidence;
 pub mod gate;
+pub mod hour_drift_study;
 pub mod lead_lag;
 pub mod legacy;
 pub mod maker_report;
