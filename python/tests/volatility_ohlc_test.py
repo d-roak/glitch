@@ -10,8 +10,10 @@ from glitch.models.volatility import (
     Source,
     benchmark_garman_klass,
     benchmark_rogers_satchell,
+    benchmark_yang_zhang,
     garman_klass_forecasts,
     rogers_satchell_forecasts,
+    yang_zhang_forecasts,
 )
 
 D = Decimal
@@ -134,3 +136,56 @@ def test_rogers_satchell_retains_zero_variance_after_first_bar_rolls_out() -> No
     assert unscored.trials[1].scored == 0
     assert unscored.trials[1].zero_variance == 2
     assert unscored.paired is None
+
+
+def test_yang_zhang_rejects_noncontiguous_or_short_input() -> None:
+    tape = bars(63)
+    with pytest.raises(ValueError, match="contiguous"):
+        benchmark_yang_zhang(Asset.BTC, Source.SYNTHETIC, (*tape[:61], tape[62]))
+    with pytest.raises(ValueError, match="at least 62"):
+        benchmark_yang_zhang(Asset.BTC, Source.SYNTHETIC, tape[:61])
+
+
+def test_yang_zhang_centers_gaps_and_bodies_and_scores_next_close() -> None:
+    previous = D(100)
+    tape = [MinuteOHLC(0, previous, D(200), D(50), D(90))]
+    for minute in range(1, 61):
+        opening = previous + D(3 + 4 * (-1) ** minute)
+        close = opening + D(2 * (-1) ** (minute // 2))
+        tape.append(MinuteOHLC(minute * MINUTE_MS, close, max(opening, close) + 1, min(opening, close) - 1, opening))
+        previous = close
+    target = previous + 10
+    tape.append(MinuteOHLC(61 * MINUTE_MS, target, target, target, target))
+
+    weight = 0.34 / (1.34 + 61 / 59)
+    expected = 960 / 59 + weight * (240 / 59) + (1 - weight) * 6
+    control, candidate = yang_zhang_forecasts(tape)[0]
+    assert candidate.estimator.value == "yang_zhang_arithmetic_60@1"
+    assert candidate.variance == pytest.approx(expected)
+    assert candidate.sigma is not None
+    assert float(candidate.sigma) == pytest.approx(sqrt(expected / 60))
+
+    report = benchmark_yang_zhang(Asset.ETH, Source.HYPERLIQUID, tape)
+    assert report.source is Source.HYPERLIQUID
+    assert report.first_forecast_ms == tape[-2].as_of_ms
+    assert report.last_target_ms == tape[-1].as_of_ms
+    baseline, trial = report.trials
+    assert baseline.scored == trial.scored == 1
+    assert trial.qlike == pytest.approx(log(expected) + 100 / expected)
+    assert trial.mse == pytest.approx((100 - expected) ** 2)
+    assert report.paired is not None
+    assert report.paired.mse.mean_difference == pytest.approx((100 - expected) ** 2 - (100 - control.variance) ** 2)
+
+
+def test_yang_zhang_is_prefix_invariant_and_rolls_off_opening_jump() -> None:
+    anchor = MinuteOHLC(0, D(100), D(100), D(100), D(100))
+    level = MinuteOHLC(MINUTE_MS, D(106), D(106), D(106), D(106))
+    tape = (anchor, *(replace(level, as_of_ms=index * MINUTE_MS) for index in range(1, 64)))
+    expected = yang_zhang_forecasts(tape)
+    for end in range(len(tape) + 1):
+        assert yang_zhang_forecasts(tape[:end]) == expected[: max(0, end - 60)]
+    assert expected[0][1].variance == pytest.approx(36 / 60)
+    assert expected[1][1].variance == 0
+    report = benchmark_yang_zhang(Asset.SOL, Source.SYNTHETIC, tape)
+    assert report.trials[1].scored == 1
+    assert report.trials[1].zero_variance == 2
