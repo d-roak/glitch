@@ -5,9 +5,12 @@
 )]
 
 use glitch_canon::sha256_hex;
-use glitch_lab::adaptive_study::{StudyInput, run_synthetic};
+use glitch_lab::adaptive_study::{StudyInput, run_archived, run_synthetic};
 use glitch_stats::{
-    adaptive_replay::Learner, adaptive_scoring::Report, adaptive_trials::Declaration,
+    adaptive_replay::Learner,
+    adaptive_scoring::Report,
+    adaptive_trials::{ArchivedDeclaration, Declaration},
+    scoring::LabelSource,
 };
 use glitch_store::{Registry, Table};
 use serde::{Deserialize, Serialize};
@@ -164,6 +167,104 @@ fn retains_malformed_input_and_prediction_failures() {
                     .unwrap()
                     .contains(reason)
             );
+        });
+    }
+}
+
+fn archived_rows() -> Value {
+    json!([
+        {
+            "observation": {"decision_ms": 1, "feature": false, "released": {"at_ms": 4, "outcome": true}},
+            "settles_at_ms": 2, "label_source": "hyperliquid_proxy", "market": null
+        },
+        {
+            "observation": {"decision_ms": 3, "feature": false, "released": {"at_ms": 6, "outcome": false}},
+            "settles_at_ms": 5, "label_source": "hyperliquid_proxy", "market": null
+        },
+        {
+            "observation": {"decision_ms": 4, "feature": false, "released": null},
+            "settles_at_ms": 9, "label_source": "hyperliquid_proxy", "market": null
+        }
+    ])
+}
+
+fn archived_declaration() -> ArchivedDeclaration<Parameters> {
+    ArchivedDeclaration {
+        label_source: LabelSource::HyperliquidProxy,
+        census: declaration(),
+    }
+}
+
+#[test]
+fn freezes_archive_source_and_all_variants_before_initialization() {
+    with_input(&archived_rows(), |input| {
+        let path = input.registry_path;
+        let events = run_archived(input, archived_declaration(), |parameters| {
+            let registry = Registry::open_rw(path).unwrap();
+            let runs = registry.records(Table::Runs).unwrap();
+            let frozen: Value = serde_json::from_str(&runs[0].payload_json).unwrap();
+            assert_eq!(frozen["cells"].as_array().unwrap().len(), 2);
+            for (index, id) in ["valid", "invalid"].into_iter().enumerate() {
+                let cell = &frozen["cells"][index];
+                assert_eq!(cell["id"], id);
+                assert_eq!(cell["config"]["label_source"], "hyperliquid_proxy");
+                assert_eq!(cell["config"]["parameters"]["fail"], index == 1);
+            }
+            build(parameters)
+        })
+        .unwrap();
+        let events: Vec<Value> = events
+            .iter()
+            .map(|event| serde_json::from_str(event).unwrap())
+            .collect();
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0]["cell_id"], "valid");
+        assert_eq!(events[0]["live_execution_eligible"], false);
+        let report: Report =
+            serde_json::from_value(events[0]["outcome"]["metrics"]["archived_adaptive_v1"].clone())
+                .unwrap();
+        assert_eq!(report.scoring.label_source, LabelSource::HyperliquidProxy);
+        assert_eq!(report.unresolved, 1);
+        assert_eq!(report.scoring.row_count, 2);
+        // Settlement precedes the second decision, but availability follows it.
+        assert_eq!(report.scoring.model.brier.to_bits(), 0.3125_f64.to_bits());
+        assert_eq!(events[1]["cell_id"], "invalid");
+        assert_eq!(
+            events[1]["outcome"]["reason"],
+            "initialization failed: invalid fixture parameters"
+        );
+    });
+}
+
+#[test]
+fn retains_archive_rejections_in_the_ledger() {
+    for (row, field, value, reason) in [
+        (2, "settles_at_ms", json!(10), "coverage"),
+        (
+            0,
+            "label_source",
+            json!("polymarket_settlement"),
+            "label source",
+        ),
+        (0, "extra", json!(false), "unknown field"),
+        (
+            0,
+            "observation",
+            json!({
+                "decision_ms": 1, "feature": false, "released": {"at_ms": 10, "outcome": true}
+            }),
+            "coverage",
+        ),
+    ] {
+        let mut rows = archived_rows();
+        rows[row][field] = value;
+        with_input(&rows, |input| {
+            let events = run_archived(input, archived_declaration(), build).unwrap();
+            assert_eq!(events.len(), 2);
+            let event: Value = serde_json::from_str(&events[0]).unwrap();
+            assert_eq!(event["outcome"]["status"], "untestable");
+            let actual = event["outcome"]["reason"].as_str().unwrap();
+            assert!(actual.contains(reason), "{actual}");
         });
     }
 }
