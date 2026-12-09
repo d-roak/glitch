@@ -18,7 +18,9 @@ LEAD_MS = 5 * MINUTE_MS
 VARIANTS = (Estimator.TRAILING, Estimator.EWMA)
 RECIPE_ID = "fair_value.same_close_minute_proxy@1"
 PAIRED_RECIPE_ID = "fair_value.same_close_minute_proxy@2"
-RECIPE_IDS = (RECIPE_ID, PAIRED_RECIPE_ID)
+SUMMARY_RECIPE_ID = "fair_value.same_close_minute_proxy@3"
+PAIRED_RECIPE_IDS = (PAIRED_RECIPE_ID, SUMMARY_RECIPE_ID)
+RECIPE_IDS = (RECIPE_ID, *PAIRED_RECIPE_IDS)
 CONSTANT_PROBABILITY = Decimal("0.5")
 FLOAT_VALUES = ("volatility estimator returns and variance", "sigma", "effective time", "displacement", "CDF")
 
@@ -93,6 +95,23 @@ class PairedProxyReport(ProxyReport):
     float_values: tuple[str, ...] = field(init=False, default=(*FLOAT_VALUES, "point-price standard deviation"))
 
 
+@dataclass(frozen=True)
+class PairedScoreSummary:
+    estimator: Estimator
+    minutes: int
+    trials: int
+    paired: int
+    unavailable: int
+    twap_brier: Decimal | None
+    point_brier: Decimal | None
+    constant_brier: Decimal | None
+
+
+@dataclass(frozen=True)
+class SummarizedProxyReport(PairedProxyReport):
+    summaries: tuple[PairedScoreSummary, ...]
+
+
 def replay_proxy(declaration: ProxyDeclaration, closes: Sequence[MinuteClose]) -> ProxyReport:
     """Account for each declared close and estimator without selecting results."""
     start = declaration.first_close_ms - HORIZONS[-1] * MINUTE_MS
@@ -115,8 +134,45 @@ def replay_proxy(declaration: ProxyDeclaration, closes: Sequence[MinuteClose]) -
             as_of_ms = close_ms - LEAD_MS
             for prediction in predictions[as_of_ms]:
                 rows.append(_score_trial(declaration, prices, close_ms, prediction))
-    report_type = PairedProxyReport if declaration.recipe_id == PAIRED_RECIPE_ID else ProxyReport
-    return report_type(declaration, digest.hexdigest(), tuple(rows))
+        if declaration.recipe_id == SUMMARY_RECIPE_ID:
+            summaries = tuple(
+                _paired_summary(estimator, minutes, rows) for estimator in VARIANTS for minutes in HORIZONS
+            )
+            return SummarizedProxyReport(declaration, digest.hexdigest(), tuple(rows), summaries)
+    if declaration.recipe_id == PAIRED_RECIPE_ID:
+        return PairedProxyReport(declaration, digest.hexdigest(), tuple(rows))
+    return ProxyReport(declaration, digest.hexdigest(), tuple(rows))
+
+
+def _paired_summary(estimator: Estimator, minutes: int, rows: Sequence[ProxyTrial]) -> PairedScoreSummary:
+    horizon_index = HORIZONS.index(minutes)
+    trials = 0
+    count = 0
+    twap_total = point_total = constant_total = Decimal(0)
+    for row in rows:
+        if row.estimator is not estimator:
+            continue
+        outcome = row.horizons[horizon_index]
+        if not isinstance(outcome, PairedHorizonOutcome):
+            raise TypeError("Paired summaries require paired horizon outcomes")
+        trials += 1
+        if outcome.brier is not None and outcome.point_brier is not None:
+            count += 1
+            twap_total += outcome.brier
+            point_total += outcome.point_brier
+            constant_total += outcome.constant_brier
+    if not count:
+        return PairedScoreSummary(estimator, minutes, trials, 0, trials, None, None, None)
+    return PairedScoreSummary(
+        estimator,
+        minutes,
+        trials,
+        count,
+        trials - count,
+        twap_total / count,
+        point_total / count,
+        constant_total / count,
+    )
 
 
 def _score_trial(
@@ -126,7 +182,7 @@ def _score_trial(
     point = prices[prediction.as_of_ms]
     strikes = tuple(prices[close_ms - minutes * MINUTE_MS] for minutes in HORIZONS)
     sigma = prediction.sigma
-    paired = declaration.recipe_id == PAIRED_RECIPE_ID
+    paired = declaration.recipe_id in PAIRED_RECIPE_IDS
     probabilities: tuple[Decimal, ...] = ()
     point_probabilities: tuple[Decimal, ...] = ()
     error = None

@@ -314,7 +314,7 @@ The declaration must contain exactly these fields:
 | `source` | `synthetic` or `hyperliquid_settlement_proxy` |
 | `first_close_ms`, `last_close_ms` | Inclusive UTC 15-minute trial boundaries as JSON integers |
 | `gap_tolerance` | Probability-gap threshold as fixed-point decimal text |
-| `recipe_id` | `fair_value.same_close_minute_proxy@1` or `fair_value.same_close_minute_proxy@2` |
+| `recipe_id` | `fair_value.same_close_minute_proxy@1`, `fair_value.same_close_minute_proxy@2`, or `fair_value.same_close_minute_proxy@3` |
 | `input_sha256` | Lowercase SHA-256 of the entire CSV file, including its header and line endings |
 | `source_reference` | A nonempty reference to the dataset's origin and minute-close construction |
 
@@ -364,6 +364,16 @@ and the constant control use the same binary outcome and Brier formula.
 Pairwise comparisons use rows with all scores present. An unavailable
 model pair retains the row, the reason and the constant score. The
 `@1` report format is unchanged.
+
+The `@3` recipe keeps the same forecasts and trial rows as `@2` and adds
+six summary cells, one per declared estimator and horizon. Each cell reports
+`trials`, `paired`, and `unavailable`. The `twap_brier`, `point_brier`, and
+`constant_brier` fields are arithmetic means of the corresponding Decimal
+row scores over the same complete pairs. All three are null when there are
+no complete pairs. This uses the existing 28-digit Decimal context and keeps
+all failure reasons in the trial rows. Read the means with their coverage.
+Overlapping horizons and shared observations make these descriptive scores
+dependent.
 
 A historical proxy dataset run and a comparison against independently verified
 simultaneous venue books remain open. The tests use synthetic closes and

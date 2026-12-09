@@ -6,7 +6,14 @@ from math import erfc, sqrt
 from pathlib import Path
 
 import pytest
-from glitch.models.twap_proxy import ProxyDeclaration, replay_proxy
+from glitch.models.twap_proxy import (
+    PAIRED_RECIPE_ID,
+    SUMMARY_RECIPE_ID,
+    PairedHorizonOutcome,
+    ProxyDeclaration,
+    SummarizedProxyReport,
+    replay_proxy,
+)
 from glitch.models.twap_proxy_archive import archive_proxy_replay
 from glitch.models.volatility import MINUTE_MS, Asset, Estimator, MinuteClose, Source
 
@@ -132,3 +139,55 @@ def test_interrupted_attempt_leaves_only_predeclared_inputs(tmp_path: Path) -> N
     with pytest.raises(KeyboardInterrupt):
         archive_proxy_replay(run, DECLARATION, InterruptedCloses())
     assert sorted(item.name for item in run.iterdir()) == ["declaration.json"]
+
+
+def test_summary_uses_only_complete_pairs_and_keeps_unavailable_trials(tmp_path: Path) -> None:
+    data = [
+        MinuteClose(minute * MINUTE_MS, Decimal(100 if minute <= CLOSE else 100 + minute % 13))
+        for minute in range(CLOSE - 240, CLOSE + 16)
+    ]
+    declaration = replace(DECLARATION, recipe_id=SUMMARY_RECIPE_ID)
+    run = tmp_path / "summary"
+    report = archive_proxy_replay(run, declaration, data)
+    assert isinstance(report, SummarizedProxyReport)
+    assert report.rows == replay_proxy(replace(declaration, recipe_id=PAIRED_RECIPE_ID), data).rows
+    assert len(report.summaries) == 6
+    for cell in report.summaries:
+        assert (cell.trials, cell.paired, cell.unavailable) == (2, 1, 1)
+        scored = next(
+            item
+            for row in report.rows
+            if row.estimator is cell.estimator and row.error is None
+            for item in row.horizons
+            if isinstance(item, PairedHorizonOutcome) and item.minutes == cell.minutes
+        )
+        assert (cell.twap_brier, cell.point_brier, cell.constant_brier) == (
+            scored.brier,
+            scored.point_brier,
+            scored.constant_brier,
+        )
+    archived = json.loads((run / "result.json").read_text())["report"]
+    assert len(archived["rows"]) == 4
+    assert archived["summaries"][0]["constant_brier"] == "0.25"
+
+
+def test_summary_means_include_all_pairs_and_use_null_without_coverage() -> None:
+    declaration = replace(DECLARATION, recipe_id=SUMMARY_RECIPE_ID)
+    report = replay_proxy(declaration, closes())
+    assert isinstance(report, SummarizedProxyReport)
+    for cell in report.summaries:
+        assert (cell.trials, cell.paired, cell.unavailable) == (2, 2, 0)
+        scores = [
+            item.brier
+            for row in report.rows
+            if row.estimator is cell.estimator
+            for item in row.horizons
+            if item.minutes == cell.minutes and item.brier is not None
+        ]
+        assert cell.twap_brier == sum(scores) / 2
+
+    flat = replay_proxy(declaration, closes(flat=True))
+    assert isinstance(flat, SummarizedProxyReport)
+    for empty in flat.summaries:
+        assert (empty.trials, empty.paired, empty.unavailable) == (2, 0, 2)
+        assert (empty.twap_brier, empty.point_brier, empty.constant_brier) == (None, None, None)

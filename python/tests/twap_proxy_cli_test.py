@@ -249,3 +249,16 @@ def test_paired_recipe_keeps_unavailable_model_rows_and_rejected_inputs(tmp_path
     rejected = tmp_path / "rejected"
     assert main([str(declaration), str(csv), str(rejected)]) == 1
     assert json.loads((rejected / "result.json").read_text())["status"] == "rejected"
+
+
+def test_summary_recipe_is_frozen_and_archived_by_cli(tmp_path: Path) -> None:
+    declaration, csv, run = _inputs(tmp_path)
+    payload = json.loads(declaration.read_text())
+    payload["recipe_id"] = "fair_value.same_close_minute_proxy@3"
+    declaration.write_text(json.dumps(payload))
+
+    assert main([str(declaration), str(csv), str(run)]) == 0
+    report = json.loads((run / "result.json").read_text())["report"]
+    assert report["declaration"]["recipe_id"] == payload["recipe_id"]
+    assert [cell["minutes"] for cell in report["summaries"]] == [5, 15, 240] * 2
+    assert len(report["rows"]) == 4
