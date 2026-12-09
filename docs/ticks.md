@@ -201,8 +201,15 @@ labels. It does not evaluate profitability or contract settlement.
 
 ### Record declared variants in Lab
 
-Run `glitch queue-imbalance --plan plan.json --capture <capture> --registry
-<registry.sqlite3> --artifacts <artifacts>` against a finalized local archive. Prepare the version-1 JSON
+Run the Rust operator CLI against a finalized local archive.
+
+```bash
+cargo run --locked --offline -p glitch-cli -- queue-imbalance \
+  --plan plan.json --capture /path/to/capture \
+  --registry registry.sqlite3 --artifacts artifacts
+```
+
+Prepare the version-1 JSON
 plan before evaluating any variant. Set `archive_declaration_sha256` and
 `archive_summary_sha256` to the SHA-256 digests of the capture's
 `declaration.json` and `summary.json`. Set `variants` to the ordered list
