@@ -452,6 +452,10 @@ impl Journal {
         self.transition(id, next)
     }
 
+    pub fn binding(&self) -> &Binding {
+        &self.binding
+    }
+
     pub fn state(&self, id: &str) -> Result<State, Error> {
         current_state(&self.db, id)?.ok_or(Error::Missing)
     }

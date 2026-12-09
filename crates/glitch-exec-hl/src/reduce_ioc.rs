@@ -1,0 +1,183 @@
+//! Journal-first orchestration for a simulated native BTC testnet exit.
+
+use std::fmt;
+
+use glitch_journal::{Binding, Intent, Journal, Market, Observation, Outcome, SendPermit};
+use glitch_num::{Dec, Lots, Price, Qty, RoundingMode, Ticks};
+use glitch_risk::{
+    account::{AccountSnapshot, ClockSample, Network, Side, Venue},
+    reduce_only,
+};
+use serde_json::{Value, json};
+
+use crate::{OrderOutcome, OrderResponseError, TimeInForce, parse_order_response};
+
+pub struct ReduceIoc<'a> {
+    pub client_id: &'a str,
+    pub side: Side,
+    pub quantity: Qty,
+    pub limit: Price,
+}
+
+#[derive(Debug)]
+pub enum ReduceIocError {
+    Preflight,
+    Journal(glitch_journal::Error),
+    Rejected,
+    Unknown,
+}
+
+impl From<glitch_journal::Error> for ReduceIocError {
+    fn from(error: glitch_journal::Error) -> Self {
+        Self::Journal(error)
+    }
+}
+
+impl fmt::Display for ReduceIocError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(match self {
+            Self::Preflight => "BTC reduce-only IOC preflight failed",
+            Self::Journal(_) => "exit journal refused the operation; inspect journal state",
+            Self::Rejected => "exchange rejected the exit",
+            Self::Unknown => "exit outcome unknown; reconcile by client order ID",
+        })
+    }
+}
+
+impl std::error::Error for ReduceIocError {}
+
+/// Exercise one IOC exit against an injected mock. The mock returns the exchange
+/// body, or None for a timeout or transport failure. Supply a validated account
+/// snapshot and current clock sample. No credentials or network client are used.
+pub fn submit_reduce_ioc(
+    journal: &mut Journal,
+    snapshot: &AccountSnapshot,
+    now: ClockSample,
+    order: ReduceIoc<'_>,
+    mock_send: impl FnOnce(&Value) -> Option<Vec<u8>>,
+) -> Result<OrderOutcome, ReduceIocError> {
+    let binding = journal.binding();
+    if !valid_client_id(order.client_id)
+        || !testnet_binding(binding)
+        || snapshot.binding.network() != Network::Testnet
+        || binding.account() != snapshot.binding.address()
+        || snapshot.venue != Venue::Default
+        || !snapshot.started.check_elapsed(snapshot.clock.received, 5)
+    {
+        return Err(ReduceIocError::Preflight);
+    }
+    snapshot
+        .check(&snapshot.binding, now, 5)
+        .and_then(|()| reduce_only::check(snapshot, "BTC", order.side, order.quantity))
+        .map_err(|_| ReduceIocError::Preflight)?;
+
+    let price = *order.limit.as_dec();
+    let quantity = *order.quantity.as_dec();
+    // Fixed BTC metadata for this mock path: 5 size decimals and at most
+    // 1 price decimal. Fractional prices also have at most 5 significant digits.
+    let significant_exponent =
+        i32::try_from(price.digit_bounds().1 - 4).map_err(|_| ReduceIocError::Preflight)?;
+    let exponent = if Ticks::from_dec_exact(&order.limit, 0).is_ok() {
+        0
+    } else {
+        significant_exponent.max(-1)
+    };
+    Ticks::from_dec_exact(&order.limit, exponent.min(0)).map_err(|_| ReduceIocError::Preflight)?;
+    Lots::from_dec_exact(&order.quantity, -5).map_err(|_| ReduceIocError::Preflight)?;
+    let price_text = exact_wire_decimal(price, -1)?;
+    let quantity_text = exact_wire_decimal(quantity, -5)?;
+
+    let side = match order.side {
+        Side::Buy => glitch_journal::Side::Buy,
+        Side::Sell => glitch_journal::Side::Sell,
+    };
+    let intent = Intent::new(order.client_id, "BTC", side, price, quantity, true)?;
+    let permit = journal.record_intent(&intent)?;
+    let reply = dispatch(permit, &price_text, &quantity_text, mock_send);
+    let response = reply.ok_or(OrderResponseError::Unknown).and_then(|body| {
+        parse_order_response(
+            &body,
+            order.client_id,
+            order.side,
+            TimeInForce::Ioc,
+            order.quantity,
+            order.limit,
+        )
+    });
+    let outcome = match response {
+        Ok(_) => Outcome::Accepted,
+        Err(OrderResponseError::Rejected) => Outcome::Rejected,
+        Err(OrderResponseError::Unknown) => Outcome::Unknown,
+    };
+    journal.mark(order.client_id, outcome)?;
+    response.map_err(|error| match error {
+        OrderResponseError::Rejected => ReduceIocError::Rejected,
+        OrderResponseError::Unknown => ReduceIocError::Unknown,
+    })
+}
+
+fn dispatch(
+    permit: SendPermit<'_>,
+    price: &str,
+    quantity: &str,
+    mock_send: impl FnOnce(&Value) -> Option<Vec<u8>>,
+) -> Option<Vec<u8>> {
+    let intent = permit.intent();
+    mock_send(&json!({
+        "a": 0, "b": intent.side() == glitch_journal::Side::Buy,
+        "p": price, "s": quantity, "r": intent.reduce_only(),
+        "t": {"limit": {"tif": "Ioc"}}, "c": intent.client_id(),
+    }))
+}
+
+/// Look up the exact account and client ID of an unresolved attempt. The mock
+/// must supply validated evidence. The journal checks its binding and identity.
+pub fn reconcile_reduce_ioc(
+    journal: &mut Journal,
+    client_id: &str,
+    mock_lookup: impl FnOnce(&Binding, &str) -> Option<Observation>,
+) -> Result<(), ReduceIocError> {
+    if !testnet_binding(journal.binding())
+        || !valid_client_id(client_id)
+        || journal.halt_reason()?.is_some()
+        || !journal.unresolved()?.iter().any(|id| id == client_id)
+    {
+        return Err(ReduceIocError::Preflight);
+    }
+    let observation = mock_lookup(journal.binding(), client_id).ok_or(ReduceIocError::Unknown)?;
+    journal.reconcile(client_id, observation)?;
+    Ok(())
+}
+
+fn testnet_binding(binding: &Binding) -> bool {
+    binding.market() == Market::Hyperliquid && binding.network() == "testnet"
+}
+
+fn valid_client_id(id: &str) -> bool {
+    id.strip_prefix("0x").is_some_and(|hex| {
+        hex.len() == 32
+            && hex
+                .bytes()
+                .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+    })
+}
+
+fn exact_wire_decimal(value: Dec, exponent: i32) -> Result<String, ReduceIocError> {
+    let fixed = value
+        .quantize(exponent, RoundingMode::Down)
+        .map_err(|_| ReduceIocError::Preflight)?
+        .to_canonical_string();
+    let text = if fixed.contains('.') {
+        fixed.trim_end_matches('0').trim_end_matches('.')
+    } else {
+        &fixed
+    };
+    if !text
+        .bytes()
+        .all(|byte| byte.is_ascii_digit() || byte == b'.')
+        || !Dec::parse(text).is_ok_and(|parsed| parsed.compare(&value).is_eq())
+    {
+        return Err(ReduceIocError::Preflight);
+    }
+    Ok(text.into())
+}
