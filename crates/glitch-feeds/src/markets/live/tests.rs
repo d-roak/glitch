@@ -105,7 +105,7 @@ fn routes_use_retained_books_and_keep_quote_gaps() -> Result<()> {
                 now
             )?
             .1["status"],
-        "not_supported"
+        "missing"
     );
     Ok(())
 }
@@ -129,6 +129,81 @@ fn retention_caps_snapshots_and_rejects_regressions() -> Result<()> {
         history
             .record(observation(&fixture(), START + RETENTION + MINUTE)?)
             .is_err()
+    );
+    Ok(())
+}
+
+#[test]
+fn candle_route_aggregates_contiguous_buckets_and_preserves_gaps() -> Result<()> {
+    use glitch_collect::coinbase::PageResponse;
+
+    let start = u64::try_from(START)? / 1000;
+    let end = START + 30 * MINUTE;
+    assert_eq!(
+        poll_window(end + 9_999).ok_or("no window")?.end,
+        start + 1500
+    );
+    let received = end + 10_000;
+    let window = poll_window(received).ok_or("no window")?;
+    assert_eq!(window.end - window.start, 86_400);
+    let wire = json!([
+        [start + 1800, 99, 110, 100, 105, 50],
+        [start + 1500, 98, 109, 101, 105, 4],
+        [start + 900, 99, 110, 100, 101, 3],
+        [start + 600, 97, 103, 99, 102, 0.3],
+        [start + 300, 98, 104, 100, 99, 0.2],
+        [start, 99, 103, 101, 100, 0.1],
+    ]);
+    let market = LiveMarkets::new(parse_fee("10")?);
+    let parse = |value: &Value| {
+        CandlePage::parse(
+            window,
+            PageResponse {
+                received_ms: u64::try_from(received)?,
+                round_trip_ms: 10,
+                bytes: serde_json::to_vec(value)?,
+            },
+        )
+    };
+    assert!(parse(&json!([[start, 104, 103, 101, 100, 1]])).is_err());
+    assert!(parse(&json!([wire[5], wire[5]])).is_err());
+    *market.candles.write().map_err(|_| "test candle lock")? = Some(Arc::new(parse(&wire)?));
+
+    let path = "/api/markets/BTC-USD/venues/coinbase/candles";
+    assert_eq!(market.route(path, "interval=1m", received)?.0, 400);
+    assert_eq!(
+        market.route(path, "interval=15m", received - 1)?.1["status"],
+        "missing"
+    );
+    let (_, view) = market.route(path, "interval=15m", received)?;
+    assert_eq!(view["mock"], false);
+    assert_eq!(view["time_basis"], "bucket_end");
+    assert_eq!(view["source_time_ms"], START + 15 * MINUTE);
+    assert_eq!(view["received_at_ms"], received);
+    let rows = view["candles"].as_array().ok_or("missing rows")?;
+    let [first, gap] = rows.last_chunk::<2>().ok_or("missing test buckets")?;
+    assert_eq!(first["start_ms"], START);
+    for (field, expected) in [
+        ("open", "101"),
+        ("high", "104"),
+        ("low", "97"),
+        ("close", "102"),
+        ("volume", "0.6"),
+    ] {
+        assert_decimal(&first[field], expected)?;
+    }
+    assert_eq!(gap["start_ms"], START + 15 * MINUTE);
+    assert_eq!(gap["status"], "missing");
+    assert!(gap.get("volume").is_none());
+    let (_, native) = market.route(path, "interval=5m", received)?;
+    assert_eq!(native["source_time_ms"], end);
+    assert_eq!(
+        market.route(path, "interval=15m", received + 5 * MINUTE)?.1["status"],
+        "stale"
+    );
+    assert_eq!(
+        market.route(path, "interval=15m", received + RETENTION)?.1["status"],
+        "missing"
     );
     Ok(())
 }

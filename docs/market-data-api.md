@@ -141,8 +141,22 @@ The live catalog contains Coinbase BTC-USD spot. The book, quote and depth
 routes return `mock: false`, with venue timestamps for validated books. Each
 in-memory snapshot keeps at most the best 100 aggregated levels per side.
 Quotes beyond that visible size return `insufficient_depth`. Depth and quote
-ranking use the Coinbase midpoint. Live candles, trades and stats return
+ranking use the Coinbase midpoint. Live trades and stats return
 `not_supported`.
+
+The same opt-in worker also fetches one public Coinbase BTC-USD candle
+page per completed five-minute bucket, allowing at least ten seconds for
+publication. Each request covers up to 24 hours (288 native candles) with
+a five-second deadline. Reads serve only the latest validated in-memory
+page. An unsuccessful poll keeps the previous page, subject to the same
+24-hour read window. No cache survives a restart. Higher intervals
+(15m, 1h and 4h) combine complete, contiguous, UTC-aligned five-minute
+candles with exact decimal OHLC and base volume. Missing intervals
+produce explicit gap rows with no price or volume. Bucket end is the
+source time and the response separately reports page receipt time. If
+the latest expected interval is still missing after one five-minute
+step plus the publication grace, older candles are marked stale at the
+response level.
 
 History retains at most one snapshot per receipt minute for the latest 1,440
 minute buckets. It starts empty on restart. Quote points carry their actual
