@@ -13,7 +13,7 @@ export async function checkMarketBrowser({ base, execute, visit, until, assert }
   await until(() => execute('return location.pathname === "/markets/news" && document.body.innerText.includes("No crypto news available.") && !document.querySelector("[data-mobile=true]")'),
     5000, "Sidebar navigation did not open News and dismiss the phone drawer")
   await visit(`${base}/markets/companies`)
-  await until(() => execute('return document.body.innerText.includes("No crypto company profiles available.")'),
+  await until(() => execute('return document.body.innerText.includes("Example Crypto Exchange")'),
     5000, "Companies did not load directly")
   await execute('document.querySelector("[data-sidebar=trigger]").click()')
   await until(() => execute(`return ${dataGroup}?.getAttribute("aria-expanded") === "false"`),
