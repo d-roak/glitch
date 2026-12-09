@@ -2025,7 +2025,11 @@ fn managed_binance_mark_funding_and_mock_follow_work_through_dashboard() -> Resu
             "interval_minutes": 60, "start": "2024-02-01"
         });
         assert_eq!(request("POST", "/api/feeds", feed.clone())?.0, 400);
-        feed["terms_acceptance"] = json!("binance-vision-v1");
+        drop(
+            feed.as_object_mut()
+                .ok_or("expected feed object")?
+                .insert("terms_acceptance".into(), json!("binance-vision-v1")),
+        );
         assert_eq!(
             request("POST", "/api/connectors/test", feed.clone())?.0,
             200
@@ -2069,7 +2073,12 @@ fn managed_binance_mark_funding_and_mock_follow_work_through_dashboard() -> Resu
     assert_eq!(windows.len(), 1);
     assert_eq!(
         detail.1.get("source_rtt_ms"),
-        Some(&json!(windows[0].source_rtt_ms))
+        Some(&json!(
+            windows
+                .first()
+                .ok_or("missing scheduled window")?
+                .source_rtt_ms
+        ))
     );
     assert_eq!(
         request(

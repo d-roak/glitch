@@ -107,8 +107,9 @@ impl Unit {
     pub fn mock_sample(&self) -> Result<Value, Failure> {
         if self.feed.usd_m == Some(UsdM::FundingRate) {
             let csv = self.mock_funding_csv().map_err(Error::from)?;
-            let rows = parse_funding(csv.as_slice(), self, &sha256_hex(&csv))?;
-            return Ok(serde_json::to_value(&rows[..rows.len().min(3)])?);
+            let mut rows = parse_funding(csv.as_slice(), self, &sha256_hex(&csv))?;
+            rows.truncate(3);
+            return Ok(serde_json::to_value(rows)?);
         }
         let bytes = self.mock_klines(self.start_ms, self.start_ms)?;
         Ok(serde_json::to_value(rest_rows(
