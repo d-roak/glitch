@@ -39,7 +39,7 @@ use rusqlite::Connection;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
-const USAGE: &str = "usage: glitch-feeds recordings-import LIVE_SOURCES.toml ARCHIVE_ROOT VENUE INSTRUMENT < events.ndjson\n       glitch-feeds recordings-import-coinbase LIVE_SOURCES.toml ARCHIVE_ROOT INSTRUMENT < frames.ndjson\n       glitch-feeds evm-rpc-check CONFIG.toml\n       glitch-feeds evm-pamm-sample RPC.toml LADDER.toml\n       glitch-feeds serve REGISTRY ARCHIVE_ROOT JOBS.sqlite3 [BIND] [WORKERS] [MIN_FREE_BYTES] [--allowed-host HOST]... [--web-dir DIR] [--live-sources FILE] [--allow-wildcard --proxy-token-file FILE] [--research-registry FILE | --mock]";
+const USAGE: &str = "usage: glitch-feeds recordings-import LIVE_SOURCES.toml ARCHIVE_ROOT VENUE INSTRUMENT [--hyperliquid-wire] < events.ndjson\n       glitch-feeds recordings-import-coinbase LIVE_SOURCES.toml ARCHIVE_ROOT INSTRUMENT < frames.ndjson\n       glitch-feeds evm-rpc-check CONFIG.toml\n       glitch-feeds evm-pamm-sample RPC.toml LADDER.toml\n       glitch-feeds serve REGISTRY ARCHIVE_ROOT JOBS.sqlite3 [BIND] [WORKERS] [MIN_FREE_BYTES] [--allowed-host HOST]... [--web-dir DIR] [--live-sources FILE] [--allow-wildcard --proxy-token-file FILE] [--research-registry FILE | --mock]";
 
 struct ServeOptions {
     bind: SocketAddr,
@@ -154,18 +154,21 @@ fn main() -> Result<()> {
             let root = args.next().ok_or(USAGE)?;
             let venue = args.next().ok_or(USAGE)?;
             let instrument = args.next().ok_or(USAGE)?;
-            if args.next().is_some() {
-                return Err(USAGE.into());
-            }
+            let wire = match args.next().as_deref() {
+                None => false,
+                Some("--hyperliquid-wire") if venue == "hyperliquid" && args.next().is_none() => {
+                    true
+                }
+                _ => return Err(USAGE.into()),
+            };
             let sources = Sources::load(Some(Path::new(&config)))?;
-            let count = recordings::append(
-                Path::new(&root),
-                &sources,
-                &venue,
-                &instrument,
-                now_ms()?,
-                std::io::stdin().lock(),
-            )?;
+            let input = std::io::stdin().lock();
+            let root = Path::new(&root);
+            let count = if wire {
+                recordings::import_frames(root, &sources, &instrument, now_ms, input)?
+            } else {
+                recordings::append(root, &sources, &venue, &instrument, now_ms()?, input)?
+            };
             println!("{count} records imported");
             return Ok(());
         }
