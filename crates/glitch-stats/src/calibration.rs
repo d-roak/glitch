@@ -5,8 +5,10 @@ use std::num::NonZeroUsize;
 
 use serde::{Deserialize, Serialize};
 
+mod coefficients;
 mod paired;
 mod study;
+pub use coefficients::PlattCoefficientUncertainty;
 pub use paired::{Interval, PairedLoss, PairedReport};
 pub use study::{Fold, Ledger, Study, StudyError, Trial, Variant, evaluate_study};
 
@@ -30,6 +32,9 @@ pub struct Config {
     /// Enable pointwise reliability intervals using this many UTC-day lags.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reliability_hac_lags: Option<NonZeroUsize>,
+    /// Enable pooled Platt coefficient intervals using this many UTC-day lags.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub platt_coefficient_hac_lags: Option<NonZeroUsize>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -63,6 +68,8 @@ pub struct PlattReport {
     pub after: scoring::Report,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub paired: Option<PairedReport>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coefficient_uncertainty: Option<PlattCoefficientUncertainty>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -313,16 +320,28 @@ pub fn evaluate_platt(
             open_probability(sigmoid(slope * log_odds(p) + intercept))
         })
     })?;
+    let slope_at_bound = slope == 0.0 || slope == MAX_SLOPE;
+    let intercept_at_bound = intercept.abs() == MAX_INTERCEPT;
+    let coefficient_uncertainty = config.platt_coefficient_hac_lags.map(|lags| {
+        coefficients::estimate(
+            lags,
+            fit,
+            slope,
+            intercept,
+            slope_at_bound || intercept_at_bound,
+        )
+    });
     Ok(PlattReport {
         cutoff_ms: config.cutoff_ms,
         fit_rows: fit.rows.len(),
         slope,
         intercept,
-        slope_at_bound: slope == 0.0 || slope == MAX_SLOPE,
-        intercept_at_bound: intercept.abs() == MAX_INTERCEPT,
+        slope_at_bound,
+        intercept_at_bound,
         before,
         after,
         paired,
+        coefficient_uncertainty,
     })
 }
 
