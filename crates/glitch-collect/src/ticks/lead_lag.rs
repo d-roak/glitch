@@ -2,6 +2,8 @@
 
 use std::path::Path;
 
+use glitch_data::lead_lag::BestBook;
+
 pub use glitch_data::lead_lag::{Follower, PairReplay, PairRequest, PairedQuotes, Quote};
 
 use super::{
@@ -155,7 +157,13 @@ pub fn read_pair(capture: &Path, request: PairRequest) -> Result<PairReplay, Arc
             series.push(Quote {
                 receipt_ms: event.received_ms,
                 source_ms,
-                midpoint: (bid.price + ask.price).half().to_string(),
+                midpoint: (&bid.price + &ask.price).half().to_string(),
+                bbo: (message.coin.as_deref() == Some("BTC")).then(|| BestBook {
+                    bid_price: bid.price.to_string(),
+                    bid_size: bid.size.to_string(),
+                    ask_price: ask.price.to_string(),
+                    ask_size: ask.size.to_string(),
+                }),
             });
             quotes.max_receipt_age_ms = quotes.max_receipt_age_ms.max(age);
             Ok(())
