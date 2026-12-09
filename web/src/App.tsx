@@ -24,6 +24,7 @@ import { matchesAssetClass, type AssetClassSelection } from "@/lib/asset-class"
 
 const CompaniesPage = lazy(() => import("./markets/companies-page").then(module => ({ default: module.CompaniesPage })))
 const NewsPage = lazy(() => import("./markets/news-page").then(module => ({ default: module.NewsPage })))
+const LiveSourcesPage = lazy(() => import("./live-sources-page").then(module => ({ default: module.LiveSourcesPage })))
 const MarketsPage = lazy(() => import("./markets/markets-page").then(module => ({ default: module.MarketsPage })))
 const SystemPage = lazy(() => import("./system-page").then(module => ({ default: module.SystemPage })))
 const StrategiesPage = lazy(() => import("./strategies-page").then(module => ({ default: module.StrategiesPage })))
@@ -80,6 +81,7 @@ export default function App() {
   const marketPlaceholder = marketSection(path)
   const marketPage = markets !== undefined || marketPlaceholder !== undefined
   const jobsPage = dataTab === "jobs"
+  const liveSources = path === "/data/live-sources"
   const quality = dataTab === "quality" && path === "/data/quality"
   const system = containerRoute(path)
   const study = /^\/strategies\/lab\/([1-9]\d{0,18}|ledger|maker-competition)$/.exec(path)?.[1]
@@ -100,7 +102,7 @@ export default function App() {
   }, [])
 
   useEffect(() => {
-    if (title === "Containers" || study || strategy !== undefined || quality || marketPage) return
+    if (title === "Containers" || study || strategy !== undefined || liveSources || quality || marketPage) return
     let closed = false
     let timer: ReturnType<typeof setTimeout> | undefined
     let shouldPoll = false
@@ -148,7 +150,7 @@ export default function App() {
     }
     void load()
     return () => { closed = true; clearTimeout(timer) }
-  }, [period, id, path, archive, mode, revision, study, strategy, quality, marketPage, title])
+  }, [period, id, path, archive, mode, revision, study, strategy, liveSources, quality, marketPage, title])
 
   function navigate(href: string) {
     window.history.pushState(null, "", href)
@@ -182,7 +184,7 @@ export default function App() {
             <Breadcrumb><BreadcrumbList><BreadcrumbItem><BreadcrumbPage>{title}</BreadcrumbPage></BreadcrumbItem></BreadcrumbList></Breadcrumb>
             <div className="ml-auto flex flex-wrap items-center gap-2">
               <span data-dashboard-host className="hidden text-xs text-muted-foreground sm:inline">{window.location.host}</span>
-              {!system && <><Badge variant="outline">{study || quality || marketPage || companies || strategy !== undefined ? "Research only" : loadError || snapshot?.errors.length ? "API error" : stalled.length ? "Stalled feeds" : snapshot ? "Research only" : "Loading"}</Badge>
+              {!system && <><Badge variant="outline">{study || liveSources || quality || marketPage || companies || strategy !== undefined ? "Research only" : loadError || snapshot?.errors.length ? "API error" : stalled.length ? "Stalled feeds" : snapshot ? "Research only" : "Loading"}</Badge>
               <Badge variant="outline">Live eligibility: false</Badge></>}
             </div>
           </header>
@@ -194,6 +196,7 @@ export default function App() {
               : companies ? <Suspense fallback={<Skeleton className="h-64 w-full" />}><CompaniesPage key={path} id={companies[1] ?? null} /></Suspense>
               : marketPlaceholder === "News" ? <Suspense fallback={<Skeleton className="h-64 w-full" />}><NewsPage params={params} navigate={navigate} /></Suspense>
               : markets ? <Suspense fallback={<Skeleton className="h-64 w-full" />}><MarketsPage route={markets} navigate={navigate} /></Suspense>
+              : liveSources ? <Suspense fallback={<Skeleton className="h-64 w-full" />}><LiveSourcesPage /></Suspense>
               : quality ? <Suspense fallback={<Skeleton className="h-64 w-full" />}><LabPage path="/series-quality" /></Suspense> : <>
             {snapshot && !jobsPage && <AssetClassFilter value={assetClass} onChange={setAssetClass} />}
             {snapshot?.mock && <Alert><AlertTitle>MOCK DATA</AlertTitle><AlertDescription>Provider responses are generated offline.</AlertDescription></Alert>}

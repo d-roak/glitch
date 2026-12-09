@@ -265,7 +265,10 @@ impl Api {
             if !query.is_empty() {
                 return error(400, "unexpected live venue query");
             }
-            return (200, json!({"venues": self.live_venues()}));
+            return (
+                200,
+                json!({"venues": self.live_venues(), "mock": self.mock}),
+            );
         }
         if path == "/api/markets" || path.starts_with("/api/markets/") {
             if header.method != "GET" || !body.is_empty() {
@@ -1258,12 +1261,22 @@ mod tests {
         assert_eq!(request(&api, "POST", path).0, 405);
         let (status, venues) = request(&api, "GET", "/api/live/venues");
         assert_eq!(status, 200);
-        assert_eq!(venues.pointer("/venues/0/state"), Some(&json!("disabled")));
+        assert_eq!(venues["mock"], false);
+        assert_eq!(venues["venues"][0]["state"], "disabled");
+        assert_eq!(
+            venues["venues"][0]["instruments"],
+            json!(["BTCUSDC", "ETHUSDC", "SOLUSDC"])
+        );
+        assert_eq!(venues["venues"][0]["requires_terms"], true);
+        assert_eq!(venues["venues"][0]["retention_hours"], 24);
+        assert_eq!(venues["venues"][0]["payload_bytes_per_stream"], 8_388_608);
+        assert_eq!(request(&api, "POST", "/api/live/venues").0, 405);
         assert_eq!(
             request(&api, "GET", "/api/health").1.get("live_venues"),
             venues.get("venues")
         );
         api.mock = true;
+        assert_eq!(request(&api, "GET", "/api/live/venues").1["mock"], true);
         assert_eq!(request(&api, "GET", path).0, 404);
         assert!(
             request(&api, "GET", "/api/health")
@@ -1540,6 +1553,7 @@ mod serving_tests {
             "/studies/",
             "/run/1",
             "/data/quality",
+            "/data/live-sources",
             "/markets",
             "/markets/news",
             "/markets/companies",

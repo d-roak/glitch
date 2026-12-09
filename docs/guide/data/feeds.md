@@ -45,3 +45,17 @@ The same archive is available at `/api/markets/recordings/coinbase/BTC-USD`
 through the feed service. Each event identifies its time basis. Gap events
 mark where consumers should reset their state. The offline importer works
 with the default disabled live-source configuration.
+
+## Live sources
+
+Open **Data → Live sources** to inspect the WebSocket source configuration
+loaded by the service. The page lists venue state, configured instruments and
+the age and payload limits per instrument. **Off** means collection is disabled.
+**Blocked** includes the server's reason, such as an unavailable collector.
+The page refreshes its status from the service every five seconds after each
+request finishes.
+
+The page is read-only and links to the required Binance terms. Acceptance for
+managed archive feeds does not grant permission to start WebSocket collection.
+The **MOCK DATA** badge identifies the offline service mode. Offline replay can
+contain recorded events even while the corresponding collector is off.

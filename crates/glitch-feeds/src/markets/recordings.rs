@@ -91,6 +91,10 @@ impl Sources {
                 let blocked = source.real && !mock;
                 json!({
                     "venue": venue, "real": source.real,
+                    "instruments": source.instruments,
+                    "requires_terms": venue == "binance",
+                    "retention_hours": self.recording.retention_hours,
+                    "payload_bytes_per_stream": self.recording.payload_bytes_per_stream,
                     "state": if blocked { "blocked" } else { "disabled" },
                     "blocked_reason": blocked.then_some("adapter_unavailable"),
                     "last_message_ms": null, "latency_ms": null,
