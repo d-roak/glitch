@@ -1,4 +1,4 @@
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::indexing_slicing, clippy::unwrap_used)]
 
 use glitch_lab::imbalance_study::run;
 use serde_json::{Value, json};
@@ -103,7 +103,7 @@ fn retains_coverage_for_verified_archives_and_rejects_mismatched_hashes() {
     let metadata = serde_json::to_vec(&json!({
         "schema_version": 1, "classification": "public_tick_capture_not_strategy_validation",
         "declared_at_ms": 1000, "live_eligible": false, "coins": ["BTC"],
-        "channels": ["bbo"], "requested_seconds": 5, "max_raw_bytes": 10000,
+        "channels": ["bbo", "l2Book", "trades"], "requested_seconds": 5, "max_raw_bytes": 10000,
         "max_records": 10, "code_sha256": {"ticks.py": sha256_hex(source)}
     }))
     .unwrap();
@@ -145,11 +145,12 @@ fn retains_coverage_for_verified_archives_and_rejects_mismatched_hashes() {
             .unwrap()
             .iter()
             .map(|row| {
-                assert_eq!(row["outcome"], outcome);
-                serde_json::from_slice::<Value>(
+                let evidence = serde_json::from_slice::<Value>(
                     &store.get(row["artifact_sha256"].as_str().unwrap()).unwrap(),
                 )
-                .unwrap()
+                .unwrap();
+                assert_eq!(row["outcome"], outcome, "{evidence}");
+                evidence
             })
             .collect::<Vec<_>>()
     };

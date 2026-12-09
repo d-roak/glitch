@@ -2,12 +2,13 @@
 
 use std::{collections::BTreeMap, path::Path};
 
-use glitch_canon::{Strict, sha256_file, sha256_hex};
+use glitch_canon::{Strict, sha256_hex};
 use glitch_collect::ticks::{
     imbalance::{
         GuardedArchiveReport, LogisticPlan, PermutationOutcome, evaluate_archive_with_permutation,
     },
     sampling::SamplingPlan,
+    verify_archive_identity,
 };
 use glitch_stats::permutation::PermutationPlan;
 use glitch_store::ArtifactStore;
@@ -115,7 +116,13 @@ pub fn run(
 }
 
 fn evaluate(capture: &Path, plan: &Plan, variant: &Variant) -> (TrialOutcome, Evidence) {
-    let result = check_archive_identity(capture, plan).and_then(|()| {
+    let result = verify_archive_identity(
+        capture,
+        &plan.archive_declaration_sha256,
+        &plan.archive_summary_sha256,
+    )
+    .map_err(|error| error.to_string())
+    .and_then(|()| {
         evaluate_archive_with_permutation(
             capture,
             &variant.sampling,
@@ -144,20 +151,4 @@ fn evaluate(capture: &Path, plan: &Plan, variant: &Variant) -> (TrialOutcome, Ev
         Err(reason) => reason,
     };
     (TrialOutcome::Failed, Evidence::Failed { reason })
-}
-
-fn check_archive_identity(capture: &Path, plan: &Plan) -> Result<(), String> {
-    for (name, expected) in [
-        ("declaration.json", &plan.archive_declaration_sha256),
-        ("summary.json", &plan.archive_summary_sha256),
-    ] {
-        let path = capture.join(name);
-        let actual = sha256_file(&path).map_err(|error| format!("{name}: {error}"))?;
-        if actual != *expected {
-            return Err(format!(
-                "{name}: capture hash differs from the study declaration"
-            ));
-        }
-    }
-    Ok(())
 }
