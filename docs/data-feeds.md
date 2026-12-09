@@ -495,3 +495,9 @@ estimate covers quoter gas times the block base fee. Configured fee pips are
 an ABI argument. Itemized fees and executed transaction gas are unavailable.
 The command writes the observation to stdout and leaves the server's AMM and
 pAMM routes on mock fixtures.
+
+## Bitget v3 protocol references
+
+[Bitget v3 depth](https://www.bitget.com/docs/uta/websocket/public/Order-Book-Channel) ·
+[Bitget v3 trades](https://www.bitget.com/docs/uta/websocket/public/New-Trades-Channel) ·
+[Bitget v3 changelog](https://www.bitget.com/legacy-docs/uta/changelog)

@@ -43,7 +43,7 @@ when retrieval or close times disagree with the collector clock.
 Use the offline importer to replay a short, single-instrument capture of the
 Bitget UTA v3 JSON `books` and `publicTrade` topics. Each input line contains the
 capture's UTC receipt time in Unix milliseconds and the original JSON payload
-as `frame`. Encode a plain WebSocket `pong` as a JSON string. Preserve capture
+as `frame`. Use an existing local archive directory. Encode a plain WebSocket `pong` as a JSON string. Preserve capture
 order and start a new import for each session.
 
 ```sh
@@ -72,6 +72,4 @@ documented integrity check.
 This command reads local input only. Bitget's real mode has no collector
 and remains disabled by default.
 
-[Bitget v3 depth](https://www.bitget.com/docs/uta/websocket/public/Order-Book-Channel) ·
-[Bitget v3 trades](https://www.bitget.com/docs/uta/websocket/public/New-Trades-Channel) ·
-[Bitget v3 changelog](https://www.bitget.com/legacy-docs/uta/changelog)
+[Bitget v3 protocol references](../../data-feeds.md#bitget-v3-protocol-references)
