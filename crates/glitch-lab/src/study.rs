@@ -265,7 +265,9 @@ impl StudyDeclaration {
             let valid_split = fields.splitter == "purged_walk_forward"
                 && fields.validation.is_some_and(|config| {
                     config.max_label_horizon_ms == flow.horizon_ms()
-                        && config.embargo_ms.is_multiple_of(order_flow::EMBARGO_UNIT_MS)
+                        && config
+                            .embargo_ms
+                            .is_multiple_of(order_flow::EMBARGO_UNIT_MS)
                 });
             let valid_controls = fields.controls.len() == order_flow::CONTROLS.len()
                 && fields
