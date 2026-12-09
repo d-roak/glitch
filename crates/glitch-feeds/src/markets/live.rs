@@ -60,7 +60,7 @@ impl Observation {
     }
 }
 
-fn source_time(raw: &str) -> Result<i64> {
+pub(super) fn source_time(raw: &str) -> Result<i64> {
     let (day, clock) = raw
         .strip_suffix('Z')
         .or_else(|| raw.strip_suffix("+00:00"))

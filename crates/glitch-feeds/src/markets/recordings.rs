@@ -10,6 +10,10 @@ use serde_json::{Map, Value, json};
 use super::{Book, Level, Side, Trade};
 use crate::{Result, http::Response};
 
+mod coinbase;
+
+pub(crate) use coinbase::import as import_coinbase;
+
 const HOUR: i64 = 3_600_000;
 const PAGE: usize = 50;
 const MAX_BATCH: u64 = 256 * 1024;
@@ -130,7 +134,7 @@ enum Event {
     },
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct WireLevel {
     price: String,
@@ -140,6 +144,7 @@ struct WireLevel {
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum GapReason {
+    CaptureBoundary,
     Disconnect,
     Sequence,
     Checksum,
