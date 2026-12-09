@@ -85,3 +85,11 @@ Hyperliquid syncs omit the 4th, 11th and 18th UTC days when present. Source
 RTT values model mock transport delays, and the dashboard calculates ingest
 latency and freshness from the recorded timestamps. Binance ZIP generation
 requires Python 3 and uses the same `unzip` reader as live archive collection.
+
+## License
+
+Glitch is licensed under the [Creative Commons Attribution-NonCommercial-NoDerivatives 4.0 International License](https://creativecommons.org/licenses/by-nc-nd/4.0/) (CC BY-NC-ND 4.0). That is the default license: you may share the work with attribution, for non-commercial purposes, without modifications. The full text is in [LICENSE](LICENSE).
+
+Commercial licenses, and permission for derivative works, may be granted on request. Contact the repository owner through GitHub.
+
+Third-party components keep their own licenses; see [docs/ui.md](docs/ui.md) and the dependency manifests.
