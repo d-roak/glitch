@@ -449,32 +449,55 @@ mod delayed_returns {
         .into_iter()
         .enumerate()
         {
-            raw["quotes"]["btc"][index]["bbo"] = book;
+            raw.pointer_mut(&format!("/quotes/btc/{index}"))
+                .unwrap()
+                .as_object_mut()
+                .unwrap()
+                .insert("bbo".into(), book);
         }
         let evaluate = |raw| evaluate_returns(&declaration, &serde_json::from_value(raw).unwrap());
         let report = evaluate(raw.clone()).unwrap();
-        let ofi = report.trials[0].btc_ofi.as_ref().unwrap();
+        let ofi = report.trials.first().unwrap().btc_ofi.as_ref().unwrap();
         // The three updates contribute 1, 3 and -0.125. Average side depth
         // is the sum of all six displayed sizes divided by six.
         assert_eq!(ofi.normalized_numerator, "23.25");
         assert_eq!(ofi.depth_denominator, "16.125");
         assert!(ofi.approximate);
-        assert!(report.trials[1].btc_ofi.is_none());
+        assert!(report.trials.get(1).unwrap().btc_ofi.is_none());
         let mut encoded = serde_json::to_value(&report).unwrap();
-        encoded["trials"][0]["btc_ofi"]["extra"] = json!(true);
+        encoded
+            .pointer_mut("/trials/0/btc_ofi")
+            .unwrap()
+            .as_object_mut()
+            .unwrap()
+            .insert("extra".into(), json!(true));
         assert!(
             serde_json::from_value::<glitch_lab::lead_lag::returns::ReturnReport>(encoded).is_err()
         );
 
         // Exchange time is before the cutoff, but this malformed book was received at it.
-        raw["quotes"]["btc"][4]["bbo"]["bid_size"] = json!("invalid");
+        *raw.pointer_mut("/quotes/btc/4/bbo/bid_size").unwrap() = json!("invalid");
         assert_eq!(
-            evaluate(raw.clone()).unwrap().trials[0].btc_ofi.as_ref(),
+            evaluate(raw.clone())
+                .unwrap()
+                .trials
+                .first()
+                .unwrap()
+                .btc_ofi
+                .as_ref(),
             Some(ofi)
         );
-        raw["quotes"]["btc"][2]["bbo"] = Value::Null;
-        assert!(evaluate(raw.clone()).unwrap().trials[0].btc_ofi.is_none());
-        raw["quotes"]["btc"][2]["bbo"] = bbo("99", "-3", "2");
+        *raw.pointer_mut("/quotes/btc/2/bbo").unwrap() = Value::Null;
+        assert!(
+            evaluate(raw.clone())
+                .unwrap()
+                .trials
+                .first()
+                .unwrap()
+                .btc_ofi
+                .is_none()
+        );
+        *raw.pointer_mut("/quotes/btc/2/bbo").unwrap() = bbo("99", "-3", "2");
         assert!(evaluate(raw).is_err());
     }
 
