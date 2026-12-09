@@ -62,6 +62,4 @@ Imports are atomic and limited to 8 MiB of input, 1 MiB per payload and
 256 KiB of normalized output. The archive uses its configured retention
 window and per-stream payload cap.
 
-[Spot stream format](https://developers.binance.com/en/docs/catalog/core-trading-spot-trading/api/ws-streams/~) ·
-[USD-M depth synchronization](https://developers.binance.com/en/docs/products/derivatives-trading-usds-futures/websocket-market-streams/How-to-manage-a-local-order-book-correctly) ·
-[USD-M aggregate trade format](https://developers.binance.com/docs/derivatives/usds-margined-futures/websocket-market-streams/Aggregate-Trade-Streams)
+[Venue WebSocket protocol references](../../data-feeds/binance.md#websocket-trades)
