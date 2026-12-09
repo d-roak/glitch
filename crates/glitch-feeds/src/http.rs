@@ -1223,7 +1223,7 @@ mod tests {
         let now = now_ms()?;
         let input = json!({
             "received_ms": now,
-            "event": {"kind": "ticker", "price": "120.50"},
+            "event": {"kind": "ticker", "price": "120.5"},
         })
         .to_string();
         recordings::append(

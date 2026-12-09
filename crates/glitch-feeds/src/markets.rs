@@ -394,11 +394,15 @@ fn quote_query(query: &str) -> Option<(Dec, i64)> {
 }
 
 fn decimal(raw: &str) -> Option<Dec> {
+    bounded_decimal(raw, 14, 8)
+}
+
+fn bounded_decimal(raw: &str, whole_digits: usize, fractional_digits: usize) -> Option<Dec> {
     let digits = raw.strip_prefix('-').unwrap_or(raw);
     let (whole, fraction) = digits.split_once('.').unwrap_or((digits, ""));
     if whole.is_empty()
-        || whole.len() > 14
-        || fraction.len() > 8
+        || whole.len() > whole_digits
+        || fraction.len() > fractional_digits
         || digits.ends_with('.')
         || !whole
             .bytes()

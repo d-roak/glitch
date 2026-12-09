@@ -2,6 +2,7 @@
 
 use std::{io::Read, path::Path};
 
+use glitch_num::Dec;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -147,6 +148,20 @@ enum GapReason {
     Malformed,
 }
 
+fn recording_price(raw: &str) -> Result<Dec> {
+    let zero = Dec::parse("0")?;
+    super::bounded_decimal(raw, 18, 18)
+        .filter(|value| value.compare(&zero).is_gt())
+        .ok_or_else(|| "invalid recording decimal".into())
+}
+
+fn recording_level(price: &str, size: &str) -> Result<Level> {
+    Ok(Level {
+        price: recording_price(price)?,
+        size: recording_price(size)?,
+    })
+}
+
 impl Record {
     fn kind(&self) -> &'static str {
         match self.event {
@@ -171,7 +186,7 @@ impl Record {
                         return Err("book exceeds configured depth".into());
                     }
                     rows.iter()
-                        .map(|row| Level::parse(&row.price, &row.size))
+                        .map(|row| recording_level(&row.price, &row.size))
                         .collect()
                 };
                 Book::new(time, basis, levels(bids)?, levels(asks)?)?.view(self.received_ms)?
@@ -185,7 +200,7 @@ impl Record {
                 if *id < 0 {
                     return Err("negative trade ID".into());
                 }
-                let level = Level::parse(price, size)?;
+                let level = recording_level(price, size)?;
                 match side {
                     Some(side) => Trade {
                         id: *id,
@@ -201,7 +216,7 @@ impl Record {
                 }
             }
             Event::Ticker { price } => {
-                let price = super::positive(price).ok_or("invalid ticker price")?;
+                let price = recording_price(price)?;
                 json!({"price": super::text(price)})
             }
             Event::Gap { reason } => json!({"reason": reason}),
@@ -244,7 +259,9 @@ pub(crate) fn append(
     if batch.len() as u64 > MAX_BATCH || batch.is_empty() {
         return Err("invalid recording batch size".into());
     }
-    let mut connection = Connection::open(root.join(ARCHIVE))?;
+    let archive = root.join(ARCHIVE);
+    let _archive_guard = crate::mock::prepare(root, &archive, false)?;
+    let mut connection = Connection::open(archive)?;
     connection.execute_batch("PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL;")?;
     connection.execute_batch(SCHEMA)?;
     let tx = connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
@@ -495,6 +512,25 @@ mod tests {
             fs::write(&config, bad).unwrap();
             assert!(Sources::load(Some(&config)).is_err());
         }
+        fs::write(&config, defaults.replacen("real = false", "real = true", 1)).unwrap();
+        let enabled = Sources::load(Some(&config)).unwrap();
+        let health = enabled.health(false);
+        let rows = health.as_array().unwrap();
+        let venue = rows
+            .iter()
+            .find(|row| row["venue"] == "hyperliquid")
+            .unwrap();
+        assert_eq!(venue["state"], "blocked");
+        assert_eq!(venue["blocked_reason"], "adapter_unavailable");
+        assert!(
+            enabled
+                .health(true)
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|row| row["state"] == "disabled")
+        );
+
         let sources = Sources::load(None).unwrap();
         let crossed = json!({
             "received_ms": HOUR, "event": {"kind": "book",

@@ -258,7 +258,7 @@ A batch commits atomically. Receipt time is nondecreasing across a stream.
 Venue time is nondecreasing within each event kind until a gap resets the
 venue clock checks. Gap records use the receipt clock. Books represent complete
 normalized top-of-book ladders and must satisfy the configured depth limit.
-Prices and sizes are positive exact decimals. Preserve wire-level diff and
+Prices and sizes are positive exact decimals with up to 18 digits on each side of the decimal point. Preserve wire-level diff and
 snapshot handling in the future adapter before it emits a normalized book.
 
 `GET /api/markets/recordings/{venue}/{instrument}` returns up to 50 records in
