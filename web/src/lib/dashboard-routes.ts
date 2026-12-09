@@ -38,7 +38,7 @@ export function containerRoute(path: string) {
 }
 
 export const dataPages = [
-  ["feeds", "Feeds"], ["archive", "Archive"], ["jobs", "Jobs"], ["quality", "Quality"],
+  ["feeds", "Feeds"], ["live-sources", "Live sources"], ["archive", "Archive"], ["jobs", "Jobs"], ["quality", "Quality"],
 ] as const
 
 export function marketSection(path: string) {
