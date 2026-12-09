@@ -4,7 +4,13 @@ import { Checkbox } from "@/components/ui/checkbox"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import type { Connector, CreateFeed } from "@/lib/feeds-api"
+import type { Connector, CreateFeed, RestSettings } from "@/lib/feeds-api"
+
+const restFields = [
+  ["path_template", "URL path template"], ["rows", "Rows pointer"], ["time", "Time pointer"],
+  ["open", "Open pointer"], ["high", "High pointer"], ["low", "Low pointer"],
+  ["close", "Close pointer"], ["volume", "Volume pointer"],
+] as const
 
 export function AddFeed({ connectors, create, testEndpoint }: {
   connectors: () => Promise<Connector[]>
@@ -24,6 +30,7 @@ export function AddFeed({ connectors, create, testEndpoint }: {
   const connector = choices.find(choice => choice.kind === kind)
   const instrumentSchema = connector?.params_schema.properties.instrument
   const terms = connector?.terms_notice
+  const restSchema = connector?.params_schema.properties.rest_settings?.properties
   const instruments = instrumentSchema && "enum" in instrumentSchema
     ? instrumentSchema.enum.filter(value => listedInstruments.includes(value))
     : instrument.trim() ? instrument.split(",").map(value => value.trim()) : []
@@ -72,8 +79,20 @@ export function AddFeed({ connectors, create, testEndpoint }: {
       if (count > 1 && id.length + String(count).length + 1 > 80) {
         throw new Error("Shorten the feed ID to leave room for the numbered suffixes.")
       }
+      const rest_settings = restSchema ? {
+        path_template: String(fields.get("path_template")),
+        rows: String(fields.get("rows")),
+        time: String(fields.get("time")),
+        open: String(fields.get("open")),
+        high: String(fields.get("high")),
+        low: String(fields.get("low")),
+        close: String(fields.get("close")),
+        volume: String(fields.get("volume")),
+        pagination: fields.get("pagination") === "offset" ? "offset" : "none",
+      } satisfies RestSettings : undefined
       const inputs = instruments.flatMap(instrument => orderedIntervals.map(interval_minutes => ({
         connector: connector.kind, instrument, interval_minutes, start: String(fields.get("start")),
+        ...(rest_settings && { rest_settings }),
         ...(terms && { terms_acceptance: terms.version }),
         ...(connector.params_schema.properties.endpoint && { endpoint: String(fields.get("endpoint")) }),
       }))).map((input, index): CreateFeed => ({
@@ -133,10 +152,29 @@ export function AddFeed({ connectors, create, testEndpoint }: {
             <>
               {connector.params_schema.properties.endpoint ? (
                 <label className="grid gap-1.5">{connector.params_schema.properties.endpoint.title ?? "HTTPS endpoint"}
-                  <Input name="endpoint" type="url" placeholder="https://provider.example/candles" required disabled={pending !== null} />
+                  <Input name="endpoint" type="url" placeholder={restSchema ? "https://provider.example" : "https://provider.example/subgraph"} required disabled={pending !== null} />
                   <span className="text-xs text-muted-foreground">Mock mode stores the URL and uses a simulated response. Use a public URL without credentials or query parameters.</span>
                 </label>
               ) : <p className="text-sm break-all text-muted-foreground">{connector.endpoint}</p>}
+              {restSchema && <fieldset className="grid gap-2 rounded-md border p-3">
+                <legend>REST response format</legend>
+                <label className="grid gap-1">Pagination
+                  <select name="pagination" defaultValue={restSchema.pagination.default} disabled={pending !== null} className="rounded-md border bg-background p-2">
+                    <option value="none">Single response</option>
+                    <option value="offset">Offset and limit</option>
+                  </select>
+                </label>
+                <p className="text-xs text-muted-foreground">
+                  Use {"{symbol}, {interval}, {start_ms}, and {end_ms}"} in the template. For offset pagination add {"{offset} and {limit}"}.
+                  Leave the rows pointer empty for a top-level array. Time values are Unix milliseconds.
+                </p>
+                <div className="grid grid-cols-2 gap-2">
+                  {restFields.map(([name, label]) => <label key={name}
+                    className={name === "path_template" ? "col-span-2 grid gap-1" : "grid gap-1"}>{label}
+                    <Input name={name} defaultValue={restSchema[name].default} required={name !== "rows"} disabled={pending !== null} spellCheck={false} />
+                  </label>)}
+                </div>
+              </fieldset>}
               <label className="grid gap-1.5">Feed ID
                 <Input name="id" placeholder="user-btc-hourly" required disabled={pending !== null} pattern={connector.params_schema.properties.id.pattern} />
                 <span className="text-xs text-muted-foreground">Start with user- and use lowercase letters, digits, or hyphens.</span>
