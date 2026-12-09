@@ -386,10 +386,6 @@ impl Journal {
         })
     }
 
-    pub fn binding(&self) -> &Binding {
-        &self.binding
-    }
-
     /// The account journal owns the pin across process restarts and strategy changes.
     pub fn pin_daily_opening(&mut self, venue: &str, day: i64, equity: Dec) -> Result<(), Error> {
         if self.binding.market() != Market::Hyperliquid

@@ -51,14 +51,14 @@ impl Fixture {
                 positions: [("BTC".into(), dec("0.04"))].into(),
                 orders: vec![],
                 marks: [("BTC".into(), dec("40000"))].into(),
-                daily_pnl: dec("0"),
+                daily_pnl: Some(dec("0")),
                 started: now,
                 clock: ClockEvidence {
                     received: now,
                     exchange_ms: 1000,
                 },
                 withdrawable: dec("1000"),
-                opening_equity: dec("1000"),
+                opening_equity: Some(dec("1000")),
             },
         }
     }
