@@ -5,7 +5,7 @@
 )]
 
 use glitch_canon::sha256_hex;
-use glitch_lab::time_series_drift_study::{Config, Report, run};
+use glitch_lab::time_series_drift_study::{Config, DailyNullConfig, Report, run, run_daily_null};
 use glitch_store::{Registry, Table};
 use serde_json::{Value, json};
 use std::fs;
@@ -42,6 +42,10 @@ fn rows() -> Vec<Value> {
 }
 
 fn ledger(rows: &[Value]) -> (Value, Vec<Value>) {
+    study_ledger(rows, None)
+}
+
+fn study_ledger(rows: &[Value], daily: Option<DailyNullConfig>) -> (Value, Vec<Value>) {
     let dir = tempfile::tempdir().unwrap();
     let data = dir.path().join("data");
     let provenance = dir.path().join("provenance");
@@ -58,7 +62,11 @@ fn ledger(rows: &[Value]) -> (Value, Vec<Value>) {
     .unwrap();
     let declared_at = i64::try_from(record.coverage_ms().end).unwrap();
     let files = (data, provenance);
-    run(&path, declared_at, &digest, &record, &files, config()).unwrap();
+    if let Some(settings) = daily {
+        run_daily_null(&path, declared_at, &digest, &record, &files, settings).unwrap();
+    } else {
+        run(&path, declared_at, &digest, &record, &files, config()).unwrap();
+    }
     let registry = Registry::open_rw(&path).unwrap();
     let declared = registry.records(Table::Runs).unwrap();
     let events = registry.records(Table::RunEvents).unwrap();
@@ -148,4 +156,86 @@ fn rejects_unknown_fields_in_config_fixture_and_report() {
             .iter()
             .all(|event| event["outcome"]["status"] == "untestable")
     );
+}
+
+const DAILY_KEY: &str = "synthetic_time_series_drift_daily_null_v1";
+
+fn daily_config() -> DailyNullConfig {
+    DailyNullConfig {
+        split: Config {
+            groups: 2,
+            initial_train_groups: 1,
+            embargo_ms: BAR,
+        },
+        seed: 98,
+        alpha_ppm: 50_000,
+    }
+}
+
+fn daily_rows() -> Vec<Value> {
+    (576..1728)
+        .map(|index| {
+            let time = index * BAR;
+            let up = (index / 288) % 2 == 0;
+            let window = |bars: u64| {
+                json!({
+                    "start_ms": time - bars * BAR, "end_ms": time,
+                    "available_ms": time, "log_return": if up { 0.02 } else { -0.02 }
+                })
+            };
+            json!({
+                "decision_ms": time, "label_available_ms": time + BAR, "up": up,
+                "hour1": window(12), "hour4": window(48)
+            })
+        })
+        .collect()
+}
+
+#[test]
+#[allow(clippy::disallowed_types)]
+fn daily_null_ledgers_every_signed_trial_and_replays_its_gain() {
+    let data = daily_rows();
+    let (declaration, events) = study_ledger(&data, Some(daily_config()));
+    let (_, replay) = study_ledger(&data, Some(daily_config()));
+    assert_eq!(events, replay);
+    let cells = declaration["cells"].as_array().unwrap();
+    assert_eq!(cells.len(), 4);
+    assert_eq!(events.len(), 4);
+    for (index, (cell, event)) in cells.iter().zip(&events).enumerate() {
+        assert_eq!(cell["id"], event["cell_id"]);
+        assert_eq!(
+            cell["config"]["daily_null"],
+            json!({
+                "seed": 98, "alpha_ppm": 50_000, "draws": 1000
+            })
+        );
+        let report = &event["outcome"]["metrics"][DAILY_KEY];
+        let _: Report = serde_json::from_value(report.clone()).unwrap();
+        let fold = &report["folds"][0];
+        let null = &fold["daily_null"];
+        assert_eq!(fold["test_rows"], 576);
+        assert_eq!(fold["train_rows"], 575);
+        assert_eq!(null["plan"]["trial_id"], cell["id"]);
+        assert_eq!(null["p_denominator"], 1001);
+        let observed = null["observed_gain"].as_f64().unwrap();
+        let expected =
+            (0.25 - fold["result"]["challenger_brier"].as_f64().unwrap()) * 1_000_000_000.0;
+        assert!((observed - expected.round()).abs() < 0.5);
+        assert_eq!(observed.is_sign_positive(), index % 2 == 0);
+    }
+}
+
+#[test]
+fn daily_null_ledgers_discontinuous_test_days() {
+    let mut data = daily_rows();
+    data.remove(950);
+    data.remove(950);
+    let (_, events) = study_ledger(&data, Some(daily_config()));
+    assert_eq!(events.len(), 4);
+    for event in events {
+        assert_eq!(event["outcome"]["status"], "untestable");
+        let reason = event["outcome"]["reason"].as_str().unwrap();
+        assert!(reason.contains("fold 1"));
+        assert!(reason.contains("complete aligned UTC days"));
+    }
 }

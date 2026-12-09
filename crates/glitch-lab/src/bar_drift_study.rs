@@ -50,10 +50,20 @@ pub struct DailyNullConfig {
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct DailyNull {
+pub(crate) struct DailyNull {
     seed: u64,
     alpha_ppm: u32,
     draws: u32,
+}
+
+impl From<DailyNullConfig> for DailyNull {
+    fn from(config: DailyNullConfig) -> Self {
+        Self {
+            seed: config.seed,
+            alpha_ppm: config.alpha_ppm,
+            draws: NULL_DRAWS,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
@@ -169,11 +179,7 @@ pub fn run_daily_null(
         dataset,
         files,
         config.split,
-        Some(DailyNull {
-            seed: config.seed,
-            alpha_ppm: config.alpha_ppm,
-            draws: NULL_DRAWS,
-        }),
+        Some(config.into()),
     )
 }
 
@@ -293,7 +299,7 @@ fn evaluate_fold(
     let cutoff_ms = rows[block.rows.start].decision_ms;
     let null_plan = config
         .daily_null
-        .map(|settings| daily_plan(test, cutoff_ms, cell_id, settings))
+        .map(|settings| daily_plan(test.iter().map(|row| row.decision_ms), cell_id, settings))
         .transpose()?;
     let trial = config.trial;
     let training = fold
@@ -320,7 +326,13 @@ fn evaluate_fold(
     Ok(FoldReport {
         cutoff_ms,
         daily_null: null_plan
-            .map(|plan| score_null(&plan, test, &probabilities))
+            .map(|plan| {
+                score_null(
+                    &plan,
+                    &test.iter().map(|row| row.up).collect::<Vec<_>>(),
+                    &probabilities,
+                )
+            })
             .transpose()?,
         train_rows: training.len(),
         test_rows: test.len(),
@@ -331,21 +343,27 @@ fn evaluate_fold(
     })
 }
 
-fn daily_plan(
-    rows: &[Row],
-    first_bar_ms: u64,
+pub(crate) fn daily_plan(
+    mut decisions: impl ExactSizeIterator<Item = u64>,
     trial_id: &str,
     settings: DailyNull,
 ) -> Result<PermutationPlan, String> {
+    let count = decisions.len();
+    let error = || {
+        "daily null requires at least two complete aligned UTC days of contiguous test decisions"
+            .to_owned()
+    };
+    let first_bar_ms = decisions.next().ok_or_else(error)?;
     if !first_bar_ms.is_multiple_of(DAY_MS)
-        || rows.len() / ROWS_PER_DAY < 2
-        || !rows.len().is_multiple_of(ROWS_PER_DAY)
-        || rows.windows(2).any(|pair| {
-            matches!(pair, [a, b]
-            if b.decision_ms - a.decision_ms != BAR_MS)
-        })
+        || count / ROWS_PER_DAY < 2
+        || !count.is_multiple_of(ROWS_PER_DAY)
+        || decisions
+            .try_fold(first_bar_ms, |previous, next| {
+                (next.checked_sub(previous) == Some(BAR_MS)).then_some(next)
+            })
+            .is_none()
     {
-        return Err("daily null requires at least two complete aligned UTC days of contiguous test decisions".into());
+        return Err(error());
     }
     Ok(PermutationPlan {
         trial_id: trial_id.to_owned(),
@@ -367,19 +385,19 @@ pub(crate) fn brier(probability: f64, up: bool) -> f64 {
 }
 
 #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
-fn score_null(
+pub(crate) fn score_null(
     plan: &PermutationPlan,
-    rows: &[Row],
+    labels: &[bool],
     probabilities: &[f64],
 ) -> Result<PermutationReport, String> {
-    blocked_permutation(plan, rows.len(), |order| {
+    blocked_permutation(plan, labels.len(), |order| {
         let loss = probabilities
             .iter()
             .zip(order)
             .try_fold(0.0, |loss, (&probability, &source)| {
-                Some(loss + brier(probability, rows.get(source)?.up))
+                Some(loss + brier(probability, *labels.get(source)?))
             })?;
-        let gain = 0.25 - loss / rows.len() as f64;
+        let gain = 0.25 - loss / labels.len() as f64;
         // A Brier gain is bounded by [-0.75, 0.25]. Round in the declared
         // statistical units before conversion so the integer rank keeps ties.
         Some((gain * GAIN_SCALE).round() as i64)
