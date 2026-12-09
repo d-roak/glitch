@@ -382,7 +382,7 @@ mod delayed_returns {
                         q(3000,3000,"200"),q(3999,3999,"199.875"),q(4100,4100,"999")],
             "max_receipt_age_ms":100,"max_clock_divergence_ms":1
         }));
-        input["request"] = plan()["request"].clone();
+        *input.pointer_mut("/request").unwrap() = plan().pointer("/request").unwrap().clone();
         input
     }
 
@@ -390,39 +390,48 @@ mod delayed_returns {
     fn exact_returns_and_targets_use_separate_receipt_windows() {
         let plan = serde_json::from_value(plan()).unwrap();
         let mut raw = input(json!({"receipt_ms":1900,"source_ms":1800,"midpoint":"999"}));
-        raw["quotes"]["btc"][2]["source_ms"] = json!(1799);
-        raw["quotes"]["btc"][3]["source_ms"] = json!(1799);
+        *raw.pointer_mut("/quotes/btc/2/source_ms").unwrap() = json!(1799);
+        *raw.pointer_mut("/quotes/btc/3/source_ms").unwrap() = json!(1799);
         let report = |value| {
             let input = serde_json::from_value(value).unwrap();
             serde_json::to_value(evaluate_returns(&plan, &input).unwrap()).unwrap()
         };
         let first = report(raw.clone());
-        assert_eq!(first["trials"][0]["lookback_ms"], 1000);
         assert_eq!(
-            first["trials"][0]["btc_return"],
-            json!({
+            first.pointer("/trials/0/lookback_ms").unwrap(),
+            &json!(1000)
+        );
+        assert_eq!(
+            first.pointer("/trials/0/btc_return").unwrap(),
+            &json!({
                 "start_receipt_ms":850,"end_receipt_ms":1899,"change":"1.125","base":"99"
             })
         );
-        assert_eq!(first["trials"][1]["lookback_ms"], 1500);
-        assert!(first["trials"][1]["btc_return"].is_null());
         assert_eq!(
-            first["target"],
-            json!({
+            first.pointer("/trials/1/lookback_ms").unwrap(),
+            &json!(1500)
+        );
+        assert!(first.pointer("/trials/1/btc_return").unwrap().is_null());
+        assert_eq!(
+            first.pointer("/target").unwrap(),
+            &json!({
                 "start_receipt_ms":3000,"end_receipt_ms":3999,"change":"-0.125","base":"200"
             })
         );
-        raw["quotes"]["btc"][4]["midpoint"] = json!("invalid");
-        raw["quotes"]["follower"][4]["midpoint"] = json!("201");
+        *raw.pointer_mut("/quotes/btc/4/midpoint").unwrap() = json!("invalid");
+        *raw.pointer_mut("/quotes/follower/4/midpoint").unwrap() = json!("201");
         let changed = report(raw);
-        assert_eq!(first["trials"], changed["trials"]);
-        assert_eq!(changed["target"]["change"], "1");
+        assert_eq!(
+            first.pointer("/trials").unwrap(),
+            changed.pointer("/trials").unwrap()
+        );
+        assert_eq!(changed.pointer("/target/change").unwrap(), &json!("1"));
     }
 
     #[test]
     fn declares_every_row_and_rejects_bad_plans_and_replays() {
         let mut raw = input(json!({"receipt_ms":1900,"source_ms":1900,"midpoint":"999"}));
-        raw["quotes"] = Value::Null;
+        *raw.pointer_mut("/quotes").unwrap() = Value::Null;
         let empty = serde_json::from_value(raw.clone()).unwrap();
         let valid = serde_json::from_value(plan()).unwrap();
         let report = evaluate_returns(&valid, &empty).unwrap();
@@ -437,21 +446,29 @@ mod delayed_returns {
             ("horizon_ms", json!(u64::MAX)),
         ] {
             let mut invalid = plan();
-            invalid[field] = value;
+            invalid.as_object_mut().unwrap().insert(field.into(), value);
             assert!(evaluate_returns(&serde_json::from_value(invalid).unwrap(), &empty).is_err());
         }
 
         let mut invalid = plan();
-        invalid["extra"] = json!(true);
+        invalid
+            .as_object_mut()
+            .unwrap()
+            .insert("extra".into(), json!(true));
         assert!(serde_json::from_value::<ReturnDeclaration>(invalid).is_err());
         let mut serialized = serde_json::to_value(report).unwrap();
-        serialized["trials"][0]["extra"] = json!(true);
+        serialized
+            .pointer_mut("/trials/0")
+            .unwrap()
+            .as_object_mut()
+            .unwrap()
+            .insert("extra".into(), json!(true));
         assert!(
             serde_json::from_value::<glitch_lab::lead_lag::returns::ReturnReport>(serialized)
                 .is_err()
         );
 
-        raw["request"]["follower"] = json!("SOL");
+        *raw.pointer_mut("/request/follower").unwrap() = json!("SOL");
         assert!(evaluate_returns(&valid, &serde_json::from_value(raw).unwrap()).is_err());
     }
 }

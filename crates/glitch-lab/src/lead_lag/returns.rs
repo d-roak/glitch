@@ -106,7 +106,7 @@ pub fn evaluate_returns(
         || horizon > request.end_ms
         || request.max_quote_gap_ms == 0
         || request.max_source_age_ms == 0
-        || windows.windows(2).any(|pair| pair[0] >= pair[1])
+        || windows.array_windows().any(|[first, next]| first >= next)
         || windows
             .iter()
             .any(|&width| !(1_000..=30_000).contains(&width) && width != 60_000)
@@ -131,8 +131,8 @@ pub fn evaluate_returns(
                 .iter()
                 .any(|quote| !(request.start_ms..=request.end_ms).contains(&quote.receipt_ms))
                 || series
-                    .windows(2)
-                    .any(|pair| pair[0].receipt_ms > pair[1].receipt_ms)
+                    .array_windows()
+                    .any(|[first, next]| first.receipt_ms > next.receipt_ms)
             {
                 return Err(ReturnError::Replay);
             }
