@@ -4,6 +4,8 @@ Use `glitch.models.volatility.benchmark(asset, source, closes)` to compare EWMA 
 
 Use `benchmark_hourly_seasonality(asset, source, closes)` and `benchmark_phase_seasonality(asset, source, closes)` for the two fixed intraday scalers. Each returns a paired comparison against unscaled trailing RV.
 
+Use `benchmark_suite(asset, source, bars)` to run the full table below on a shared sequence of at least 62 completed `MinuteOHLC` bars. Its in-memory declaration lists eleven estimator IDs, including the shared trailing RV control, in fixed order. The suite returns ten paired comparisons in candidate order. Each comparison retains its own control scores and interval because zero forecasts can leave different scored minutes for different candidates. A candidate with zero common scored minutes still has a report with its zero-forecast count and absent losses.
+
 | Frozen trial ID | Next-minute variance forecast |
 | --- | --- |
 | `trailing_rv_60@1` | Mean of the last 60 squared minute price changes |
@@ -42,4 +44,4 @@ Each paired comparison reports candidate loss minus trailing RV loss, so a negat
 
 For each metric, center the scored differences by their paired mean and put zeros at omitted minute positions in that centered series. Sum the squared centered values and add twice the sum of lagged products weighted by `1 − lag/6` for lags one through five. Divide the square root of that sum by the scored count to obtain the standard error of the paired mean. This preserves UTC elapsed lags and estimates uncertainty conditional on common scoring coverage. The five-minute bandwidth and 30-pair minimum are frozen adaptations. These exploratory intervals assume a normal approximation and can miss dependence beyond five minutes. All comparison values are floats. [Diebold and Mariano, §1.1](https://users.ssc.wisc.edu/~behansen/718/DieboldMariano1995.pdf#page=2)
 
-The tests exercise the estimates and their units using synthetic paths. Each benchmark emits its fixed pair of trials in memory, including trials with zero scored rows. Persisted declarations and trial ledgers, archived-input evaluation, the remaining estimator families, and downstream TWAP scoring remain follow-up work for #74.
+The tests exercise the estimates and their units using synthetic paths. Each benchmark emits its fixed pair of trials in memory, including trials with zero scored rows. Persisted declarations and trial ledgers, archived-input evaluation, HAR-RV and HARQ, additional seasonal phases, optional cross-asset terms, and downstream TWAP scoring remain follow-up work for #74.
