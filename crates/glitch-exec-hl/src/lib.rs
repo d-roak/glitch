@@ -2,9 +2,12 @@
 #![forbid(unsafe_code)]
 
 mod order_response;
+mod reduce_ioc;
 
 pub use glitch_risk::account::Side;
 pub use order_response::{OrderOutcome, OrderResponseError, TimeInForce, parse_order_response};
+
+pub use reduce_ioc::{ReduceIoc, ReduceIocError, reconcile_reduce_ioc, submit_reduce_ioc};
 
 pub mod btc_replay;
 pub mod websocket;
