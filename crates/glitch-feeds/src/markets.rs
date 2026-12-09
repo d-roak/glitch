@@ -68,7 +68,7 @@ pub(crate) fn company_market(pair: &str, venue: &str) -> bool {
 
 /// Mock configuration is read once before the server starts.
 pub(crate) enum MarketData {
-    Mock(MockMarkets),
+    Mock(Box<MockMarkets>),
     Live(live::LiveMarkets),
 }
 
@@ -80,7 +80,7 @@ impl MarketData {
                 other => Err(other),
             })?;
         match (mock, live_fee.is_empty()) {
-            (true, _) => MockMarkets::from_env().map(|markets| Some(Self::Mock(markets))),
+            (true, _) => MockMarkets::from_env().map(|markets| Some(Self::Mock(Box::new(markets)))),
             (false, true) => Ok(None),
             (false, false) => {
                 let pairs =
