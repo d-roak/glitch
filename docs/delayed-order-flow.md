@@ -186,7 +186,25 @@ BBO window has no probe result, including when a fast-book row is covered.
 Pass only matched, covered probe calls to the paired scoring API.
 
 This API prepares feature inputs only. The evaluator still needs to bind its
-code manifest, construct verified labels and controls, apply the purged
+code manifest, construct verified labels and controls, use the frozen purged
 splits and permutation plan, and retain every scoring result in the ledger.
 An archive digest identifies bytes and carries no evidence of when researchers
 first inspected them.
+
+## Plan purged folds from the frozen schedule
+
+Call `StudyDeclaration::order_flow_split_plan` before replay or scoring.
+Ranges index every declared decision in chronological archive order, including
+rows that later prove unavailable. Keep the original indices when matching
+replay rows to folds.
+
+The planner groups occupied UTC-aligned 10-minute bins chronologically using
+the frozen validation group count. It assigns the same number of bins to each
+group, with any remainder in the final group. A bin can span archive boundaries.
+Each test group after the initial training groups gets an expanding walk-forward
+fold. The planner drops an entire training bin if any closed label interval
+reaches the start of the first test bin, including an endpoint exactly on the
+boundary. All training decisions precede the test group, so the declared
+post-test embargo has no training rows to exclude. A fold with no training rows
+stays in the plan for the evaluator to record as untestable. A schedule with too
+few occupied bins cannot produce a plan.

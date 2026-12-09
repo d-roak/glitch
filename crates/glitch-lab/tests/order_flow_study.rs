@@ -146,3 +146,54 @@ fn rejects_invalid_frozen_archive_schedules() {
     let second = StudyDeclaration::from_toml(&with_replay(STUDY, &digest, "[12501]")).unwrap();
     assert_ne!(first.sha256(), second.sha256());
 }
+
+#[test]
+fn freezes_whole_bin_folds_and_purges_training_bins_at_label_overlap() {
+    // The third occupied bin spans an archive boundary. The last
+    // label in the second bin closes exactly at the start of the first test bin.
+    let first = with_replay(STUDY, &"a".repeat(64), "[100000, 700000, 900000, 1400000]");
+    let both = with_replay(&first, &"b".repeat(64), "[1500000, 2600000]");
+    let study = StudyDeclaration::from_toml(&both).unwrap();
+    let plan = study.order_flow_split_plan().unwrap();
+    assert_eq!(plan.folds.len(), 2);
+    let first = plan.folds.first().unwrap();
+    let second = plan.folds.get(1).unwrap();
+    assert_eq!(first.train, std::iter::once(0..1).collect::<Vec<_>>());
+    assert_eq!(first.test, std::iter::once(3..5).collect::<Vec<_>>());
+    assert_eq!(second.train, std::iter::once(0..5).collect::<Vec<_>>());
+    assert_eq!(second.test, std::iter::once(5..6).collect::<Vec<_>>());
+}
+
+#[test]
+fn missing_or_insufficient_frozen_schedule_is_untestable() {
+    for input in [
+        STUDY.to_owned(),
+        with_replay(STUDY, &"a".repeat(64), "[100000, 110000, 120000, 130000]"),
+    ] {
+        let study = StudyDeclaration::from_toml(&input).unwrap();
+        assert!(study.order_flow_split_plan().is_err());
+    }
+}
+
+#[test]
+fn keeps_fold_when_purging_removes_all_training_rows() {
+    let input = with_replay(
+        STUDY,
+        &"a".repeat(64),
+        "[599999, 1199999, 1200000, 1800000]",
+    )
+    .replace("initial_train_groups = 2", "initial_train_groups = 1")
+    .replace(
+        "max_label_horizon_ms = 300000",
+        "max_label_horizon_ms = 600000",
+    )
+    .replace("horizon_ms = 300000", "horizon_ms = 600000");
+    let study = StudyDeclaration::from_toml(&input).unwrap();
+    let plan = study.order_flow_split_plan().unwrap();
+    assert_eq!(plan.folds.len(), 3);
+    let first = plan.folds.first().unwrap();
+    let second = plan.folds.get(1).unwrap();
+    assert!(first.train.is_empty());
+    assert_eq!(first.test, std::iter::once(1..2).collect::<Vec<_>>());
+    assert_eq!(second.train, std::iter::once(0..1).collect::<Vec<_>>());
+}

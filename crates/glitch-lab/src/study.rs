@@ -51,6 +51,10 @@ pub enum StudyError {
     UnexpectedValidation,
     #[error("invalid order-flow settings, controls, validation plan, or trial cell")]
     OrderFlow,
+    #[error(
+        "the frozen order-flow schedule must have at least one occupied 10-minute bin per validation group"
+    )]
+    OrderFlowInsufficientBins,
     #[error(transparent)]
     Validation(#[from] validation::Error),
 }
@@ -327,6 +331,17 @@ impl StudyDeclaration {
 
     pub fn order_flow(&self) -> Option<&OrderFlowStudy> {
         self.fields.order_flow.as_ref()
+    }
+
+    /// Plan purged walk-forward folds on the complete frozen order-flow
+    /// schedule. Row ranges index all decisions in archive order, including
+    /// decisions whose features or outcomes later prove unavailable.
+    pub fn order_flow_split_plan(&self) -> Result<SplitPlan, StudyError> {
+        let flow = self.order_flow().ok_or(StudyError::OrderFlow)?;
+        let config = self
+            .validation_config()
+            .ok_or(StudyError::MissingValidation)?;
+        flow.split_plan(config)
     }
 
     /// Resolve a challenger from this study's frozen grid only.
