@@ -58,7 +58,7 @@ impl Venue {
 }
 
 pub(crate) enum MarketData {
-    Mock(MockMarketData),
+    Mock(Box<MockMarketData>),
     Replay(replay::Replay),
 }
 
@@ -67,7 +67,7 @@ impl MarketData {
         let path = std::env::var_os("GLITCH_MARKET_REPLAY_FILE").filter(|path| !path.is_empty());
         match (mock, path) {
             (true, Some(_)) => Err("market replay requires real feeds mode".into()),
-            (true, None) => Ok(Some(Self::Mock(MockMarketData::from_env()?))),
+            (true, None) => Ok(Some(Self::Mock(Box::new(MockMarketData::from_env()?)))),
             (false, Some(path)) => Ok(Some(Self::Replay(replay::Replay::load(path, now)?))),
             (false, None) => Ok(None),
         }

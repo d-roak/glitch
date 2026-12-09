@@ -6,7 +6,8 @@ Host, Origin and proxy-token checks. Compose mock mode serves a synthetic
 Coinbase BTC-USD spot. The comparison uses a fixed synthetic USDC/USD ratio of 1.
 The catalog retains each native symbol, quote currency and instrument type.
 Every successful mock response carries `mock: true` and `label: "MOCK DATA"`.
-Real-mode discovery returns an empty catalog with `status: "not_supported"`.
+Without an operator-configured capture, real-mode discovery returns an empty
+catalog with `status: "not_supported"`.
 
 | GET path | Query | Response |
 | --- | --- | --- |

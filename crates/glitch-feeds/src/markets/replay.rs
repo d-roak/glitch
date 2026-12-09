@@ -239,7 +239,8 @@ fn reserves(result: &str, time: i64) -> Result<amm::Pool> {
         }
         Ok(u128::from_str_radix(value, 16)?)
     };
-    let mut words = words.as_bytes().chunks_exact(64);
+    let (words, _) = words.as_bytes().as_chunks::<64>();
+    let mut words = words.iter();
     let mut next = |digits| -> Result<u128> {
         let word = words.next().ok_or("missing getReserves ABI word")?;
         atomic(std::str::from_utf8(word)?, digits)
