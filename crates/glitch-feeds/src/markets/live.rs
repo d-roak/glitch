@@ -8,7 +8,7 @@ use std::{
 
 use glitch_collect::{
     Error, RequestBudget,
-    coinbase::{CoinbaseClient, PageResponse, Product},
+    coinbase::{CoinbaseClient, PageResponse, Product, Window},
 };
 use serde::Deserialize;
 
@@ -179,12 +179,12 @@ impl LiveMarkets {
             thread::Builder::new()
                 .name("market-spot".into())
                 .spawn(move || {
-                    let mut candle_ends = BTreeMap::new();
+                    let mut accepted_candle_ends = BTreeMap::new();
                     loop {
                         let started = Instant::now();
                         for (&pair, market) in polling.iter() {
                             if market
-                                .poll(&mut client, candle_ends.entry(pair).or_default())
+                                .poll(&mut client, accepted_candle_ends.entry(pair).or_default())
                                 .is_break()
                             {
                                 return;
@@ -260,7 +260,7 @@ impl LiveMarket {
         })
     }
 
-    fn poll(&self, client: &mut CoinbaseClient, candle_end: &mut u64) -> ControlFlow<()> {
+    fn poll(&self, client: &mut CoinbaseClient, accepted_candle_end: &mut u64) -> ControlFlow<()> {
         let product = self.product;
         let book = RequestBudget::new(1)
             .and_then(|mut budget| client.market_book(product, &mut budget.scope()));
@@ -280,18 +280,11 @@ impl LiveMarket {
                 None
             }
         };
-        if let Some(window) = window
-            && window.end > *candle_end
-        {
-            *candle_end = window.end;
-            let candles = RequestBudget::new(1)
-                .and_then(|mut budget| client.market_candles(product, window, &mut budget.scope()));
-            self.record_poll("candles", candles, |response| {
-                let page = CandlePage::parse(window, response)?;
-                self.candles
-                    .write()
-                    .map_err(|_| "market candle lock poisoned")?
-                    .record(page)
+        if let Some(window) = window {
+            self.poll_candles(window, accepted_candle_end, |window| {
+                RequestBudget::new(1).and_then(|mut budget| {
+                    client.market_candles(product, window, &mut budget.scope())
+                })
             })?;
         }
 
@@ -318,6 +311,29 @@ impl LiveMarket {
                 .write()
                 .map_err(|_| "market stats lock poisoned")?;
             snapshot.record(&mut cache)
+        })
+    }
+
+    fn poll_candles(
+        &self,
+        window: Window,
+        accepted_end: &mut u64,
+        fetch: impl FnOnce(Window) -> std::result::Result<PageResponse, Error>,
+    ) -> ControlFlow<()> {
+        if window.end <= *accepted_end {
+            return ControlFlow::Continue(());
+        }
+        self.record_poll("candles", fetch(window), |response| {
+            let page = CandlePage::parse(self.product, window, response)?;
+            let has_latest_bucket = page.contains_end(window.end);
+            self.candles
+                .write()
+                .map_err(|_| "market candle lock poisoned")?
+                .record(page)?;
+            if has_latest_bucket {
+                *accepted_end = window.end;
+            }
+            Ok(())
         })
     }
 

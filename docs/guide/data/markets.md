@@ -10,6 +10,10 @@ Choose a pair, then open a venue or its comparison. Check **MOCK DATA**
 and the instrument type before comparing spot and perpetual prices.
 Registry-backed Hyperliquid RWA entries link to Archive datasets.
 
+In live spot mode, if a candle request fails or omits the latest completed
+five-minute bucket, the worker can try again on the next scheduled poll.
+Previously observed buckets stay visible within the retention window.
+
 | View | What it shows |
 | --- | --- |
 | Candles | Open, high, low, close and volume on completed UTC buckets. Choose 5m, 15m, 1h or 4h. Missing Coinbase input intervals leave gaps in aggregates. |
