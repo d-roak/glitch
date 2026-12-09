@@ -122,7 +122,13 @@ fn restart_and_strategy_switch_share_the_same_pin() {
             Ok(json!([]))
         })
         .unwrap();
-    assert_eq!(second.daily_pnl.unwrap().to_canonical_string(), "5");
+    assert!(
+        second
+            .daily_pnl
+            .unwrap()
+            .compare(&Dec::parse("5").unwrap())
+            .is_eq()
+    );
     seed(&path, "101");
     let error = store
         .apply(&mut second, Some(&mut replacement_journal), |_, _| {
@@ -272,7 +278,10 @@ fn skips_rollover_when_exposed_or_unresolved() {
             &fs::read(dir.path().join("seed.json.days/checkpoint.json")).unwrap(),
         )
         .unwrap();
-        assert_eq!(checkpoint["at"], "1970-01-01T23:59:59.995Z");
+        assert_eq!(
+            checkpoint.get("at").and_then(Value::as_str),
+            Some("1970-01-01T23:59:59.995Z")
+        );
     }
 }
 
