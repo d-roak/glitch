@@ -14,4 +14,4 @@ glitch-num = { path = "../glitch-num", version = "0.1.0" }
 glitch-journal = { version = "0.1.0", path = "../glitch-journal" }
 glitch-risk = { path = "../glitch-risk", version = "0.1.0" }
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = { version = "1", features = ["raw_value"] }

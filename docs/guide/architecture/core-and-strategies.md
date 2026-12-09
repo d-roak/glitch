@@ -26,3 +26,37 @@ The PyO3 path is for trusted research code. Dashboard-authored Python goes throu
 | `glitch-parity` | Fixture diagnostics outside the main Cargo workspace |
 
 See the [Rust design](../../rust.md), [workspace manifest](../../../Cargo.toml), and [Python package](../../../python/pyproject.toml).
+
+## Hyperliquid WebSocket session frames
+
+`glitch-exec-hl::websocket::Session` registers normal-speed, full-precision
+books and three-minute candles for verified native perpetuals. Market frames
+require a matching acknowledgment. Book acknowledgments can include omitted or
+null precision fields and omitted or false `fast`. Heartbeat replies accept
+missing, null, or empty-object data.
+
+Books require source age from zero through 5,000 milliseconds and one to
+20 levels per side, or one to five when the frame marks itself fast. Candle
+frames carry one to 5,000 rows. Each row has an aligned 180,000-millisecond
+interval with an inclusive end and at least one trade. Candle updates can
+include the forming bar. Consumers must check freshness again before use.
+The wire schemas reject unknown and duplicate keys and use exact decimal
+validation for market numbers.
+
+Account state, frontend open orders, and client-ID order lookups use
+correlated WebSocket info posts. Replies must match an outstanding request ID
+and info type. Reply bodies retain their original JSON and still require
+account-level identity, freshness, and schema validation before reconciliation.
+
+A session permits eight outstanding posts and unacknowledged subscriptions
+combined, 32 registered subscriptions, and 100 sent frames across any
+60-second window, including pings. The serialized outbound frame limit is
+8,192 bytes. A disconnect or response timeout invalidates the session and
+drops pending requests. Protocol errors and breached limits remain latched
+even if the transport later disconnects. There is no HTTP fallback.
+
+The session is exercised with local fixtures. A live driver still needs to
+bind each socket to a fresh session, schedule heartbeats and bounded reconnect
+timing, discard market caches, and require journal reconciliation before
+entries can resume. Uncertain submissions require a durable halt and must be
+resolved by client ID without resubmitting.

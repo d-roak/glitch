@@ -1,0 +1,19 @@
+{
+  "duplicate envelope channel": "{\"channel\":\"pong\",\"channel\":\"pong\"}",
+  "duplicate envelope data": "{\"channel\":\"pong\",\"data\":null,\"data\":{}}",
+  "unknown envelope field": "{\"channel\":\"pong\",\"extra\":1}",
+  "unknown pong field": "{\"channel\":\"pong\",\"data\":{\"extra\":1}}",
+  "malformed pong data": "{\"channel\":\"pong\",\"data\":[]}",
+  "unknown post field": "{\"channel\":\"post\",\"data\":{\"id\":1,\"extra\":1,\"response\":{\"type\":\"info\",\"payload\":{\"type\":\"frontendOpenOrders\",\"data\":[]}}}}",
+  "unknown response field": "{\"channel\":\"post\",\"data\":{\"id\":1,\"response\":{\"type\":\"info\",\"extra\":1,\"payload\":{\"type\":\"frontendOpenOrders\",\"data\":[]}}}}",
+  "unknown info payload field": "{\"channel\":\"post\",\"data\":{\"id\":1,\"response\":{\"type\":\"info\",\"payload\":{\"type\":\"frontendOpenOrders\",\"extra\":1,\"data\":[]}}}}",
+  "duplicate nested account key": "{\"channel\":\"post\",\"data\":{\"id\":1,\"response\":{\"type\":\"info\",\"payload\":{\"type\":\"frontendOpenOrders\",\"data\":[{\"nested\":{\"price\":\"1\",\"pric\\u0065\":\"2\"}}]}}}}",
+  "NaN JSON number": "{\"channel\":\"post\",\"data\":{\"id\":1,\"response\":{\"type\":\"info\",\"payload\":{\"type\":\"frontendOpenOrders\",\"data\":[NaN]}}}}",
+  "infinite JSON number": "{\"channel\":\"post\",\"data\":{\"id\":1,\"response\":{\"type\":\"info\",\"payload\":{\"type\":\"frontendOpenOrders\",\"data\":[-Infinity]}}}}",
+  "positional envelope": "[\"pong\",null]",
+  "positional post": "{\"channel\":\"post\",\"data\":[1,{\"type\":\"info\",\"payload\":{\"type\":\"frontendOpenOrders\",\"data\":[]}}]}",
+  "positional response": "{\"channel\":\"post\",\"data\":{\"id\":1,\"response\":[\"info\",{\"type\":\"frontendOpenOrders\",\"data\":[]}]}}",
+  "positional info payload": "{\"channel\":\"post\",\"data\":{\"id\":1,\"response\":{\"type\":\"info\",\"payload\":[\"frontendOpenOrders\",[]]}}}",
+  "positional book level": "{\"channel\":\"l2Book\",\"data\":{\"coin\":\"BTC\",\"time\":360000,\"levels\":[[[\"100\",\"1\",1]],[{\"px\":\"101\",\"sz\":\"1\",\"n\":1}]]}}",
+  "positional candle row": "{\"channel\":\"candle\",\"data\":[[\"BTC\",\"3m\",180000,359999,\"100\",\"102\",\"99\",\"101\",\"1.5\",2]]}"
+}
