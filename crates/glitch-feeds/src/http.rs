@@ -1261,22 +1261,32 @@ mod tests {
         assert_eq!(request(&api, "POST", path).0, 405);
         let (status, venues) = request(&api, "GET", "/api/live/venues");
         assert_eq!(status, 200);
-        assert_eq!(venues["mock"], false);
-        assert_eq!(venues["venues"][0]["state"], "disabled");
+        assert_eq!(venues.get("mock"), Some(&json!(false)));
+        let binance = venues
+            .pointer("/venues/0")
+            .ok_or("missing Binance status")?;
+        assert_eq!(binance.get("venue"), Some(&json!("binance")));
+        assert_eq!(binance.get("state"), Some(&json!("disabled")));
         assert_eq!(
-            venues["venues"][0]["instruments"],
-            json!(["BTCUSDC", "ETHUSDC", "SOLUSDC"])
+            binance.get("instruments"),
+            Some(&json!(["BTCUSDC", "ETHUSDC", "SOLUSDC"]))
         );
-        assert_eq!(venues["venues"][0]["requires_terms"], true);
-        assert_eq!(venues["venues"][0]["retention_hours"], 24);
-        assert_eq!(venues["venues"][0]["payload_bytes_per_stream"], 8_388_608);
+        assert_eq!(binance.get("requires_terms"), Some(&json!(true)));
+        assert_eq!(binance.get("retention_hours"), Some(&json!(24)));
+        assert_eq!(
+            binance.get("payload_bytes_per_stream"),
+            Some(&json!(8_388_608))
+        );
         assert_eq!(request(&api, "POST", "/api/live/venues").0, 405);
         assert_eq!(
             request(&api, "GET", "/api/health").1.get("live_venues"),
             venues.get("venues")
         );
         api.mock = true;
-        assert_eq!(request(&api, "GET", "/api/live/venues").1["mock"], true);
+        assert_eq!(
+            request(&api, "GET", "/api/live/venues").1.get("mock"),
+            Some(&json!(true))
+        );
         assert_eq!(request(&api, "GET", path).0, 404);
         assert!(
             request(&api, "GET", "/api/health")
