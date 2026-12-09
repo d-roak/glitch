@@ -32,6 +32,7 @@ fn config() -> Config {
     Config {
         cutoff_ms: 200,
         paired_hac_lags: None,
+        reliability_hac_lags: None,
         scoring: scoring::Config {
             label_source: LabelSource::Synthetic,
             base_rate: 0.5,
@@ -594,6 +595,7 @@ fn study() -> calibration::Study {
         },
         scoring: config().scoring,
         paired_hac_lags: None,
+        reliability_hac_lags: None,
         variants: vec![
             calibration::Variant::Temperature {},
             calibration::Variant::Isotonic {
@@ -833,6 +835,7 @@ fn paired_hac_matches_hand_calculated_daily_covariance() {
 fn paired_study_retains_points_and_disallows_gaps_and_unknown_settings() {
     let mut declaration = study();
     declaration.paired_hac_lags = std::num::NonZeroUsize::new(1);
+    declaration.reliability_hac_lags = std::num::NonZeroUsize::new(1);
     let mut data = study_data();
     for (index, row) in data.rows.iter_mut().enumerate() {
         let gap = i64::from(index >= 150);
@@ -848,6 +851,11 @@ fn paired_study_retains_points_and_disallows_gaps_and_unknown_settings() {
     let second = &encoded["folds"][1]["trials"][0]["temperature"]["paired"];
     assert!(second["brier"]["interval_95"].is_object());
     assert!(second["log_loss"]["interval_95"].is_object());
+    let uncertainty =
+        &encoded["folds"][1]["trials"][0]["temperature"]["before"]["bins"][0]["uncertainty"];
+    assert_eq!(uncertainty["observed_days"], 50);
+    assert!(uncertainty["interval_95"].is_object());
+
     add_unknown_field(
         &mut encoded,
         "/folds/1/trials/0/temperature/paired/brier/interval_95",
@@ -857,4 +865,57 @@ fn paired_study_retains_points_and_disallows_gaps_and_unknown_settings() {
     let mut encoded = serde_json::to_value(&declaration).unwrap();
     encoded["paired_hac_lags"] = 0.into();
     assert!(serde_json::from_value::<calibration::Study>(encoded).is_err());
+}
+
+#[test]
+#[allow(clippy::indexing_slicing)]
+fn reliability_uses_test_day_covariance_and_calibrated_bin_membership() {
+    let fit = block(0, 0.05, 0.95);
+    let mut test = block(200, 0.05, 0.95);
+    test.rows.truncate(30);
+    for (day, row) in test.rows.iter_mut().enumerate() {
+        row.forecast_at_ms = (day as i64 + 1) * DAY_MS;
+        row.settles_at_ms = row.forecast_at_ms + 10;
+        row.outcome = day < 15;
+    }
+    let mut cfg = config();
+    let default = calibration::evaluate(&cfg, &fit, &test).unwrap();
+    assert!(
+        serde_json::to_value(default).unwrap()["before"]["bins"][0]
+            .get("uncertainty")
+            .is_none()
+    );
+
+    cfg.reliability_hac_lags = std::num::NonZeroUsize::new(1);
+    let report = calibration::evaluate(&cfg, &fit, &test).unwrap();
+    assert_ne!(
+        report.before.bins[0].bin_index,
+        report.after.bins[0].bin_index
+    );
+    for bin in [&report.before.bins[0], &report.after.bins[0]] {
+        let uncertainty = bin.uncertainty.as_ref().unwrap();
+        assert_eq!(uncertainty.observed_days, 30);
+        assert_eq!(uncertainty.span_days, 30);
+        let interval = uncertainty.interval_95.unwrap();
+        // Thirty residuals of magnitude 1/2, plus 27 net lag-one products.
+        let margin = 1.959_963_984_540_054 * 57.0_f64.sqrt() / 60.0;
+        assert!((interval.lower - (0.5 - margin)).abs() < 1e-12);
+        assert!((interval.upper - (0.5 + margin)).abs() < 1e-12);
+    }
+
+    test.rows[15].model = 0.95;
+    let sparse = calibration::evaluate(&cfg, &fit, &test).unwrap();
+    let bin = &sparse.before.bins[0];
+    assert_eq!(bin.count, 29);
+    let uncertainty = bin.uncertainty.as_ref().unwrap();
+    assert_eq!(uncertainty.observed_days, 29);
+    assert_eq!(uncertainty.span_days, 30);
+    assert!(uncertainty.interval_95.is_none());
+
+    let mut encoded = serde_json::to_value(report).unwrap();
+    add_unknown_field(&mut encoded, "/before/bins/0/uncertainty/interval_95");
+    assert!(serde_json::from_value::<calibration::Report>(encoded).is_err());
+    let mut encoded = serde_json::to_value(cfg).unwrap();
+    encoded["reliability_hac_lags"] = 0.into();
+    assert!(serde_json::from_value::<Config>(encoded).is_err());
 }

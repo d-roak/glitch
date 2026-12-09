@@ -19,6 +19,9 @@ pub struct Study {
     /// Apply one predeclared bandwidth to every trial and fold.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub paired_hac_lags: Option<NonZeroUsize>,
+    /// Enable pointwise reliability intervals using this many UTC-day lags.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reliability_hac_lags: Option<NonZeroUsize>,
     pub variants: Vec<Variant>,
 }
 
@@ -127,6 +130,7 @@ pub fn evaluate_study(study: &Study, data: &scoring::Dataset) -> Result<Ledger, 
             cutoff_ms: data.rows[block.rows.start].forecast_at_ms,
             scoring: study.scoring.clone(),
             paired_hac_lags: study.paired_hac_lags,
+            reliability_hac_lags: study.reliability_hac_lags,
         };
         let trials = study
             .variants

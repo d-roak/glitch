@@ -5,13 +5,11 @@ use std::{collections::BTreeMap, num::NonZeroUsize};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    predictive_gate::hac_variance,
+    daily_hac::{self, Coverage, DAY_MS},
     scoring::{Dataset, brier, log_loss},
 };
 
-const DAY_MS: i64 = 86_400_000;
-const MIN_DAYS: usize = 30;
-const NORMAL_975: f64 = 1.959_963_984_540_054;
+pub use crate::daily_hac::Interval;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -30,13 +28,6 @@ pub struct PairedLoss {
     pub mean_difference: f64,
     /// Absent with incomplete coverage, insufficient days, or degenerate variance.
     pub interval_95: Option<Interval>,
-}
-
-#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct Interval {
-    pub lower: f64,
-    pub upper: f64,
 }
 
 #[derive(Default)]
@@ -59,44 +50,18 @@ pub(super) fn compare(lags: NonZeroUsize, raw: &Dataset, calibrated: &Dataset) -
         day.log_loss_sum +=
             log_loss(after.model, before.outcome) - log_loss(before.model, before.outcome);
     }
-    let span_days = days
-        .first_key_value()
-        .zip(days.last_key_value())
-        .map_or(0, |((first, _), (last, _))| last.abs_diff(*first) + 1);
-    let observed_days = days.len();
-    let covered = observed_days as u64 == span_days
-        && observed_days >= MIN_DAYS
-        && lags.get() <= observed_days / 4;
-
+    let coverage = Coverage::new(&days);
     let estimate = |sum: fn(&Day) -> f64| {
-        let n = raw.rows.len() as f64;
-        let mean_difference = days.values().map(sum).sum::<f64>() / n;
-        let interval_95 = covered
-            .then(|| {
-                let centered = days
-                    .values()
-                    .map(|day| {
-                        let total = sum(day);
-                        let expected = day.rows as f64 * mean_difference;
-                        let residual = total - expected;
-                        // Discard residuals attributable to binary64 summation noise.
-                        if residual.abs() <= 8.0 * f64::EPSILON * total.abs().max(expected.abs()) {
-                            0.0
-                        } else {
-                            residual
-                        }
-                    })
-                    .collect::<Vec<_>>();
-                let variance = hac_variance(&centered, lags.get());
-                (variance > 0.0).then(|| {
-                    let margin = NORMAL_975 * variance.sqrt() / n;
-                    Interval {
-                        lower: mean_difference - margin,
-                        upper: mean_difference + margin,
-                    }
-                })
-            })
-            .flatten();
+        let n = raw.rows.len();
+        let mean_difference = days.values().map(sum).sum::<f64>() / n as f64;
+        let interval_95 = daily_hac::margin(coverage, lags, n, || {
+            days.values()
+                .map(|day| daily_hac::center(sum(day), day.rows as f64 * mean_difference))
+        })
+        .map(|margin| Interval {
+            lower: mean_difference - margin,
+            upper: mean_difference + margin,
+        });
         PairedLoss {
             mean_difference,
             interval_95,
@@ -104,8 +69,8 @@ pub(super) fn compare(lags: NonZeroUsize, raw: &Dataset, calibrated: &Dataset) -
     };
     PairedReport {
         hac_lags: lags,
-        observed_days,
-        span_days,
+        observed_days: coverage.observed_days,
+        span_days: coverage.span_days,
         brier: estimate(|day| day.brier_sum),
         log_loss: estimate(|day| day.log_loss_sum),
     }

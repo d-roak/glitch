@@ -27,6 +27,9 @@ pub struct Config {
     /// Enable paired intervals using this many UTC-day lags.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub paired_hac_lags: Option<NonZeroUsize>,
+    /// Enable pointwise reliability intervals using this many UTC-day lags.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reliability_hac_lags: Option<NonZeroUsize>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -493,8 +496,12 @@ fn score_pair(
         row.model = predict(row.model)?;
     }
     Ok((
-        scoring::evaluate(&config.scoring, test)?,
-        scoring::evaluate(&config.scoring, &calibrated)?,
+        scoring::evaluate_with_reliability(&config.scoring, test, config.reliability_hac_lags)?,
+        scoring::evaluate_with_reliability(
+            &config.scoring,
+            &calibrated,
+            config.reliability_hac_lags,
+        )?,
         config
             .paired_hac_lags
             .map(|lags| paired::compare(lags, test, &calibrated)),

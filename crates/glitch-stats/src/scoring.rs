@@ -1,9 +1,11 @@
 //! Offline binary forecast diagnostics. Inputs are probabilities, never prices or sizes.
 #![allow(clippy::disallowed_types, clippy::float_arithmetic)]
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, num::NonZeroUsize};
 
 use serde::{Deserialize, Serialize};
+
+use crate::daily_hac::{self, Coverage, DAY_MS, Interval};
 
 const EPSILON: f64 = 1e-6;
 
@@ -134,6 +136,18 @@ pub struct ReliabilityBin {
     pub count: usize,
     pub mean_probability: f64,
     pub observed_rate: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uncertainty: Option<ReliabilityUncertainty>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReliabilityUncertainty {
+    pub hac_lags: NonZeroUsize,
+    pub observed_days: usize,
+    pub span_days: u64,
+    /// Absent if bin coverage or variance is insufficient.
+    pub interval_95: Option<Interval>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -185,6 +199,14 @@ fn validate(config: &Config, data: &Dataset) -> Result<(), ScoreError> {
 }
 
 pub fn evaluate(config: &Config, data: &Dataset) -> Result<Report, ScoreError> {
+    evaluate_with_reliability(config, data, None)
+}
+
+pub(crate) fn evaluate_with_reliability(
+    config: &Config,
+    data: &Dataset,
+    reliability_hac_lags: Option<NonZeroUsize>,
+) -> Result<Report, ScoreError> {
     validate(config, data)?;
     let model = losses(
         data.rows.iter().map(|row| (row.model, row.outcome)),
@@ -207,7 +229,7 @@ pub fn evaluate(config: &Config, data: &Dataset) -> Result<Report, ScoreError> {
         market_ask: baseline(&data.rows, model, |row| row.market_ask, market_required)?,
         normal_scenario: baseline(&data.rows, model, |row| row.normal_scenario, false)?,
     };
-    let (murphy, ece, bins) = binned(&data.rows, config.bins);
+    let (murphy, ece, bins) = binned(&data.rows, config.bins, reliability_hac_lags);
     Ok(Report {
         label_source: data.label_source,
         row_count: data.rows.len(),
@@ -300,9 +322,20 @@ struct Bin {
     forecasts: f64,
     events: usize,
     count: usize,
+    days: BTreeMap<i64, BinDay>,
 }
 
-fn binned(rows: &[Row], bin_count: u16) -> (Murphy, f64, Vec<ReliabilityBin>) {
+#[derive(Default)]
+struct BinDay {
+    events: usize,
+    rows: usize,
+}
+
+fn binned(
+    rows: &[Row],
+    bin_count: u16,
+    reliability_hac_lags: Option<NonZeroUsize>,
+) -> (Murphy, f64, Vec<ReliabilityBin>) {
     let mut bins = BTreeMap::<u16, Bin>::new();
     for row in rows {
         // Right-closed equal-width bins, with probability zero in the first bin.
@@ -311,6 +344,14 @@ fn binned(rows: &[Row], bin_count: u16) -> (Murphy, f64, Vec<ReliabilityBin>) {
         bin.forecasts += row.model;
         bin.events += usize::from(row.outcome);
         bin.count += 1;
+        if reliability_hac_lags.is_some() {
+            let day = bin
+                .days
+                .entry(row.forecast_at_ms.div_euclid(DAY_MS))
+                .or_default();
+            day.events += usize::from(row.outcome);
+            day.rows += 1;
+        }
     }
     let events: usize = bins.values().map(|bin| bin.events).sum();
     let rate = events as f64 / rows.len() as f64;
@@ -336,9 +377,29 @@ fn binned(rows: &[Row], bin_count: u16) -> (Murphy, f64, Vec<ReliabilityBin>) {
             count: bin.count,
             mean_probability: mean,
             observed_rate: observed,
+            uncertainty: reliability_hac_lags.map(|lags| bin_uncertainty(&bin, observed, lags)),
         });
     }
     (murphy, ece, reliability_bins)
+}
+
+fn bin_uncertainty(bin: &Bin, observed: f64, lags: NonZeroUsize) -> ReliabilityUncertainty {
+    let coverage = Coverage::new(&bin.days);
+    let interval_95 = daily_hac::margin(coverage, lags, bin.count, || {
+        bin.days
+            .values()
+            .map(|day| daily_hac::center(day.events as f64, day.rows as f64 * observed))
+    })
+    .map(|margin| Interval {
+        lower: (observed - margin).max(0.0),
+        upper: (observed + margin).min(1.0),
+    });
+    ReliabilityUncertainty {
+        hac_lags: lags,
+        observed_days: coverage.observed_days,
+        span_days: coverage.span_days,
+        interval_95,
+    }
 }
 
 struct Pool {

@@ -218,3 +218,32 @@ interval assumes the declared lags capture the relevant serial dependence.
 It is conditional on the fitted map and evaluated rows and has no
 multiple-trial correction. Each fold reports its own results in the ledger.
 Scores and interval endpoints are binary64. Lags and day counts are integers.
+
+## Pointwise reliability intervals
+
+Predeclare a positive `reliability_hac_lags` (in UTC days) in the study or
+single-split config. This setting is independent of `paired_hac_lags`.
+Omit it to preserve the existing reliability reports. For each nonempty
+equal-width bin, the raw and recalibrated reports group their own scored
+forecasts by forecast UTC day. A forecast may move to another bin after
+recalibration. Each interval describes the observed rate for the forecasts
+assigned to that bin, conditional on the frozen map and bin boundaries.
+
+Let day `t` contain `n_t` forecasts in the bin and `e_t` positive outcomes.
+The observed rate `r = sum(e_t) / sum(n_t)` solves
+`sum(e_t - n_t * r) = 0`. The derivative is `-sum(n_t)`, so apply the
+Bartlett covariance above to `u_t = e_t - n_t * r` and divide its square
+root by `sum(n_t)` to obtain the standard error. Use the same normal
+quantile for a pointwise 95% interval and constrain its endpoints to
+[0, 1]. This adapts Newey–West covariance to a fixed-bin event rate.
+[Newey and West (1987), equations 4–5](https://users.ssc.wisc.edu/~behansen/718/NeweyWest1987.pdf#page=2)
+
+Keep each bin's point estimate and report its observed day count and day
+span. Withhold the interval if the bin has fewer than 30 observed days, a
+gap within its span, more than one declared lag per four observed days, or
+degenerate covariance. A day without forecasts in a bin counts as a gap
+inside that bin's span, even if other bins have forecasts on that day.
+The intervals are approximate and pointwise. They do not account for
+fitted-map uncertainty or simultaneous coverage across bins and trials.
+The existing isotonic diagnostic is separate. Interval endpoints and event
+rates are binary64 statistics. Counts, spans, and lags are integers.
