@@ -167,7 +167,11 @@ fn candle_route_aggregates_contiguous_buckets_and_preserves_gaps() -> Result<()>
     };
     assert!(parse(&json!([[start, 104, 103, 101, 100, 1]])).is_err());
     assert!(parse(&json!([wire[5], wire[5]])).is_err());
-    *market.candles.write().map_err(|_| "test candle lock")? = Some(Arc::new(parse(&wire)?));
+    market
+        .candles
+        .write()
+        .map_err(|_| "test candle lock")?
+        .record(parse(&wire)?)?;
 
     let path = "/api/markets/BTC-USD/venues/coinbase/candles";
     assert_eq!(market.route(path, "interval=1m", received)?.0, 400);
@@ -203,6 +207,80 @@ fn candle_route_aggregates_contiguous_buckets_and_preserves_gaps() -> Result<()>
     );
     assert_eq!(
         market.route(path, "interval=15m", received + RETENTION)?.1["status"],
+        "missing"
+    );
+    Ok(())
+}
+
+#[test]
+fn candle_history_merges_sparse_pages_and_preserves_receipt_times() -> Result<()> {
+    use glitch_collect::coinbase::PageResponse;
+
+    let start = u64::try_from(START)? / 1000;
+    let first = START + 15 * MINUTE + 10_000;
+    let second = first + 5 * MINUTE;
+    let third = second + 5 * MINUTE;
+    let unchanged = json!([start + 600, 97, 103, 99, 102, 3]);
+    let page = |receipt: i64, rows: Value| {
+        CandlePage::parse(
+            poll_window(receipt).ok_or("no candle window")?,
+            PageResponse {
+                received_ms: u64::try_from(receipt)?,
+                round_trip_ms: 10,
+                bytes: serde_json::to_vec(&rows)?,
+            },
+        )
+    };
+    let market = LiveMarkets::new(parse_fee("10")?);
+    {
+        let mut history = market.candles.write().map_err(|_| "test candle lock")?;
+        history.record(page(
+            first,
+            json!([[start, 99, 104, 100, 101, 1], unchanged]),
+        )?)?;
+        history.record(page(
+            second,
+            json!([[start + 300, 98, 104, 101, 99, 2], unchanged]),
+        )?)?;
+        history.record(page(third, json!([]))?)?;
+        assert!(history.record(page(first, json!([]))?).is_err());
+    }
+    let path = "/api/markets/BTC-USD/venues/coinbase/candles";
+    let row_at = |interval, now, start| -> Result<Value> {
+        let (_, view) = market.route(path, interval, now)?;
+        view["candles"]
+            .as_array()
+            .ok_or("missing candles")?
+            .iter()
+            .find(|row| row["start_ms"] == start)
+            .cloned()
+            .ok_or_else(|| "missing candle slot".into())
+    };
+    assert_eq!(
+        row_at("interval=15m", second - 1, START)?["status"],
+        "missing"
+    );
+    let row = row_at("interval=15m", third, START)?;
+    assert_eq!(row["source_time_ms"], START + 15 * MINUTE);
+    assert_eq!(row["received_at_ms"], second);
+    assert_decimal(&row["volume"], "6")?;
+    assert_eq!(
+        row_at("interval=5m", third, START + 10 * MINUTE)?["received_at_ms"],
+        first
+    );
+
+    let revision = third + 5 * MINUTE;
+    market
+        .candles
+        .write()
+        .map_err(|_| "test candle lock")?
+        .record(page(revision, json!([[start + 600, 97, 103, 99, 100, 4]]))?)?;
+    let row = row_at("interval=15m", revision, START)?;
+    assert_eq!(row["received_at_ms"], revision);
+    assert_decimal(&row["close"], "100")?;
+    assert_decimal(&row["volume"], "7")?;
+    assert_eq!(
+        market.route(path, "interval=15m", third + RETENTION)?.1["status"],
         "missing"
     );
     Ok(())
