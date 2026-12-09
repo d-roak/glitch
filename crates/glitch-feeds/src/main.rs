@@ -215,10 +215,7 @@ fn main() -> Result<()> {
         root,
         queue,
         min_free_bytes: options.min_free_bytes,
-        markets: options
-            .mock
-            .then(markets::MarketData::from_env)
-            .transpose()?,
+        markets: markets::MarketData::from_env(options.mock)?,
         mock: options.mock,
     });
     for index in 0..options.workers {

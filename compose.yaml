@@ -6,6 +6,7 @@ services:
       target: feeds
     environment:
       GLITCH_FEEDS_MODE: ${GLITCH_FEEDS_MODE:-mock}
+      GLITCH_MARKET_COINBASE_TAKER_BPS: ${GLITCH_MARKET_COINBASE_TAKER_BPS:-}
       GLITCH_MARKET_MOCK_TAKER_BPS: ${GLITCH_MARKET_MOCK_TAKER_BPS:-4.5,10,60}
       GLITCH_FEEDS_HOST: ${GLITCH_FEEDS_HOST:-glitch.test}
     secrets:

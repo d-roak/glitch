@@ -10,6 +10,7 @@ use crate::{
 };
 
 mod amm;
+mod live;
 mod pamm;
 mod wire;
 
@@ -57,12 +58,47 @@ impl Venue {
 }
 
 /// Mock configuration is read once before the server starts.
-pub(crate) struct MarketData {
-    fees: [Dec; 3],
+pub(crate) enum MarketData {
+    Mock(MockMarkets),
+    Live(live::LiveMarkets),
 }
 
 impl MarketData {
-    pub(crate) fn from_env() -> Result<Self> {
+    pub(crate) fn from_env(mock: bool) -> Result<Option<Self>> {
+        let live_fee =
+            std::env::var("GLITCH_MARKET_COINBASE_TAKER_BPS").or_else(|failure| match failure {
+                std::env::VarError::NotPresent => Ok(String::new()),
+                other => Err(other),
+            })?;
+        match (mock, live_fee.is_empty()) {
+            (true, _) => MockMarkets::from_env().map(|markets| Some(Self::Mock(markets))),
+            (false, true) => Ok(None),
+            (false, false) => live::LiveMarkets::start(parse_fee(&live_fee)?)
+                .map(|markets| Some(Self::Live(markets))),
+        }
+    }
+
+    pub(crate) fn route(&self, path: &str, query: &str, now: i64) -> Result<Response> {
+        match self {
+            Self::Mock(markets) => markets.route(path, query, now),
+            Self::Live(markets) => markets.route(path, query, now),
+        }
+    }
+}
+
+fn parse_fee(raw: &str) -> Result<Dec> {
+    let ceiling = Dec::parse("1000")?;
+    decimal(raw)
+        .filter(|value| !raw.starts_with('-') && value.compare(&ceiling) != Ordering::Greater)
+        .ok_or_else(|| "taker fees must be decimals from 0 to 1000 bps".into())
+}
+
+pub(crate) struct MockMarkets {
+    fees: [Dec; 3],
+}
+
+impl MockMarkets {
+    fn from_env() -> Result<Self> {
         Self::with_fees(
             &std::env::var("GLITCH_MARKET_MOCK_TAKER_BPS").or_else(|failure| match failure {
                 std::env::VarError::NotPresent => Ok("4.5,10,60".to_owned()),
@@ -72,17 +108,7 @@ impl MarketData {
     }
 
     fn with_fees(raw: &str) -> Result<Self> {
-        let ceiling = Dec::parse("1000")?;
-        let fees = raw
-            .split(',')
-            .map(|field| {
-                decimal(field)
-                    .filter(|value| {
-                        !field.starts_with('-') && value.compare(&ceiling) != Ordering::Greater
-                    })
-                    .ok_or("mock taker fees must be decimals from 0 to 1000 bps")
-            })
-            .collect::<std::result::Result<Vec<_>, _>>()?;
+        let fees = raw.split(',').map(parse_fee).collect::<Result<Vec<_>>>()?;
         Ok(Self {
             fees: fees
                 .try_into()
