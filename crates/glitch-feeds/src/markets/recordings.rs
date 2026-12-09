@@ -11,8 +11,10 @@ use super::{Book, Level, Side, Trade};
 use crate::{Result, http::Response};
 
 mod coinbase;
+mod hyperliquid;
 
 pub(crate) use coinbase::import as import_coinbase;
+pub(crate) use hyperliquid::import_frames;
 
 const HOUR: i64 = 3_600_000;
 const PAGE: usize = 50;
@@ -129,6 +131,10 @@ enum Event {
     Ticker {
         price: String,
     },
+    Context {
+        mark: String,
+        funding: Option<String>,
+    },
     Gap {
         reason: GapReason,
     },
@@ -173,6 +179,7 @@ impl Record {
             Event::Book { .. } => "book",
             Event::Trade { .. } => "trade",
             Event::Ticker { .. } => "ticker",
+            Event::Context { .. } => "context",
             Event::Gap { .. } => "gap",
         }
     }
@@ -223,6 +230,14 @@ impl Record {
             Event::Ticker { price } => {
                 let price = recording_price(price)?;
                 json!({"price": super::text(price)})
+            }
+            Event::Context { mark, funding } => {
+                let mark = recording_price(mark)?;
+                let funding = funding
+                    .as_ref()
+                    .map(|raw| super::bounded_decimal(raw, 18, 18).ok_or("invalid funding rate"))
+                    .transpose()?;
+                json!({"mark": super::text(mark), "funding": funding.map(super::text)})
             }
             Event::Gap { reason } => json!({"reason": reason}),
         };
