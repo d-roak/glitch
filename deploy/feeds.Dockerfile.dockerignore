@@ -17,6 +17,8 @@ web/.env*
 !config/
 !config/data-feeds.toml
 !config/companies.toml
+!config/live-sources.toml
+!config/news-sources.toml
 !docs/
 !docs/**/
 !docs/**/*.md
