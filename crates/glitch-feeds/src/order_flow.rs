@@ -7,7 +7,7 @@ use glitch_collect::ticks::{
     order_flow::{self, Features, FlowRequest, replay_order_flow_batch},
 };
 
-use glitch_lab::study::{FeatureKind, StudyDeclaration};
+use glitch_lab::study::{FeatureKind, OrderFlowInput, StudyDeclaration};
 
 #[derive(Debug, thiserror::Error)]
 pub enum OrderFlowReplayError {
@@ -55,6 +55,18 @@ pub struct OrderFlowReplayRow {
     /// Absent when BBO replay cannot cover this decision.
     pub queue_probe: Option<QueueProbe>,
     pub fast_book: Option<Features<5>>,
+}
+
+impl OrderFlowReplayRow {
+    /// Borrow the exact inputs used by the Lab fold feature preparer.
+    pub fn feature_input(&self) -> OrderFlowInput<'_> {
+        OrderFlowInput {
+            decision_ms: self.decision_ms,
+            bbo: self.bbo.as_ref().map(|features| &features.book),
+            trades: self.bbo.as_ref().map(|features| &features.trades),
+            fast_book: self.fast_book.as_ref().map(|features| &features.book),
+        }
+    }
 }
 
 #[derive(Debug)]

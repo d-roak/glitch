@@ -208,3 +208,25 @@ boundary. All training decisions precede the test group, so the declared
 post-test embargo has no training rows to exclude. A fold with no training rows
 stays in the plan for the evaluator to record as untestable. A schedule with too
 few occupied bins cannot produce a plan.
+
+## Prepare held-out features
+
+Use `OrderFlowReplayRow::feature_input` to borrow exact replay features.
+Concatenate inputs from all verified archives in the declaration's order,
+including decisions where coverage is missing. Pass the resulting slice and
+one declared trial cell to `StudyDeclaration::order_flow_features`. It
+rejects omitted, reordered or mismatched decision times. Archive verification
+remains the caller's responsibility and belongs before feature preparation.
+
+Each fold exposes its original test indices and one feature result per test
+decision when preparation succeeds. BBO OFI and trade flow use fixed
+transforms. Integrated OFI fits on covered fast-book observations within the
+purged training indices and projects only test decisions. A failed fit
+retains the fold and its test indices. Missing coverage or zero classified
+volume remains an empty feature slot. Numeric conversion errors stay
+separate from missing coverage. The returned feature values are statistical
+binary64 values and retain the OFI approximation flag.
+
+Use those indices to match delayed queue calls, labels and baseline
+probabilities. The prepared features contain no labels, probabilities or
+scores.

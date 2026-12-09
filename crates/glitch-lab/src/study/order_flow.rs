@@ -12,6 +12,12 @@ use crate::{
     study::{Cell, StudyError},
 };
 
+mod features;
+
+pub use features::{
+    OrderFlowFeatureError, OrderFlowFoldFeatures, OrderFlowInput, OrderFlowRowError,
+};
+
 pub(super) const CONTROLS: [&str; 3] = ["executable", "no_signal", "queue_probe"];
 pub(super) const EMBARGO_UNIT_MS: u64 = 600_000;
 
