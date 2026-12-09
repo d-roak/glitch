@@ -10,6 +10,9 @@ use super::{
     imbalance::{self, BookSample, HorizonPair, QuoteTiming},
 };
 
+/// Base receipt delay from the frozen queue-imbalance probe and #79.
+pub const PROBE_DELAY_MS: u64 = 1000;
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct SamplingPlan {
@@ -32,7 +35,7 @@ impl SamplingPlan {
                 .trigger_ms
                 .windows(2)
                 .any(|pair| matches!(pair, [first, second] if second.saturating_sub(*first) < 1000))
-            || !(1000..=300_000).contains(&self.delay_ms)
+            || !(PROBE_DELAY_MS..=300_000).contains(&self.delay_ms)
             || !imbalance::valid_horizon(self.horizon_ms)
             || !(1..=300_000).contains(&self.max_age_ms)
             || !(1..=300_000).contains(&self.max_gap_ms)

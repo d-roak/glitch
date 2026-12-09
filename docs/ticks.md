@@ -209,8 +209,16 @@ cargo run --locked --offline -p glitch-cli -- queue-imbalance \
   --registry registry.sqlite3 --artifacts artifacts
 ```
 
-Prepare the version-1 JSON
-plan before evaluating any variant. Set `archive_declaration_sha256` and
+Prepare the version-2 JSON plan before evaluating any variant. Declare
+`measured_latency_ms` as a nonnegative integer for the whole grid and retain
+the measurement record with the study. For each variant, set
+`sampling.delay_ms` to at least 1,000 ms plus the measured latency, following
+the [delayed order-flow convention](delayed-order-flow.md#freeze-the-trial-grid).
+A variant below the floor is retained as a failed trial before the archive is
+opened. The measured value is bound to the study manifest. The runner uses
+the operator's declaration as supplied; verifying the measurement is part of
+study preparation. Version-1 plans remain readable as exploratory inputs with
+no declared measurement. Set `archive_declaration_sha256` and
 `archive_summary_sha256` to the SHA-256 digests of the capture's
 `declaration.json` and `summary.json`. Set `variants` to the ordered list
 of all grid points. Each entry supplies a complete `sampling`, `logistic`,
@@ -221,7 +229,7 @@ that will retain its coverage and mark the permutation unavailable.
 {
   "sampling": {
     "coin": "BTC", "channel": "bbo", "trigger_ms": [599000, 600000],
-    "delay_ms": 1000, "horizon_ms": 30000,
+    "delay_ms": 1250, "horizon_ms": 30000,
     "max_age_ms": 1000, "max_gap_ms": 2000, "max_clock_skew_ms": 100
   },
   "logistic": {"imbalance_edges": ["0"], "spread_edges": ["1"]},
@@ -235,7 +243,8 @@ that will retain its coverage and mark the permutation unavailable.
 }
 ```
 
-The example uses offsets near the Unix epoch. Use actual UTC receipt and
+The example assumes a declared measurement of 250 ms and uses offsets near
+the Unix epoch. Use actual UTC receipt and
 feature times for a real archive. The command freezes the full plan and hash
 of the evaluator executable in the artifact store before evaluation. The
 canonical Lab declaration references that manifest in its study ID. Each cell
