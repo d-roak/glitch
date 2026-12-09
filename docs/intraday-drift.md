@@ -231,3 +231,31 @@ These synthetic studies verify accounting and causal fitting. Remaining work
 includes integrating relative, UTC-hour and funding-clock variants into
 studies and evaluating the grid on cached data with causal market baselines
 and verified settlement labels or explicit settlement proxies.
+
+## Synthetic UTC-hour walk-forward
+
+`glitch_lab::hour_drift_study::run` registers both UTC-hour orientations in
+a new local ledger before evaluating a hashed single-series synthetic
+fixture. The fixture contains strictly increasing, UTC-aligned
+`HourReturn` rows inside the declared coverage, with availability exactly
+one hour after the start. The synthetic binary label is a strictly
+positive hourly return. Flat or negative returns are down. Gaps are
+allowed, and a test hour absent from training makes the trial untestable.
+
+The splitter purges training on each row's closed interval from hour
+start through availability. An hour ending at the first test decision
+is purged. Each fold fits the existing shrinkage estimator once per trial
+using the retained hourly returns. At each held-out hour start, the
+signed fitted hourly mean is the log-odds offset from a fixed 0.5
+baseline, with unit slope as a fixture-only mapping. Both forecasts
+score against the same hourly labels. Each trial reports fold cutoffs,
+last training availability, row counts and paired mean Brier losses,
+or records why it was untestable. Returns, fitted means, log odds,
+probabilities and losses use dimensionless IEEE-754 binary64. No
+financial amounts cross the interface.
+
+A whole-UTC-day label shuffle preserves the label counts at each clock
+hour. With predictions fixed by hour inside a fold, it preserves the
+paired Brier gain and gives a degenerate null for this challenger.
+A clock-specific null and cross-trial inference remain open. The
+fixture verifies causal fitting and trial accounting.
