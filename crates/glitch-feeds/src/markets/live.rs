@@ -8,7 +8,10 @@ use std::{
 use glitch_collect::{Error, RequestBudget, coinbase::CoinbaseClient};
 use serde::Deserialize;
 
-use super::{coinbase_stats::Stats, *};
+use super::{
+    coinbase_stats::{Stats, StatsHistory},
+    *,
+};
 
 mod candles;
 mod trades;
@@ -151,7 +154,7 @@ pub(crate) struct LiveMarkets {
     history: Arc<RwLock<History>>,
     candles: Arc<RwLock<Option<Arc<CandlePage>>>>,
     trades: Arc<RwLock<TradeHistory>>,
-    stats: Arc<RwLock<Option<Stats>>>,
+    stats: Arc<RwLock<StatsHistory>>,
 }
 
 impl LiveMarkets {
@@ -347,12 +350,20 @@ impl LiveMarkets {
                     None => json!({"status": "missing"}),
                 }
             }
-            "/api/markets/BTC-USD/venues/coinbase/stats" if query.is_empty() => {
+            "/api/markets/BTC-USD/venues/coinbase/stats" => {
                 let snapshot = self
                     .stats
                     .read()
                     .map_err(|_| "market stats lock poisoned")?;
-                Stats::view(snapshot.as_ref(), now)
+                if query.is_empty() {
+                    snapshot.latest(now)
+                } else {
+                    let Some(window) = query.strip_prefix("window=").and_then(history_window)
+                    else {
+                        return Ok(error(400, "expected window=5m,15m,1h,4h,24h"));
+                    };
+                    snapshot.sampled(now, window)
+                }
             }
             "/api/markets/BTC-USD/venues/coinbase/trades" => {
                 let cache = self
@@ -390,9 +401,7 @@ impl LiveMarkets {
                 let (size, window) = window.ok_or("missing quote query")?;
                 self.quotes(now, minute, size, window)?
             }
-            "/api/markets/BTC-USD/depth"
-            | "/api/markets/BTC-USD/venues/coinbase/book"
-            | "/api/markets/BTC-USD/venues/coinbase/stats" => {
+            "/api/markets/BTC-USD/depth" | "/api/markets/BTC-USD/venues/coinbase/book" => {
                 return Ok(error(400, "resource does not accept query parameters"));
             }
             _ => return Ok(error(404, "unknown market route")),
