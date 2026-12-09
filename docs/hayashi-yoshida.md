@@ -135,7 +135,24 @@ joins observations from successive bins.
 
 The report includes the observed replay diagnostics and every declared
 order × destination bin × clock × lag result, including unavailable rows.
-It is a descriptive comparison. Exchangeability of these bins, an
-aggregate permutation statistic and inference, and shuffled-day placebos
-remain unverified. Hyperliquid quotes are venue-local proxies for external
-settlement sources.
+It is a descriptive comparison. Exchangeability and an aggregate
+permutation statistic for inference remain unverified. Hyperliquid quotes
+are venue-local proxies for external settlement sources.
+
+## Shuffled-day placebo
+
+Freeze a `blocked::DayDeclaration` with one 10-minute window per UTC day
+at the same time of day, the corresponding verified archive provenance,
+and explicit follower day orders. Use chronological window order and
+common coverage limits. This design accommodates short captures and
+controls for UTC time of day within the selected slot. It requires a
+distinct archive per window.
+
+Pass the matching local replays to `blocked::evaluate_days`. The report
+retains the declared archives, identity comparison and all placebo
+rows. Each follower day moves to the destination window by an integer
+number of UTC days on both clocks. Missing coverage remains visible in
+every affected lag row. The same binary64 statistical fields and exact
+decimal conversion apply as in the within-capture comparison. The
+placebo is exploratory. Matching the UTC slot leaves differences in
+market regime, archive coverage and recorder clock behavior possible.
