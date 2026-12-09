@@ -3,8 +3,8 @@ mod state;
 use num_bigint::BigUint;
 
 use super::{
-    Dec, MINUTE, Quote, Result, Value, evm_quotes, freshness, json, offset_bps, pamm, ranking_row,
-    sample_times, text,
+    Dec, MINUTE, Quote, ROUND, Result, Value, evm_quotes, freshness, json, offset_bps, pamm,
+    ranking_row, sample_times, text,
 };
 use crate::evm_quotes::v3::Path;
 
@@ -27,9 +27,10 @@ fn decimal_units(amount: &BigUint, decimals: usize) -> Result<Dec> {
 }
 
 fn base_units(size: Dec) -> Result<u128> {
-    let raw = text(size);
-    let (whole, fraction) = raw.split_once('.').unwrap_or((&raw, ""));
-    Ok(format!("{whole}{fraction:0<18}").parse()?)
+    // The market query accepts up to eight fractional digits, so conversion
+    // to eighteen WETH decimals is exact even when Dec displays an exponent.
+    let scale = Dec::parse("1000000000000000000")?;
+    Ok(text(size.mul_round(&scale, 0, ROUND)?).parse()?)
 }
 
 fn price_ratio(numerator: BigUint, denominator: &BigUint) -> Result<Dec> {

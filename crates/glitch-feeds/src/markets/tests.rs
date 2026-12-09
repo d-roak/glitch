@@ -346,6 +346,13 @@ fn eth_market_exposes_pool_history_and_marginal_depth() -> Result<()> {
             "status": "ok", "price": "2524.18371934", "gross_price": "2516.61116818"
         })
     );
+    let (status, tiny) =
+        market.route(&format!("{path}/quotes"), "size=0.00000001&window=5m", NOW)?;
+    assert_eq!(status, 200);
+    for venue in [0, 3] {
+        assert_eq!(tiny["venues"][venue]["points"][4]["bid"]["status"], "ok");
+        assert_eq!(tiny["venues"][venue]["points"][4]["ask"]["status"], "ok");
+    }
     let (_, exhausted) = market.route(&format!("{path}/quotes"), "size=10000&window=5m", NOW)?;
     assert_eq!(
         exhausted["venues"][3]["points"][4]["ask"]["status"],
