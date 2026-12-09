@@ -354,7 +354,9 @@ mod tests {
             ("/docs/llms.txt", "text/plain; charset=utf-8"),
             ("/docs/search.json", "application/json; charset=utf-8"),
         ] {
-            let file = bundle.get(path).unwrap_or_else(|| panic!("missing {path}"));
+            let file = bundle
+                .get(path)
+                .ok_or_else(|| io::Error::other(format!("missing {path}")))?;
             assert_eq!(file.content_type, mime);
             assert_eq!(file.cache_control, "no-store");
         }
