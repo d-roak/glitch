@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import deque
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from decimal import Context, Decimal
 from enum import StrEnum
@@ -17,6 +17,7 @@ DECAY = 0.94
 PAIRED_LAG_MINUTES = 5
 MIN_PAIRED_OBSERVATIONS = 30
 NORMAL_95 = 1.959963984540054
+GARMAN_KLASS_CLOSE_WEIGHT = 2 * log(2) - 1
 
 
 class Asset(StrEnum):
@@ -37,6 +38,7 @@ class Estimator(StrEnum):
     MINRV = "minrv_60@1"
     MEDRV = "medrv_60@1"
     PARKINSON = "parkinson_arithmetic_60@1"
+    GARMAN_KLASS = "garman_klass_arithmetic_60@1"
 
 
 def _validate_price(price: Decimal) -> None:
@@ -75,6 +77,19 @@ class MinuteRange(MinuteClose):
         _validate_price(self.low)
         if not self.low <= self.price <= self.high:
             raise ValueError("range must satisfy low <= close <= high")
+
+
+@dataclass(frozen=True)
+class MinuteOHLC(MinuteRange):
+    """Completed minute range with its observed opening price."""
+
+    open: Decimal
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        _validate_price(self.open)
+        if not self.low <= self.open <= self.high:
+            raise ValueError("range must satisfy low <= open <= high")
 
 
 @dataclass(frozen=True)
@@ -161,19 +176,41 @@ def medrv_forecasts(closes: Sequence[MinuteClose]) -> tuple[tuple[Forecast, Fore
 
 def parkinson_forecasts(bars: Sequence[MinuteRange]) -> tuple[tuple[Forecast, Forecast], ...]:
     """Pair trailing close RV with arithmetic Parkinson over the same 60 minutes."""
+    return _range_forecasts(bars, Estimator.PARKINSON, _squared_range, WINDOW * 4 * log(2))
+
+
+def garman_klass_forecasts(bars: Sequence[MinuteOHLC]) -> tuple[tuple[Forecast, Forecast], ...]:
+    """Pair trailing close RV with arithmetic Garman–Klass over the same 60 minutes."""
+    return _range_forecasts(bars, Estimator.GARMAN_KLASS, _garman_klass_variance, WINDOW)
+
+
+def _squared_range(context: Context, bar: MinuteRange) -> float:
+    return float(context.subtract(bar.high, bar.low)) ** 2
+
+
+def _garman_klass_variance(context: Context, bar: MinuteOHLC) -> float:
+    close_from_open = float(context.subtract(bar.price, bar.open))
+    return 0.5 * _squared_range(context, bar) - GARMAN_KLASS_CLOSE_WEIGHT * close_from_open**2
+
+
+def _range_forecasts[Bar: MinuteRange](
+    bars: Sequence[Bar],
+    estimator: Estimator,
+    contribution: Callable[[Context, Bar], float],
+    divisor: float,
+) -> tuple[tuple[Forecast, Forecast], ...]:
     context = Context(prec=50)
     squared_changes: deque[float] = deque(maxlen=WINDOW)
-    squared_ranges: deque[float] = deque(maxlen=WINDOW)
+    contributions: deque[float] = deque(maxlen=WINDOW)
     predictions: list[tuple[Forecast, Forecast]] = []
     for (timestamp, change), bar in zip(_changes(bars), bars[1:], strict=True):
-        price_range = float(context.subtract(bar.high, bar.low))
-        squared_ranges.append(price_range**2)
+        contributions.append(contribution(context, bar))
         squared_changes.append(change * change)
         if len(squared_changes) == WINDOW:
             predictions.append(
                 (
                     Forecast(timestamp, Estimator.TRAILING, fsum(squared_changes) / WINDOW),
-                    Forecast(timestamp, Estimator.PARKINSON, fsum(squared_ranges) / (WINDOW * 4 * log(2))),
+                    Forecast(timestamp, estimator, fsum(contributions) / divisor),
                 )
             )
     return tuple(predictions)
@@ -228,6 +265,12 @@ def benchmark_parkinson(asset: Asset, source: Source, bars: Sequence[MinuteRange
     """Compare arithmetic Parkinson to trailing RV on the next squared minute change."""
     _validate_benchmark(asset, source, bars)
     return _score(asset, source, bars, Estimator.PARKINSON, parkinson_forecasts(bars)[:-1])
+
+
+def benchmark_garman_klass(asset: Asset, source: Source, bars: Sequence[MinuteOHLC]) -> Benchmark:
+    """Compare arithmetic Garman–Klass to trailing RV on the next squared minute change."""
+    _validate_benchmark(asset, source, bars)
+    return _score(asset, source, bars, Estimator.GARMAN_KLASS, garman_klass_forecasts(bars)[:-1])
 
 
 def _validate_benchmark(asset: Asset, source: Source, closes: Sequence[MinuteClose]) -> None:
