@@ -164,22 +164,26 @@ impl CoinbaseClient {
 
     /// Fetch an aggregated public BTC-USD book snapshot with the shared Coinbase budget.
     pub fn btc_usd_book(&mut self, budget: &mut BudgetScope<'_>) -> Result<PageResponse, Error> {
-        let response = self.0.get_raw(
+        self.fetch_public(
             "https://api.exchange.coinbase.com/products/BTC-USD/book?level=2",
-            REQUEST_WEIGHT,
             budget,
-            Instant::now() + Duration::from_secs(5),
-        )?;
-        let result = status(response.status, &response.bytes);
-        if matches!(result, Err(Error::GeoBlocked)) {
-            self.0.halt_geographic();
-        }
-        result?;
-        Ok(PageResponse {
-            received_ms: response.received_ms,
-            round_trip_ms: response.round_trip_ms,
-            bytes: response.bytes,
-        })
+            Duration::from_secs(5),
+        )
+    }
+
+    /// Maximum number of observations in a public BTC-USD trades request.
+    pub const MARKET_TRADE_LIMIT: usize = 50;
+
+    /// Fetch the latest public BTC-USD trades in one bounded request.
+    pub fn btc_usd_market_trades(
+        &mut self,
+        budget: &mut BudgetScope<'_>,
+    ) -> Result<PageResponse, Error> {
+        let url = format!(
+            "https://api.exchange.coinbase.com/products/BTC-USD/trades?limit={}",
+            Self::MARKET_TRADE_LIMIT,
+        );
+        self.fetch_public(&url, budget, Duration::from_secs(5))
     }
 
     /// Fetch one page from the declared public endpoint.
@@ -220,9 +224,18 @@ impl CoinbaseClient {
             // Exclude the next bucket even if the server treats its end as inclusive.
             iso8601(window.end - 1),
         );
+        self.fetch_public(&url, budget, timeout)
+    }
+
+    fn fetch_public(
+        &mut self,
+        url: &str,
+        budget: &mut BudgetScope<'_>,
+        timeout: Duration,
+    ) -> Result<PageResponse, Error> {
         let response = self
             .0
-            .get_raw(&url, REQUEST_WEIGHT, budget, Instant::now() + timeout)?;
+            .get_raw(url, REQUEST_WEIGHT, budget, Instant::now() + timeout)?;
         let result = status(response.status, &response.bytes);
         if matches!(result, Err(Error::GeoBlocked)) {
             self.0.halt_geographic();

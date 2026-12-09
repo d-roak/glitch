@@ -207,3 +207,67 @@ fn candle_route_aggregates_contiguous_buckets_and_preserves_gaps() -> Result<()>
     );
     Ok(())
 }
+
+#[test]
+fn live_trades_expose_aggressor_side_and_source_freshness() -> Result<()> {
+    let market = LiveMarkets::new(parse_fee("10")?);
+    let path = "/api/markets/BTC-USD/venues/coinbase/trades";
+    assert_eq!(market.route(path, "", START)?.1["status"], "missing");
+    assert_eq!(market.route(path, "limit=2", START)?.0, 400);
+
+    let mut rows = json!([
+        {"trade_id": 12, "time": "2025-01-01T00:00:00.500Z", "price": "101.25", "size": "0.01", "side": "sell"},
+        {"trade_id": 11, "time": "2025-01-01T00:00:00.100Z", "price": "100", "size": "0.02", "side": "buy"}
+    ]);
+    let parse = |rows: &Value, received_ms| {
+        TradePage::parse(glitch_collect::coinbase::PageResponse {
+            received_ms,
+            round_trip_ms: 10,
+            bytes: serde_json::to_vec(rows)?,
+        })
+    };
+    let receipt = u64::try_from(START + 1_000)?;
+    assert!(parse(&json!([]), receipt).is_err());
+    let oversized = Value::Array(vec![
+        rows[0].clone();
+        CoinbaseClient::MARKET_TRADE_LIMIT + 1
+    ]);
+    assert!(parse(&oversized, receipt).is_err());
+    let mut cache = market.trades.write().map_err(|_| "test trades lock")?;
+    TradePage::record(&mut cache, parse(&rows, receipt)?)?;
+    assert!(TradePage::record(&mut cache, parse(&rows, receipt - 1)?).is_err());
+    rows[0]["trade_id"] = json!(11);
+    assert!(parse(&rows, receipt).is_err());
+    rows[0]["trade_id"] = json!(12);
+    rows[0]["time"] = json!("2025-01-01T00:00:02Z");
+    assert!(parse(&rows, receipt).is_err());
+    rows[0]["time"] = json!("2025-01-01T00:00:00.400Z");
+    assert!(TradePage::record(&mut cache, parse(&rows, receipt + 1)?).is_err());
+    rows[0]["size"] = json!("0");
+    assert!(parse(&rows, receipt).is_err());
+    drop(cache);
+
+    assert_eq!(market.route(path, "", START + 900)?.1["status"], "missing");
+    let (_, page) = market.route(path, "", START + 1_000)?;
+    assert_eq!(page["status"], "ok");
+    assert_eq!(page["mock"], false);
+    assert_eq!(page["coverage"], "latest_page");
+    assert_eq!(page["source_time_ms"], START + 500);
+    assert_eq!(page["trades"][0]["id"], "11");
+    assert_eq!(page["trades"][0]["side"], "sell");
+    assert_eq!(page["trades"][1]["side"], "buy");
+    assert_eq!(page["trades"][1]["price"], "101.25");
+    assert_eq!(
+        market.route(path, "", START + 3 * MINUTE)?.1["status"],
+        "stale"
+    );
+    let (_, partial) = market.route(path, "", START + RETENTION + 101)?;
+    assert_eq!(
+        partial["trades"].as_array().ok_or("expected trades")?.len(),
+        1
+    );
+    let (_, expired) = market.route(path, "", START + RETENTION + 501)?;
+    assert_eq!(expired["status"], "missing");
+    assert_eq!(expired["trades"], json!([]));
+    Ok(())
+}
