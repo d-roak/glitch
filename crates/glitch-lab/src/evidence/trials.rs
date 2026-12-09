@@ -253,7 +253,8 @@ impl<'a> TrialLedger<'a> {
         })
     }
 
-    pub(crate) fn recorded_outcomes(&self) -> Result<BTreeMap<Cell, TrialOutcome>, EvidenceError> {
+    /// Read the recorded outcome for each completed cell, including failures.
+    pub fn recorded_outcomes(&self) -> Result<BTreeMap<Cell, TrialOutcome>, EvidenceError> {
         let entries = entries(
             self.registry.records(Table::LedgerEntries)?,
             self.study.sha256(),
