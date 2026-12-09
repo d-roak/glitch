@@ -180,3 +180,23 @@ input handling follow the existing replay. Interpret observed and shuffled
 scores descriptively. Dependence within a capture, differences across days,
 and uneven coverage can invalidate exchangeability. The report gives no
 p-value or significance decision.
+
+## Exhaustive permutation rank
+
+Declare `"aggregate_statistic": "exhaustive_max_absolute_mean_signed_hy_v1"`
+to rank the observed grid maximum among all follower orders on each clock.
+List every nonidentity order explicitly before evaluation. For n bins the
+order list must contain n! − 1 distinct permutations. The observed identity
+completes the census. This mode is intended for small sets of bins because
+the number of evaluations grows factorially.
+
+For each clock, `permutation_rank` counts all orders, orders with a measured
+grid maximum, and orders whose maximum is at least the observed maximum.
+The upper-tail count includes exact ties and the identity. It is unavailable
+if any order lacks a maximum, even if the other orders score successfully.
+These fields are integers. The underlying maxima are the dimensionless
+binary64 contrasts described above.
+
+The count and census size describe the rank under the specified rearrangements.
+Statistical inference would require exchangeability of the follower blocks
+under the null. The report makes no significance decision.
