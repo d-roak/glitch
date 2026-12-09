@@ -34,6 +34,7 @@ pub struct BlockDeclaration {
 #[serde(rename_all = "snake_case")]
 pub enum AggregateStatistic {
     MaxAbsoluteMeanSignedHyV1,
+    ExhaustiveMaxAbsoluteMeanSignedHyV1,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -56,6 +57,17 @@ pub struct AggregateLag {
 
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
+pub struct PermutationRank {
+    pub clock: Clock,
+    /// Includes the observed identity order.
+    pub total_orders: usize,
+    pub measured_orders: usize,
+    /// Inclusive upper-tail count, available only for a complete measured census.
+    pub at_least_observed: Option<usize>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct BlockReport {
     pub declaration: BlockDeclaration,
     pub evidence_class: EvidenceClass,
@@ -63,6 +75,8 @@ pub struct BlockReport {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub observed_aggregate: Option<[ClockAggregate; 2]>,
     pub placebos: Vec<BlockTrial>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permutation_rank: Option<[PermutationRank; 2]>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -136,6 +150,14 @@ impl BlockDeclaration {
             })
         {
             return Err(StudyError::BlockOrders);
+        }
+        if matches!(
+            self.aggregate_statistic,
+            Some(AggregateStatistic::ExhaustiveMaxAbsoluteMeanSignedHyV1)
+        ) && (2..=self.blocks.len()).try_fold(1_usize, usize::checked_mul)
+            != orders.len().checked_add(1)
+        {
+            return Err(StudyError::IncompletePermutationCensus);
         }
         Ok(())
     }
@@ -219,7 +241,7 @@ fn evaluate_permutations<'a>(
         .aggregate_statistic
         .map(|statistic| statistic.summarize(estimator, observed.iter().map(|row| &row.clocks)));
     let zero = Dec::parse("0").map_err(StudyError::Quantum)?;
-    let placebos = declaration
+    let placebos: Vec<BlockTrial> = declaration
         .follower_orders
         .iter()
         .map(|order| {
@@ -250,12 +272,23 @@ fn evaluate_permutations<'a>(
             })
         })
         .collect::<Result<_, StudyError>>()?;
+    let permutation_rank = match (declaration.aggregate_statistic, &observed_aggregate) {
+        (
+            Some(AggregateStatistic::ExhaustiveMaxAbsoluteMeanSignedHyV1),
+            Some([source, receipt]),
+        ) => Some([
+            permutation_rank(source, &placebos, |[source, _]| source),
+            permutation_rank(receipt, &placebos, |[_, receipt]| receipt),
+        ]),
+        _ => None,
+    };
     Ok(BlockReport {
         declaration: declaration.clone(),
         evidence_class: EvidenceClass::Exploratory,
         observed,
         observed_aggregate,
         placebos,
+        permutation_rank,
     })
 }
 
@@ -266,7 +299,7 @@ impl AggregateStatistic {
         blocks: impl Iterator<Item = &'a [ClockReport; 2]> + Clone,
     ) -> [ClockAggregate; 2] {
         match self {
-            Self::MaxAbsoluteMeanSignedHyV1 => [
+            Self::MaxAbsoluteMeanSignedHyV1 | Self::ExhaustiveMaxAbsoluteMeanSignedHyV1 => [
                 mean_by_lag(
                     estimator,
                     Clock::Source,
@@ -279,6 +312,33 @@ impl AggregateStatistic {
                 ),
             ],
         }
+    }
+}
+
+fn permutation_rank(
+    observed: &ClockAggregate,
+    placebos: &[BlockTrial],
+    clock: impl Fn(&[ClockAggregate; 2]) -> &ClockAggregate,
+) -> PermutationRank {
+    let identity = observed.max_absolute_mean;
+    let mut measured_orders = usize::from(identity.is_some());
+    let mut at_least_observed = measured_orders;
+    for placebo in placebos {
+        if let Some(maximum) = placebo
+            .aggregate
+            .as_ref()
+            .and_then(|clocks| clock(clocks).max_absolute_mean)
+        {
+            measured_orders += 1;
+            at_least_observed += usize::from(identity.is_some_and(|value| maximum >= value));
+        }
+    }
+    let total_orders = placebos.len() + 1;
+    PermutationRank {
+        clock: observed.clock,
+        total_orders,
+        measured_orders,
+        at_least_observed: (measured_orders == total_orders).then_some(at_least_observed),
     }
 }
 

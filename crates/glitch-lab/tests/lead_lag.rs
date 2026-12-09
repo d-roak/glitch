@@ -980,3 +980,88 @@ fn aggregate_retains_ties_and_withholds_grid_max_if_one_lag_is_unmeasured() {
         );
     }
 }
+
+#[test]
+fn exhaustive_permutation_rank_counts_identity_ties_and_missing_maxima() {
+    use glitch_lab::lead_lag::blocked::{AggregateStatistic, evaluate_days};
+
+    let (mut plan, mut replays) = day_fixture();
+    plan.comparison.aggregate_statistic =
+        Some(AggregateStatistic::ExhaustiveMaxAbsoluteMeanSignedHyV1);
+    let report = evaluate_days(&plan, &replays).unwrap().comparison;
+    for rank in report.permutation_rank.unwrap() {
+        assert_eq!(rank.total_orders, 2);
+        assert_eq!(rank.measured_orders, 2);
+        assert_eq!(rank.at_least_observed, Some(2));
+    }
+
+    // Reverse the sign of both assets in the second day.
+    let quotes = replays.last_mut().unwrap().quotes.as_mut().unwrap();
+    for (row, midpoint) in quotes.btc.iter_mut().zip(["100", "99", "99", "101", "98"]) {
+        row.midpoint = midpoint.into();
+    }
+    for (row, midpoint) in quotes.follower.iter_mut().zip(["200", "199", "201", "198"]) {
+        row.midpoint = midpoint.into();
+    }
+    // A one-sided maximum would rank the negative match lower. The
+    // declared absolute statistic must count that match as a tie.
+    let report = evaluate_days(&plan, &replays).unwrap().comparison;
+    for rank in report.permutation_rank.unwrap() {
+        assert_eq!(rank.at_least_observed, Some(2));
+    }
+
+    // Give each day a move in a different interval. Both observed pairs
+    // align, while the shuffled pairs' nonzero increments never overlap.
+    for (replay, changes) in replays.iter_mut().zip([[0, 1, 1, 1], [0, 0, 0, 1]]) {
+        let quotes = replay.quotes.as_mut().unwrap();
+        let [a, _, b, c, d] = quotes.btc.as_mut_slice() else {
+            panic!("expected the fixture with a tied BTC timestamp");
+        };
+        for (row, change) in [a, b, c, d].into_iter().zip(changes) {
+            row.midpoint = (100 + change).to_string();
+        }
+        for (row, change) in quotes.follower.iter_mut().zip(changes) {
+            row.midpoint = (200 + change).to_string();
+        }
+    }
+    let report = evaluate_days(&plan, &replays).unwrap().comparison;
+    for rank in report.permutation_rank.as_ref().unwrap() {
+        assert_eq!(rank.at_least_observed, Some(1));
+    }
+    let mut encoded = serde_json::to_value(report).unwrap();
+    encoded
+        .pointer_mut("/permutation_rank/0")
+        .unwrap()
+        .as_object_mut()
+        .unwrap()
+        .insert("unexpected".into(), json!(true));
+    assert!(serde_json::from_value::<glitch_lab::lead_lag::blocked::BlockReport>(encoded).is_err());
+
+    replays.last_mut().unwrap().quotes = None;
+    let report = evaluate_days(&plan, &replays).unwrap().comparison;
+    for rank in report.permutation_rank.unwrap() {
+        assert_eq!(rank.total_orders, 2);
+        assert_eq!(rank.measured_orders, 0);
+        assert_eq!(rank.at_least_observed, None);
+    }
+}
+
+#[test]
+fn exhaustive_permutation_rank_rejects_a_valid_but_incomplete_order_list() {
+    use glitch_lab::lead_lag::{
+        StudyError,
+        blocked::{AggregateStatistic, evaluate_blocks},
+    };
+
+    let mut plan = blocked_declaration();
+    let mut third = *plan.blocks.last().unwrap();
+    third.start_ms += 600_000;
+    third.end_ms += 600_000;
+    plan.blocks.push(third);
+    plan.follower_orders = vec![vec![1, 0, 2]];
+    plan.aggregate_statistic = Some(AggregateStatistic::ExhaustiveMaxAbsoluteMeanSignedHyV1);
+    assert!(matches!(
+        evaluate_blocks(&plan, &[]),
+        Err(StudyError::IncompletePermutationCensus)
+    ));
+}

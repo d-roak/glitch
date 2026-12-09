@@ -84,6 +84,8 @@ pub enum StudyError {
     BlockWindows,
     #[error("follower orders must be distinct nonidentity permutations of all declared blocks")]
     BlockOrders,
+    #[error("exhaustive permutation ranks require every nonidentity follower order")]
+    IncompletePermutationCensus,
     #[error("day windows must start at the same UTC time on distinct days")]
     DayWindows,
     #[error("declare one distinct archive per day window")]
