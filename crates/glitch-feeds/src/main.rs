@@ -39,7 +39,7 @@ use rusqlite::Connection;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
-const USAGE: &str = "usage: glitch-feeds evm-rpc-check CONFIG.toml\n       glitch-feeds evm-pamm-sample RPC.toml LADDER.toml\n       glitch-feeds serve REGISTRY ARCHIVE_ROOT JOBS.sqlite3 [BIND] [WORKERS] [MIN_FREE_BYTES] [--allowed-host HOST]... [--web-dir DIR] [--allow-wildcard --proxy-token-file FILE] [--research-registry FILE | --mock]";
+const USAGE: &str = "usage: glitch-feeds recordings-import LIVE_SOURCES.toml ARCHIVE_ROOT VENUE INSTRUMENT < events.ndjson\n       glitch-feeds evm-rpc-check CONFIG.toml\n       glitch-feeds evm-pamm-sample RPC.toml LADDER.toml\n       glitch-feeds serve REGISTRY ARCHIVE_ROOT JOBS.sqlite3 [BIND] [WORKERS] [MIN_FREE_BYTES] [--allowed-host HOST]... [--web-dir DIR] [--live-sources FILE] [--allow-wildcard --proxy-token-file FILE] [--research-registry FILE | --mock]";
 
 struct ServeOptions {
     bind: SocketAddr,
@@ -50,6 +50,7 @@ struct ServeOptions {
     web_dir: Option<PathBuf>,
     mock: bool,
     research_registry: Option<PathBuf>,
+    live_sources: Option<PathBuf>,
 }
 
 impl ServeOptions {
@@ -62,6 +63,7 @@ impl ServeOptions {
         let mut proxy_token_file = None;
         let mut mock = false;
         let mut research_registry = None;
+        let mut live_sources = None;
         while let Some(arg) = args.next() {
             match arg.as_str() {
                 "--allowed-host" => {
@@ -81,6 +83,12 @@ impl ServeOptions {
                 }
                 "--proxy-token-file" if proxy_token_file.is_none() => {
                     proxy_token_file = Some(args.next().ok_or("missing --proxy-token-file value")?);
+                }
+                "--live-sources" if live_sources.is_none() => {
+                    let path = args
+                        .next()
+                        .filter(|path| !path.is_empty() && !path.starts_with("--"));
+                    live_sources = Some(PathBuf::from(path.ok_or("missing --live-sources file")?));
                 }
                 "--research-registry" if research_registry.is_none() => {
                     let path = args
@@ -119,7 +127,7 @@ impl ServeOptions {
         let min_free_bytes = positional.next().unwrap_or("1073741824").parse()?;
         if !(1..=16).contains(&workers)
             || positional.next().is_some()
-            || (mock && research_registry.is_some())
+            || (mock && (research_registry.is_some() || live_sources.is_some()))
         {
             return Err(USAGE.into());
         }
@@ -132,13 +140,35 @@ impl ServeOptions {
             web_dir,
             mock,
             research_registry,
+            live_sources,
         })
     }
 }
 
 fn main() -> Result<()> {
     let mut args = env::args().skip(1);
+    use markets::recordings::{self, Sources};
     match args.next().as_deref() {
+        Some("recordings-import") => {
+            let config = args.next().ok_or(USAGE)?;
+            let root = args.next().ok_or(USAGE)?;
+            let venue = args.next().ok_or(USAGE)?;
+            let instrument = args.next().ok_or(USAGE)?;
+            if args.next().is_some() {
+                return Err(USAGE.into());
+            }
+            let sources = Sources::load(Some(Path::new(&config)))?;
+            let count = recordings::append(
+                Path::new(&root),
+                &sources,
+                &venue,
+                &instrument,
+                now_ms()?,
+                std::io::stdin().lock(),
+            )?;
+            println!("{count} records imported");
+            return Ok(());
+        }
         Some("evm-rpc-check") => {
             let path = args.next().ok_or(USAGE)?;
             if args.next().is_some() {
@@ -167,6 +197,7 @@ fn main() -> Result<()> {
     let root = PathBuf::from(args.next().ok_or("missing archive root")?);
     let database = args.next().ok_or("missing jobs database")?;
     let options = ServeOptions::parse(args)?;
+    let live_sources = Sources::load(options.live_sources.as_deref())?;
     let bundle = options
         .web_dir
         .as_deref()
@@ -242,6 +273,7 @@ fn main() -> Result<()> {
         markets: markets::MarketData::from_env(options.mock)?,
         news: news::LiveNews::from_env(options.mock)?,
         mock: options.mock,
+        live_sources: Some(live_sources),
     });
     for index in 0..options.workers {
         let api = Arc::clone(&api);

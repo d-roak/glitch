@@ -1,7 +1,7 @@
 use std::{cmp::Ordering, collections::BTreeMap};
 
 use glitch_num::{Dec, RoundingMode};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::{
@@ -15,6 +15,7 @@ mod amm;
 mod coinbase_stats;
 mod live;
 mod pamm;
+pub(crate) mod recordings;
 mod wire;
 
 const MINUTE: i64 = 60_000;
@@ -610,7 +611,7 @@ fn depth_levels(levels: &[Level], mid: Dec) -> Result<Vec<Value>> {
     }).collect()
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 enum Side {
     Buy,

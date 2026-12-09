@@ -389,6 +389,7 @@ mod tests {
             root: root.path().into(),
             min_free_bytes: 0,
             markets: None,
+            live_sources: None,
             news: None,
             mock: true,
         };

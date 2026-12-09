@@ -341,6 +341,7 @@ mod tests {
             queue: Queue::new(Connection::open_in_memory()?)?,
             min_free_bytes: 0,
             markets: None,
+            live_sources: None,
             news: None,
             mock: true,
         };

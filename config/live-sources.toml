@@ -1,0 +1,17 @@
+# Collection stays off. Replay is a separate, local archive operation.
+[recording]
+depth = 20
+retention_hours = 24
+payload_bytes_per_stream = 8388608
+
+[venues.hyperliquid]
+real = false
+instruments = ["BTC", "ETH", "SOL"]
+
+[venues.binance]
+real = false
+instruments = ["BTCUSDC", "ETHUSDC", "SOLUSDC"]
+
+[venues.coinbase]
+real = false
+instruments = ["BTC-USD", "ETH-USD", "SOL-USD"]

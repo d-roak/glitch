@@ -32,6 +32,7 @@ pub(crate) struct Api {
     pub mock: bool,
     pub news: Option<crate::news::LiveNews>,
     pub markets: Option<crate::markets::MarketData>,
+    pub live_sources: Option<crate::markets::recordings::Sources>,
 }
 
 pub(crate) type Response = (u16, Value);
@@ -257,9 +258,26 @@ impl Api {
                     .map(|now| crate::news::route(self.mock, self.news.as_ref(), path, query, now)),
             );
         }
+        if path == "/api/live/venues" {
+            if header.method != "GET" || !body.is_empty() {
+                return error(405, "live venue routes are read-only");
+            }
+            if !query.is_empty() {
+                return error(400, "unexpected live venue query");
+            }
+            return (200, json!({"venues": self.live_venues()}));
+        }
         if path == "/api/markets" || path.starts_with("/api/markets/") {
             if header.method != "GET" || !body.is_empty() {
                 return error(405, "market routes are read-only");
+            }
+            if let Some(stream) = path.strip_prefix("/api/markets/recordings/") {
+                return match &self.live_sources {
+                    Some(sources) if !self.mock => internal(now_ms().and_then(|now| {
+                        crate::markets::recordings::replay(&self.root, sources, stream, query, now)
+                    })),
+                    _ => error(404, "market replay is unavailable"),
+                };
             }
             let response = match &self.markets {
                 Some(markets) => internal(now_ms().and_then(|now| markets.route(path, query, now))),
@@ -752,6 +770,12 @@ impl Api {
         Ok((200, Value::Object(response)))
     }
 
+    fn live_venues(&self) -> Value {
+        self.live_sources
+            .as_ref()
+            .map_or_else(|| json!([]), |sources| sources.health(self.mock))
+    }
+
     fn health(&self) -> Result<Value> {
         let now = now_ms()?;
         let period = Period::parse("1970-01")?;
@@ -773,7 +797,11 @@ impl Api {
             let freshness = self.freshness(feed, now, archive.as_ref(), &windows)?;
             feeds.extend(health_entry(&feed.id, &freshness));
         }
-        Ok(json!({"feeds": feeds}))
+        let mut health = json!({"feeds": feeds});
+        if !self.mock && self.live_sources.is_some() {
+            health["live_venues"] = self.live_venues();
+        }
+        Ok(health)
     }
 
     fn freshness(
@@ -1188,6 +1216,65 @@ mod tests {
     use crate::freshness::Policy;
 
     #[test]
+    fn market_recordings_use_the_read_only_api_and_stay_out_of_mock_mode() -> Result<()> {
+        use crate::markets::recordings::{self, Sources};
+        let root = tempfile::tempdir()?;
+        let sources = Sources::load(None)?;
+        let now = now_ms()?;
+        let input = json!({
+            "received_ms": now,
+            "event": {"kind": "ticker", "price": "120.50"},
+        })
+        .to_string();
+        recordings::append(
+            root.path(),
+            &sources,
+            "hyperliquid",
+            "BTC",
+            now,
+            input.as_bytes(),
+        )?;
+        let mut api = Api {
+            registry: Registry::parse(include_str!("../../../config/data-feeds.toml"))?,
+            root: root.path().to_path_buf(),
+            queue: Queue::new(rusqlite::Connection::open_in_memory()?)?,
+            min_free_bytes: 0,
+            markets: None,
+            live_sources: Some(sources),
+            news: None,
+            mock: false,
+        };
+        let request = |api: &Api, method, path| {
+            api.respond(
+                &format!("{method} {path} HTTP/1.1\r\nHost: localhost"),
+                &[],
+                "localhost",
+            )
+        };
+        let path = "/api/markets/recordings/hyperliquid/BTC";
+        let (status, page) = request(&api, "GET", path);
+        assert_eq!(status, 200);
+        assert_eq!(page.pointer("/events/0/price"), Some(&json!("120.5")));
+        assert_eq!(request(&api, "POST", path).0, 405);
+        let (status, venues) = request(&api, "GET", "/api/live/venues");
+        assert_eq!(status, 200);
+        assert_eq!(venues.pointer("/venues/0/state"), Some(&json!("disabled")));
+        assert_eq!(
+            request(&api, "GET", "/api/health").1.get("live_venues"),
+            venues.get("venues")
+        );
+        api.mock = true;
+        assert_eq!(request(&api, "GET", path).0, 404);
+        assert!(
+            request(&api, "GET", "/api/health")
+                .1
+                .get("live_venues")
+                .is_none()
+        );
+        Ok(())
+    }
+
+    #[test]
     fn rwa_registry_is_visible_without_live_market_sources() -> Result<()> {
         let api = Api {
             registry: Registry::parse(include_str!("../../../config/data-feeds.toml"))?,
@@ -1195,6 +1282,7 @@ mod tests {
             queue: Queue::new(rusqlite::Connection::open_in_memory()?)?,
             min_free_bytes: 0,
             markets: None,
+            live_sources: None,
             news: None,
             mock: false,
         };
@@ -1338,6 +1426,7 @@ mod serving_tests {
             queue: Queue::new(rusqlite::Connection::open_in_memory()?)?,
             min_free_bytes: 0,
             markets: None,
+            live_sources: None,
             news: None,
             mock: false,
         };
@@ -1368,6 +1457,7 @@ mod serving_tests {
             queue: Queue::new(rusqlite::Connection::open_in_memory()?)?,
             min_free_bytes: 0,
             markets: None,
+            live_sources: None,
             news: None,
             mock: true,
         };
@@ -1411,6 +1501,7 @@ mod serving_tests {
             queue: Queue::new(rusqlite::Connection::open_in_memory()?)?,
             min_free_bytes: 0,
             markets: None,
+            live_sources: None,
             news: None,
             mock: false,
         };
