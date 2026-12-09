@@ -27,6 +27,8 @@ jobs:
         env:
           GLITCH_DASHBOARD_BROWSER_SMOKE: "1"
         run: bash deploy/check-feeds-container.sh
+      - name: Check offline recordings container and measure synthetic imports
+        run: bash deploy/check-recordings-container.sh
 
   verify:
     needs: [feeds-container]
