@@ -1023,6 +1023,9 @@ fn study_propagates_declared_platt_intervals_and_keeps_strict_schema() {
     assert!(!reports.is_empty());
     assert!(reports.iter().all(|report| report.hac_lags.get() == 1));
     let mut invalid = serde_json::to_value(reports.first().unwrap()).unwrap();
-    invalid["unexpected"] = true.into();
+    invalid
+        .as_object_mut()
+        .unwrap()
+        .insert("unexpected".into(), true.into());
     assert!(serde_json::from_value::<calibration::PlattCoefficientUncertainty>(invalid).is_err());
 }
