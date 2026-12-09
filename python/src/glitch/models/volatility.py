@@ -151,6 +151,14 @@ class Benchmark:
     paired: PairedComparison | None = None
 
 
+@dataclass(frozen=True)
+class BenchmarkSuite:
+    """Frozen estimator census and one report per candidate on a shared input."""
+
+    declaration: tuple[Estimator, ...]
+    comparisons: tuple[Benchmark, ...]
+
+
 def _changes(closes: Sequence[MinuteClose]) -> Iterator[tuple[int, float]]:
     context = Context(prec=50)
     for previous, current in pairwise(closes):
@@ -391,6 +399,30 @@ def benchmark_yang_zhang(asset: Asset, source: Source, bars: Sequence[MinuteOHLC
     """Compare arithmetic Yang–Zhang to trailing RV on the next squared minute change."""
     _validate_benchmark(asset, source, bars)
     return _score(asset, source, bars, Estimator.YANG_ZHANG, yang_zhang_forecasts(bars)[:-1])
+
+
+_SUITE_CANDIDATES: tuple[tuple[Estimator, Callable[[Asset, Source, Sequence[MinuteOHLC]], Benchmark]], ...] = (
+    (Estimator.EWMA, benchmark),
+    (Estimator.BIPOWER, benchmark_bipower),
+    (Estimator.MINRV, benchmark_minrv),
+    (Estimator.MEDRV, benchmark_medrv),
+    (Estimator.PARKINSON, benchmark_parkinson),
+    (Estimator.GARMAN_KLASS, benchmark_garman_klass),
+    (Estimator.ROGERS_SATCHELL, benchmark_rogers_satchell),
+    (Estimator.YANG_ZHANG, benchmark_yang_zhang),
+    (Estimator.HOURLY_SEASONALITY, benchmark_hourly_seasonality),
+    (Estimator.PHASE_SEASONALITY, benchmark_phase_seasonality),
+)
+
+
+def benchmark_suite(asset: Asset, source: Source, bars: Sequence[MinuteOHLC]) -> BenchmarkSuite:
+    """Run every declared candidate on the same contiguous OHLC history."""
+    completed = tuple(bars)
+    if any(not isinstance(bar, MinuteOHLC) for bar in completed):
+        raise ValueError("suite requires completed MinuteOHLC bars")
+
+    declaration = (Estimator.TRAILING, *(estimator for estimator, _ in _SUITE_CANDIDATES))
+    return BenchmarkSuite(declaration, tuple(run(asset, source, completed) for _, run in _SUITE_CANDIDATES))
 
 
 def _validate_benchmark(asset: Asset, source: Source, closes: Sequence[MinuteClose]) -> None:
