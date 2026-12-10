@@ -179,7 +179,8 @@ try {
     params: { width: 390, height: 830, deviceScaleFactor: 1, mobile: false },
   })
   await until(() => execute(`
-    const axes = [...document.querySelectorAll('[role="dialog"] .recharts-yAxis')];
+    // Recharts renders tick labels in a separate SVG layer from the axes.
+    const axes = [...document.querySelectorAll('[role="dialog"] .recharts-yAxis-tick-labels')];
     return axes.length === 2 && axes.every(axis => {
       const bounds = axis.ownerSVGElement.getBoundingClientRect();
       const labels = [...axis.querySelectorAll("text")];
@@ -193,7 +194,9 @@ try {
 
   await json(`${session}/url`, "POST", { url: `${base}/data/archive` })
   const backfill = await until(() => execute(`
-    return document.querySelector('button[aria-label="Backfill hl-btc-1h"]:enabled');
+    const button = document.querySelector('button[aria-label="Backfill hl-btc-1h"]:enabled');
+    button?.scrollIntoView({ block: "center", inline: "center" });
+    return button;
   `), 15_000, "Archive did not show an available mock Backfill")
   await json(`${session}/element/${backfill[elementId]}/click`, "POST", {})
   const receiptLink = await until(() => execute(`
