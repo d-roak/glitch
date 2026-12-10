@@ -41,7 +41,7 @@ export function ArchiveTable({ feeds, jobs, pending, open, sync }: {
       const percent = job?.buckets_total ? Math.round(100 * job.buckets_done / job.buckets_total) : null
       return <div className="flex flex-col items-start gap-1">
         <StatusBadge state={feed.status}>{feed.status === "syncing" && percent !== null ? `Syncing ${percent}%` : undefined}</StatusBadge>
-        {feed.error && <div className="max-w-32 whitespace-normal text-xs text-red-300">{feed.error}</div>}
+        {feed.error && <div className="max-w-32 whitespace-normal text-xs text-danger-text">{feed.error}</div>}
       </div>
     } },
     { id: "sync", header: "Action", cell: ({ row: { original: { feed, status, enabled, sync_period_allowed } } }) => {

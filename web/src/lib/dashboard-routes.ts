@@ -1,5 +1,5 @@
 const legacy: Record<string, string> = {
-  "/": "/strategies",
+  "/index.html": "/",
   "/data": "/data/feeds",
   "/archive": "/data/archive",
   "/feeds": "/data/feeds",
@@ -18,6 +18,7 @@ const legacy: Record<string, string> = {
 }
 
 export function canonicalDashboardLocation(path: string, search: string) {
+  if (path.startsWith("//")) return "/strategies"
   const clean = path.replace(/\/$/, "") || "/"
   const old = clean.startsWith("/studies/") ? clean.slice("/studies".length) : clean
   const destination = (Object.hasOwn(legacy, old) ? legacy[old] : undefined)
@@ -27,7 +28,6 @@ export function canonicalDashboardLocation(path: string, search: string) {
   const [pathname, defaults] = destination.split("?")
   const params = new URLSearchParams(search)
   for (const [key, value] of new URLSearchParams(defaults)) params.set(key, value)
-  if (pathname.startsWith("//")) return "/strategies"
   return pathname + (params.size ? `?${params}` : "")
 }
 

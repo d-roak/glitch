@@ -4,7 +4,11 @@ const decimal = new Intl.NumberFormat("en-US", { maximumFractionDigits: 10 })
 export const number = (value: number | null | undefined) => value == null ? "—" : decimal.format(value)
 export const bps = (value: number | null | undefined) => value == null ? "—" : value.toFixed(2)
 export const time = (value: number) => new Date(value).toISOString().replace("T", " ").slice(0, 19) + " UTC"
-export const colors = ["#52d6be", "#f7ab69", "#a9a0ff", "#f88bb8", "#72c5fa", "#d0d977", "#ff8c84", "#a6db98", "#e7d4a0", "#ee94ec", "#b6cadd", "#cf9c84"]
+const chartColors = ["--chart-1", "--chart-2", "--chart-3", "--chart-4", "--chart-5", "--muted-foreground"]
+export const colors = [
+  ...chartColors.map(color => `var(${color})`),
+  ...chartColors.map(color => `color-mix(in srgb, var(${color}) 58%, white)`),
+]
 
 export const venueKinds: Record<VenueKind, string> = { clob: "Order book", amm: "AMM", pamm: "pAMM" }
 export const statusLabel = { ok: "Available", stale: "Stale", missing: "Missing", not_supported: "Not supported", insufficient_depth: "Insufficient depth" }

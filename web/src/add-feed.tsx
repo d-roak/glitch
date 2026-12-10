@@ -248,7 +248,7 @@ export function AddFeed({ connectors, create, testEndpoint }: {
               )}
             </>
           )}
-          {error && <p role="alert" className="text-sm text-red-300">{error}</p>}
+          {error && <p role="alert" className="text-sm text-danger-text">{error}</p>}
           {sample && <section aria-label="Parsed mock sample" className="min-w-0">
             <p role="status" className="text-sm">Parsed mock sample</p>
             <pre className="max-h-32 overflow-auto rounded-md border p-2 text-xs">{JSON.stringify(sample, null, 2)}</pre>

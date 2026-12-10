@@ -80,7 +80,7 @@ function FeedControls({ enabled, endpoint, canEditEndpoint, setEndpoint, setEnab
         <Button size="sm" variant="outline" disabled={busy} onClick={() => setConfirm(true)}>Remove feed</Button>
       </>}
     </div>
-    {error && <p role="alert" className="text-sm text-red-300">{error}</p>}
+    {error && <p role="alert" className="text-sm text-danger-text">{error}</p>}
   </div>
 }
 
@@ -122,7 +122,7 @@ function DatasetControls({ label, save, remove }: {
         <Button size="sm" variant="outline" disabled={busy} onClick={() => setConfirm(false)}>Cancel</Button>
       </> : <Button size="sm" variant="outline" disabled={busy} onClick={() => setConfirm(true)}>Remove from catalog</Button>}
     </div>
-    {error && <p role="alert" className="text-sm text-red-300">{error}</p>}
+    {error && <p role="alert" className="text-sm text-danger-text">{error}</p>}
   </div>
 }
 
@@ -163,7 +163,7 @@ export function FeedDetail({ id, detail, loading, error, close, setFollowing, se
         </SheetHeader>
         <div className="grid gap-5 px-4 pb-6">
           {loading && <Skeleton className="h-52 w-full" />}
-          {error && <p role="alert" className="text-red-300">{error}</p>}
+          {error && <p role="alert" className="text-danger-text">{error}</p>}
           {detail && (
             <>
               <div className="flex flex-wrap gap-2">{archive ? <StatusBadge state={archive.status} /> : detail.enabled === false ? "Disabled" : <StatusBadge state={detail.follow_state} />}</div>
@@ -172,7 +172,7 @@ export function FeedDetail({ id, detail, loading, error, close, setFollowing, se
                   onClick={() => void changeFollowing(!detail.following)}>
                   {detail.following ? "Stop following" : "Start following"}
                 </Button>
-                {followError && <p role="alert" className="text-sm text-red-300">{followError}</p>}
+                {followError && <p role="alert" className="text-sm text-danger-text">{followError}</p>}
               </>}
               {!archive && detail.builtin === false && <FeedControls key={detail.feed.id} enabled={detail.enabled !== false} endpoint={detail.feed.endpoint} canEditEndpoint={detail.jobs.length === 0} setEndpoint={setEndpoint} setEnabled={setEnabled} remove={remove} />}
               {archive ? <dl className="grid grid-cols-2 gap-3 text-sm">
@@ -185,7 +185,7 @@ export function FeedDetail({ id, detail, loading, error, close, setFollowing, se
                   <div><dt className="text-muted-foreground">Last data</dt><dd>{formatUtc(detail.last_bucket_end)}<br />{formatAge(detail.data_age_seconds)}</dd></div>
                   <div><dt className="text-muted-foreground">Source round trip</dt><dd>{formatLatency(detail.source_rtt_ms)}</dd></div>
                 </dl>
-                {detail.clock_skew && <p className="text-sm text-amber-300">Clock skew detected in the source evidence.</p>}
+                {detail.clock_skew && <p className="text-sm text-caution">Clock skew detected in the source evidence.</p>}
                 <Card>
                   <CardHeader><CardTitle>Freshness and ingest latency · 24h</CardTitle></CardHeader>
                   <CardContent>
