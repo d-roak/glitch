@@ -1456,8 +1456,12 @@ mod serving_tests {
         assert!(response.contains("constant_product"));
         let response = send("GET", trades, host, origin, &authorized)?;
         assert!(response.starts_with("HTTP/1.1 200"));
-        assert!(response.contains(""coverage":"sampled_blocks""));
-        assert!(response.contains(""price":"2500""));
+        let (_, body) = response
+            .split_once("\r\n\r\n")
+            .ok_or("missing response body")?;
+        let body: serde_json::Value = serde_json::from_str(body)?;
+        assert_eq!(body["coverage"], "sampled_blocks");
+        assert_eq!(body["trades"][0]["price"], "2500");
         for path in [book, trades] {
             assert!(send("POST", path, host, origin, &authorized)?.starts_with("HTTP/1.1 405"));
         }
