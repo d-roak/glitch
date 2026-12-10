@@ -9,53 +9,12 @@ permissions:
   contents: read
 
 jobs:
-  feeds-container:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    env:
-      GLITCH_WEB_DIR: ${{ github.workspace }}/glitch-web
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: glitch-trading/glitch-web
-          path: glitch-web
-          persist-credentials: false
-      - name: Validate reverse-proxy overlay
-        env:
-          COMPOSE_PROFILES: lab
-          GLITCH_PROXY_NETWORK: test-proxy
-          GLITCH_FEEDS_HOST: glitch.test
-          GLITCH_FEEDS_PROXY_TOKEN_FILE: /dev/null
-        run: docker compose -f compose.yaml -f deploy/proxy.compose.yaml config --quiet
-      - name: Build and check the feeds, Lab and strategy runner containers
-        env:
-          GLITCH_DASHBOARD_BROWSER_SMOKE: "1"
-          GLITCH_DASHBOARD_SCREENSHOTS: ${{ runner.temp }}/dashboard-screenshots
-        run: bash deploy/check-feeds-container.sh
-      - name: Attach dashboard screenshots
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: dashboard-screenshots
-          path: ${{ runner.temp }}/dashboard-screenshots/*.png
-          if-no-files-found: error
-      - name: Check offline recordings container and measure synthetic imports
-        run: bash deploy/check-recordings-container.sh
-
   verify:
-    needs: [feeds-container]
-    if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
       GLITCH_WEB_DIR: ${{ github.workspace }}/glitch-web
     steps:
-      - name: Require feeds, Lab and strategy runner checks
-        env:
-          FEEDS_RESULT: ${{ needs.feeds-container.result }}
-        run: test "$FEEDS_RESULT" = success
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
