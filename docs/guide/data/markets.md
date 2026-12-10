@@ -62,4 +62,12 @@ at the latest captured block when every block in the window is linked and
 has complete usable swap logs. An empty but fully covered window shows zero.
 Partial coverage shows **Missing**. The card ages with the ending block time.
 
-[Capture configuration](../../market-data-api.md#captured-eth-usdc-pool)
+To collect a batch from a public Ethereum RPC, use
+`glitch-feeds evm-amm-capture` with an operator-configured allowlist and
+1–16 consecutive block heights. Add `--secondary` to collect both pools
+at the same blocks. Load a successful capture into the feeds archive and
+restart feeds to see it in Markets. A single batch can populate quotes,
+depth and recent trades. Candles and 24-hour volume require the longer
+complete ranges described above.
+
+[Collector setup](../../market-data-api.md#collecting-a-bounded-pool-capture) · [Capture configuration](../../market-data-api.md#captured-eth-usdc-pool)
