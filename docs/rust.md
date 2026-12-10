@@ -9,7 +9,7 @@ toolchain. The Python research wheel uses PyO3 and maturin with the Python
 
 ## Dependency allowlist v1
 
-The [owner's decisions in #161](https://github.com/glitch-trading/glitch/issues/161)
+The [owner's decisions in #161](https://github.com/glitch-trading/glitch-core/issues/161)
 approve the following dependencies by role. Prefer the standard libraries and
 existing workspace crates. Record an owner decision in an issue before adding
 a dependency outside the allowlist or introducing a new dependency to a

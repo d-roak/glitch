@@ -3,7 +3,7 @@
 The loop uses glitch's archived data and paper accounting to try to falsify
 strategies. It uses `glitch-stats`, `glitch-lab`, `glitch-store`,
 `glitch-engine` and `glitch-py`. Python is for strategy testing under
-[ADR #161](https://github.com/glitch-trading/glitch/issues/161). The owner starts and
+[ADR #161](https://github.com/glitch-trading/glitch-core/issues/161). The owner starts and
 schedules runs after real data is available. Live eligibility stays `false`.
 
 | Role | Handoff |

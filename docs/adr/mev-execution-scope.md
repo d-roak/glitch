@@ -2,8 +2,8 @@
 
 **Status** Proposed for owner approval in the #755 pull request. The owner
 requested this scope on 2026-12-10 in
-[#754](https://github.com/glitch-trading/glitch/issues/754) and
-[#755](https://github.com/glitch-trading/glitch/issues/755). This ADR records the
+[#754](https://github.com/glitch-trading/glitch-core/issues/754) and
+[#755](https://github.com/glitch-trading/glitch-core/issues/755). This ADR records the
 architecture decision for review and grants no phase or live approval.
 
 ## Scope
@@ -73,7 +73,7 @@ ABI crates. Full-width inputs that exceed the chosen representation fail
 explicitly. A full-width dependency would require a separate allowlist decision.
 
 Use Foundry for isolated searcher contract compilation and fork testing in
-[#763](https://github.com/glitch-trading/glitch/issues/763), with versions and fork
+[#763](https://github.com/glitch-trading/glitch-core/issues/763), with versions and fork
 inputs pinned in that issue. This tooling decision adds no workspace dependency,
 CI install, contract, deployment or hosted service. Contract audit and any
 Phase C deployment authorization remain separate gates.

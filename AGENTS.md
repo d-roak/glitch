@@ -12,7 +12,7 @@ map, setup and verification commands, review flow, and change checklists.
 ## Workflow
 
 1. Preserve existing user changes.
-2. Open a GitHub issue in `glitch-trading/glitch` before a fix or feature. Record the failure and verification.
+2. Open a GitHub issue in `glitch-trading/glitch-core` before a fix or feature. Record the failure and verification.
 3. Write rejection and accounting regression tests before financial behavior changes.
 4. Review signing, orders, risk and credentials with the audit skill.
 5. Update regression tests and relevant golden fixtures in the same PR as Rust accounting or risk changes. Assign a new engine ID for an accounting behavior change.
@@ -22,7 +22,7 @@ Any behavior or interface change must update the matching page in `docs/guide/` 
 
 ### Direct-to-main exception
 
-For `glitch-trading/glitch`, direct commits and non-force pushes to `main` are permitted when the owner explicitly requests the respective action. Otherwise use a feature branch and pull request. This repository-specific exception overrides inherited branch-only guidance; verification, secret exclusion and the prohibition on force-pushing shared history still apply.
+For `glitch-trading/glitch-core`, direct commits and non-force pushes to `main` are permitted when the owner explicitly requests the respective action. Otherwise use a feature branch and pull request. This repository-specific exception overrides inherited branch-only guidance; verification, secret exclusion and the prohibition on force-pushing shared history still apply.
 
 ## Trading invariants
 

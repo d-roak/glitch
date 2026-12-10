@@ -28,4 +28,4 @@ assert.equal(samples.reduce((sum, item) => sum + item, 0) / samples.length, 4)
 
 This checks the mean for three mock observations. It gives no evidence about live markets.
 
-Run `pnpm --dir ../glitch-web docs:build` from this repository after installing the locked glitch-web dependencies. It reads the guide from `../glitch` or `GLITCH_CORE_DIR`. CI runs the same build with networking disabled. Publish the resulting static files with the dashboard bundle.
+Run `pnpm --dir ../glitch-web docs:build` from this repository after installing the locked glitch-web dependencies. It reads the guide from `../glitch-core` or `GLITCH_CORE_DIR`. CI runs the same build with networking disabled. Publish the resulting static files with the dashboard bundle.

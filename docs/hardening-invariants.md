@@ -44,7 +44,7 @@ no larger than the current position, strictly reduces absolute exposure and
 cannot flip its sign. All three applicability queries returned `sat` and
 the three negated conclusions returned `unsat`. These proofs model the
 checked subtraction in [the public quote guard](../crates/glitch-polymarket/src/lib.rs)
-and sign/size constraints in [the frozen risk guard](https://github.com/glitch-trading/glitch/blob/python-final/quant/risk.py).
+and sign/size constraints in [the frozen risk guard](https://github.com/glitch-trading/glitch-core/blob/python-final/quant/risk.py).
 They exclude stale snapshots at fill time, other fills and SDK conversion.
 
 ## Rules from AGENTS.md

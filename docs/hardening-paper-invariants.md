@@ -11,8 +11,8 @@ Two offline Rust reproductions identified boundary issues.
 
 | Invariant | Result |
 | --- | --- |
-| The fee reserve covers maker fragmentation. | **Counterexample under independent upward rounding.** The Z3 witness and Rust probe agree. One share priced at 0.50 USDC with rate 0.07 and exponent 1 reserves 0.01751 USDC in fees. Rounding three 0.01-share fills and one 0.97-share fill independently yields 0.01752 USDC. The aggregate book can report the same one share. [Issue #387](https://github.com/glitch-trading/glitch/issues/387) has the minimal repro. |
-| A buy on a flat paper account fits its declared total position cap. | **Counterexample.** `prepare_order` accepts a two-share buy with a declared total cap of one share. The test reaches the normal paper preparation API and uses no execution client. [Issue #388](https://github.com/glitch-trading/glitch/issues/388) has the minimal repro. |
+| The fee reserve covers maker fragmentation. | **Counterexample under independent upward rounding.** The Z3 witness and Rust probe agree. One share priced at 0.50 USDC with rate 0.07 and exponent 1 reserves 0.01751 USDC in fees. Rounding three 0.01-share fills and one 0.97-share fill independently yields 0.01752 USDC. The aggregate book can report the same one share. [Issue #387](https://github.com/glitch-trading/glitch-core/issues/387) has the minimal repro. |
+| A buy on a flat paper account fits its declared total position cap. | **Counterexample.** `prepare_order` accepts a two-share buy with a declared total cap of one share. The test reaches the normal paper preparation API and uses no execution client. [Issue #388](https://github.com/glitch-trading/glitch-core/issues/388) has the minimal repro. |
 
 The fragmentation witness models the repository's `fee_for` function
 applied separately to each fragment. Venue aggregation and actual

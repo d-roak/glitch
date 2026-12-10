@@ -12,7 +12,7 @@ tokens = []
 aliases = [{ value = "Coinbase Global, Inc.", source = "https://www.sec.gov/Archives/edgar/data/1679788/000167978826000015/coin-20251231.htm", checked = "2026-12-09" }]
 equity_identifier = { value = "COIN", source = "https://www.coinbase.com/about", checked = "2026-12-09" }
 notes = { value = "Operates a spot crypto exchange.", source = "https://www.coinbase.com/about", checked = "2026-12-09" }
-related_markets = [{ value = { pair = "BTC-USD", venue = "coinbase" }, source = "https://github.com/glitch-trading/glitch/blob/9a28b91de1d2c4cf5c914c474082e6648290a682/crates/glitch-feeds/src/markets.rs", checked = "2026-12-09" }]
+related_markets = [{ value = { pair = "BTC-USD", venue = "coinbase" }, source = "https://github.com/glitch-trading/glitch-core/blob/9a28b91de1d2c4cf5c914c474082e6648290a682/crates/glitch-feeds/src/markets.rs", checked = "2026-12-09" }]
 
 [[companies]]
 id = "binance"
@@ -24,7 +24,7 @@ website = { value = "https://www.binance.com/en/about", source = "https://www.bi
 tokens = [{ value = "BNB", source = "https://www.binance.com/en/research/projects/bnb", checked = "2026-12-09" }]
 aliases = []
 notes = { value = "Operates a digital asset exchange with spot markets.", source = "https://www.binance.com/en/about", checked = "2026-12-09" }
-related_markets = [{ value = { pair = "BTC-USD", venue = "binance" }, source = "https://github.com/glitch-trading/glitch/blob/9a28b91de1d2c4cf5c914c474082e6648290a682/crates/glitch-feeds/src/markets.rs", checked = "2026-12-09" }]
+related_markets = [{ value = { pair = "BTC-USD", venue = "binance" }, source = "https://github.com/glitch-trading/glitch-core/blob/9a28b91de1d2c4cf5c914c474082e6648290a682/crates/glitch-feeds/src/markets.rs", checked = "2026-12-09" }]
 
 [[companies]]
 id = "hyperliquid"
@@ -36,7 +36,7 @@ website = { value = "https://app.hyperliquid.xyz/", source = "https://hyperliqui
 tokens = [{ value = "HYPE", source = "https://hyperliquid.gitbook.io/hyperliquid-docs/hypercore/staking", checked = "2026-12-09" }]
 aliases = []
 notes = { value = "HyperCore runs onchain order books for perpetual and spot markets.", source = "https://hyperliquid.gitbook.io/hyperliquid-docs", checked = "2026-12-09" }
-related_markets = [{ value = { pair = "BTC-USD", venue = "hyperliquid" }, source = "https://github.com/glitch-trading/glitch/blob/9a28b91de1d2c4cf5c914c474082e6648290a682/crates/glitch-feeds/src/markets.rs", checked = "2026-12-09" }]
+related_markets = [{ value = { pair = "BTC-USD", venue = "hyperliquid" }, source = "https://github.com/glitch-trading/glitch-core/blob/9a28b91de1d2c4cf5c914c474082e6648290a682/crates/glitch-feeds/src/markets.rs", checked = "2026-12-09" }]
 
 [[companies]]
 id = "uniswap"

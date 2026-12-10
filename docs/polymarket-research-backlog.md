@@ -3,7 +3,7 @@
 These are unstarted ideas for the BTC, ETH and SOL up/down research programme.
 They have no trial results and carry `live_eligible: false`. Before work
 starts on any idea, open a separate data issue and obtain approval for its
-source, coverage and collection plan. See [the backlog issue](https://github.com/glitch-trading/glitch/issues/117).
+source, coverage and collection plan. See [the backlog issue](https://github.com/glitch-trading/glitch-core/issues/117).
 
 | Idea | Data needed | Why it is deferred |
 | --- | --- | --- |

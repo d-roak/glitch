@@ -1,8 +1,8 @@
 # Causal features and adaptive estimators
 
-Review draft for [issue #95](https://github.com/glitch-trading/glitch/issues/95).
+Review draft for [issue #95](https://github.com/glitch-trading/glitch-core/issues/95).
 The formulas below are candidate specifications awaiting the human review
-called for in the issue. [The purged validation in #264](https://github.com/glitch-trading/glitch/pull/264)
+called for in the issue. [The purged validation in #264](https://github.com/glitch-trading/glitch-core/pull/264)
 is already on main and governs split boundaries. Causal features and label
 availability need their own checks within each split.
 

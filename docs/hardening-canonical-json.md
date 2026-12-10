@@ -13,7 +13,7 @@ error precedence in each encoding mode. Existing Unicode ordering tests and
 frozen provenance digests exercise the serialized bytes.
 
 [Raw paired samples](hardening-baselines/offline-005-canonical-json.jsonl)
-use the [baseline harness](https://github.com/glitch-trading/glitch/pull/347).
+use the [baseline harness](https://github.com/glitch-trading/glitch-core/pull/347).
 Both release binaries ran pinned to logical CPU 0 with matching compiler
 and release flags. Each figure is the median of three alternating trials
 using per-invocation trial medians. All five output digests match the

@@ -112,7 +112,7 @@ Any deliberate arithmetic change needs a separate engine ID and declaration. Pre
 
 ## Proposed `glitch-num` API (#168)
 
-Keep the backend private and expose finite decimals, validated financial newtypes and integer tick/lot representations. Use explicit rounding in both the parity and new-engine APIs. Python bindings can exchange canonical strings. Only the relative-engine diagnostics adapter needs the CPython decimal-to-f64 result, behind the feature boundary in [#168](https://github.com/glitch-trading/glitch/issues/168).
+Keep the backend private and expose finite decimals, validated financial newtypes and integer tick/lot representations. Use explicit rounding in both the parity and new-engine APIs. Python bindings can exchange canonical strings. Only the relative-engine diagnostics adapter needs the CPython decimal-to-f64 result, behind the feature boundary in [#168](https://github.com/glitch-trading/glitch-core/issues/168).
 
 ```rust
 pub struct Dec { /* private fields */ }
