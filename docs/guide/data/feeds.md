@@ -37,6 +37,10 @@ Backfill retrieval can be much later than publication. **Source RTT** is
 request round-trip time from the latest usable fetch. Check for clock skew
 when retrieval or close times disagree with the collector clock.
 
+In the feed detail chart, dashed data age rises between recorded retrievals
+and drops when the collector observes a newer bucket. Dots show measured
+ingest latency at those retrievals.
+
 [Feed service reference](../../data-feeds.md#freshness-and-latency)
 
 To inspect captured Coinbase books and trades, use the

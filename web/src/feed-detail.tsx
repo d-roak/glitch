@@ -11,6 +11,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { formatPeriod } from "@/lib/feed-period"
 import type { DatasetDetail, FeedDetail as Detail } from "@/lib/feeds-api"
 import { formatAge, formatCoverage, formatLatency, formatUtc } from "@/lib/feed-format"
+import { freshnessPlot } from "@/lib/feed-history"
 import { StatusBadge } from "./dashboard-status"
 import { JobTable } from "./jobs-page"
 
@@ -203,9 +204,9 @@ export function FeedDetail({ id, detail, loading, error, close, openArchive, set
                   <CardContent>
                     {detail.history?.length ? (
                       <>
-                        <p className="mb-2 text-xs text-muted-foreground">Dots mark ingest latency (ms) when the fetch ledger first records a newer bucket. The dashed line shows its age in seconds at each sample. Times are UTC.</p>
+                        <p className="mb-2 text-xs text-muted-foreground">Dots mark recorded ingest latency (ms). Dashed data age (s) rises until a fetch records a newer bucket, then drops. Times are UTC.</p>
                         <ChartContainer config={chart} className="h-48 w-full">
-                          <LineChart accessibilityLayer data={detail.history}>
+                          <LineChart accessibilityLayer data={freshnessPlot(detail.history)}>
                             <CartesianGrid vertical={false} />
                             <XAxis dataKey="at_ms" type="number" domain={["dataMin", "dataMax"]} tickFormatter={ms => new Date(ms).toISOString().slice(11, 16)} />
                             <YAxis yAxisId="latency" width={36} />
