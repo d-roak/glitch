@@ -54,4 +54,9 @@ swap logs, the candle chart shows OHLC and WETH volume for fully covered UTC
 buckets with trades. Missing blocks, unknown logs or undecodable swaps leave
 the affected bucket empty. The candle's source time is the last swap's
 block time.
+The **24h volume** card shows total WETH exchanged in the 24 hours ending
+at the latest captured block when every block in the window is linked and
+has complete usable swap logs. An empty but fully covered window shows zero.
+Partial coverage shows **Missing**. The card ages with the ending block time.
+
 [Capture configuration](../../market-data-api.md#captured-eth-usdc-pool)

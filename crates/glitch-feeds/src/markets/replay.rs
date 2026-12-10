@@ -13,13 +13,16 @@ use super::{
 use crate::http::Response;
 
 mod candles;
+mod stats;
 mod trades;
 
 const PAIR: &str = "ETH-USDC";
 const VENUE: &str = "captured-pool";
 const CONTRACT: &str = "0xb4e16d0168e52d35cacd2c6185b44281ec28c9dc";
 const BASIS: &str = "block";
-const MAX_BYTES: u64 = 1024 * 1024;
+const MAX_BYTES: u64 = 8 * 1024 * 1024;
+const MAX_SNAPSHOTS: usize = 10_000;
+const CAPTURE_AGE: i64 = RETENTION + 60 * MINUTE;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -51,6 +54,7 @@ struct Observation {
 
 pub(crate) struct Replay {
     history: Vec<Observation>,
+    volume: stats::Volume,
 }
 
 impl Replay {
@@ -86,7 +90,7 @@ impl Replay {
             .read_to_end(&mut bytes)
             .map_err(|_| "cannot read market replay file")?;
         if bytes.len() as u64 > MAX_BYTES {
-            return Err("market replay exceeds 1 MiB".into());
+            return Err("market replay exceeds 8 MiB".into());
         }
         Self::parse(&bytes, now).map_err(|_| "invalid market replay capture".into())
     }
@@ -95,7 +99,7 @@ impl Replay {
         let capture: Capture = serde_json::from_slice(bytes)?;
         if capture.chain_id != 1
             || !capture.contract.eq_ignore_ascii_case(CONTRACT)
-            || !(1..=1440).contains(&capture.snapshots.len())
+            || !(1..=MAX_SNAPSHOTS).contains(&capture.snapshots.len())
         {
             return Err("invalid mainnet constant-product replay capture".into());
         }
@@ -106,7 +110,7 @@ impl Replay {
             let time = snapshot.block_timestamp_ms;
             if time <= 0
                 || time > now
-                || time < now.saturating_sub(RETENTION)
+                || time < now.saturating_sub(CAPTURE_AGE)
                 || time % 1000 != 0
                 || snapshot.block_number == 0
                 || !valid_hash(&snapshot.block_hash)
@@ -136,7 +140,15 @@ impl Replay {
                 trades,
             });
         }
-        Ok(Self { history })
+        if history
+            .last()
+            .is_some_and(|row| row.time < now.saturating_sub(RETENTION))
+        {
+            return Err("market replay newest block is outside retention".into());
+        }
+        let volume = stats::Volume::from_capture(&history)?;
+        history.retain(|row| row.time >= now.saturating_sub(RETENTION));
+        Ok(Self { history, volume })
     }
 
     pub(super) fn metadata() -> Value {
@@ -175,7 +187,9 @@ impl Replay {
                 };
                 candles::response(&self.history, interval, now)?
             }
-            "/api/markets/ETH-USDC/venues/captured-pool/stats" if query.is_empty() => unsupported(),
+            "/api/markets/ETH-USDC/venues/captured-pool/stats" if query.is_empty() => {
+                self.volume.response(now)
+            }
             "/api/markets/ETH-USDC/venues/captured-pool/trades" if query.is_empty() => {
                 trades::response(&self.history, now)
             }
@@ -262,6 +276,14 @@ impl Replay {
             }],
         }))
     }
+}
+
+fn is_linked(blocks: &[Observation]) -> bool {
+    blocks.windows(2).all(|pair| {
+        matches!(pair, [left, right]
+            if left.number.checked_add(1) == Some(right.number)
+                && right.parent_hash.as_deref() == Some(left.hash.as_str()))
+    })
 }
 
 fn valid_hash(value: &str) -> bool {
@@ -419,6 +441,94 @@ mod tests {
     const TRADES: &str = "/api/markets/ETH-USDC/venues/captured-pool/trades";
     const CANDLES: &str = "/api/markets/ETH-USDC/venues/captured-pool/candles";
 
+    const STATS: &str = "/api/markets/ETH-USDC/venues/captured-pool/stats";
+
+    #[test]
+    fn captured_volume_accepts_full_day_at_twelve_second_cadence() -> Result<()> {
+        let start = START - RETENTION;
+        let weth = 10u128.pow(18);
+        let mut rows = Vec::new();
+        for index in 0..=7_200 {
+            let block = 20 + index;
+            let time = start + i64::try_from(index)? * 12_000;
+            let swaps = match index {
+                0 => vec![log(0, [2_450_000_000, 0, 0, weth])],
+                1 => vec![log(0, [0, weth / 2, 1_200_000_000, 0])],
+                7_200 => vec![log(0, [2_450_000_000, 0, 0, weth])],
+                _ => vec![],
+            };
+            let mut row = with_swaps(block, time, swaps)?;
+            set_field(
+                &mut row,
+                "parent_hash",
+                json!(format!("0x{:064x}", block - 1)),
+            )?;
+            rows.push(row);
+        }
+        let root = tempfile::tempdir()?;
+        let name = "market-replay.json";
+        std::fs::write(root.path().join(name), serde_json::to_vec(&capture(rows))?)?;
+        let now = START + 3 * MINUTE;
+        let data = Replay::load(root.path(), OsStr::new(name), now)?;
+        let (_, stats) = data.route(STATS, "", START)?;
+        assert_eq!(stats.get("mock"), Some(&json!(false)));
+        assert_eq!(
+            stats.get("volume_24h"),
+            Some(&json!({
+                "status": "ok", "source_time_ms": START, "time_basis": "block",
+                "value": "1.500000000000000000", "unit": "WETH",
+            }))
+        );
+        assert_eq!(
+            stats.pointer("/funding/status"),
+            Some(&json!("not_supported"))
+        );
+        assert_eq!(
+            data.route(STATS, "", now)?.1.pointer("/volume_24h/status"),
+            Some(&json!("stale"))
+        );
+        assert_eq!(data.route(STATS, "window=1h", now)?.0, 400);
+        Ok(())
+    }
+
+    #[test]
+    fn captured_volume_distinguishes_complete_zero_from_missing_coverage() -> Result<()> {
+        let mut end = with_swaps(21, START, vec![])?;
+        set_field(&mut end, "parent_hash", json!(format!("0x{:064x}", 20)))?;
+        let check = |rows, status| -> Result<()> {
+            let data = Replay::parse(&serde_json::to_vec(&capture(rows))?, START)?;
+            let (_, result) = data.route(STATS, "", START)?;
+            let expected = if status == "ok" {
+                json!({"status": "ok", "value": "0", "unit": "WETH",
+                    "source_time_ms": START, "time_basis": "block"})
+            } else {
+                json!({"status": status})
+            };
+            assert_eq!(result.get("volume_24h"), Some(&expected));
+            Ok(())
+        };
+        let anchor = snapshot(20, START - RETENTION - 12_000, 2_500_000_000_000);
+        check(vec![anchor.clone(), end.clone()], "ok")?;
+        check(vec![end.clone()], "missing")?;
+        let mut bad_parent = end.clone();
+        set_field(
+            &mut bad_parent,
+            "parent_hash",
+            json!(format!("0x{:064x}", 19)),
+        )?;
+        check(vec![anchor.clone(), bad_parent], "missing")?;
+        let mut missing_block = end.clone();
+        set_field(&mut missing_block, "block_number", json!(22))?;
+        check(vec![anchor.clone(), missing_block], "missing")?;
+        let mut unknown_logs = end.clone();
+        set_field(&mut unknown_logs, "swap_logs", Value::Null)?;
+        let sampled_anchor = with_swaps(20, START - RETENTION, vec![])?;
+        check(vec![sampled_anchor, unknown_logs], "missing")?;
+        set_field(&mut end, "swap_logs", json!([log(0, [1, 1, 1, 1])]))?;
+        check(vec![anchor, end], "missing")?;
+        Ok(())
+    }
+
     fn log(index: u64, amounts: [u128; 4]) -> Value {
         let [a, b, c, d] = amounts;
         json!({"log_index": index, "data": format!("0x{a:064x}{b:064x}{c:064x}{d:064x}")})
@@ -426,12 +536,17 @@ mod tests {
 
     fn with_swaps(block: u64, time: i64, logs: Vec<Value>) -> Result<Value> {
         let mut row = snapshot(block, time, 2_500_000_000_000);
+        set_field(&mut row, "swap_logs", json!(logs))?;
+        Ok(row)
+    }
+
+    fn set_field(row: &mut Value, key: &str, value: Value) -> Result<()> {
         drop(
             row.as_object_mut()
                 .ok_or("missing snapshot object")?
-                .insert("swap_logs".into(), json!(logs)),
+                .insert(key.into(), value),
         );
-        Ok(row)
+        Ok(())
     }
 
     fn candle_capture() -> Result<Vec<Value>> {
@@ -455,7 +570,7 @@ mod tests {
             snapshot(24, START + 5 * MINUTE, 2_500_000_000_000),
         ];
         for (index, row) in (20_u64..).zip(rows.iter_mut().skip(1)) {
-            row["parent_hash"] = json!(format!("0x{index:064x}"));
+            set_field(row, "parent_hash", json!(format!("0x{index:064x}")))?;
         }
         Ok(rows)
     }
@@ -661,7 +776,7 @@ mod tests {
             wrong_pool,
             capture(vec![row(), row()]),
             capture(vec![
-                snapshot(1, START - RETENTION - 1000, 2_500_000_000_000),
+                snapshot(1, START - CAPTURE_AGE - 1000, 2_500_000_000_000),
                 row(),
             ]),
             capture(vec![snapshot(21, START + 12_000, 1)]),

@@ -1449,6 +1449,7 @@ mod serving_tests {
         let book = "/api/markets/ETH-USDC/venues/captured-pool/book";
         let trades = "/api/markets/ETH-USDC/venues/captured-pool/trades";
         let candles = "/api/markets/ETH-USDC/venues/captured-pool/candles?interval=5m";
+        let stats = "/api/markets/ETH-USDC/venues/captured-pool/stats";
         let host = "feeds.example.net";
         let origin = "https://feeds.example.net";
         let authorized = format!("\r\nX-Glitch-Proxy-Token: {token}");
@@ -1457,7 +1458,7 @@ mod serving_tests {
             ("other.example.net", origin, authorized.as_str()),
             (host, "https://other.example.net", authorized.as_str()),
         ] {
-            for path in [book, trades, candles] {
+            for path in [book, trades, candles, stats] {
                 assert!(send("GET", path, host, origin, suffix)?.starts_with("HTTP/1.1 403"));
             }
         }
@@ -1481,7 +1482,10 @@ mod serving_tests {
         let response = send("GET", candles, host, origin, &authorized)?;
         assert!(response.starts_with("HTTP/1.1 200"));
         assert!(response.contains("not_supported"));
-        for path in [book, trades, candles] {
+        let response = send("GET", stats, host, origin, &authorized)?;
+        assert!(response.starts_with("HTTP/1.1 200"));
+        assert!(response.contains("not_supported"));
+        for path in [book, trades, candles, stats] {
             assert!(send("POST", path, host, origin, &authorized)?.starts_with("HTTP/1.1 405"));
         }
         Ok(())
