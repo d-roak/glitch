@@ -2,6 +2,12 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import { canonicalDashboardLocation, containerRoute } from "../src/lib/dashboard-routes.ts"
 
+test("the landing route stays separate from direct dashboard links", () => {
+  assert.equal(canonicalDashboardLocation("/", ""), "/")
+  assert.equal(canonicalDashboardLocation("/index.html", "?source=local"), "/?source=local")
+  assert.equal(canonicalDashboardLocation("/strategies", ""), "/strategies")
+})
+
 test("legacy links open their new navigation context", () => {
   for (const [old, target] of [
     ["/studies/run/42/", "/strategies/lab/42"],

@@ -1,7 +1,8 @@
 import { Badge } from "@/components/ui/badge"
 
 export function Evidence({ value }: { value: string }) {
-  return <Badge variant={value.startsWith("STALE") || value === "QUARANTINED" || value.startsWith("CONTAMINATED") ? "destructive" : "outline"}>{value}</Badge>
+  const accent = value.startsWith("EXPLORATORY") ? "text-caution" : value.startsWith("PROSPECTIVE") ? "text-info" : undefined
+  return <Badge className={accent} variant={value.startsWith("STALE") || value === "QUARANTINED" || value.startsWith("CONTAMINATED") ? "destructive" : "outline"}>{value}</Badge>
 }
 
 export function JsonBlock({ text }: { text: string }) {

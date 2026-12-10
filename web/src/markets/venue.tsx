@@ -154,8 +154,8 @@ function OrderBook({ book, base }: { book: Book; base: string }) {
   const max = Math.max(shownBids.at(-1)?.cumulative ?? 0, shownAsks.at(-1)?.cumulative ?? 0)
   function rows(levels: typeof bids, side: "bid" | "ask") {
     return levels.map(level => <TableRow key={level.price} className="font-mono text-xs"
-      style={{ backgroundImage: `linear-gradient(to left, ${side === "bid" ? "#52d6be22" : "#fb818a22"} ${level.cumulative / max * 100}%, transparent 0)` }}>
-      <TableCell className={side === "bid" ? "text-[#52d6be]" : "text-[#fb818a]"}>{number(level.price)}</TableCell>
+      style={{ backgroundImage: `linear-gradient(to left, ${side === "bid" ? "color-mix(in srgb, var(--primary) 14%, transparent)" : "color-mix(in srgb, var(--destructive) 14%, transparent)"} ${level.cumulative / max * 100}%, transparent 0)` }}>
+      <TableCell className={side === "bid" ? "text-positive" : "text-danger-text"}>{number(level.price)}</TableCell>
       <TableCell className="text-right">{number(level.size)}</TableCell><TableCell className="text-right">{number(level.cumulative)}</TableCell>
     </TableRow>)
   }
@@ -174,8 +174,8 @@ function OrderBook({ book, base }: { book: Book; base: string }) {
       </TableBody>
     </Table>}
     <p className="flex justify-between text-xs text-muted-foreground"><span>Bid / ask size</span><span>{`${(bidShare * 100).toFixed(1)}% / ${((1 - bidShare) * 100).toFixed(1)}%`}</span></p>
-    <div className="h-1 overflow-hidden rounded-full bg-[#fb818a]/60" aria-hidden>
-      <div className="h-full bg-[#52d6be]" style={{ width: `${bidShare * 100}%` }} />
+    <div className="h-1 overflow-hidden rounded-full bg-destructive/60" aria-hidden>
+      <div className="h-full bg-positive" style={{ width: `${bidShare * 100}%` }} />
     </div>
   </div>
 }

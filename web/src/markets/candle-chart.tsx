@@ -7,8 +7,6 @@ import type { Candle, Interval } from "./api"
 import { number, rollingAverage, time } from "./model"
 
 const intervalMs: Record<Interval, number> = { "5m": 300000, "15m": 900000, "1h": 3600000, "4h": 14400000 }
-const up = "#52d6be"
-const down = "#fb818a"
 const chartTime = (ms: number) => Math.floor(ms / 1000) as UTCTimestamp
 
 export default function CandleChart({ candles, interval, averages }: {
@@ -17,7 +15,7 @@ export default function CandleChart({ candles, interval, averages }: {
   const container = useRef<HTMLDivElement>(null)
   const chartRef = useRef<{
     chart: IChartApi; price: ISeriesApi<"Candlestick">; volume: ISeriesApi<"Histogram">;
-    averages: ISeriesApi<"Line">[]; fitted: boolean
+    averages: ISeriesApi<"Line">[]; fitted: boolean; up: string; down: string
   }>(null)
   const [picked, setPicked] = useState<number>()
   const sorted = useMemo(() => [...new Map(candles.map(item => [chartTime(item.open_time_ms), item])).values()]
@@ -26,12 +24,17 @@ export default function CandleChart({ candles, interval, averages }: {
 
   useEffect(() => {
     if (!container.current) return
+    const palette = getComputedStyle(container.current)
+    const color = (token: string) => palette.getPropertyValue(token).trim()
+    const up = color("--primary")
+    const down = color("--destructive")
+    const border = color("--border")
     const chart = createChart(container.current, {
       autoSize: true,
-      layout: { background: { type: ColorType.Solid, color: "#171717" }, textColor: "#b5b5b5", attributionLogo: true },
-      grid: { vertLines: { color: "#272727" }, horzLines: { color: "#272727" } },
-      timeScale: { timeVisible: true, secondsVisible: false, borderColor: "#444" },
-      rightPriceScale: { borderColor: "#444", scaleMargins: { top: 0.1, bottom: 0.27 } },
+      layout: { background: { type: ColorType.Solid, color: color("--card") }, textColor: color("--muted-foreground"), fontFamily: palette.fontFamily, attributionLogo: true },
+      grid: { vertLines: { color: border }, horzLines: { color: border } },
+      timeScale: { timeVisible: true, secondsVisible: false, borderColor: border },
+      rightPriceScale: { borderColor: border, scaleMargins: { top: 0.1, bottom: 0.27 } },
     })
     const price = chart.addSeries(CandlestickSeries, {
       upColor: up, downColor: down, borderVisible: false, wickUpColor: up, wickDownColor: down,
@@ -40,11 +43,11 @@ export default function CandleChart({ candles, interval, averages }: {
       priceScaleId: "", priceFormat: { type: "volume" }, lastValueVisible: false, priceLineVisible: false,
     })
     volume.priceScale().applyOptions({ scaleMargins: { top: 0.77, bottom: 0 } })
-    const averages = ["#f7ab69", "#a9a0ff"].map(color =>
-      chart.addSeries(LineSeries, { color, lineWidth: 1, lastValueVisible: false, priceLineVisible: false }))
+    const averages = ["--chart-2", "--chart-3"].map(token =>
+      chart.addSeries(LineSeries, { color: color(token), lineWidth: 1, lastValueVisible: false, priceLineVisible: false }))
     chart.subscribeCrosshairMove((event: MouseEventParams<Time>) =>
       setPicked(typeof event.time === "number" ? event.time : undefined))
-    chartRef.current = { chart, price, volume, averages, fitted: false }
+    chartRef.current = { chart, price, volume, averages, fitted: false, up, down }
     return () => { chartRef.current = null; chart.remove() }
   }, [])
 
@@ -54,7 +57,7 @@ export default function CandleChart({ candles, interval, averages }: {
     state.price.setData(sorted.map(candle => ({ time: chartTime(candle.open_time_ms), ...candle })))
     state.volume.setData(sorted.map(candle => ({
       time: chartTime(candle.open_time_ms),
-      ...(candle.volume === null ? {} : { value: candle.volume, color: candle.close >= candle.open ? up : down }),
+      ...(candle.volume === null ? {} : { value: candle.volume, color: candle.close >= candle.open ? state.up : state.down }),
     })))
     state.averages.forEach((series, index) => {
       series.applyOptions({ visible: averages })
@@ -75,7 +78,7 @@ export default function CandleChart({ candles, interval, averages }: {
       <span>Volume {number(displayed.volume)}</span><span>Source {time(displayed.source_time_ms)}</span>
     </div>}
     <div className="h-[335px] w-full sm:h-[480px]" ref={container} aria-label="Candlestick and volume chart" />
-    {averages && <p className="text-xs text-muted-foreground"><span className="text-[#f7ab69]">SMA 10</span> · <span className="text-[#a9a0ff]">SMA 30</span></p>}
+    {averages && <p className="text-xs text-muted-foreground"><span className="text-chart-2">SMA 10</span> · <span className="text-chart-3">SMA 30</span></p>}
     <p className="text-xs text-muted-foreground">
       TradingView Lightweight Charts™ · Copyright © 2025 <a className="underline underline-offset-2" href="https://www.tradingview.com/" target="_blank" rel="noreferrer">TradingView, Inc.</a> · <a className="underline underline-offset-2" href="/tradingview-license.txt">Apache-2.0</a>
     </p>

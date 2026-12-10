@@ -32,7 +32,7 @@ export function FeedsPage({ feeds, open, addFeed, mock }: {
       <>
         <div className="text-xs">{formatUtc(feed.last_bucket_end).split(/ (?=\d{2}:)/).map(part => <div key={part}>{part}</div>)}</div>
         {feed.data_age_seconds !== null && <div className="text-xs text-muted-foreground">{formatAge(feed.data_age_seconds)}</div>}
-        {feed.clock_skew && <span className="text-xs text-amber-300">Clock skew detected</span>}
+        {feed.clock_skew && <span className="text-xs text-caution">Clock skew detected</span>}
       </>
     ) },
     { id: "latency", header: "Latency", cell: ({ row: { original: feed } }) => (

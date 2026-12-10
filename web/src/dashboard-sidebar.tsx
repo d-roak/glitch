@@ -60,7 +60,9 @@ export function DashboardSidebar({ active, navigate }: {
 
   return <Sidebar>
     <SidebarHeader className="flex-row items-center gap-2 px-4 py-4 font-semibold">
-      <Activity className="size-4" aria-hidden="true" /> Glitch
+      <a className="inline-flex items-center gap-2 text-primary hover:underline" href="/">
+        <Activity className="size-4" aria-hidden="true" /> Glitch
+      </a>
     </SidebarHeader>
     <SidebarContent>
       <SidebarGroup>

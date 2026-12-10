@@ -68,7 +68,7 @@ Use typed Python signatures and small dataclasses. Co-locate Python tests as `*_
 
 ## Scope boundaries
 
-No public webapp, customer auth, billing, waitlist, visual strategy graph or generic multi-venue router. Polymarket crypto up/down execution is the explicit exception added by the owner, not permission to restore the retired product.
+A static public landing page is allowed. No other public webapp, customer auth, billing, waitlist, visual strategy graph or generic multi-venue router. The landing page has no order submission, wallet access, signing or outbound calls. Polymarket crypto up/down execution is the explicit exception added by the owner, not permission to restore the retired product.
 
 Solana memecoin research uses read-only public data and offline paper simulation. It has no execution, wallet access, keys, signing, swap or transaction building, or RPC write methods. Build only on `glitch-collect`, `glitch-data`, `glitch-num`, `glitch-engine`, `glitch-risk`, `glitch-store`, `glitch-lab`, and `glitch-py`. Exclude external bots, trading frameworks, signal providers, copied strategy code, and new third-party trading SDKs. Use Rust for core code and Python for strategy testing under ADR #161. Live execution requires a separate owner decision and audit.
 
