@@ -181,6 +181,9 @@ fn request_with(
     match result {
         Ok(FeedReply::Updated(bytes, _)) => Ok(bytes),
         Err(CollectError::RateLimited) => Err("REST endpoint rate limited".into()),
+        Err(CollectError::GeoBlocked) => {
+            Err("REST endpoint blocked by geographic restriction".into())
+        }
         Err(CollectError::ResponseTooLarge) => Err("REST response exceeds 512 KiB".into()),
         Err(CollectError::HttpStatus(code)) => Err(format!("REST endpoint HTTP {code}").into()),
         _ => Err("REST endpoint request failed or was refused".into()),

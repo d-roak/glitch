@@ -98,8 +98,10 @@ of configuration and makes one GET for the first UTC candle window, starting
 at offset zero for an offset-paginated mapping. The shared feed transport uses
 public IPv4 DNS answers directly, disables proxies, redirects and retries,
 and limits connection time to 3 seconds, HTTP time to 8 seconds, and the
-response to 512 KiB. An HTTP 429 stops the command and applies a shared
-cooldown.
+response to 512 KiB. Pacing writes the local cache file
+`~/.cache/glitch/publisher-feed-rate-limit.json`. An HTTP 429 stops the command
+and applies a shared cooldown. An HTTP 451 stops the command with a geographic
+restriction error.
 
 The output contains one normalized candle under `rows` and `"mock": false`.
 An empty, extra or invalid candle fails the dry run. The command does not
@@ -115,13 +117,15 @@ glitch-feeds collect-rest-window --public 72 < feed.json
 This operator command uses the same feed definition and transport, starting
 at the configured UTC date. Request 1 to 750 consecutive candles. Offset
 pagination uses pages of up to 50 and a budget of 16 GETs, including any
-empty terminal page. A failed request, including HTTP 429, stops collection.
+empty terminal page. A failed request, including HTTP 429 or 451, stops
+collection.
 The command writes normalized JSON to stdout only after validating the full
 window. Missing, duplicate, out-of-order, or extra candles fail collection.
 
-Public collection rejects auth references. It does not write to the feed
-registry or archive. Dashboard public testing and managed collection remain
-disabled.
+Like `test-rest-endpoint`, this explicit operator command bypasses the
+registry's `mock_only` flag. Public collection rejects auth references and
+never writes to the feed registry or archive. Both commands use the same local
+pacing cache. Dashboard public testing and managed collection remain disabled.
 
 ## Import a Bitget v3 public session
 
