@@ -52,17 +52,28 @@ export function limitPlot(points: (readonly [number, number] | null)[], buckets 
   const result: typeof points = []
   const stride = Math.ceil(points.length / buckets)
   for (let start = 0; start < points.length; start += stride) {
-    let min = start, max = start
     const end = Math.min(points.length, start + stride)
+    type Extreme = [index: number, point: NonNullable<typeof points[number]>]
+    let min: Extreme | undefined
+    let max: Extreme | undefined
+    function flush() {
+      if (!min || !max) return
+      if (min[0] === max[0]) result.push(min[1])
+      else if (min[0] < max[0]) result.push(min[1], max[1])
+      else result.push(max[1], min[1])
+      min = max = undefined
+    }
     for (let i = start; i < end; i++) {
       const point = points[i]
-      if (!point) { min = -1; break }
-      if (point[1] < points[min]![1]) min = i
-      if (point[1] > points[max]![1]) max = i
+      if (!point) {
+        flush()
+        if (result.at(-1) !== null) result.push(null)
+      } else {
+        if (!min || point[1] < min[1][1]) min = [i, point]
+        if (!max || point[1] > max[1][1]) max = [i, point]
+      }
     }
-    if (min === -1) result.push(null)
-    else if (min === max) result.push(points[min])
-    else result.push(points[Math.min(min, max)], points[Math.max(min, max)])
+    flush()
   }
   return result
 }

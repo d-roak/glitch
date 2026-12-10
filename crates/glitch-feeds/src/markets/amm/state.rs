@@ -133,10 +133,19 @@ fn call(
 }
 
 pub(super) fn reserves(usdc: u64) -> Result<(BigUint, BigUint)> {
-    let [counter, base, timestamp]: [_; 3] =
-        call(&mut |request| mock_rpc(request, usdc), RESERVES, 3)?
-            .try_into()
-            .map_err(|_| "invalid reserves reply")?;
+    let reply = evm_quotes::read(
+        &mut |request| mock_rpc(request, usdc),
+        Read::Call,
+        json!([{"to": POOL, "data": RESERVES}, BLOCK]),
+    )
+    .map_err(|error| format!("pool RPC: {error:?}"))?;
+    decode_reserves(reply.as_str().ok_or("expected eth_call hex result")?)
+}
+
+pub(in crate::markets) fn decode_reserves(data: &str) -> Result<(BigUint, BigUint)> {
+    let [counter, base, timestamp]: [_; 3] = words(data, 3)?
+        .try_into()
+        .map_err(|_| "invalid reserves reply")?;
     if !(1..=112).contains(&base.bits())
         || !(1..=112).contains(&counter.bits())
         || timestamp.bits() > 32

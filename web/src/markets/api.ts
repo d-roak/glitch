@@ -44,9 +44,10 @@ export type Quote = { sample_time_ms: number; source_time_ms: number | null; bid
 type VenueQuotes = { venue: string; fee_label: string; samples: Quote[] }
 type Ranking = { venue: string; source_time_ms: number; bid_bps: number; ask_bps: number; spread_bps: number }
 type Reference = { price: number; venue: string; source_time_ms: number; status: Status }
-export type Quotes = { reference: Reference; venues: VenueQuotes[]; ranking: Ranking[] }
+export type Quotes = { captured: boolean; reference: Reference; venues: VenueQuotes[]; ranking: Ranking[] }
 export type DepthPoint = { offset_bps: number; cumulative_size: number }
 export type Depth = {
+  captured: boolean
   reference: Reference
   venues: {
     venue: string
@@ -102,7 +103,7 @@ function id(value: unknown): string {
 }
 
 function decimal(value: unknown): number {
-  if (typeof value !== "string" || !/^-?\d+(?:\.\d+)?$/.test(value)) invalid()
+  if (typeof value !== "string" || !/^-?\d+(?:\.\d+)?(?:[Ee][+-]?\d+)?$/.test(value)) invalid()
   const number = Number(value)
   return Number.isFinite(number) ? number : invalid()
 }
@@ -231,6 +232,7 @@ function quoteSide(value: unknown): QuoteSide {
 }
 
 export const readQuotes = reader<Quotes>(value => ({
+  captured: value.captured === true,
   reference: reference(value.reference_mid),
   venues: list(value.venues, row => {
     const fee = object(row.fee)
@@ -254,6 +256,7 @@ function depthPoint(row: Record<string, unknown>): DepthPoint {
 }
 
 export const readDepth = reader<Depth>(value => ({
+  captured: value.captured === true,
   reference: reference(value.reference_mid),
   venues: list(value.venues, row => ({
     venue: id(row.venue), status: status(row.status), source_time_ms: sourceTime(row.source_time_ms),

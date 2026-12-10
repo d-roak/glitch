@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { getCatalog, marketEndpoint, marketRoute, parseCandles, readBook, readLadder, readQuotes } from "../src/markets/api.ts"
+import { getCatalog, marketEndpoint, marketRoute, parseCandles, readBook, readDepth, readLadder, readQuotes } from "../src/markets/api.ts"
 import { groupBook, latestQuote, limitPlot, rollingAverage } from "../src/markets/model.ts"
 
 test("market direct links are bounded to catalog, pair and optional venue", () => {
@@ -75,7 +75,7 @@ test("quotes retain independent side states and the server's bps ranking", async
   assert.equal(result.data?.venues[1].fee_label, "Mock pool fee · 30 bps")
   assert.equal(result.data?.venues[2].samples[0].source_time_ms, null)
   assert.equal(result.data?.venues[2].samples[0].ask.status, "not_supported")
-  assert.deepEqual(limitPlot([[0, 1], [1, 9], [2, 3], null, [4, 8], [5, 1]], 2), [[0, 1], [1, 9], null])
+  assert.deepEqual(limitPlot([[0, 1], [1, 9], [2, 3], null, [4, 8], [5, 1]], 2), [[0, 1], [1, 9], null, [4, 8], [5, 1]])
 })
 
 test("pool ladders retain one-sided block observations and failed exact inputs", async t => {
@@ -130,4 +130,28 @@ test("catalog accepts explicit classes and rejects unknown classes", async t => 
   assert.equal(pair.class, "rwa")
   assert.deepEqual(pair.venues[0].archives, ["hl-xyz-gold-1h"])
   await assert.rejects(read, /Invalid market data response/)
+})
+
+test("captured depth retains stale evidence and decimal reserves below display precision", async t => {
+  const blockTime = 1735689600000
+  const responses = [
+    {
+      mock: false, captured: true,
+      reference_mid: { price: "2.6E+3", venue: "captured-pool", source_time_ms: blockTime, status: "stale" },
+      venues: [{ venue: "captured-pool", status: "stale", source_time_ms: blockTime,
+        bids: [{ offset_bps: "-1E-7", cumulative_size: "0.01" }], asks: [] }],
+    },
+    {
+      mock: false, status: "stale", source_time_ms: blockTime, block: "0x14",
+      curve: "constant_product", base_reserve: "1E-18", quote_reserve: "0.000001", quotes: [],
+    },
+  ]
+  t.mock.method(globalThis, "fetch", async () => Response.json(responses.shift()))
+  const signal = new AbortController().signal
+  const depth = await readDepth("/api/markets/ETH-USDC/depth", signal)
+  assert.equal(depth.data?.captured, true)
+  assert.equal(depth.data?.reference.status, "stale")
+  assert.equal(depth.data?.venues[0].bids[0].offset_bps, -1e-7)
+  const ladder = await readLadder("/api/markets/ETH-USDC/venues/captured-pool/book", signal)
+  assert.equal(ladder.data?.reserves?.base, 1e-18)
 })

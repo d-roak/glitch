@@ -69,6 +69,7 @@ function QuoteChart({ pair, data, visible, stale, navigate }: {
   const tightest = ranked.filter(row => row.entry).length > 1 ? ranked[0]?.entry?.spread_bps : undefined
   return <div className="grid min-w-0 gap-4 2xl:grid-cols-[minmax(0,3fr)_minmax(360px,2fr)]">
     <div className="min-w-0 space-y-2">
+      {data.captured && <p className="text-xs text-muted-foreground">Window ending at the newest captured block.</p>}
       <LinePlot label={`Bid and ask quotes in ${pair.quote}`} lines={lines}
         xLabel={value => time(value).slice(11, 16)} yLabel={value => new Intl.NumberFormat("en-US", { maximumFractionDigits: 6 }).format(value)} />
       <p className="text-xs text-muted-foreground">UTC · Price ({pair.quote}) · solid ask · dashed bid</p>
@@ -81,7 +82,7 @@ function QuoteChart({ pair, data, visible, stale, navigate }: {
         const source = entry?.source_time_ms ?? quote?.source_time_ms
         const bidStatus = statusLabel[quote?.bid.status ?? "missing"]
         const askStatus = statusLabel[quote?.ask.status ?? "missing"]
-        const freshness = stale ? "Stale" : bidStatus === askStatus ? bidStatus : `Bid ${bidStatus} · ask ${askStatus}`
+        const freshness = stale || (data.captured && data.reference.status === "stale") ? "Stale" : bidStatus === askStatus ? bidStatus : `Bid ${bidStatus} · ask ${askStatus}`
         return <TableRow key={id}>
           <TableCell>
             <div className="flex items-center gap-1">

@@ -38,3 +38,12 @@ those same levels. A size of 2 exceeds the displayed size, so the model
 reports insufficient depth with 1.5 units available. This example checks quote arithmetic.
 
 [Market data API](../../market-data-api.md) · [Correctness limits](correctness.md)
+
+## Captured pool reserves
+
+When the operator loads an Ethereum WETH/USDC reserve capture, choose
+**ETH-USDC → Captured WETH/USDC pool** for the block, reserves and quote
+ladder. The pair view shows the captured quote window and depth at the
+newest block. Missing minutes appear as gaps. Old blocks remain visible
+with a stale label and have no current rank. The capture currently
+supplies one pool. [Capture configuration](../../market-data-api.md#captured-eth-usdc-pool)

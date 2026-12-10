@@ -1,4 +1,4 @@
-use std::{cmp::Ordering, collections::BTreeMap};
+use std::{cmp::Ordering, collections::BTreeMap, path::Path};
 
 use glitch_num::{Dec, RoundingMode};
 use serde::{Deserialize, Serialize};
@@ -16,6 +16,7 @@ mod coinbase_stats;
 mod live;
 mod pamm;
 pub(crate) mod recordings;
+mod replay;
 mod wire;
 
 const MINUTE: i64 = 60_000;
@@ -66,39 +67,96 @@ pub(crate) fn company_market(pair: &str, venue: &str) -> bool {
     pair == "BTC-USD" && VENUES.iter().any(|entry| entry.id() == venue)
 }
 
-/// Mock configuration is read once before the server starts.
+/// Market sources are configured before the server starts.
 pub(crate) enum MarketData {
     Mock(Box<MockMarkets>),
-    Live(live::LiveMarkets),
+    Real {
+        spot: Option<live::LiveMarkets>,
+        replay: Option<replay::Replay>,
+    },
 }
 
 impl MarketData {
-    pub(crate) fn from_env(mock: bool) -> Result<Option<Self>> {
+    pub(crate) fn from_env(mock: bool, root: &Path) -> Result<Option<Self>> {
+        let capture = std::env::var_os("GLITCH_MARKET_REPLAY_FILE").filter(|name| !name.is_empty());
+        if mock {
+            if capture.is_some() {
+                return Err("market replay requires real feeds mode".into());
+            }
+            return MockMarkets::from_env().map(|markets| Some(Self::Mock(Box::new(markets))));
+        }
+        let replay = capture
+            .map(|name| replay::Replay::load(root, &name, crate::http::now_ms()?))
+            .transpose()?;
         let live_fee =
             std::env::var("GLITCH_MARKET_COINBASE_TAKER_BPS").or_else(|failure| match failure {
                 std::env::VarError::NotPresent => Ok(String::new()),
                 other => Err(other),
             })?;
-        match (mock, live_fee.is_empty()) {
-            (true, _) => MockMarkets::from_env().map(|markets| Some(Self::Mock(Box::new(markets)))),
-            (false, true) => Ok(None),
-            (false, false) => {
-                let pairs =
-                    std::env::var("GLITCH_MARKET_SPOT_PAIRS").or_else(|failure| match failure {
-                        std::env::VarError::NotPresent => Ok("BTC-USD".into()),
-                        other => Err(other),
-                    })?;
-                live::LiveMarkets::start(parse_fee(&live_fee)?, &pairs)
-                    .map(|markets| Some(Self::Live(markets)))
-            }
-        }
+        let spot = if live_fee.is_empty() {
+            None
+        } else {
+            let pairs =
+                std::env::var("GLITCH_MARKET_SPOT_PAIRS").or_else(|failure| match failure {
+                    std::env::VarError::NotPresent => Ok("BTC-USD".into()),
+                    other => Err(other),
+                })?;
+            Some(live::LiveMarkets::start(parse_fee(&live_fee)?, &pairs)?)
+        };
+        Ok((spot.is_some() || replay.is_some()).then_some(Self::Real { spot, replay }))
     }
 
     pub(crate) fn route(&self, path: &str, query: &str, now: i64) -> Result<Response> {
-        match self {
-            Self::Mock(markets) => markets.route(path, query, now),
-            Self::Live(markets) => markets.route(path, query, now),
+        let (spot, replay) = match self {
+            Self::Mock(markets) => return markets.route(path, query, now),
+            Self::Real { spot, replay } => (spot, replay),
+        };
+        if let Some(replay) = replay
+            && path.starts_with("/api/markets/ETH-USDC/")
+        {
+            return replay.route(path, query, now);
         }
+        if path == "/api/markets" {
+            if !query.is_empty() {
+                return Ok(error(400, "markets does not accept query parameters"));
+            }
+            let (_, mut catalog) = if let Some(spot) = spot {
+                spot.route(path, query, now)?
+            } else {
+                (
+                    200,
+                    json!({"markets": [], "mock": false,
+                    "retention_ms": RETENTION, "quote_sample_ms": MINUTE}),
+                )
+            };
+            if replay.is_some() {
+                catalog
+                    .get_mut("markets")
+                    .and_then(Value::as_array_mut)
+                    .ok_or("invalid market catalog")?
+                    .push(replay::Replay::metadata());
+            }
+            return Ok((200, catalog));
+        }
+        match spot {
+            Some(spot) => spot.route(path, query, now),
+            None => Ok(error(
+                404,
+                "market data source is not enabled for this pair",
+            )),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn replay_only(root: &Path, now: i64) -> Result<Self> {
+        Ok(Self::Real {
+            replay: Some(replay::Replay::load(
+                root,
+                "market-replay.json".as_ref(),
+                now,
+            )?),
+            spot: None,
+        })
     }
 }
 
