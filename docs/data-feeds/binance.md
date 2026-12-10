@@ -6,7 +6,7 @@ open-source evaluations. The dataset license is CC BY-NC-SA 4.0 unless otherwise
 specified. Redistribution of derivatives requires Binance Vision attribution
 and the same license. Commercial use requires a separate written license.
 Access or attempted access constitutes assent to the dataset terms and the
-supplemental Binance Terms of Use. Keep Glitch's collected data local to
+supplemental Binance Terms of Use. Keep glitch's collected data local to
 noncommercial offline research. Live eligibility is false.
 
 - [Binance Vision Dataset Terms, v1.0, August 26, 2026](https://github.com/binance/binance-public-data/blob/master/TERMS_AND_CONDITIONS.md)

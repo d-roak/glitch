@@ -102,3 +102,54 @@
         @apply font-mono;
     }
 }
+
+/* glitch brand effects, shared by the landing page and the dashboard. */
+@layer components {
+    .grid-bg {
+        background-color: var(--background);
+        background-image:
+            linear-gradient(to right, rgb(255 255 255 / 0.025) 1px, transparent 1px),
+            linear-gradient(to bottom, rgb(255 255 255 / 0.025) 1px, transparent 1px);
+        background-size: 40px 40px;
+    }
+
+    .glitch {
+        position: relative;
+        text-shadow: -2px 0 var(--destructive), 2px 0 var(--ring);
+        animation: glitch-jitter 4s steps(1) infinite;
+    }
+
+    .bar-accent {
+        display: block;
+        height: 6px;
+    }
+
+    .bar-accent-stack > .bar-accent + .bar-accent {
+        margin-top: 4px;
+    }
+}
+
+@keyframes glitch-jitter {
+    0%, 92%, 100% {
+        text-shadow: -2px 0 var(--destructive), 2px 0 var(--ring);
+        transform: translate(0, 0);
+    }
+    93% {
+        text-shadow: -3px 0 var(--destructive), 3px 0 var(--ring), 0 1px var(--chart-3);
+        transform: translate(1px, -1px);
+    }
+    95% {
+        text-shadow: 4px 0 var(--chart-3), -3px 0 var(--ring);
+        transform: translate(-1px, 1px);
+    }
+    97% {
+        text-shadow: -2px 0 var(--destructive), 2px 0 var(--ring);
+        transform: translate(2px, 0);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .glitch {
+        animation: none;
+    }
+}

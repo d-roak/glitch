@@ -19,5 +19,5 @@ The construction treats SQLite transaction and lock behavior as inputs.
 It does not prove atomic disk recovery, caller authentication,
 operator halt release, or venue evidence. The Rust [state-table tests](../crates/glitch-journal/src/tests.rs)
 and [crash recovery tests](../crates/glitch-journal/tests/recovery.rs)
-exercise the implementation. [The invariant inventory](https://github.com/d-roak/glitch/pull/344)
+exercise the implementation. [The invariant inventory](https://github.com/glitch-trading/glitch/pull/344)
 tracks the remaining end-to-end obligations.

@@ -16,8 +16,10 @@ import { activeRun, createStrategiesClient, parseBacktest, strategyHref, type Ba
 import { RunStatus, StrategyResult } from "./strategy-results"
 import { PerformanceRadar } from "./performance-radar"
 import { readStrategyDraft, writeStrategyDraft } from "@/lib/strategy-draft"
+import { parsePython, STARTER_SOURCE, type BlockGraph } from "@/lib/strategy-blocks"
 
 const LazyPythonEditor = lazy(() => import("./python-editor").then(module => ({ default: module.PythonEditor })))
+const LazyBlockEditor = lazy(() => import("./block-editor").then(module => ({ default: module.BlockEditor })))
 
 function PythonEditor(props: ComponentProps<typeof LazyPythonEditor>) {
   return <Suspense fallback={<Skeleton className="h-72 w-full" />}><LazyPythonEditor {...props} /></Suspense>
@@ -45,6 +47,8 @@ class Momentum:
 }
 
 type Template = keyof typeof templates
+type View = "python" | "blocks"
+const templateSources: string[] = [...Object.values(templates), STARTER_SOURCE]
 
 function errorText(error: unknown) {
   return error instanceof Error ? error.message : String(error)
@@ -66,28 +70,69 @@ function Options({ id, value, onChange, options, placeholder }: {
   </Select>
 }
 
-function Source({ source, setSource, disabled, dirty, version, onSave, onBacktest }: {
+function Source({ source, setSource, disabled, dirty, version, onSave, onBacktest, view, setView, setBlocked }: {
   source: string; setSource: (source: string) => void; disabled: boolean; dirty?: boolean; version?: string; onSave?: () => void; onBacktest?: () => void
+  view: View; setView: (view: View) => void; setBlocked: (blocked: boolean) => void
 }) {
-  const [dialog, setDialog] = useState<Template | null>(null)
+  const [dialog, setDialog] = useState<{ name: string; source: string } | null>(null)
+  const [graph, setGraph] = useState<BlockGraph | null>(() => {
+    const parsed = view === "blocks" ? parsePython(source) : null
+    return parsed?.ok ? parsed.graph : null
+  })
+  const [parseError, setParseError] = useState<string | null>(null)
+
+  function openBlocks(text: string) {
+    const parsed = parsePython(text)
+    if (!parsed.ok) { setParseError(parsed.message); return }
+    setParseError(null)
+    setGraph(parsed.graph)
+    setView("blocks")
+  }
+  function replace(name: string, next: string) {
+    if (!dirty) load(next)
+    else setDialog({ name, source: next })
+  }
+  function load(next: string) {
+    setSource(next)
+    if (next === STARTER_SOURCE) openBlocks(next)
+  }
+  const blocks = view === "blocks" && graph !== null
+
   return <>
     <div className="flex flex-wrap items-center justify-between gap-2">
-      <span className="text-sm font-medium">Python source</span>
-      <div className="flex flex-wrap gap-2">
-        {(Object.keys(templates) as Template[]).map(name => <Button key={name} type="button" size="sm" variant="outline" disabled={disabled}
-          onClick={() => dirty ? setDialog(name) : setSource(templates[name])}>{name}</Button>)}
+      <div className="flex gap-1" role="group" aria-label="Editor view">
+        <Button type="button" size="sm" variant={blocks ? "ghost" : "secondary"} aria-pressed={!blocks}
+          onClick={() => { setParseError(null); setView("python") }}>Python</Button>
+        <Button type="button" size="sm" variant={blocks ? "secondary" : "ghost"} aria-pressed={blocks}
+          onClick={() => { if (!blocks) openBlocks(source) }}>Blocks</Button>
       </div>
+      {!blocks && <div className="flex flex-wrap gap-2">
+        {(Object.keys(templates) as Template[]).map(name => <Button key={name} type="button" size="sm" variant="outline" disabled={disabled}
+          onClick={() => replace(name, templates[name])}>{name}</Button>)}
+      </div>}
     </div>
-    <PythonEditor source={source} onChange={setSource} readOnly={disabled} onSave={onSave} onBacktest={onBacktest}
-      status={version ? `${dirty ? "Unsaved" : "Saved"} · ${version.slice(0, 12)}` : "New strategy draft"} />
+    {parseError && !blocks && <Alert role="alert">
+      <AlertTitle>This Python cannot open as blocks</AlertTitle>
+      <AlertDescription className="grid gap-2">
+        <span>{parseError}</span>
+        <Button type="button" size="sm" variant="outline" className="justify-self-start" disabled={disabled}
+          onClick={() => replace("the block starter", STARTER_SOURCE)}>Replace with block starter</Button>
+      </AlertDescription>
+    </Alert>}
+    {blocks
+      ? <Suspense fallback={<Skeleton className="h-[30rem] w-full" />}>
+        <LazyBlockEditor graph={graph} readOnly={disabled} onChange={setSource} onIssues={issues => setBlocked(issues.length > 0)} />
+      </Suspense>
+      : <PythonEditor source={source} onChange={setSource} readOnly={disabled} onSave={onSave} onBacktest={onBacktest}
+        status={version ? `${dirty ? "Unsaved" : "Saved"} · ${version.slice(0, 12)}` : "New strategy draft"} />}
     <Dialog open={dialog !== null} onOpenChange={open => { if (!open) setDialog(null) }}>
       <DialogContent>
-        <DialogHeader><DialogTitle>Replace draft with {dialog}?</DialogTitle>
+        <DialogHeader><DialogTitle>Replace draft with {dialog?.name}?</DialogTitle>
           <DialogDescription>This replaces the Python source currently in the editor.</DialogDescription>
         </DialogHeader>
         <DialogFooter>
           <DialogClose asChild><Button type="button" variant="outline">Keep editing</Button></DialogClose>
-          <Button type="button" onClick={() => { if (dialog) setSource(templates[dialog]); setDialog(null) }}>Load template</Button>
+          <Button type="button" onClick={() => { if (dialog) load(dialog.source); setDialog(null) }}>Load {dialog?.name}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -101,6 +146,8 @@ function StrategyList({ navigate }: { navigate: (href: string) => void }) {
   const [source, setSource] = useState(templates["Flat baseline"])
   const [creating, setCreating] = useState(false)
   const [retry, setRetry] = useState(0)
+  const [view, setView] = useState<View>("python")
+  const [blocked, setBlocked] = useState(false)
 
   useEffect(() => {
     let closed = false
@@ -112,6 +159,7 @@ function StrategyList({ navigate }: { navigate: (href: string) => void }) {
     event.preventDefault()
     const name = String(new FormData(event.currentTarget).get("name") ?? "").trim()
     if (!name || !source.trim()) { setError("Enter a name and Python source."); return }
+    if (blocked) { setError("Fix the block problems before creating the strategy."); return }
     setCreating(true)
     setError(null)
     try { navigate(strategyHref(await api.create(name, source))) }
@@ -124,9 +172,10 @@ function StrategyList({ navigate }: { navigate: (href: string) => void }) {
       <CardContent>
         <form className="grid gap-4" onSubmit={create}>
           <label className="grid gap-2 text-sm font-medium">Name<Input name="name" required disabled={creating} /></label>
-          <Source source={source} setSource={setSource} disabled={creating} dirty={!Object.values(templates).includes(source)} />
+          <Source source={source} setSource={setSource} disabled={creating} dirty={!templateSources.includes(source)}
+            view={view} setView={setView} setBlocked={setBlocked} />
           <Failure error={error} />
-          <Button type="submit" className="justify-self-start" disabled={creating}>{creating ? "Creating…" : "Create strategy"}</Button>
+          <Button type="submit" className="justify-self-start" disabled={creating || blocked}>{creating ? "Creating…" : "Create strategy"}</Button>
         </form>
       </CardContent>
     </Card>
@@ -298,6 +347,8 @@ function StrategyWorkspace({ id, tab, navigate }: { id: string; tab: string; nav
   const [revision, setRevision] = useState(0)
   const [selected, setSelected] = useState("")
   const [comparison, setComparison] = useState("")
+  const [view, setView] = useState<View>("python")
+  const [blocked, setBlocked] = useState(false)
   const { runs, error: historyError } = useRunHistory(id, revision)
 
   useEffect(() => {
@@ -398,7 +449,7 @@ function StrategyWorkspace({ id, tab, navigate }: { id: string; tab: string; nav
   const primary = selected || runOptions[0]?.value || ""
 
   function save() {
-    if (!detail || detail.read_only || historical || busy || !dirty || !source.trim()) return
+    if (!detail || detail.read_only || historical || busy || blocked || !dirty || !source.trim()) return
     void action(async () => {
       const updated = await api.save(id, source)
       clearDraft()
@@ -476,9 +527,9 @@ function StrategyWorkspace({ id, tab, navigate }: { id: string; tab: string; nav
                 </Alert>}
                 <Source key={detail.version} source={source} setSource={updateDraft} disabled={busy}
                   dirty={dirty} version={detail.version} onSave={dirty && source.trim() ? save : undefined}
-                  onBacktest={configureBacktest} />
+                  onBacktest={configureBacktest} view={view} setView={setView} setBlocked={setBlocked} />
                 <div className="flex flex-wrap gap-2">
-                  <Button disabled={busy || !dirty || !source.trim()} onClick={save}>Save as new version</Button>
+                  <Button disabled={busy || blocked || !dirty || !source.trim()} onClick={save}>Save as new version</Button>
                   {dirty && <Dialog>
                     <DialogTrigger asChild><Button disabled={busy} variant="outline">Discard draft</Button></DialogTrigger>
                     <DialogContent>

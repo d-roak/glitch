@@ -1,6 +1,6 @@
 # Polymarket synthetic diagnostics
 
-Run date: 2026-09-17. Protocol: [issue #35](https://github.com/ziku-io/glitch/issues/35). This is an accounting experiment with invented inputs, not a strategy backtest. No market prices or wallet returns were observed.
+Run date: 2026-09-17. Protocol: [issue #35](https://github.com/glitch-trading/glitch/issues/35). This is an accounting experiment with invented inputs, not a strategy backtest. No market prices or wallet returns were observed.
 
 Command:
 

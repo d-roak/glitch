@@ -6,7 +6,7 @@ it considers sorted training labels. Split order, selected labels, embargo
 boundaries and path construction stay byte-identical in the benchmark.
 
 The [raw paired samples](hardening-baselines/offline-002-purged-splits.jsonl)
-use the [baseline harness](https://github.com/d-roak/glitch/pull/347).
+use the [baseline harness](https://github.com/glitch-trading/glitch/pull/347).
 Both binaries ran on logical CPU 0 with the same compiler, release
 flags and production source outside the planner. Three paired trials alternate
 run order. Each figure is the median of the three per-invocation trial

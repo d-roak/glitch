@@ -1,61 +1,22 @@
-.landing-grid {
-    --primary: var(--chart-1);
-    --ring: var(--chart-2);
-    background-image:
-        linear-gradient(to right, rgb(255 255 255 / 2.5%) 1px, transparent 1px),
-        linear-gradient(to bottom, rgb(255 255 255 / 2.5%) 1px, transparent 1px);
-    background-size: 40px 40px;
+/* Landing tokens from the server-version webapp, scoped so they never leak into the dashboard theme. */
+.landing {
+  --color-bg: #000000;
+  --color-surface: #0a0a0c;
+  --color-surface-2: #14141a;
+  --color-border: #1f2030;
+  --color-text: #ffffff;
+  --color-muted: #6b7280;
+  --color-accent: #22c55e;
+  --color-cyan: #22d3ee;
+  --color-magenta: #ec4899;
+  --color-blue: #3b82f6;
+  --color-danger: #ef4444;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  color: var(--color-text);
 }
 
-.landing-wordmark {
-    text-shadow: -2px 0 var(--destructive), 2px 0 var(--ring);
+.landing * {
+  border-color: var(--color-border);
 }
 
-@media (prefers-reduced-motion: no-preference) {
-    .landing-wordmark {
-        animation: landing-jitter 4s steps(1) infinite;
-    }
-
-    .landing-reveal {
-        animation: landing-reveal 600ms steps(8) both;
-    }
-}
-
-@keyframes landing-jitter {
-    0%, 92%, 100% {
-        text-shadow: -2px 0 var(--destructive), 2px 0 var(--ring);
-        transform: translate(0, 0);
-    }
-    93% {
-        text-shadow: -3px 0 var(--destructive), 3px 0 var(--ring), 0 1px var(--chart-3);
-        transform: translate(1px, -1px);
-    }
-    95% {
-        text-shadow: 4px 0 var(--chart-3), -3px 0 var(--ring);
-        transform: translate(-1px, 1px);
-    }
-    97% {
-        transform: translate(2px, 0);
-    }
-}
-
-@keyframes landing-reveal {
-    0% {
-        opacity: 0;
-        transform: translateY(-10px);
-        box-shadow: -3px 0 var(--destructive), 3px 0 var(--ring);
-    }
-    35% {
-        opacity: 1;
-        transform: translateY(0);
-        box-shadow: -2px 0 var(--destructive), 2px 0 var(--ring);
-    }
-    60% {
-        box-shadow: 2px 0 var(--chart-3), -2px 0 var(--ring);
-    }
-    100% {
-        opacity: 1;
-        transform: translateY(0);
-        box-shadow: none;
-    }
-}
+/* .grid-bg, .glitch and .bar-accent live in index.css. */

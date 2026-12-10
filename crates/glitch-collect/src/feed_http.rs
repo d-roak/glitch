@@ -98,7 +98,7 @@ impl FeedClient {
                 .connect_timeout(Duration::from_secs(3))
                 .timeout(Duration::from_secs(8))
                 .dns_resolver(Arc::new(PublisherDns))
-                .user_agent("Glitch research feed reader")
+                .user_agent("glitch research feed reader")
                 .build()?,
             pacer: Pacer::shared_file("publisher-feed-rate-limit.json")?,
             halted: false,

@@ -1,8 +1,8 @@
-# Glitch quant
+# glitch quant
 
 ## Objective
 
-Glitch is crypto-first. Market data and research include RWAs on crypto venues, including Hyperliquid crypto and RWA perpetuals and Polymarket BTC/ETH/SOL crypto up/down contracts. News and company profiles cover crypto only. Other venues outside crypto and RWA markets are out of scope. The owner expanded the execution scope to Polymarket on 2026-09-17. On 2026-12-07 the owner extended research to newly launched Solana memecoins for paper and offline studies only, built on Glitch core. Profitability is a hypothesis until reproducible out-of-sample results include all costs. The public trading product remains retired. Hyperliquid, Polymarket and each EVM chain have separate execution and collateral boundaries.
+glitch is crypto-first. Market data and research include RWAs on crypto venues, including Hyperliquid crypto and RWA perpetuals and Polymarket BTC/ETH/SOL crypto up/down contracts. News and company profiles cover crypto only. Other venues outside crypto and RWA markets are out of scope. The owner expanded the execution scope to Polymarket on 2026-09-17. On 2026-12-07 the owner extended research to newly launched Solana memecoins for paper and offline studies only, built on glitch core. Profitability is a hypothesis until reproducible out-of-sample results include all costs. The public trading product remains retired. Hyperliquid, Polymarket and each EVM chain have separate execution and collateral boundaries.
 
 ## Contributor guide
 
@@ -12,7 +12,7 @@ map, setup and verification commands, review flow, and change checklists.
 ## Workflow
 
 1. Preserve existing user changes.
-2. Open a GitHub issue in `ziku-io/glitch` before a fix or feature. Record the failure and verification.
+2. Open a GitHub issue in `glitch-trading/glitch` before a fix or feature. Record the failure and verification.
 3. Write rejection and accounting regression tests before financial behavior changes.
 4. Review signing, orders, risk and credentials with the audit skill.
 5. Update regression tests and relevant golden fixtures in the same PR as Rust accounting or risk changes. Assign a new engine ID for an accounting behavior change.
@@ -22,7 +22,7 @@ Any behavior or interface change must update the matching page in `docs/guide/` 
 
 ### Direct-to-main exception
 
-For `ziku-io/glitch`, direct commits and non-force pushes to `main` are permitted when the owner explicitly requests the respective action. Otherwise use a feature branch and pull request. This repository-specific exception overrides inherited branch-only guidance; verification, secret exclusion and the prohibition on force-pushing shared history still apply.
+For `glitch-trading/glitch`, direct commits and non-force pushes to `main` are permitted when the owner explicitly requests the respective action. Otherwise use a feature branch and pull request. This repository-specific exception overrides inherited branch-only guidance; verification, secret exclusion and the prohibition on force-pushing shared history still apply.
 
 ## Trading invariants
 
@@ -72,7 +72,7 @@ Use typed Python signatures and small dataclasses. Co-locate Python tests as `*_
 
 ## Scope boundaries
 
-A static public landing page is allowed. No other public webapp, customer auth, billing, waitlist, visual strategy graph or generic multi-venue router. The landing page has no order submission, wallet access, signing or outbound calls. Polymarket crypto up/down and per-chain EVM scope leave the retired product closed. Cross-chain atomic arbitrage and netting, hedging an EVM bundle against a perpetual position, and a shared key store are out of scope.
+A static public landing page is allowed. No other public webapp, customer auth, billing, waitlist or generic multi-venue router. On 2026-12-10 the owner allowed a block canvas in the research dashboard's strategy editor (issue #779). It compiles to and from the paper strategy's Python and has no execution path. The landing page has no order submission, wallet access, signing or outbound calls. Polymarket crypto up/down and per-chain EVM scope leave the retired product closed. Cross-chain atomic arbitrage and netting, hedging an EVM bundle against a perpetual position, and a shared key store are out of scope.
 
 Solana memecoin research uses read-only public data and offline paper simulation. It has no execution, wallet access, keys, signing, swap or transaction building, or RPC write methods. Build only on `glitch-collect`, `glitch-data`, `glitch-num`, `glitch-engine`, `glitch-risk`, `glitch-store`, `glitch-lab`, and `glitch-py`. Exclude external bots, trading frameworks, signal providers, copied strategy code, and new third-party trading SDKs. Use Rust for core code and Python for strategy testing under ADR #161. Live execution requires a separate owner decision and audit.
 

@@ -1,6 +1,6 @@
 ---
 title: Repository map
-description: Find the code, tests, and evidence for each part of Glitch.
+description: Find the code, tests, and evidence for each part of glitch.
 order: 2
 ---
 
@@ -29,7 +29,7 @@ order: 2
 - `python/`: strategy techniques, research API, and lab launcher.
 - `provenance/`: historical Python source manifests. See [the Python archive](../../python-archive.md).
 - `golden/`: committed fixtures and their append-only manifest.
-- `docs/solana-memecoin.md`: Glitch-native Solana memecoin paper pipeline, data limits, and study evidence.
+- `docs/solana-memecoin.md`: glitch-native Solana memecoin paper pipeline, data limits, and study evidence.
 - `docs/`: architecture, research assumptions, data contracts, and operating procedures.
 
 - `web/`: dashboard routes, pages, API clients, and UI tests.

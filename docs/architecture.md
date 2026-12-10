@@ -1,6 +1,6 @@
 # Architecture
 
-Glitch uses Rust for the deterministic core and Python for strategy testing.
+glitch uses Rust for the deterministic core and Python for strategy testing.
 The [repository map](../AGENTS.md#repository-map) lists each crate. The
 [Rust guide](rust.md) covers the toolchain, dependencies, and verification.
 

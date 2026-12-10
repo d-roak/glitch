@@ -5,6 +5,7 @@
 - [Architecture](architecture.md) covers the Rust core, Python research layer, and venue boundaries.
 - [Rust development](rust.md) covers the toolchain, dependency allowlist, and checks.
 - [Data feeds backend](data-feeds.md) covers archive coverage, the job queue, and the local JSON API.
+- [Local dashboard](local-dashboard.md) runs the dashboard with mock data on loopback.
 - [Lab worked example](lab/worked-example.md) shows the offline study workflow.
 - [Golden fixtures](golden-fixtures.md) documents the committed verification inputs.
 - [Legacy source snapshot](python-archive.md) records the Python freeze and archive status.
@@ -16,7 +17,7 @@ The research protocols and reports below preserve their original assumptions and
 results. Commands using the legacy Python operator CLI are historical references.
 Use the Rust operator CLI and Python research package for new work.
 
-- [Solana memecoin paper pipeline](solana-memecoin.md): Glitch core, public data limits, and study evidence.
+- [Solana memecoin paper pipeline](solana-memecoin.md): glitch core, public data limits, and study evidence.
 - [International Polymarket](polymarket.md): contract rules, fee-aware paired outcomes, capped entries, synthetic tests and the HTTP 451 live-access blocker.
 - [Deferred Polymarket inputs](polymarket-research-backlog.md): unstarted open-interest, liquidation, sentiment and on-chain ideas.
 - [Polymarket synthetic results](experiments/polymarket-scenarios-001.md): 60 deterministic accounting checks, with no market-profit claim.

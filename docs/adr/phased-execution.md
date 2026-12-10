@@ -1,4 +1,4 @@
-# Phased execution for Glitch
+# Phased execution for glitch
 
 **Status** Proposed for owner decision. Issue #678. This ADR grants no phase
 approval and changes no live eligibility.

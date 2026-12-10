@@ -106,7 +106,7 @@ async function repositoryTarget(path, fragment) {
     const anchors = fragment ? headingAnchors(md.parse(await readFile(candidate, "utf8"), {})) : new Set()
     const file = relative.split("/").map(encodeURIComponent).join("/")
     const view = metadata.isDirectory() ? "tree" : "blob"
-    return { url: `https://github.com/ziku-io/glitch/${view}/main/${file}`, anchors }
+    return { url: `https://github.com/glitch-trading/glitch/${view}/main/${file}`, anchors }
   } catch (error) {
     if (error.code !== "ENOENT" && error.code !== "ENOTDIR") throw error
   }
@@ -153,11 +153,12 @@ function pageHtml(page, ordered) {
   const links = ordered.map(item => `<li><a href="${item.url}"${item === page ? ' aria-current="page"' : ""}>${escape(item.title)}</a></li>`).join("\n")
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${escape(page.title)} · Glitch guide</title>
+<title>${escape(page.title)} · glitch guide</title>
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <meta name="description" content="${escape(page.description)}">
 <link rel="stylesheet" href="/docs/guide.css"><script src="/docs/search.js" defer></script></head>
 <body><a class="skip" href="#content">Skip to content</a>
-<header><a href="/">Glitch dashboard</a><a href="/docs/">Guide</a></header>
+<header><a class="brand glitch" href="/">glitch</a><span class="dot" aria-hidden="true">·</span><a href="/docs/">Guide</a><a class="right" href="/strategies">Dashboard</a></header>
 <div class="layout"><aside>
 <label for="search">Search the guide</label><input id="search" type="search" autocomplete="off">
 <p id="status" role="status"></p><ul id="results"></ul>
@@ -183,7 +184,7 @@ await rm(output, { force: true, recursive: true })
 for (const page of ordered) await emit(page.url.slice("/docs/".length), pageHtml(page, ordered))
 for (const file of ["guide.css", "search.js"]) await emit(file, await readFile(new URL(file, import.meta.url)))
 const overview = pages.get("index.md")
-const summary = `# Glitch guide\n\n> ${overview.description}\n`
+const summary = `# glitch guide\n\n> ${overview.description}\n`
 const indexLink = page => `- [${page.title.replace(/[\\[\]]/g, "\\$&")}](${page.url}): ${page.description}`
 await emit("llms.txt", `${summary}\n## Pages\n\n${ordered.map(indexLink).join("\n")}\n`)
 await emit("llms-full.txt", `${summary}\n${ordered.map(page =>

@@ -6,7 +6,7 @@ order: 40
 
 # Strategy editor
 
-Open a strategy's **Code** tab. Autosuggestions cover local Python names and strategy fields such as `batch.candles[0].close`. Open **Problems** to see incomplete or invalid Python syntax. The panel checks syntax. The runner validates the class and signals during a trial.
+Open a strategy's **Code** tab. Select **Python** or [**Blocks**](blocks.md) above the editor. Autosuggestions cover local Python names and strategy fields such as `batch.candles[0].close`. Open **Problems** to see incomplete or invalid Python syntax. The panel checks syntax. The runner validates the class and signals during a trial.
 
 | Action | Control |
 | --- | --- |

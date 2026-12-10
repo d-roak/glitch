@@ -1,5 +1,5 @@
 import { useState, type MouseEvent } from "react"
-import { Activity, BookOpen, ChartCandlestick, ChevronRight, Container, Database, FileCode } from "lucide-react"
+import { BookOpen, ChartCandlestick, ChevronRight, Container, Database, FileCode } from "lucide-react"
 import {
   Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarHeader, SidebarMenu, SidebarMenuButton,
   SidebarMenuItem, SidebarMenuSub, SidebarMenuSubButton, SidebarMenuSubItem, useSidebar,
@@ -59,10 +59,10 @@ export function DashboardSidebar({ active, navigate }: {
   }
 
   return <Sidebar>
-    <SidebarHeader className="flex-row items-center gap-2 px-4 py-4 font-semibold">
-      <a className="inline-flex items-center gap-2 text-primary hover:underline" href="/">
-        <Activity className="size-4" aria-hidden="true" /> Glitch
-      </a>
+    <SidebarHeader className="flex-row items-center gap-2 px-4 py-4 text-sm tracking-wider">
+      <a className="glitch font-medium text-foreground" href="/">glitch</a>
+      <span className="text-muted-foreground" aria-hidden="true">·</span>
+      <span className="text-xs uppercase text-muted-foreground">v0.1.0</span>
     </SidebarHeader>
     <SidebarContent>
       <SidebarGroup>

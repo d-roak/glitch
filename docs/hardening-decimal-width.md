@@ -11,7 +11,7 @@ test compares canonical text and errors against the former text round trip
 at both widths, including exponent and precision limits.
 
 [Raw paired samples](hardening-baselines/offline-003-decimal-width.jsonl)
-use the [baseline harness](https://github.com/d-roak/glitch/pull/347).
+use the [baseline harness](https://github.com/glitch-trading/glitch/pull/347).
 Both release binaries ran pinned to logical CPU 0 with the same compiler
 and release flags. Each figure is the median of three alternating trials
 using per-invocation trial medians. All five output digests match the

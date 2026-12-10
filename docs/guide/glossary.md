@@ -1,6 +1,6 @@
 ---
 title: Glossary
-description: Canonical terms for market data, paper runs, and research evidence in Glitch.
+description: Canonical terms for market data, paper runs, and research evidence in glitch.
 order: 30
 ---
 

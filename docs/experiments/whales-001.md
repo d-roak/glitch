@@ -1,6 +1,6 @@
 # Whale trade reconstruction
 
-Issue [#38](https://github.com/ziku-io/glitch/issues/38). Research date: September 17, 2026. Read-only public records. No orders, account credentials or blocked Polymarket API access.
+Issue [#38](https://github.com/glitch-trading/glitch/issues/38). Research date: September 17, 2026. Read-only public records. No orders, account credentials or blocked Polymarket API access.
 
 ## Objective
 

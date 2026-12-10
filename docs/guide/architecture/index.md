@@ -1,10 +1,10 @@
 ---
 title: Architecture
-description: See which parts of Glitch own research, paper accounting, data, and operator access.
+description: See which parts of glitch own research, paper accounting, data, and operator access.
 order: 1
 ---
 
-Glitch is a crypto-first research and paper system. Collection includes RWA markets on crypto venues. Live eligibility is false.
+glitch is a crypto-first research and paper system. Collection includes RWA markets on crypto venues. Live eligibility is false.
 
 ```text
 Python strategy code                 Native research tools

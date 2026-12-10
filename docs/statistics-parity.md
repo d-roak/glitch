@@ -2,7 +2,7 @@
 
 [The statistics vectors](../provenance/statistics_parity_v1.json) capture the Python reference for #174.
 The synthetic cases are generated and checked offline by
-[statistics_parity_test.py](https://github.com/d-roak/glitch/blob/python-final/quant/statistics_parity_test.py) at `python-final`.
+[statistics_parity_test.py](https://github.com/glitch-trading/glitch/blob/python-final/quant/statistics_parity_test.py) at `python-final`.
 
 | Fixture | Rust parity check |
 | --- | --- |

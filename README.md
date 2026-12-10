@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="glitch.gif" alt="Glitch">
+  <img src="glitch.gif" alt="glitch">
 </p>
 
-# Glitch Trading
+# glitch Trading
 
 ## Operator commands
 
@@ -12,7 +12,7 @@ Run `uv run glitch-lab --help` for lab commands and
 `uv run glitch-lab research-polymarket --output reports/polymarket-scenarios.json`
 to generate synthetic diagnostics in an existing output directory.
 
-Glitch is crypto-first. Market data and research include real-world assets (RWAs) on crypto venues, alongside Hyperliquid crypto perpetuals and Polymarket crypto up/down contracts. News and company profiles cover crypto only.
+glitch is crypto-first. Market data and research include real-world assets (RWAs) on crypto venues, alongside Hyperliquid crypto perpetuals and Polymarket crypto up/down contracts. News and company profiles cover crypto only.
 
 No strategy has demonstrated live profitability. The expanded screen tested 14 candidates across 10 markets; none met the declared consistency gates. Historical results do not authorize trading.
 
@@ -88,7 +88,7 @@ requires Python 3 and uses the same `unzip` reader as live archive collection.
 
 ## License
 
-Glitch is licensed under the [Business Source License 1.1](LICENSE) (BUSL-1.1). That is the default license. You may copy, modify, redistribute and make non-production use of it, and the Additional Use Grant in [LICENSE](LICENSE) also permits production use for non-commercial purposes (personal use, education, and academic or non-profit research). Any other production use, including by or for a for-profit entity, needs a commercial license.
+glitch is licensed under the [Business Source License 1.1](LICENSE) (BUSL-1.1). That is the default license. You may copy, modify, redistribute and make non-production use of it, and the Additional Use Grant in [LICENSE](LICENSE) also permits production use for non-commercial purposes (personal use, education, and academic or non-profit research). Any other production use, including by or for a for-profit entity, needs a commercial license.
 
 On **2030-01-01** (or the fourth anniversary of a version's first public distribution, whichever comes first) each version converts to the MIT License.
 

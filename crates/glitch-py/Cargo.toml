@@ -6,7 +6,7 @@ license.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
-description = "PyO3 entry point for the Glitch Python package"
+description = "PyO3 entry point for the glitch Python package"
 
 [lib]
 name = "_native"

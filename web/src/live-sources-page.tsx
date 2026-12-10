@@ -4,10 +4,36 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { useMarket } from "@/markets/use-market"
-import { readLiveSources } from "@/lib/live-sources-api"
+import { readLiveSources, type Source } from "@/lib/live-sources-api"
 
 const venueNames: Record<string, string> = {
-  binance: "Binance", coinbase: "Coinbase", hyperliquid: "Hyperliquid",
+  binance: "Binance", bitget: "Bitget", coinbase: "Coinbase", hyperliquid: "Hyperliquid",
+}
+
+const stateLabels: Record<Source["state"], string> = {
+  disabled: "Off", connecting: "Connecting", live: "Live", degraded: "Degraded", blocked: "Blocked",
+}
+
+const reasonLabels: Record<string, string> = {
+  http_418: "IP banned by venue (HTTP 418)", http_429: "Rate limited (HTTP 429)",
+  http_451: "Unavailable in this region (HTTP 451)", stream_error: "Recorder failed; see server log",
+}
+
+function lastMessage(ms: number | null): string {
+  return ms === null ? "no messages yet" : `last message ${new Date(ms).toLocaleTimeString()}`
+}
+
+function Activity({ source }: { source: Source }) {
+  if (source.state === "disabled") return null
+  const live = source.streams.filter(stream => stream.state === "live").length
+  return <div className="mt-1 space-y-0.5 text-xs text-muted-foreground tabular-nums">
+    {source.blocked_reason && <div>{reasonLabels[source.blocked_reason] ?? source.blocked_reason}</div>}
+    <div>{live}/{source.instruments.length} streams live · {lastMessage(source.last_message_ms)}</div>
+    <div>
+      {source.latency_ms === null ? "latency —" : `${source.latency_ms} ms latency`}
+      {" · "}{source.reconnect_count} reconnects · {source.gap_count} gaps
+    </div>
+  </div>
 }
 
 export function LiveSourcesPage() {
@@ -26,7 +52,7 @@ export function LiveSourcesPage() {
         {data.mock && <Badge variant="outline">MOCK DATA</Badge>}
       </div>
       <p className="text-sm text-muted-foreground">
-        Read-only configuration. Connection and storage measurements require a running collector.
+        Public market streams recorded to the rolling archive. Latency is receipt time minus venue time.
       </p>
     </CardHeader>
     <CardContent>
@@ -41,12 +67,11 @@ export function LiveSourcesPage() {
           <TableBody>{data.venues.map(source => <TableRow key={source.venue}>
             <TableHead scope="row">{venueNames[source.venue] ?? source.venue}</TableHead>
             <TableCell>
-              <Badge variant={source.state === "blocked" ? "destructive" : "outline"}>
-                {source.state === "blocked" ? "Blocked" : "Off"}
+              <Badge variant={source.state === "blocked" ? "destructive"
+                : source.state === "live" ? "default" : "outline"}>
+                {stateLabels[source.state]}
               </Badge>
-              {source.state === "blocked" && <div className="mt-1 text-xs text-muted-foreground">
-                {source.blocked_reason === "adapter_unavailable" ? "Collector unavailable" : source.blocked_reason}
-              </div>}
+              <Activity source={source} />
             </TableCell>
             <TableCell className="font-mono text-xs">{source.instruments.join(", ")}</TableCell>
             <TableCell className="tabular-nums">
@@ -54,7 +79,9 @@ export function LiveSourcesPage() {
                 maximumFractionDigits: 2,
               })} MiB per instrument
             </TableCell>
-            <TableCell>{source.requires_terms && source.venue === "binance"
+            <TableCell>{source.requires_terms && source.terms_accepted
+              ? <span>Accepted</span>
+              : source.requires_terms
               ? <a href="https://www.binance.com/en/about-legal/terms" className="underline underline-offset-4">
                 Review required terms
               </a> : <span aria-label="No terms gate declared">—</span>}</TableCell>

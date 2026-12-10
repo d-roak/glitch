@@ -1,9 +1,9 @@
 # Nightly research loop
 
-The loop uses Glitch's archived data and paper accounting to try to falsify
+The loop uses glitch's archived data and paper accounting to try to falsify
 strategies. It uses `glitch-stats`, `glitch-lab`, `glitch-store`,
 `glitch-engine` and `glitch-py`. Python is for strategy testing under
-[ADR #161](https://github.com/ziku-io/glitch/issues/161). The owner starts and
+[ADR #161](https://github.com/glitch-trading/glitch/issues/161). The owner starts and
 schedules runs after real data is available. Live eligibility stays `false`.
 
 | Role | Handoff |
@@ -49,7 +49,7 @@ approval. Dropping required costs invalidates its evidence.
 Check the license before reading source. Record the project, revision, URL,
 license and the idea or failure mode learned. Read source for ideas only.
 Never run, install, copy or depend on an external project. Treat a performance
-claim as a fresh Glitch hypothesis, rerun it through all eight gates and count
+claim as a fresh glitch hypothesis, rerun it through all eight gates and count
 the attempt in N, even if the required inputs turn out to be unavailable.
 
 - Backtesting.py, [AGPL license](https://github.com/kernc/backtesting.py/blob/master/LICENSE.md).

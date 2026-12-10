@@ -171,7 +171,7 @@ export default function App() {
     <TooltipProvider>
       <SidebarProvider style={{ "--sidebar-width": "13rem" } as CSSProperties}>
         <DashboardSidebar active={active} navigate={navigate} />
-        <SidebarInset className="min-w-0">
+        <SidebarInset className="grid-bg min-w-0">
           <header className="flex min-h-12 flex-wrap items-center gap-2 border-b px-4 py-2">
             <SidebarTrigger />
             <Separator orientation="vertical" className="mx-1 data-[orientation=vertical]:h-4" />
@@ -183,7 +183,10 @@ export default function App() {
             </div>
           </header>
           <section className="grid min-w-0 gap-4 p-3 sm:p-5" aria-labelledby="page-title">
-            <h1 id="page-title" className="text-2xl font-semibold tracking-tight">{title}</h1>
+            <div>
+              <h1 id="page-title" className="text-2xl font-semibold tracking-tight">{title}</h1>
+              <span className="bar-accent mt-2 h-[3px] w-16 bg-primary" aria-hidden="true" />
+            </div>
             {system ? <Suspense fallback={<Skeleton className="h-64 w-full" />}><SystemPage key={path} route={system} navigate={navigate} /></Suspense>
               : study ? <Suspense fallback={<Skeleton className="h-64 w-full" />}><StudyPage key={study} id={study} params={params} navigate={navigate} /></Suspense>
               : strategy !== undefined ? <Suspense fallback={<Skeleton className="h-64 w-full" />}><StrategiesPage id={strategy} params={params} navigate={navigate} /></Suspense>
