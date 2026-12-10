@@ -10,6 +10,7 @@ order: 2
 - `crates/glitch-num/`: exact decimals, explicit rounding, and integer ticks and lots.
 - `crates/glitch-canon/`: strict canonical JSON, SHA-256, and provenance manifests.
 - `crates/glitch-chain/`: offline EVM profile validation, block-window selection, and rule hashes.
+- `crates/glitch-mev/`: offline candidate gas pricing, trace calibration, and shadow gas accounting.
 - `crates/glitch-risk/`: account and order validation, exposure, and binary risk limits.
 - `crates/glitch-data/`: market data types and validation, including public tick archives.
 - `crates/glitch-feeds/`: local archive coverage and paper-research sync jobs.
