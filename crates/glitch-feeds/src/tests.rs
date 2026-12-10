@@ -1593,6 +1593,13 @@ fn mock_connectors_parse_test_and_sync_through_the_dashboard_api() -> Result<()>
         json!({"id":"user-funding", "connector":"hyperliquid_funding",
             "instrument":"BTC", "interval_minutes":60, "start":"2024-02-28"}),
     ];
+    let mut edited_settings = definitions[1]["rest_settings"].clone();
+    edited_settings["rows"] = json!("/updated");
+    let edit_mapping = serde_json::to_vec(&json!({
+        "endpoint": "https://new.example/candles",
+        "auth_ref": "GLITCH_NEW_AUTH",
+        "rest_settings": edited_settings,
+    }))?;
     let mut invalid = definitions.get(1).ok_or("missing REST definition")?.clone();
     *invalid
         .pointer_mut("/rest_settings/path_template")
@@ -1780,11 +1787,36 @@ fn mock_connectors_parse_test_and_sync_through_the_dashboard_api() -> Result<()>
                 Some(&json!("https://new.example/candles"))
             );
         }
+        let live_detail = || request("GET", &path, b"").1;
+        if id == "user-rest" {
+            let before = live_detail();
+            assert_eq!(before.get("rest_settings"), definition.get("rest_settings"));
+            let mut invalid: serde_json::Value = serde_json::from_slice(&edit_mapping)?;
+            invalid["endpoint"] = json!("https://rejected.example");
+            invalid["auth_ref"] = json!("GLITCH_REJECTED_AUTH");
+            invalid["rest_settings"]["rows"] = json!("invalid pointer");
+            assert_eq!(
+                request("PATCH", &path, &serde_json::to_vec(&invalid)?).0,
+                400
+            );
+            let unchanged = live_detail();
+            assert_eq!(unchanged.get("feed"), before.get("feed"));
+            assert_eq!(unchanged.get("rest_settings"), before.get("rest_settings"));
+
+            assert_eq!(request("PATCH", &path, &edit_mapping).0, 200);
+            assert_eq!(live_detail().get("rest_settings"), Some(&edited_settings));
+        } else if id == "user-pool" {
+            assert_eq!(request("PATCH", &path, &edit_mapping).0, 409);
+            assert!(live_detail().get("rest_settings").is_none());
+        }
         let sync = format!("{path}/sync");
         let period = br#"{"period":"2024-02-28..2024-03-01"}"#;
         assert_eq!(request("POST", &sync, period).0, 202);
         if matches!(id, "user-pool" | "user-rest") {
             assert_eq!(request("PATCH", &path, edit).0, 409);
+        }
+        if id == "user-rest" {
+            assert_eq!(request("PATCH", &path, &edit_mapping).0, 409);
         }
         assert!(api.run_next()?);
         let evidence = request("GET", &detail, b"");
@@ -1847,6 +1879,17 @@ fn mock_connectors_parse_test_and_sync_through_the_dashboard_api() -> Result<()>
                 assert_eq!(payload.pointer("/0/s"), Some(&json!("xyz:NVDA")));
                 assert_eq!(payload.pointer("/0/i"), Some(&json!("1h")));
             }
+        }
+        if id == "user-rest" {
+            let start = date("2024-02-28")?;
+            let end = start + 72 * 60;
+            let file = root
+                .path()
+                .join("feeds/rest")
+                .join(id)
+                .join(format!("{start}-{end}.json"));
+            let wire: serde_json::Value = serde_json::from_slice(&fs::read(file)?)?;
+            assert!(wire.pointer("/0/updated/0").is_some());
         }
         if id == "user-usdm" {
             assert_eq!(

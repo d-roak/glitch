@@ -242,8 +242,8 @@ export default function App() {
             }} setFollowing={async following => {
               await api.setFollowing(id, following)
               refresh(value => value + 1)
-            }} setSource={async (endpoint, authRef) => {
-              await api.setSource(id, endpoint, authRef)
+            }} setSource={async source => {
+              await api.setSource(id, source)
               refresh(value => value + 1)
             }} setEnabled={async enabled => {
               await api.setEnabled(id, enabled)

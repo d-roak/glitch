@@ -28,7 +28,43 @@ enum Pagination {
     Offset,
 }
 
+impl Default for RestSettings {
+    fn default() -> Self {
+        Self {
+            path_template:
+                "/candles?symbol={symbol}&interval={interval}&start={start_ms}&end={end_ms}".into(),
+            rows: "/candles".into(),
+            time: "/start_ms".into(),
+            open: "/open".into(),
+            high: "/high".into(),
+            low: "/low".into(),
+            close: "/close".into(),
+            volume: "/volume".into(),
+            pagination: Pagination::None,
+        }
+    }
+}
+
 impl RestSettings {
+    pub fn schema() -> Value {
+        let defaults = Self::default();
+        json!({
+            "type": "object", "additionalProperties": false,
+            "required": ["path_template", "rows", "time", "open", "high", "low", "close", "volume", "pagination"],
+            "properties": {
+                "path_template": {"type": "string", "default": defaults.path_template},
+                "rows": {"type": "string", "default": defaults.rows},
+                "time": {"type": "string", "default": defaults.time},
+                "open": {"type": "string", "default": defaults.open},
+                "high": {"type": "string", "default": defaults.high},
+                "low": {"type": "string", "default": defaults.low},
+                "close": {"type": "string", "default": defaults.close},
+                "volume": {"type": "string", "default": defaults.volume},
+                "pagination": {"type": "string", "enum": ["none", "offset"], "default": defaults.pagination}
+            }
+        })
+    }
+
     pub fn valid(&self, endpoint: &str) -> bool {
         let fields = self.fields();
         let pointer = |path: &str| {

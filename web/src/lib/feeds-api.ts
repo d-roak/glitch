@@ -73,6 +73,7 @@ interface HistoryPoint {
 }
 
 export interface FeedDetail extends FeedSummary {
+  rest_settings?: RestSettings
   archive_visible?: boolean
   mock?: boolean
   jobs: Job[]
@@ -116,6 +117,26 @@ export interface RestSettings {
   close: string
   volume: string
   pagination: "none" | "offset"
+}
+
+export function readRestSettings(fields: FormData): RestSettings {
+  return {
+    path_template: String(fields.get("path_template")),
+    rows: String(fields.get("rows")),
+    time: String(fields.get("time")),
+    open: String(fields.get("open")),
+    high: String(fields.get("high")),
+    low: String(fields.get("low")),
+    close: String(fields.get("close")),
+    volume: String(fields.get("volume")),
+    pagination: fields.get("pagination") === "offset" ? "offset" : "none",
+  }
+}
+
+export interface SourceEdit {
+  endpoint: string
+  auth_ref?: string
+  rest_settings?: RestSettings
 }
 
 export interface Connector {
@@ -204,6 +225,11 @@ function isConnector(value: unknown): value is Connector {
     && record(start) && typeof start.minimum_date === "string"
 }
 
+function validRestSettings(value: unknown): value is RestSettings {
+  return record(value) && (value.pagination === "none" || value.pagination === "offset")
+    && ["path_template", "rows", "time", "open", "high", "low", "close", "volume"].every(key => typeof value[key] === "string")
+}
+
 function validRestSchema(value: unknown): boolean {
   if (!record(value) || !record(value.properties)) return false
   const fields = value.properties
@@ -282,7 +308,7 @@ export function createFeedsClient(fetcher: typeof fetch = (...args) => fetch(...
   const request = (path: string, init?: RequestInit) =>
     fetcher(path, { redirect: "error", cache: "no-store", ...init })
 
-  async function write(path: string, method: "POST" | "PATCH" | "DELETE", input?: CreateFeed | { feeds: CreateFeed[] } | { enabled: boolean } | { endpoint: string; auth_ref?: string } | { following: boolean } | { label: string }) {
+  async function write(path: string, method: "POST" | "PATCH" | "DELETE", input?: CreateFeed | { feeds: CreateFeed[] } | { enabled: boolean } | SourceEdit | { following: boolean } | { label: string }) {
     await body(await request(path, typeof input === "undefined" ? { method } : {
       method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(input),
     }))
@@ -303,7 +329,7 @@ export function createFeedsClient(fetcher: typeof fetch = (...args) => fetch(...
       }
       return result.rows
     },
-    setSource: (id: string, endpoint: string, authRef: string) => write(feedPath(id), "PATCH", { endpoint, auth_ref: authRef || undefined }),
+    setSource: (id: string, source: SourceEdit) => write(feedPath(id), "PATCH", source),
     setFollowing: (id: string, following: boolean) => write(`${feedPath(id)}/follow`, "PATCH", { following }),
     setEnabled: (id: string, enabled: boolean) => write(feedPath(id), "PATCH", { enabled }),
     remove: (id: string) => write(feedPath(id), "DELETE"),
@@ -319,9 +345,10 @@ export function createFeedsClient(fetcher: typeof fetch = (...args) => fetch(...
       if (result.archive_visible !== undefined && typeof result.archive_visible !== "boolean") {
         throw new Error("Feed API returned invalid archive visibility")
       }
-      const { history } = result
+      const { history, rest_settings } = result
+      if (rest_settings !== undefined && !validRestSettings(rest_settings)) throw new Error("Feed API returned invalid REST settings")
       if (history !== undefined && !isHistory(history)) throw new Error("Feed API returned invalid feed history")
-      return { ...result, history, jobs: listOf(result, "jobs", isJob) }
+      return { ...result, history, rest_settings, jobs: listOf(result, "jobs", isJob) }
     },
     async list(period: string): Promise<FeedList> {
       const value = await body(await request(`/api/datasets${periodQuery(period)}`))
