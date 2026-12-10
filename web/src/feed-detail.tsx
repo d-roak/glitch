@@ -37,11 +37,12 @@ function GapList({ ranges }: { ranges: { start: number; end: number }[] }) {
   )
 }
 
-function FeedControls({ enabled, endpoint, canEditEndpoint, setEndpoint, setEnabled, remove }: {
+function FeedControls({ enabled, endpoint, authRef, canEditEndpoint, setSource, setEnabled, remove }: {
   enabled: boolean
   endpoint?: string
+  authRef?: string
   canEditEndpoint: boolean
-  setEndpoint: (endpoint: string) => Promise<void>
+  setSource: (endpoint: string, authRef: string) => Promise<void>
   setEnabled: (enabled: boolean) => Promise<void>
   remove: () => Promise<void>
 }) {
@@ -60,16 +61,23 @@ function FeedControls({ enabled, endpoint, canEditEndpoint, setEndpoint, setEnab
     }
   }
   return <div className="grid gap-2">
-    {endpoint && (canEditEndpoint ? <form className="flex items-end gap-2" onSubmit={event => {
+    {endpoint && (canEditEndpoint ? <form className="flex flex-wrap items-end gap-2" onSubmit={event => {
       event.preventDefault()
-      const value = new FormData(event.currentTarget).get("endpoint")
-      if (typeof value === "string") void run(() => setEndpoint(value))
+      const fields = new FormData(event.currentTarget)
+      void run(() => setSource(String(fields.get("endpoint")), String(fields.get("auth_ref"))))
     }}>
       <label className="grid min-w-0 flex-1 gap-1.5 text-sm">HTTPS endpoint
         <Input name="endpoint" key={endpoint} defaultValue={endpoint} type="url" required disabled={busy} />
       </label>
-      <Button size="sm" type="submit" variant="outline" disabled={busy}>Save endpoint</Button>
-    </form> : <p className="break-all text-sm text-muted-foreground">HTTPS endpoint · {endpoint}</p>)}
+      <label className="grid gap-1.5 text-sm">Auth reference (optional)
+        <Input name="auth_ref" key={authRef ?? ""} defaultValue={authRef} placeholder="GLITCH_FEED_AUTH" pattern="GLITCH_[A-Z][A-Z0-9_]{0,56}" maxLength={64} disabled={busy} />
+      </label>
+      <Button size="sm" type="submit" variant="outline" disabled={busy}>Save source</Button>
+    </form> : <div className="break-all text-sm text-muted-foreground">
+      <p>HTTPS endpoint · {endpoint}</p>
+      {authRef && <p>Auth reference · {authRef}</p>}
+      <p>Source changes require a new feed ID once a sync has been queued.</p>
+    </div>)}
     {confirm && <p className="text-sm">Remove this feed from the dashboard? Its archive and job history are kept.</p>}
     <div className="flex flex-wrap gap-2">
       {confirm ? <>
@@ -126,7 +134,7 @@ function DatasetControls({ label, save, remove }: {
   </div>
 }
 
-export function FeedDetail({ id, detail, loading, error, close, setFollowing, setEndpoint, setEnabled, remove, labelDataset, removeDataset }: {
+export function FeedDetail({ id, detail, loading, error, close, setFollowing, setSource, setEnabled, remove, labelDataset, removeDataset }: {
   id: string | null
   detail: Detail | DatasetDetail | null
   loading: boolean
@@ -135,7 +143,7 @@ export function FeedDetail({ id, detail, loading, error, close, setFollowing, se
   removeDataset: () => Promise<void>
   close: () => void
   setFollowing: (following: boolean) => Promise<void>
-  setEndpoint: (endpoint: string) => Promise<void>
+  setSource: (endpoint: string, authRef: string) => Promise<void>
   setEnabled: (enabled: boolean) => Promise<void>
   remove: () => Promise<void>
 }) {
@@ -174,7 +182,7 @@ export function FeedDetail({ id, detail, loading, error, close, setFollowing, se
                 </Button>
                 {followError && <p role="alert" className="text-sm text-danger-text">{followError}</p>}
               </>}
-              {!archive && detail.builtin === false && <FeedControls key={detail.feed.id} enabled={detail.enabled !== false} endpoint={detail.feed.endpoint} canEditEndpoint={detail.jobs.length === 0} setEndpoint={setEndpoint} setEnabled={setEnabled} remove={remove} />}
+              {!archive && detail.builtin === false && <FeedControls key={detail.feed.id} enabled={detail.enabled !== false} endpoint={detail.feed.endpoint} authRef={detail.feed.auth_ref} canEditEndpoint={detail.jobs.length === 0} setSource={setSource} setEnabled={setEnabled} remove={remove} />}
               {archive ? <dl className="grid grid-cols-2 gap-3 text-sm">
                 <div><dt className="text-muted-foreground">Coverage</dt><dd>{formatCoverage(archive.covered_fraction)}</dd></div>
                 <div><dt className="text-muted-foreground">Dataset ID</dt><dd className="break-all">{archive.dataset_id}</dd></div>

@@ -46,7 +46,7 @@ struct Pool {
 }
 
 #[derive(Serialize)]
-struct Candle {
+pub(crate) struct Candle {
     start_ms: i64,
     end_ms: i64,
     open: String,
@@ -149,13 +149,6 @@ fn rest_payload(instrument: &str, interval: i64, start: i64, end: i64) -> Result
 }
 
 impl WireFormat {
-    fn directory(self) -> &'static str {
-        match self {
-            Self::Uniswap => "feeds/uniswap",
-            Self::Rest => "feeds/rest",
-        }
-    }
-
     fn payload(self, instrument: &str, interval: i64, start: i64, end: i64) -> Result<Vec<u8>> {
         match self {
             Self::Uniswap => {
@@ -229,9 +222,29 @@ impl WireFormat {
         };
         validate(rows, start_ms, end_ms, step_ms)
     }
+}
 
-    pub fn sample(
-        self,
+pub(crate) trait Connector {
+    fn directory(&self) -> &'static str;
+    fn mock_bytes(
+        &self,
+        endpoint: Option<&str>,
+        settings: Option<&RestSettings>,
+        instrument: &str,
+        interval: i64,
+        window: std::ops::Range<i64>,
+    ) -> Result<Vec<u8>>;
+    fn parse(
+        &self,
+        bytes: &[u8],
+        settings: Option<&RestSettings>,
+        instrument: &str,
+        interval: i64,
+        window: std::ops::Range<i64>,
+    ) -> Result<Vec<Candle>>;
+
+    fn sample(
+        &self,
         endpoint: Option<&str>,
         settings: Option<&RestSettings>,
         instrument: &str,
@@ -248,9 +261,18 @@ impl WireFormat {
             start..end,
         )?)?)
     }
+}
+
+impl Connector for WireFormat {
+    fn directory(&self) -> &'static str {
+        match self {
+            Self::Uniswap => "feeds/uniswap",
+            Self::Rest => "feeds/rest",
+        }
+    }
 
     fn mock_bytes(
-        self,
+        &self,
         endpoint: Option<&str>,
         settings: Option<&RestSettings>,
         instrument: &str,
@@ -270,7 +292,7 @@ impl WireFormat {
     }
 
     fn parse(
-        self,
+        &self,
         bytes: &[u8],
         settings: Option<&RestSettings>,
         instrument: &str,
@@ -344,7 +366,7 @@ pub(crate) fn capabilities(feed: &Feed) -> Capabilities {
 }
 
 pub(crate) struct CustomCandles<'a> {
-    pub format: WireFormat,
+    pub connector: &'a dyn Connector,
     pub feed: &'a Feed,
     pub root: &'a Path,
     pub period: Period,
@@ -360,7 +382,10 @@ impl Fetcher for CustomCandles<'_> {
         let interval = self.feed.interval_minutes;
         let end = start + work.job.buckets_total * interval;
         let instrument = self.feed.instrument.as_str();
-        let directory = self.root.join(self.format.directory()).join(&self.feed.id);
+        let directory = self
+            .root
+            .join(self.connector.directory())
+            .join(&self.feed.id);
         crate::coinbase::disk_guard(self.root, self.min_free_bytes)?;
         fs::create_dir_all(&directory)?;
         let lock = fs::File::open(&directory)?;
@@ -369,7 +394,7 @@ impl Fetcher for CustomCandles<'_> {
         let (bytes, publish) = match fs::read(&archive) {
             Ok(bytes) => (bytes, false),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => (
-                self.format.mock_bytes(
+                self.connector.mock_bytes(
                     self.feed.endpoint.as_deref(),
                     self.feed.rest_settings.as_ref(),
                     instrument,
@@ -380,7 +405,7 @@ impl Fetcher for CustomCandles<'_> {
             ),
             Err(error) => return Err(error.into()),
         };
-        let rows = self.format.parse(
+        let rows = self.connector.parse(
             &bytes,
             self.feed.rest_settings.as_ref(),
             instrument,

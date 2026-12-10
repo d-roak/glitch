@@ -35,6 +35,7 @@ export interface FeedSummary {
     fetcher: string | null
     parent: string | null
     endpoint?: string
+    auth_ref?: string
     archive?: string | null
     format?: string | null
   }
@@ -126,6 +127,7 @@ export interface Connector {
       id: { pattern: string }
       instrument: ({ enum: string[] } | { pattern: string; placeholder?: string }) & { title?: string }
       endpoint?: { format: "uri"; title?: string }
+      auth_ref?: { type: "string"; pattern: string }
       rest_settings?: { properties: Record<keyof RestSettings, { default: string }> }
       keep_fresh?: { type: "boolean" }
       interval_minutes: { enum: number[] }
@@ -143,6 +145,7 @@ export interface CreateFeed {
   keep_fresh?: boolean
   terms_acceptance?: string
   endpoint?: string
+  auth_ref?: string
   rest_settings?: RestSettings
 }
 
@@ -162,6 +165,7 @@ function isFeed(value: unknown): value is FeedSummary {
   return typeof feed.id === "string" && /^[a-z0-9-]{1,80}$/.test(feed.id)
     && [feed.venue, feed.instrument, feed.source, feed.dataset, feed.start].every((field) => typeof field === "string")
     && (feed.class === undefined || isAssetClass(feed.class))
+    && (feed.auth_ref === undefined || typeof feed.auth_ref === "string")
     && (feed.endpoint === undefined || typeof feed.endpoint === "string")
     && typeof feed.interval_minutes === "number" && feed.interval_minutes > 0
     && (feed.fetcher === null || typeof feed.fetcher === "string")
@@ -184,11 +188,12 @@ function isConnector(value: unknown): value is Connector {
   if (terms !== null && (!record(terms)
     || typeof terms.version !== "string" || typeof terms.text !== "string"
     || typeof terms.url !== "string" || !terms.url.startsWith("https://"))) return false
-  const { id, instrument, interval_minutes, start, endpoint, rest_settings, keep_fresh } = value.params_schema.properties
+  const { id, instrument, interval_minutes, start, endpoint, auth_ref, rest_settings, keep_fresh } = value.params_schema.properties
   return (keep_fresh === undefined || (record(keep_fresh) && keep_fresh.type === "boolean"))
     && record(id) && typeof id.pattern === "string"
     && record(instrument) && (instrument.title === undefined || typeof instrument.title === "string")
     && (instrument.placeholder === undefined || typeof instrument.placeholder === "string")
+    && (auth_ref === undefined || (record(auth_ref) && auth_ref.type === "string" && typeof auth_ref.pattern === "string"))
     && (rest_settings === undefined || validRestSchema(rest_settings))
     && (endpoint === undefined || (record(endpoint) && endpoint.format === "uri"
       && (endpoint.title === undefined || typeof endpoint.title === "string")))
@@ -276,7 +281,7 @@ export function createFeedsClient(fetcher: typeof fetch = (...args) => fetch(...
   const request = (path: string, init?: RequestInit) =>
     fetcher(path, { redirect: "error", cache: "no-store", ...init })
 
-  async function write(path: string, method: "POST" | "PATCH" | "DELETE", input?: CreateFeed | { feeds: CreateFeed[] } | { enabled: boolean } | { endpoint: string } | { following: boolean } | { label: string }) {
+  async function write(path: string, method: "POST" | "PATCH" | "DELETE", input?: CreateFeed | { feeds: CreateFeed[] } | { enabled: boolean } | { endpoint: string; auth_ref?: string } | { following: boolean } | { label: string }) {
     await body(await request(path, typeof input === "undefined" ? { method } : {
       method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(input),
     }))
@@ -297,7 +302,7 @@ export function createFeedsClient(fetcher: typeof fetch = (...args) => fetch(...
       }
       return result.rows
     },
-    setEndpoint: (id: string, endpoint: string) => write(feedPath(id), "PATCH", { endpoint }),
+    setSource: (id: string, endpoint: string, authRef: string) => write(feedPath(id), "PATCH", { endpoint, auth_ref: authRef || undefined }),
     setFollowing: (id: string, following: boolean) => write(`${feedPath(id)}/follow`, "PATCH", { following }),
     setEnabled: (id: string, enabled: boolean) => write(feedPath(id), "PATCH", { enabled }),
     remove: (id: string) => write(feedPath(id), "DELETE"),

@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use crate::{
     Queue, Result,
     coverage::{Feed, FetcherName, Schedule, date, valid_id},
-    custom_candles::{RestSettings, WireFormat},
+    custom_candles::{Connector as _, RestSettings, WireFormat},
 };
 
 pub(crate) const PREFIX: &str = "user-";
@@ -25,6 +25,7 @@ const POOL_PATTERN: &str = "^0x[0-9a-f]{40}$";
 const BINANCE_TERMS: &str = "binance-vision-v1";
 const BINANCE_INTERVALS: &[i64] = &[1, 5, 15, 60, 240, 1440];
 const CAPACITY: usize = 16;
+const AUTH_REF_PATTERN: &str = r"^GLITCH_[A-Z][A-Z0-9_]{0,56}$";
 
 struct Connector {
     kind: &'static str,
@@ -205,6 +206,7 @@ pub(crate) struct Create {
     start: String,
     terms_acceptance: Option<String>,
     endpoint: Option<String>,
+    auth_ref: Option<String>,
     rest_settings: Option<RestSettings>,
     #[serde(default)]
     keep_fresh: bool,
@@ -239,8 +241,9 @@ impl Create {
                 && (mock || !connector.mock_only)
                 && if connector.custom.is_some() {
                     self.endpoint.as_deref().is_some_and(valid_endpoint)
+                        && self.auth_ref.as_deref().is_none_or(valid_auth_ref)
                 } else {
-                    self.endpoint.is_none()
+                    self.endpoint.is_none() && self.auth_ref.is_none()
                 }
                 && self.rest_settings.as_ref().is_none_or(|settings| {
                     connector.kind == REST
@@ -318,17 +321,53 @@ impl Create {
 }
 
 pub(crate) fn valid_endpoint(value: &str) -> bool {
-    url::Url::parse(value).is_ok_and(|url| {
-        let Some(url::Host::Domain(host)) = url.host() else {
-            return false;
-        };
-        url.scheme() == "https"
-            && url.username().is_empty()
-            && url.password().is_none()
-            && url.query().is_none()
-            && url.fragment().is_none()
-            && host.contains('.')
-    })
+    let Some(address) = value.strip_prefix("https://") else {
+        return false;
+    };
+    let authority = address.split('/').next().unwrap_or_default();
+    !authority.is_empty()
+        && !authority.contains('@')
+        && value.len() <= 2048
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_graphic() && byte != b'\\')
+        && url::Url::parse(value).is_ok_and(|url| {
+            let Some(url::Host::Domain(host)) = url.host() else {
+                return false;
+            };
+            url.scheme() == "https"
+                && url.username().is_empty()
+                && url.password().is_none()
+                && url.query().is_none()
+                && url.fragment().is_none()
+                && url.port().is_none()
+                && host.len() <= 253
+                && host.split('.').all(|label| {
+                    !label.is_empty()
+                        && label.len() <= 63
+                        && !label.starts_with('-')
+                        && !label.ends_with('-')
+                        && label
+                            .bytes()
+                            .all(|c| c.is_ascii_alphanumeric() || c == b'-')
+                })
+                && host.rsplit_once('.').is_some_and(|(_, suffix)| {
+                    !matches!(
+                        suffix,
+                        "localhost" | "local" | "internal" | "home" | "lan" | "onion" | "arpa"
+                    )
+                })
+        })
+}
+
+pub(crate) fn valid_auth_ref(value: &str) -> bool {
+    let Some(name) = value.strip_prefix("GLITCH_") else {
+        return false;
+    };
+    let mut bytes = name.bytes();
+    value.len() <= 64
+        && bytes.next().is_some_and(|c| c.is_ascii_uppercase())
+        && bytes.all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == b'_')
 }
 
 #[derive(Deserialize)]
@@ -336,6 +375,7 @@ pub(crate) fn valid_endpoint(value: &str) -> bool {
 pub(crate) struct Edit {
     pub enabled: Option<bool>,
     pub endpoint: Option<String>,
+    pub auth_ref: Option<String>,
 }
 
 pub(crate) fn connectors(mock: bool) -> Value {
@@ -355,7 +395,8 @@ pub(crate) fn connectors(mock: bool) -> Value {
         ]);
         if let Some((title, _)) = connector.custom {
             required.push("endpoint");
-            drop(properties.insert("endpoint".into(), json!({"type": "string", "format": "uri", "title": title})));
+            drop(properties.insert("endpoint".into(), json!({"type": "string", "format": "uri", "title": title, "maxLength": 2048})));
+            drop(properties.insert("auth_ref".into(), json!({"type": "string", "pattern": AUTH_REF_PATTERN})));
         }
         if connector.kind == REST {
             drop(properties.insert("rest_settings".into(), json!({
@@ -408,12 +449,25 @@ pub(crate) fn migrate(db: &mut rusqlite::Connection) -> Result<()> {
                 settings TEXT NOT NULL
             ) STRICT;",
         )?;
-        tx.pragma_update(None, "user_version", 7)?;
     }
-    if version >= 8 {
-        tx.commit()?;
-        return Ok(());
+    if version < 8 {
+        migrate_feed_table(&tx, version)?;
     }
+    if version < 9 {
+        tx.execute_batch(
+            "ALTER TABLE user_feeds ADD COLUMN auth_ref TEXT CHECK(
+                auth_ref IS NULL OR (endpoint IS NOT NULL AND length(auth_ref) BETWEEN 8 AND 64
+                    AND instr(auth_ref, char(0))=0 AND auth_ref NOT GLOB '*[^A-Z0-9_]*'
+                    AND substr(auth_ref, 1, 7)='GLITCH_' AND substr(auth_ref, 8, 1) GLOB '[A-Z]')
+            );",
+        )?;
+        tx.pragma_update(None, "user_version", 9)?;
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+fn migrate_feed_table(tx: &rusqlite::Transaction<'_>, version: i64) -> Result<()> {
     let has_terms: bool = tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM pragma_table_info('user_feeds') WHERE name='terms_acceptance')",
         [], |row| row.get(0),
@@ -476,8 +530,6 @@ pub(crate) fn migrate(db: &mut rusqlite::Connection) -> Result<()> {
          DROP TABLE user_feeds;
          ALTER TABLE user_feeds_next RENAME TO user_feeds;"
     ))?;
-    tx.pragma_update(None, "user_version", 8)?;
-    tx.commit()?;
     Ok(())
 }
 
@@ -501,7 +553,7 @@ impl Queue {
         let db = self.db()?;
         let mut query = db.prepare(
             "SELECT id, instrument, interval_minutes, start, enabled, connector, endpoint,
-             (SELECT settings FROM rest_candle_settings WHERE feed=user_feeds.id), keep_fresh
+             (SELECT settings FROM rest_candle_settings WHERE feed=user_feeds.id), keep_fresh, auth_ref
              FROM user_feeds WHERE deleted=0 OR (?1 AND EXISTS (
                  SELECT 1 FROM feed_jobs WHERE feed=user_feeds.id
              )) ORDER BY id",
@@ -520,6 +572,9 @@ impl Queue {
                 connector.fetcher,
                 row.get(6)?,
             );
+            let auth_ref: Option<String> = row.get(9)?;
+            feed.auth_ref =
+                auth_ref.filter(|value| feed.endpoint.is_some() && valid_auth_ref(value));
             feed.rest_settings = row
                 .get::<_, Option<String>>(7)?
                 .map(|settings| {
@@ -566,8 +621,8 @@ impl Queue {
         }
         {
             let mut insert = tx.prepare(
-                "INSERT INTO user_feeds (id, connector, instrument, interval_minutes, start, terms_acceptance, endpoint, keep_fresh)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) ON CONFLICT(id) DO NOTHING",
+                "INSERT INTO user_feeds (id, connector, instrument, interval_minutes, start, terms_acceptance, endpoint, keep_fresh, auth_ref)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) ON CONFLICT(id) DO NOTHING",
             )?;
             for input in inputs {
                 let inserted = insert.execute(params![
@@ -579,6 +634,7 @@ impl Queue {
                     input.terms_acceptance,
                     input.endpoint,
                     input.keep_fresh,
+                    input.auth_ref,
                 ])?;
                 if inserted == 0 {
                     return Ok(Some(Mutation::Conflict));
@@ -595,13 +651,18 @@ impl Queue {
         Ok(Some(Mutation::Applied))
     }
 
-    pub fn edit_mock_endpoint(&self, id: &str, endpoint: &str) -> Result<Mutation> {
+    pub fn edit_mock_source(
+        &self,
+        id: &str,
+        endpoint: &str,
+        auth_ref: Option<&str>,
+    ) -> Result<Mutation> {
         let db = self.db()?;
         // Never change a source identity once sync might have produced evidence.
         let changed = db.execute(
-            "UPDATE user_feeds SET endpoint=?2 WHERE id=?1 AND deleted=0 AND endpoint IS NOT NULL
+            "UPDATE user_feeds SET endpoint=?2, auth_ref=?3 WHERE id=?1 AND deleted=0 AND endpoint IS NOT NULL
              AND NOT EXISTS (SELECT 1 FROM feed_jobs WHERE feed=?1)",
-            params![id, endpoint],
+            params![id, endpoint, auth_ref],
         )?;
         Ok(if changed == 1 {
             Mutation::Applied
