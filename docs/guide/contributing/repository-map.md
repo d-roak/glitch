@@ -32,7 +32,7 @@ order: 2
 - `docs/solana-memecoin.md`: glitch-native Solana memecoin paper pipeline, data limits, and study evidence.
 - `docs/`: architecture, research assumptions, data contracts, and operating procedures.
 
-- Dashboard routes, pages, API clients and UI tests live in [glitch-web](../../../web/), cloned next to this repository as `../glitch-web`. Chart components live in the `glitch-charting` repository.
+- Dashboard routes, pages, API clients and UI tests live in [glitch-web](https://github.com/glitch-trading/glitch-web), cloned next to this repository as ../glitch-web. Chart components live in [glitch-charting](https://github.com/glitch-trading/glitch-charting).
 - `deploy/` and `.github/workflows/`: container checks and CI.
 
 Start with the [contributor guide](index.md). Keep [research records](../../README.md)
