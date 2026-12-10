@@ -1,11 +1,10 @@
-import { useState } from "react"
 import { ArrowUpRight, RefreshCw } from "lucide-react"
 import type { LegacyColumnDef as ColumnDef } from "@tanstack/react-table/legacy"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { FeedPeriodPicker } from "./feed-period-picker"
 import { formatPeriod } from "@/lib/feed-period"
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { useFeedFilters } from "./feed-filters"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { DashboardTable } from "./dashboard-table"
 import { Meter, StatusBadge } from "./dashboard-status"
@@ -67,20 +66,16 @@ export function ArchiveTable({ feeds, jobs, pending, open, sync }: {
   return <DashboardTable data={feeds} columns={columns} empty="No datasets match these filters." openRow={row => open(row.dataset_id)} />
 }
 
-const filters = [
-  { label: "Venue", values: (feed: DatasetSummary) => [feed.feed.venue] },
-  { label: "Instrument", values: (feed: DatasetSummary) => [feed.feed.instrument] },
-  { label: "Interval", values: (feed: DatasetSummary) => [`${feed.feed.interval_minutes}m`] },
-  { label: "Status", values: (feed: DatasetSummary) => [feed.status] },
-]
-
 export function ArchivePage({ period, rangeStart, rangeEnd, presets, setPeriod, addFeed, ...table }: React.ComponentProps<typeof ArchiveTable> & Pick<FeedList, "rangeStart" | "rangeEnd" | "presets"> & {
   period: string
   setPeriod: (period: string) => void
   addFeed?: React.ReactNode
 }) {
-  const [selected, setSelected] = useState<Record<string, string>>({})
-  const filtered = table.feeds.filter(feed => filters.every(({ label, values }) => !selected[label] || values(feed).includes(selected[label])))
+  const { filtered, controls } = useFeedFilters(table.feeds, {
+    label: "Status",
+    value: row => row.status,
+    format: statusLabel,
+  })
   return (
     <Card>
       <CardHeader>
@@ -89,24 +84,7 @@ export function ArchivePage({ period, rangeStart, rangeEnd, presets, setPeriod, 
           <div className="flex items-center gap-3"><span className="text-xs text-muted-foreground">{filtered.length} of {table.feeds.length} datasets</span>{addFeed}</div>
         </div>
         <FeedPeriodPicker period={period} rangeStart={rangeStart} rangeEnd={rangeEnd} presets={presets} setPeriod={setPeriod} />
-        <div className="mt-3 flex flex-wrap items-end gap-3">
-          {filters.map(({ label, values }) => {
-            const options = [...new Set(table.feeds.flatMap(values))].sort()
-            if (selected[label] && !options.includes(selected[label])) options.push(selected[label])
-            return (
-              <div key={label} className="grid gap-1.5 text-xs text-muted-foreground">
-                <label htmlFor={`filter-${label}`}>{label}</label>
-                <Select value={selected[label] || "__all"} onValueChange={value => setSelected({ ...selected, [label]: value === "__all" ? "" : value })}>
-                  <SelectTrigger id={`filter-${label}`} className="min-w-30 text-foreground"><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="__all">All</SelectItem>
-                    {options.map(value => <SelectItem key={value} value={value}>{label === "Status" ? statusLabel(value) : value}</SelectItem>)}
-                  </SelectContent>
-                </Select>
-              </div>
-            )
-          })}
-        </div>
+        <div className="mt-3">{controls}</div>
       </CardHeader>
       <CardContent className="px-2 sm:px-5">
         <div className="overflow-hidden rounded-lg border"><ArchiveTable {...table} feeds={filtered} /></div>

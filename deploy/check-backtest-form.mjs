@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
 import { once } from "node:events"
-import { readFile } from "node:fs/promises"
+import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { createServer, request } from "node:http"
 import { setTimeout as delay } from "node:timers/promises"
 import { checkMarketBrowser } from "./check-markets-browser.mjs"
@@ -111,8 +111,40 @@ try {
   await checkMarketBrowser({
     base, execute, visit: url => json(`${session}/url`, "POST", { url }), until, assert,
   })
+  const captureDirectory = process.env.GLITCH_DASHBOARD_SCREENSHOTS
+  async function capture(name) {
+    if (!captureDirectory) return
+    await mkdir(captureDirectory, { recursive: true })
+    const { value } = await json(`${session}/screenshot`)
+    await writeFile(`${captureDirectory}/${name}.png`, Buffer.from(value, "base64"))
+  }
+
+  if (captureDirectory) {
+    await json(`${session}/goog/cdp/execute`, "POST", {
+      cmd: "Emulation.setDeviceMetricsOverride",
+      params: { width: 1280, height: 980, deviceScaleFactor: 1, mobile: false },
+    })
+  }
   const { feeds } = await json(`${base}/api/feeds`)
   assert.ok(feeds.length > 0, "Mock feed registry is empty")
+  const instruments = [...new Set(feeds.map(row => row.feed.instrument))].sort()
+  assert.ok(instruments.length > 1, "Mock feed registry needs multiple instruments")
+  const instrument = instruments.at(-1)
+  await json(`${session}/url`, "POST", { url: `${base}/data/feeds` })
+  const instrumentFilter = await until(() => execute(`
+    return [...document.querySelectorAll("label")].find(label => label.textContent === "Instrument")?.control;
+  `), 15_000, "Live feeds instrument filter did not load")
+  await capture("feeds")
+  await json(`${session}/element/${instrumentFilter[elementId]}/click`, "POST", {})
+  const option = await until(() => execute(`
+    return [...document.querySelectorAll('[role="option"]')].find(row => row.textContent === ${JSON.stringify(instrument)});
+  `), 5000, "Instrument filter option did not open")
+  await json(`${session}/element/${option[elementId]}/click`, "POST", {})
+  await until(() => execute(`
+    const rows = [...document.querySelectorAll("tbody tr")];
+    return rows.length > 0 && rows.every(row => row.querySelector("td button")?.textContent.trim() === ${JSON.stringify(instrument)});
+  `), 5000, "Live feed rows did not match the selected instrument")
+
   await json(`${session}/url`, "POST", { url: `${base}/data/feeds/${feeds[0].feed.id}` })
   await until(() => execute(`
     const drawer = document.querySelector('[role="dialog"]');
@@ -120,6 +152,14 @@ try {
       && drawer.innerText.includes("Job history")
       && (drawer.innerText.includes("No jobs to show.") || drawer.innerText.includes("Submitted"));
   `), 15_000, "Live feed detail did not identify mock data and show job history")
+  await capture("feed-detail")
+  if (captureDirectory) {
+    await json(`${session}/goog/cdp/execute`, "POST", {
+      cmd: "Emulation.setDeviceMetricsOverride",
+      params: { width: 390, height: 830, deviceScaleFactor: 1, mobile: false },
+    })
+  }
+
 
   await json(`${session}/url`, "POST", { url: strategyUrl })
   const editorElement = await until(editor, 30_000, "The strategy editor did not load")

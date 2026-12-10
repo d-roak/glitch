@@ -33,7 +33,8 @@ The sidebar's primary colour is white, not shadcn's default blue.
 | react, react-dom | MIT | UI runtime |
 | tailwindcss, @tailwindcss/vite, tw-animate-css | MIT | styling and shadcn animations |
 | radix-ui | MIT | accessible primitives used by shadcn components |
-| class-variance-authority, clsx, tailwind-merge | Apache-2.0, MIT | variant and class-name helpers |
+| class-variance-authority | Apache-2.0 | component variants |
+| clsx, tailwind-merge | MIT | class-name helpers |
 | lucide-react | ISC | icons |
 | recharts | MIT | shadcn Chart (graphs and diagrams) |
 | @tanstack/react-table | MIT | data tables |
@@ -41,7 +42,14 @@ The sidebar's primary colour is white, not shadcn's default blue.
 | sonner | MIT | toasts |
 | shadcn | MIT | Tailwind layer (`shadcn/tailwind.css`) and the CLI |
 | @fontsource-variable/geist | OFL-1.1 | bundled font |
-| vite, @vitejs/plugin-react, typescript, oxlint, @types/* | MIT, Apache-2.0 | build, type check, lint |
+| lightweight-charts | Apache-2.0 | market candle charts |
+| @codemirror/autocomplete, @codemirror/commands, @codemirror/lang-python, @codemirror/language, @codemirror/lint, @codemirror/search, @codemirror/state, @codemirror/theme-one-dark, @codemirror/view | MIT | strategy editor, Python syntax, diagnostics, commands and search |
+| vite, @vitejs/plugin-react | MIT | bundle and compile the app |
+| typescript | Apache-2.0 | type checking |
+| @types/node, @types/react, @types/react-dom | MIT | build and UI type declarations |
+| oxlint | MIT | linting |
+| markdown-it | MIT | render dashboard documentation |
+| yaml | ISC | read documentation metadata |
 
 Feed detail plots up to 24 hours of fetch-ledger evidence, independently of the
 selected coverage period. An ingest dot uses the recorded retrieval time minus
