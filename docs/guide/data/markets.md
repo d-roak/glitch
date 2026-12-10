@@ -49,4 +49,9 @@ with a stale label and have no current rank. The capture currently
 supplies one pool. When sampled swap logs are included, open **Trades** to
 see the most recent usable swaps with their block times, sides, prices and
 sizes. Sampled blocks can leave gaps in the trade history.
+When the capture also contains consecutive, hash-linked blocks and complete
+swap logs, the candle chart shows OHLC and WETH volume for fully covered UTC
+buckets with trades. Missing blocks, unknown logs or undecodable swaps leave
+the affected bucket empty. The candle's source time is the last swap's
+block time.
 [Capture configuration](../../market-data-api.md#captured-eth-usdc-pool)

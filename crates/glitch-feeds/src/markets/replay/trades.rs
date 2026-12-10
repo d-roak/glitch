@@ -26,6 +26,14 @@ pub(super) struct BlockTrades {
 }
 
 impl BlockTrades {
+    pub(super) fn complete_prices(&self) -> Option<impl Iterator<Item = (&str, &str, i64)>> {
+        (self.omitted == 0).then(|| {
+            self.rows
+                .iter()
+                .map(|row| (row.price.as_str(), row.size.as_str(), row.source_time_ms))
+        })
+    }
+
     pub(super) fn decode(mut logs: Vec<Log>, block_hash: &str, time: i64) -> Result<Self> {
         if logs.len() > 256 {
             return Err("too many swap logs in a block".into());

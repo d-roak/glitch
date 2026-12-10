@@ -354,6 +354,27 @@ Trade timestamps are block timestamps. Freshness follows the newest
 usable trade, or the latest sampled block if there are no usable trades.
 `latest_sampled_block_time_ms` identifies that block separately.
 `coverage: "sampled_blocks"` indicates that gaps may exist. Reserve-only
-captures still report `not_supported` for trades. Candles and stats also
-report `not_supported` because sampled blocks do not establish continuous
-trade coverage.
+captures still report `not_supported` for trades. Statistics remain
+`not_supported`.
+
+### Captured pool candles
+
+Include an optional `parent_hash` in each snapshot to establish block
+continuity. It uses the same hex format as `block_hash`. Supply verified
+hashes, timestamps and the full set of pool Swap logs for each block inside
+the bucket. The server verifies format and linkage within the capture.
+The operator verifies canonical-chain provenance and log completeness.
+
+A 5m, 15m, 1h or 4h UTC candle requires a block strictly before the bucket,
+every block inside it, and the first block at or after its end. These blocks
+must be consecutive by number and linked by hash. Each block inside the
+bucket needs a `swap_logs` array. Use an empty array for a block without
+swaps. Any omitted swap invalidates the candle. A bucket without usable
+trades has no OHLC or volume row. Missing or partial buckets are explicitly
+`missing`, and captures without linkage or swap evidence are
+`not_supported` for candles.
+
+OHLC follows block and log order using the decoded swap prices. Volume sums
+the observed base sizes. The row source time is the last swap's block time.
+The response is stale when its latest candle predates the latest completed
+UTC bucket. Capture loading and retention are shared with the reserve routes.
