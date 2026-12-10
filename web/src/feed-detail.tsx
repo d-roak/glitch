@@ -9,7 +9,7 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "
 import { Skeleton } from "@/components/ui/skeleton"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { formatPeriod } from "@/lib/feed-period"
-import { readRestSettings, type DatasetDetail, type FeedDetail as Detail, type RestSettings, type SourceEdit } from "@/lib/feeds-api"
+import { readRestSettings, type CreateFeed, type DatasetDetail, type FeedDetail as Detail, type RestSettings, type SourceEdit } from "@/lib/feeds-api"
 import { formatAge, formatCoverage, formatLatency, formatUtc } from "@/lib/feed-format"
 import { formatHistoryTick, freshnessPlot } from "@/lib/feed-history"
 import { StatusBadge } from "./dashboard-status"
@@ -39,16 +39,18 @@ function GapList({ ranges }: { ranges: { start: number; end: number }[] }) {
   )
 }
 
-function FeedControls({ enabled, endpoint, authRef, restSettings, canEditEndpoint, setSource, setEnabled, remove }: {
+function FeedControls({ enabled, endpoint, authRef, restSettings, canEditEndpoint, testSource, setSource, setEnabled, remove }: {
   enabled: boolean
   endpoint?: string
   authRef?: string
   restSettings?: RestSettings
   canEditEndpoint: boolean
+  testSource?: (source: SourceEdit) => Promise<Record<string, unknown>[]>
   setSource: (source: SourceEdit) => Promise<void>
   setEnabled: (enabled: boolean) => Promise<void>
   remove: () => Promise<void>
 }) {
+  const [sample, setSample] = useState<Record<string, unknown>[] | null>(null)
   const [confirm, setConfirm] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
@@ -64,14 +66,20 @@ function FeedControls({ enabled, endpoint, authRef, restSettings, canEditEndpoin
     }
   }
   return <div className="grid gap-2">
-    {endpoint && (canEditEndpoint ? <form className="flex flex-wrap items-end gap-2" onSubmit={event => {
+    {endpoint && (canEditEndpoint ? <form className="flex flex-wrap items-end gap-2" onChange={() => setSample(null)} onSubmit={event => {
       event.preventDefault()
       const fields = new FormData(event.currentTarget)
-      void run(() => setSource({
+      const source = {
         endpoint: String(fields.get("endpoint")),
         auth_ref: String(fields.get("auth_ref")) || undefined,
         rest_settings: restSettings && readRestSettings(fields),
-      }))
+      }
+      setSample(null)
+      if (testSource && (event.nativeEvent as SubmitEvent).submitter?.getAttribute("value") === "test") {
+        void run(async () => setSample(await testSource(source)))
+      } else {
+        void run(() => setSource(source))
+      }
     }}>
       <label className="grid min-w-0 flex-1 gap-1.5 text-sm">HTTPS endpoint
         <Input name="endpoint" key={endpoint} defaultValue={endpoint} type="url" required disabled={busy} />
@@ -81,6 +89,11 @@ function FeedControls({ enabled, endpoint, authRef, restSettings, canEditEndpoin
       </label>
       {restSettings && <div className="w-full"><RestSettingsFields key={JSON.stringify(restSettings)} defaults={{ ...restSettings }} disabled={busy} /></div>}
       <Button size="sm" type="submit" variant="outline" disabled={busy}>Save source</Button>
+      {testSource && <Button size="sm" type="submit" value="test" variant="outline" disabled={busy}>Test endpoint</Button>}
+      {sample && <section aria-label="Parsed mock sample" className="w-full min-w-0">
+        <p role="status" className="text-sm">Parsed mock sample</p>
+        <pre className="max-h-32 overflow-auto rounded-md border p-2 text-xs">{JSON.stringify(sample, null, 2)}</pre>
+      </section>}
     </form> : <div className="break-all text-sm text-muted-foreground">
       <p>HTTPS endpoint · {endpoint}</p>
       {authRef && <p>Auth reference · {authRef}</p>}
@@ -142,7 +155,7 @@ function DatasetControls({ label, save, remove }: {
   </div>
 }
 
-export function FeedDetail({ id, detail, loading, error, close, openArchive, setFollowing, setSource, setEnabled, remove, labelDataset, removeDataset }: {
+export function FeedDetail({ id, detail, loading, error, close, openArchive, setFollowing, testEndpoint, setSource, setEnabled, remove, labelDataset, removeDataset }: {
   id: string | null
   detail: Detail | DatasetDetail | null
   loading: boolean
@@ -152,6 +165,7 @@ export function FeedDetail({ id, detail, loading, error, close, openArchive, set
   close: () => void
   openArchive: (id: string) => void
   setFollowing: (following: boolean) => Promise<void>
+  testEndpoint: (input: CreateFeed) => Promise<Record<string, unknown>[]>
   setSource: (source: SourceEdit) => Promise<void>
   setEnabled: (enabled: boolean) => Promise<void>
   remove: () => Promise<void>
@@ -194,7 +208,14 @@ export function FeedDetail({ id, detail, loading, error, close, openArchive, set
                 </Button>
                 {followError && <p role="alert" className="text-sm text-danger-text">{followError}</p>}
               </>}
-              {!archive && detail.builtin === false && <FeedControls key={detail.feed.id} enabled={detail.enabled !== false} endpoint={detail.feed.endpoint} authRef={detail.feed.auth_ref} restSettings={detail.rest_settings} canEditEndpoint={detail.mock === true && detail.jobs.length === 0} setSource={setSource} setEnabled={setEnabled} remove={remove} />}
+              {!archive && detail.builtin === false && <FeedControls key={detail.feed.id} enabled={detail.enabled !== false} endpoint={detail.feed.endpoint} authRef={detail.feed.auth_ref} restSettings={detail.rest_settings} canEditEndpoint={detail.mock === true && detail.jobs.length === 0} testSource={detail.rest_settings ? source => testEndpoint({
+                id: detail.feed.id,
+                connector: "rest_candles",
+                instrument: detail.feed.instrument,
+                interval_minutes: detail.feed.interval_minutes,
+                start: detail.feed.start,
+                ...source,
+              }) : undefined} setSource={setSource} setEnabled={setEnabled} remove={remove} />}
               {archive ? <dl className="grid grid-cols-2 gap-3 text-sm">
                 <div><dt className="text-muted-foreground">Coverage</dt><dd>{formatCoverage(archive.covered_fraction)}</dd></div>
                 <div><dt className="text-muted-foreground">Dataset ID</dt><dd className="break-all">{archive.dataset_id}</dd></div>
