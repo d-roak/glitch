@@ -12,6 +12,7 @@ use super::{
 };
 use crate::http::Response;
 
+mod candles;
 mod trades;
 
 const PAIR: &str = "ETH-USDC";
@@ -33,6 +34,7 @@ struct Capture {
 struct Snapshot {
     block_number: u64,
     block_hash: String,
+    parent_hash: Option<String>,
     block_timestamp_ms: i64,
     get_reserves_result: String,
     swap_logs: Option<Vec<trades::Log>>,
@@ -41,6 +43,7 @@ struct Snapshot {
 struct Observation {
     number: u64,
     hash: String,
+    parent_hash: Option<String>,
     time: i64,
     pool: amm::Pool,
     trades: Option<trades::BlockTrades>,
@@ -106,11 +109,11 @@ impl Replay {
                 || time < now.saturating_sub(RETENTION)
                 || time % 1000 != 0
                 || snapshot.block_number == 0
-                || !snapshot.block_hash.strip_prefix("0x").is_some_and(|hash| {
-                    hash.len() == 64
-                        && hash.bytes().all(|c| c.is_ascii_hexdigit())
-                        && hash.bytes().any(|c| c != b'0')
-                })
+                || !valid_hash(&snapshot.block_hash)
+                || snapshot
+                    .parent_hash
+                    .as_deref()
+                    .is_some_and(|hash| !valid_hash(hash))
                 || !hashes.insert(snapshot.block_hash.to_ascii_lowercase())
                 || history.last().is_some_and(|previous| {
                     time <= previous.time || snapshot.block_number <= previous.number
@@ -127,6 +130,7 @@ impl Replay {
             history.push(Observation {
                 number: snapshot.block_number,
                 hash,
+                parent_hash: snapshot.parent_hash.map(|hash| hash.to_ascii_lowercase()),
                 time,
                 pool,
                 trades,
@@ -165,14 +169,11 @@ impl Replay {
                 self.ladder(now)?
             }
             "/api/markets/ETH-USDC/venues/captured-pool/candles" => {
-                if query
-                    .strip_prefix("interval=")
-                    .and_then(candle_interval)
-                    .is_none()
-                {
+                let Some(interval) = query.strip_prefix("interval=").and_then(candle_interval)
+                else {
                     return Ok(error(400, "expected interval=5m,15m,1h,4h"));
-                }
-                unsupported()
+                };
+                candles::response(&self.history, interval, now)?
             }
             "/api/markets/ETH-USDC/venues/captured-pool/stats" if query.is_empty() => unsupported(),
             "/api/markets/ETH-USDC/venues/captured-pool/trades" if query.is_empty() => {
@@ -261,6 +262,14 @@ impl Replay {
             }],
         }))
     }
+}
+
+fn valid_hash(value: &str) -> bool {
+    value.strip_prefix("0x").is_some_and(|hash| {
+        hash.len() == 64
+            && hash.bytes().all(|c| c.is_ascii_hexdigit())
+            && hash.bytes().any(|c| c != b'0')
+    })
 }
 
 fn reserves(result: &str, time: i64) -> Result<amm::Pool> {
@@ -408,6 +417,7 @@ mod tests {
     }
 
     const TRADES: &str = "/api/markets/ETH-USDC/venues/captured-pool/trades";
+    const CANDLES: &str = "/api/markets/ETH-USDC/venues/captured-pool/candles";
 
     fn log(index: u64, amounts: [u128; 4]) -> Value {
         let [a, b, c, d] = amounts;
@@ -422,6 +432,114 @@ mod tests {
                 .insert("swap_logs".into(), json!(logs)),
         );
         Ok(row)
+    }
+
+    fn candle_capture() -> Result<Vec<Value>> {
+        let weth = 10u128.pow(18);
+        let mut rows = vec![
+            snapshot(20, START - 12_000, 2_500_000_000_000),
+            with_swaps(
+                21,
+                START,
+                vec![
+                    log(5, [2_450_000_000, 0, 0, weth]),
+                    log(2, [0, weth / 2, 1_200_000_000, 0]),
+                ],
+            )?,
+            with_swaps(
+                22,
+                START + 12_000,
+                vec![log(0, [2_350_000_000, 0, 0, weth])],
+            )?,
+            with_swaps(23, START + 24_000, vec![])?,
+            snapshot(24, START + 5 * MINUTE, 2_500_000_000_000),
+        ];
+        for (index, row) in (20_u64..).zip(rows.iter_mut().skip(1)) {
+            row["parent_hash"] = json!(format!("0x{index:064x}"));
+        }
+        Ok(rows)
+    }
+
+    #[test]
+    fn captured_candles_use_linked_blocks_and_log_order() -> Result<()> {
+        let end = START + 5 * MINUTE;
+        let rows = candle_capture()?;
+        let data = Replay::parse(&serde_json::to_vec(&capture(rows))?, end)?;
+        let (status, chart) = data.route(CANDLES, "interval=5m", end)?;
+        assert_eq!(status, 200);
+        assert_eq!(chart.get("status"), Some(&json!("ok")));
+        assert_eq!(chart.get("mock"), Some(&json!(false)));
+        assert_eq!(chart.get("source_time_ms"), Some(&json!(START + 12_000)));
+        assert_eq!(
+            chart
+                .get("candles")
+                .and_then(Value::as_array)
+                .and_then(|rows| rows.last()),
+            Some(&json!({
+                "status": "ok", "start_ms": START, "end_ms": end,
+                "source_time_ms": START + 12_000, "open": "2400.00000000",
+                "high": "2450.00000000", "low": "2350.00000000",
+                "close": "2350.00000000", "volume": "2.500000000000000000",
+            }))
+        );
+        assert_eq!(
+            data.route(CANDLES, "interval=5m", end + 5 * MINUTE)?
+                .1
+                .get("status"),
+            Some(&json!("stale"))
+        );
+        assert_eq!(
+            data.route(CANDLES, "interval=15m", end + 10 * MINUTE)?
+                .1
+                .get("status"),
+            Some(&json!("missing"))
+        );
+        assert_eq!(data.route(CANDLES, "interval=1m", end)?.0, 400);
+        Ok(())
+    }
+
+    #[test]
+    fn captured_candles_reject_gaps_unknown_logs_and_partial_buckets() -> Result<()> {
+        let now = START + 5 * MINUTE;
+        let check = |rows| -> Result<()> {
+            let data = Replay::parse(&serde_json::to_vec(&capture(rows))?, now)?;
+            let (_, chart) = data.route(CANDLES, "interval=5m", now)?;
+            assert_eq!(chart.get("status"), Some(&json!("missing")));
+            assert_eq!(chart.get("source_time_ms"), Some(&Value::Null));
+            let last = chart
+                .get("candles")
+                .and_then(Value::as_array)
+                .and_then(|rows| rows.last());
+            assert_eq!(
+                last,
+                Some(&json!({"status": "missing", "start_ms": START, "end_ms": now}))
+            );
+            Ok(())
+        };
+        let sample = candle_capture()?;
+        check(sample.iter().skip(1).cloned().collect())?;
+        check(sample.iter().take(4).cloned().collect())?;
+        let mut wrong_parent = sample.clone();
+        wrong_parent.get_mut(2).ok_or("missing fixture block")?["parent_hash"] =
+            json!(format!("0x{:064x}", 19));
+        check(wrong_parent)?;
+        let mut gap = sample.clone();
+        gap.remove(2);
+        gap.get_mut(2).ok_or("missing fixture block")?["parent_hash"] =
+            json!(format!("0x{:064x}", 21));
+        check(gap)?;
+        let mut unknown = sample.clone();
+        unknown.get_mut(2).ok_or("missing fixture block")?["swap_logs"] = Value::Null;
+        check(unknown)?;
+        let mut omitted = sample.clone();
+        omitted.get_mut(2).ok_or("missing fixture block")?["swap_logs"] =
+            json!([log(0, [0, 100, 0, 50])]);
+        check(omitted)?;
+        let mut empty = sample;
+        empty.get_mut(1).ok_or("missing fixture block")?["swap_logs"] = json!([]);
+        empty.get_mut(2).ok_or("missing fixture block")?["swap_logs"] = json!([]);
+        check(empty)?;
+        Ok(())
     }
 
     #[test]
