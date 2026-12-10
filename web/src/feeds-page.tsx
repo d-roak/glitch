@@ -3,9 +3,14 @@ import type { LegacyColumnDef as ColumnDef } from "@tanstack/react-table/legacy"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import type { FeedSummary } from "@/lib/feeds-api"
-import { formatAge, formatLatency, formatUtc } from "@/lib/feed-format"
+import { formatAge, formatLatency, formatUtc, statusLabel } from "@/lib/feed-format"
+import { useFeedFilters } from "./feed-filters"
 import { DashboardTable } from "./dashboard-table"
 import { StatusBadge } from "./dashboard-status"
+
+function liveStatus(feed: FeedSummary) {
+  return feed.enabled === false ? "disabled" : feed.follow_state
+}
 
 export function FeedsPage({ feeds, open, addFeed, mock }: {
   mock: boolean
@@ -13,6 +18,11 @@ export function FeedsPage({ feeds, open, addFeed, mock }: {
   open: (id: string) => void
   addFeed: React.ReactNode
 }) {
+  const { filtered, controls } = useFeedFilters(feeds, {
+    label: "Live status",
+    value: liveStatus,
+    format: statusLabel,
+  })
   const columns: ColumnDef<FeedSummary>[] = [
     { id: "feed", header: "Feed", cell: ({ row: { original: { feed } } }) => (
       <>
@@ -24,8 +34,8 @@ export function FeedsPage({ feeds, open, addFeed, mock }: {
     ) },
     { id: "live", header: "Live", cell: ({ row: { original: feed } }) => (
       <div className="flex flex-col items-start gap-1">
-        {feed.enabled === false ? "Disabled" : <StatusBadge state={feed.follow_state} />}
-        {feed.follow_state === "stalled" && <StatusBadge state="stale" />}
+        <StatusBadge state={liveStatus(feed)} />
+        {liveStatus(feed) === "stalled" && <StatusBadge state="stale" />}
       </div>
     ) },
     { id: "last", header: "Last data", cell: ({ row: { original: feed } }) => (
@@ -47,8 +57,12 @@ export function FeedsPage({ feeds, open, addFeed, mock }: {
       <CardHeader>
         <div className="flex items-center justify-between gap-3">
           <CardTitle className="text-lg">Feeds</CardTitle>
-          {addFeed}
+          <div className="flex items-center gap-3">
+            <span className="text-xs text-muted-foreground">Showing {filtered.length} of {feeds.length} feeds</span>
+            {addFeed}
+          </div>
         </div>
+        {controls}
       </CardHeader>
       <CardContent className="px-2 sm:px-5">
         {!mock && <p className="mb-3 text-sm text-muted-foreground">
@@ -56,7 +70,7 @@ export function FeedsPage({ feeds, open, addFeed, mock }: {
           <a className="underline underline-offset-2" href="https://www.binance.com/en/about-legal/terms" target="_blank" rel="noreferrer">Binance Terms of Use</a>.
         </p>}
         <div className="overflow-hidden rounded-lg border">
-          <DashboardTable data={feeds} columns={columns} empty="No feeds match this asset class." openRow={row => open(row.feed.id)} />
+          <DashboardTable data={filtered} columns={columns} empty="No feeds match these filters." openRow={row => open(row.feed.id)} />
         </div>
       </CardContent>
     </Card>

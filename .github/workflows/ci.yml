@@ -26,7 +26,14 @@ jobs:
       - name: Build and check the feeds, Lab and strategy runner containers
         env:
           GLITCH_DASHBOARD_BROWSER_SMOKE: "1"
+          GLITCH_DASHBOARD_SCREENSHOTS: ${{ runner.temp }}/dashboard-screenshots
         run: bash deploy/check-feeds-container.sh
+      - name: Attach dashboard screenshots
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: dashboard-screenshots
+          path: ${{ runner.temp }}/dashboard-screenshots/*.png
+          if-no-files-found: error
       - name: Check offline recordings container and measure synthetic imports
         run: bash deploy/check-recordings-container.sh
 

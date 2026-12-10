@@ -18,6 +18,10 @@ test("live and archive views show separate statuses and escape venue text", asyn
     assert.match(live, /Binance WebSocket collection is disabled/)
     assert.match(live, /href="https:\/\/www\.binance\.com\/en\/about-legal\/terms"/)
     assert.doesNotMatch(mock, /Binance WebSocket collection/)
+    for (const label of ["Venue", "Instrument", "Interval", "Live status"]) {
+      assert.match(live, new RegExp(`<label[^>]*>${label}</label>`))
+    }
+    assert.match(live, /Showing 8 of 8 feeds/)
     assert.doesNotMatch(live, />Coverage<|>Backfill</)
     assert.doesNotMatch(archive, />Latency<|>Last data</)
   } finally {
