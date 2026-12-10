@@ -483,12 +483,16 @@ mod tests {
             }))
         );
         assert_eq!(
-            data.route(CANDLES, "interval=5m", end + 5 * MINUTE)?.1["status"],
-            "stale"
+            data.route(CANDLES, "interval=5m", end + 5 * MINUTE)?
+                .1
+                .get("status"),
+            Some(&json!("stale"))
         );
         assert_eq!(
-            data.route(CANDLES, "interval=15m", end + 10 * MINUTE)?.1["status"],
-            "missing"
+            data.route(CANDLES, "interval=15m", end + 10 * MINUTE)?
+                .1
+                .get("status"),
+            Some(&json!("missing"))
         );
         assert_eq!(data.route(CANDLES, "interval=1m", end)?.0, 400);
         Ok(())
