@@ -182,6 +182,50 @@ impl RestSettings {
         Ok(serde_json::to_value(rows)?)
     }
 
+    pub(crate) fn public_window(
+        &self,
+        endpoint: &str,
+        instrument: &str,
+        interval: i64,
+        start: i64,
+        candles: usize,
+        mut fetch: impl FnMut(&Url) -> Result<Vec<u8>>,
+    ) -> Result<Value> {
+        // Leave room for an empty terminal page when the window fills the last page.
+        if !(1..=PAGE_SIZE * (MAX_PAGES - 1)).contains(&candles) {
+            return Err("REST collection requires 1 to 750 candles".into());
+        }
+        let window = start..start + interval * i64::try_from(candles)?;
+        let mut remaining = candles;
+        let pages = self.pages(
+            endpoint,
+            instrument,
+            interval,
+            window.clone(),
+            |url, _, _| {
+                let response = serde_json::from_slice(&fetch(url)?)
+                    .map_err(|_| "invalid REST JSON response")?;
+                remaining = remaining
+                    .checked_sub(self.page_rows(&response)?.len())
+                    .ok_or("REST response exceeds the requested candle count")?;
+                Ok(response)
+            },
+        )?;
+        let rows = WireFormat::Rest
+            .parse(
+                &serde_json::to_vec(&pages)?,
+                Some(self),
+                instrument,
+                interval,
+                window,
+            )
+            .map_err(|_| "invalid REST collection candle")?;
+        if remaining != 0 {
+            return Err("REST response does not cover the requested candle window".into());
+        }
+        Ok(serde_json::to_value(rows)?)
+    }
+
     pub(super) fn mock_pages(
         &self,
         endpoint: &str,

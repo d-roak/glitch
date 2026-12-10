@@ -4,7 +4,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use glitch_collect::{Error as CollectError, FeedClient, FeedReply, FeedValidators, RequestBudget};
+use glitch_collect::{
+    BudgetScope, Error as CollectError, FeedClient, FeedReply, FeedValidators, RequestBudget,
+};
 use reqwest::header::HeaderValue;
 use serde_json::{Value, json};
 use url::Url;
@@ -20,14 +22,39 @@ const INPUT_LIMIT: u64 = 16 * 1024;
 const AUTH_LIMIT: u64 = 8 * 1024;
 
 pub(crate) fn run(input: impl Read, mode: &Mode) -> Result<Value> {
+    sample(&parse_definition(input)?, mode, read_binding, request)
+}
+
+pub(crate) fn collect_public(input: impl Read, candles: usize) -> Result<Value> {
+    let input = parse_definition(input)?;
+    let mut client = None;
+    let mut budget = RequestBudget::new(crate::custom_candles::REST_MAX_PAGES)?;
+    let mut scope = budget.scope();
+    collect(&input, candles, |url| {
+        let client = match &mut client {
+            Some(client) => client,
+            empty => empty.insert(new_client()?),
+        };
+        request_with(client, url, &mut scope, None)
+    })
+}
+
+fn collect(
+    input: &Create,
+    candles: usize,
+    fetch: impl FnMut(&Url) -> Result<Vec<u8>>,
+) -> Result<Value> {
+    let rows = input.rest_public_window(candles, fetch)?;
+    Ok(json!({"rows": rows, "mock": false}))
+}
+
+fn parse_definition(input: impl Read) -> Result<Create> {
     let mut bytes = Vec::new();
     input.take(INPUT_LIMIT + 1).read_to_end(&mut bytes)?;
     if bytes.len() as u64 > INPUT_LIMIT {
         return Err("feed definition exceeds 16 KiB".into());
     }
-    let input: Create =
-        serde_json::from_slice(&bytes).map_err(|_| "invalid connector parameters")?;
-    sample(&input, mode, read_binding, request)
+    serde_json::from_slice(&bytes).map_err(|_| "invalid connector parameters".into())
 }
 
 fn sample(
@@ -133,16 +160,30 @@ fn approved_token<'a>(binding: &'a str, reference: &str, url: &Url) -> Result<&'
 }
 
 fn request(url: &Url, authorization: Option<HeaderValue>) -> Result<Vec<u8>> {
-    let mut client = FeedClient::new().map_err(|_| "cannot initialize guarded transport")?;
     let mut budget = RequestBudget::new(1)?;
-    let mut scope = budget.scope();
+    request_with(&mut new_client()?, url, &mut budget.scope(), authorization)
+}
+
+fn new_client() -> Result<FeedClient> {
+    FeedClient::new().map_err(|_| "cannot initialize guarded transport".into())
+}
+
+fn request_with(
+    client: &mut FeedClient,
+    url: &Url,
+    scope: &mut BudgetScope<'_>,
+    authorization: Option<HeaderValue>,
+) -> Result<Vec<u8>> {
     let result = match authorization {
-        Some(header) => client.get_authorized(url, &mut scope, header),
-        None => client.get(url, &FeedValidators::default(), &mut scope),
+        Some(header) => client.get_authorized(url, scope, header),
+        None => client.get(url, &FeedValidators::default(), scope),
     };
     match result {
         Ok(FeedReply::Updated(bytes, _)) => Ok(bytes),
         Err(CollectError::RateLimited) => Err("REST endpoint rate limited".into()),
+        Err(CollectError::GeoBlocked) => {
+            Err("REST endpoint blocked by geographic restriction".into())
+        }
         Err(CollectError::ResponseTooLarge) => Err("REST response exceeds 512 KiB".into()),
         Err(CollectError::HttpStatus(code)) => Err(format!("REST endpoint HTTP {code}").into()),
         _ => Err("REST endpoint request failed or was refused".into()),
