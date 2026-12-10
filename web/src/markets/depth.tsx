@@ -6,7 +6,9 @@ const compact = new Intl.NumberFormat("en-US", { notation: "compact", maximumSig
 
 export function DepthChart({ data, pair, visible, stale = false }: { data: Depth; pair: Pair; visible: string[]; stale?: boolean }) {
   const lines = useMemo(() => data.venues.flatMap<PlotLine>(venue => {
-    if (stale || data.reference.status !== "ok" || !visible.includes(venue.venue) || venue.status !== "ok") return []
+    const display = (status: Depth["reference"]["status"]) =>
+      status === "ok" || (data.captured && status === "stale")
+    if (stale || !display(data.reference.status) || !visible.includes(venue.venue) || !display(venue.status)) return []
     const color = colors[pair.venues.findIndex(item => item.id === venue.venue) % colors.length] ?? colors[0]
     return (["bids", "asks"] as const).map(side => ({
       key: `${venue.venue}-${side}`, color, dashed: side === "bids",
@@ -23,6 +25,7 @@ export function DepthChart({ data, pair, visible, stale = false }: { data: Depth
     <p className="text-xs text-muted-foreground">
       {referenceVenue?.kind === "amm" ? "Reserve-ratio reference" : "Reference mid"} {number(data.reference.price)} {pair.quote} · {referenceVenue?.name ?? data.reference.venue} · {time(data.reference.source_time_ms)} · {statusLabel[data.reference.status]}
     </p>
+    {data.captured && <p className="text-xs text-muted-foreground">Captured depth at the displayed block time.</p>}
     <LinePlot label={`Cumulative depth in ${pair.base} versus reference mid`} lines={lines} centerX
       xLabel={value => bps(value)} yLabel={value => compact.format(10 ** value)} />
     {showsPoolDepth && <p className="text-xs text-muted-foreground">Pool depth uses pre-fee marginal prices along the reserve curve.</p>}

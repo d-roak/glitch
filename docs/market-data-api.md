@@ -304,3 +304,31 @@ Use a filesystem quota where a physical disk limit is required.
 4. Test wire messages, reconnects, heartbeats, shutdown, and terminal 429/451
    failures with a localhost-only fixture. Keep real collection disabled by
    default and publish connection health independently of replay.
+
+### Captured ETH-USDC pool
+
+In real feeds mode, set `GLITCH_MARKET_REPLAY_FILE=market-replay.json` to
+load a capture from the feeds archive root at startup. Compose passes this
+setting through and uses `/var/lib/glitch/real` as the real archive root.
+Leave the setting empty to disable replay. The capture is read once per
+startup and can coexist with configured live spot pairs and registry markets.
+
+The JSON object contains `chain_id` (1), `contract`
+(`0xb4e16d0168e52d35cacd2c6185b44281ec28c9dc`) and `snapshots`. Each
+snapshot contains `block_number`, `block_hash`, `block_timestamp_ms`
+(the block's UTC timestamp in milliseconds), and `get_reserves_result`
+(the raw, block-pinned ABI hex result with USDC reserve, WETH reserve,
+and the pool's last-update clock, in that order). Provide at most 1 MiB
+and 1,440 observations in strictly increasing block and time order.
+All observations must be within 24 hours at startup. The fixed filename
+must resolve to a regular, non-symlink file under the archive root.
+The server validates format and declared pool identity. The operator
+supplies independently verified block and reserve provenance.
+
+`ETH-USDC/captured-pool` exposes the reserve ladder at the newest block.
+The quote window ends at that block and uses the last observation in
+each UTC minute, leaving minutes without observations empty. Depth uses
+the same block's reserve ratio and pre-fee marginal prices. Quotes use
+atomic reserve math with a 30 bps input fee and exclude gas. Stale
+observations remain visible and are excluded from the current ranking.
+Candles, trades and stats report `not_supported`.

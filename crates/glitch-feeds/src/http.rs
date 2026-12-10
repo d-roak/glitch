@@ -1384,6 +1384,70 @@ mod serving_tests {
     use std::fs;
 
     #[test]
+    fn captured_pool_routes_require_proxy_access_and_get() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let now = now_ms()? / 1000 * 1000;
+        fs::write(
+            root.path().join("market-replay.json"),
+            serde_json::to_vec(&json!({
+                "chain_id": 1,
+                "contract": "0xb4e16d0168e52d35cacd2c6185b44281ec28c9dc",
+                "snapshots": [{
+                    "block_number": 20,
+                    "block_hash": format!("0x{:064x}", 20),
+                    "block_timestamp_ms": now,
+                    "get_reserves_result": format!(
+                        "0x{:064x}{:064x}{:064x}", 2_500_000_000_000_u64, 10_u128.pow(21), 0
+                    ),
+                }],
+            }))?,
+        )?;
+        let api = Api {
+            registry: Registry::parse(include_str!("../../../config/data-feeds.toml"))?,
+            root: root.path().into(),
+            queue: Queue::new(rusqlite::Connection::open_in_memory()?)?,
+            min_free_bytes: 0,
+            markets: Some(crate::markets::MarketData::replay_only(root.path(), now)?),
+            live_sources: None,
+            news: None,
+            mock: false,
+        };
+        let token = "a".repeat(64);
+        let access = Access::new(
+            "0.0.0.0:8080".parse()?,
+            &["feeds.example.net".into()],
+            Some(token.clone()),
+        );
+        let send = |method, path, host, origin, suffix: &str| -> Result<String> {
+            let raw =
+                format!("{method} {path} HTTP/1.1\r\nHost: {host}\r\nOrigin: {origin}{suffix}");
+            let header = Header::parse(&raw).ok_or("invalid fixture")?;
+            let mut output = Vec::new();
+            dispatch(&api, &header, &[], &access, None, &mut output)?;
+            Ok(String::from_utf8(output)?)
+        };
+        let book = "/api/markets/ETH-USDC/venues/captured-pool/book";
+        let host = "feeds.example.net";
+        let origin = "https://feeds.example.net";
+        let authorized = format!("\r\nX-Glitch-Proxy-Token: {token}");
+        for (host, origin, suffix) in [
+            (host, origin, ""),
+            ("other.example.net", origin, authorized.as_str()),
+            (host, "https://other.example.net", authorized.as_str()),
+        ] {
+            assert!(send("GET", book, host, origin, suffix)?.starts_with("HTTP/1.1 403"));
+        }
+        let catalog = send("GET", "/api/markets", host, origin, &authorized)?;
+        assert!(catalog.contains("captured-pool"));
+        assert!(catalog.contains("xyz-GOLD-USD"));
+        let response = send("GET", book, host, origin, &authorized)?;
+        assert!(response.starts_with("HTTP/1.1 200"));
+        assert!(response.contains("constant_product"));
+        assert!(send("POST", book, host, origin, &authorized)?.starts_with("HTTP/1.1 405"));
+        Ok(())
+    }
+
+    #[test]
     fn wildcard_listener_requires_the_proxy_token_even_with_matching_host_and_origin() -> Result<()>
     {
         let token = "a".repeat(64);
@@ -1572,6 +1636,7 @@ mod serving_tests {
             "/markets/companies",
             "/markets/ETH-USDC",
             "/markets/ETH-USDC/hyperliquid",
+            "/markets/ETH-USDC/captured-pool",
             "/markets/companies/mock-exchange",
             "/containers/glitch-feeds/logs",
             "/containers/glitch-feeds/terminal",

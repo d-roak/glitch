@@ -1,4 +1,4 @@
-mod state;
+pub(super) mod state;
 
 use num_bigint::BigUint;
 
@@ -10,7 +10,7 @@ use crate::evm_quotes::v3::Path;
 
 pub(super) const ID: &str = "mock-amm";
 pub(super) const V3_ID: &str = "mock-v3";
-const SIZES: [&str; 5] = ["0.01", "0.1", "1", "10", "100"];
+pub(super) const SIZES: [&str; 5] = ["0.01", "0.1", "1", "10", "100"];
 const TIME_BASIS: &str = "synthetic_snapshot";
 
 pub(super) fn metadata(id: &str) -> Value {
@@ -20,7 +20,7 @@ pub(super) fn metadata(id: &str) -> Value {
     })
 }
 
-fn decimal_units(amount: &BigUint, decimals: usize) -> Result<Dec> {
+pub(super) fn decimal_units(amount: &BigUint, decimals: usize) -> Result<Dec> {
     let digits = format!("{amount:0width$}", width = decimals + 1);
     let (whole, fraction) = digits.split_at(digits.len() - decimals);
     Ok(Dec::parse(&format!("{whole}.{fraction}"))?)
@@ -46,9 +46,9 @@ fn fee(pips: u32) -> Result<Value> {
 }
 
 pub(super) struct Pool {
-    base: BigUint,
-    counter: BigUint,
-    source: i64,
+    pub(super) base: BigUint,
+    pub(super) counter: BigUint,
+    pub(super) source: i64,
 }
 
 impl Pool {
@@ -75,7 +75,7 @@ impl Pool {
         })
     }
 
-    fn mid(&self) -> Result<Dec> {
+    pub(super) fn mid(&self) -> Result<Dec> {
         price_ratio(self.counter.clone(), &self.base)
     }
 
@@ -98,21 +98,23 @@ impl Pool {
         Ok((bid, ask))
     }
 
-    fn depth_side(&self, mid: Dec, buy: bool) -> Result<Vec<Value>> {
-        SIZES
-            .into_iter()
-            .map(|size| {
-                let size = Dec::parse(size)?;
-                let units = BigUint::from(base_units(size)?);
-                let remaining = if buy {
-                    &self.base - units
-                } else {
-                    &self.base + units
-                };
-                let price = price_ratio(&self.base * &self.counter, &(&remaining * &remaining))?;
-                depth_point(size, price, mid)
-            })
-            .collect()
+    pub(super) fn depth_side(&self, mid: Dec, buy: bool) -> Result<Vec<Value>> {
+        let mut points = Vec::new();
+        for size in SIZES {
+            let size = Dec::parse(size)?;
+            let units = BigUint::from(base_units(size)?);
+            if buy && units >= self.base {
+                break;
+            }
+            let remaining = if buy {
+                &self.base - units
+            } else {
+                &self.base + units
+            };
+            let price = price_ratio(&self.base * &self.counter, &(&remaining * &remaining))?;
+            points.push(depth_point(size, price, mid)?);
+        }
+        Ok(points)
     }
 }
 
@@ -120,8 +122,12 @@ fn priced(net: BigUint, gross: BigUint, base: &BigUint) -> Result<Quote> {
     if net.bits() == 0 {
         return Ok(Quote::Unavailable("not_supported"));
     }
+    let net = price_ratio(net, base)?;
+    if net.compare(&Dec::parse("0")?).is_eq() {
+        return Ok(Quote::Unavailable("not_supported"));
+    }
     Ok(Quote::Priced {
-        net: price_ratio(net, base)?,
+        net,
         gross: price_ratio(gross, base)?,
     })
 }
