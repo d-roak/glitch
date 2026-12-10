@@ -4,12 +4,18 @@
 use std::collections::BTreeMap;
 
 use glitch_chain::ChainCatalog;
+use serde::{Deserialize, Serialize};
+
+mod ledger;
+
+pub use ledger::{EvaluationRecord, GasLedger, LedgerError, ObservationRecord};
 use num_bigint::BigUint;
 
 const QUANTILE_DENOMINATOR: usize = 1_000;
 const MAX_CALL_DEPTH: u16 = 1_024;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum Reject {
     #[error("No profile covers the chain and target block")]
     UnknownProfile,
@@ -35,7 +41,8 @@ pub enum Reject {
     Overflow,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum GasBilling {
     Used,
     Limit,
@@ -54,7 +61,8 @@ pub fn tx_cost(
     price.checked_mul(gas.into()).ok_or(Reject::Overflow)
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub struct PathShape {
     pub ticks_crossed: u32,
     pub bitmap_words_read: u32,
@@ -62,13 +70,15 @@ pub struct PathShape {
     pub hops: u16,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum Warmth {
     Cold,
     Preheated,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub struct ModelKey {
     pub chain_id: u64,
     pub profile_hash: [u8; 32],
@@ -174,7 +184,8 @@ pub enum Fees {
     Fixed,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum Pricing {
     Type2 { max_fee: u128, tip: u128 },
     Legacy { gas_price: u128 },
@@ -251,7 +262,8 @@ pub struct Candidate<'a> {
     pub simulated_billed_gas: u64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub struct Quote {
     pub gas_limit: u64,
     pub pricing: Pricing,
@@ -264,7 +276,8 @@ pub struct Quote {
 }
 
 /// Retain this row for every evaluated candidate, including rejected quotes.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub struct Evaluation {
     pub key: ModelKey,
     pub target_block: u64,
@@ -390,6 +403,8 @@ fn quote(
     })
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum GasObservation {
     Landed {
         receipt_gas_used: u64,
@@ -401,7 +416,8 @@ pub enum GasObservation {
     },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub struct ShadowGas {
     pub gas_limit: u64,
     pub receipt_gas_used: Option<u64>,
