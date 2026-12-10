@@ -26,3 +26,30 @@ The sampler writes a one-shot report to stdout. Markets continues to
 use fixtures for pAMMs.
 
 [Sampler settings](../../data-feeds.md#collect-a-configured-pamm-snapshot) · [Wire and cost details](../../data-feeds/evm.md)
+
+## Node-local execution fixtures
+
+The `glitch_feeds::chain_stream` consumer is an in-process boundary for
+paper and unsigned shadow development. It starts at the retained start of
+the exact block already read by a caller's pinned snapshot. Replay validates
+the anchor's continuity and suppresses its updates because those effects are
+already in the snapshot.
+
+Mutation payloads are buffered per transaction and emitted in record order
+at completion. Across transactions, pure balance deltas can arrive in either
+order. An inversion involving any other mutation invalidates the affected
+pool until the caller installs a rebuild pinned to a completed block and
+acknowledges that exact block. Apply pool invalidations before using speculative
+updates. Tracked sender completions include reverted transactions and carry
+their canonical transaction index so a lane consumer can retain the latest
+state by block and transaction position. Exact account and slot matches are
+checked before decoding storage payloads.
+
+A sequence gap, malformed lifecycle, capacity exhaustion, payload loss or
+disconnect closes readiness until a fresh snapshot and consumer are
+installed. An idle stream leaves the cursor in place. During an idle period
+the consumer cannot infer whether an open block is complete. A later
+conflicting lifecycle record or a transport failure closes readiness.
+
+This library boundary has no node transport, pinned-read client, wrapped-native
+decoder, consensus adapter, or searcher runtime wiring.
