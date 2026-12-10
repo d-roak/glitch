@@ -663,6 +663,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "glitch-mev"
+version = "0.1.0"
+dependencies = [
+ "glitch-chain",
+ "hex",
+ "num-bigint",
+ "proptest",
+ "thiserror",
+]
+
+[[package]]
 name = "glitch-num"
 version = "0.1.0"
 dependencies = [
