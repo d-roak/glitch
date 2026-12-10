@@ -10,6 +10,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { createFeedsClient, type DatasetDetail, type FeedDetail as Detail, type FeedList, type FeedSummary, type HealthEntry, type Job } from "@/lib/feeds-api"
 import { formatAge, isActiveJob } from "@/lib/feed-format"
+import { pollFeedRequests } from "@/lib/feed-polling"
 import { AddFeed } from "./add-feed"
 import { ArchivePage } from "./archive-page"
 import { FeedsPage } from "./feeds-page"
@@ -103,53 +104,41 @@ export default function App() {
 
   useEffect(() => {
     if (title === "Containers" || study || strategy !== undefined || liveSources || quality || marketPage) return
-    let closed = false
-    let timer: ReturnType<typeof setTimeout> | undefined
-    let shouldPoll = false
-    async function load() {
-      try {
-        const [list, live, [jobs, health, detail]] = await Promise.all([
-          archive ? api.list(period) : Promise.resolve(null),
-          mode === "Feeds" ? api.live() : Promise.resolve(null),
-          Promise.allSettled([
-            api.jobs(),
-            mode === "Feeds" ? api.health() : Promise.resolve({ feeds: [] }),
-            id ? (archive ? api.detail(id, period) : api.liveDetail(id)) : Promise.resolve(null),
-          ]),
-        ])
-        if (closed) return
-        const errors = []
-        if (jobs.status === "rejected") errors.push(`Jobs: ${message(jobs.reason)}`)
-        if (health.status === "rejected") errors.push(`Health: ${message(health.reason)}`)
-        setSnapshot({
-          mode, errors,
-          feeds: live?.feeds ?? [],
-          datasets: list?.datasets ?? [],
-          rangeStart: list?.rangeStart ?? null,
-          rangeEnd: list?.rangeEnd ?? null,
-          presets: list?.presets ?? [],
-          mock: list?.mock === true || live?.mock === true || (jobs.status === "fulfilled" && jobs.value.mock === true),
-          jobs: jobs.status === "fulfilled" ? jobs.value.jobs : [],
-          cancelDisabledReason: jobs.status === "fulfilled" ? jobs.value.cancelDisabledReason : "Jobs API unavailable.",
-          cancelRunning: jobs.status === "fulfilled" && jobs.value.cancelRunning,
-          health: health.status === "fulfilled" ? health.value.feeds : [],
-        })
-        if (id) setDetail({ path, period, data: detail.status === "fulfilled" ? detail.value : null,
-          error: detail.status === "rejected" ? message(detail.reason) : null })
-        setLoadError(null)
-        shouldPoll = mode === "Feeds" || list?.mock === true || jobs.status === "rejected" || jobs.value.jobs.some(isActiveJob) || list?.datasets.some(feed => feed.status === "syncing") === true
-        if (shouldPoll) {
-          timer = setTimeout(load, 3000)
-        }
-      } catch (error) {
-        if (!closed) {
-          setLoadError(message(error))
-          if (shouldPoll) timer = setTimeout(load, 3000)
-        }
-      }
-    }
-    void load()
-    return () => { closed = true; clearTimeout(timer) }
+    return pollFeedRequests(async signal => {
+      const [archiveResult, liveResult, jobs, health, detail] = await Promise.allSettled([
+        archive ? api.list(period) : Promise.resolve(null),
+        mode === "Feeds" ? api.live() : Promise.resolve(null),
+        api.jobs(),
+        mode === "Feeds" ? api.health() : Promise.resolve({ feeds: [] }),
+        id ? (archive ? api.detail(id, period) : api.liveDetail(id)) : Promise.resolve(null),
+      ])
+      if (signal.aborted) return false
+      if (archiveResult.status === "rejected") throw archiveResult.reason
+      if (liveResult.status === "rejected") throw liveResult.reason
+      const list = archiveResult.value
+      const live = liveResult.value
+      const errors = []
+      if (jobs.status === "rejected") errors.push(`Jobs: ${message(jobs.reason)}`)
+      if (health.status === "rejected") errors.push(`Health: ${message(health.reason)}`)
+      setSnapshot({
+        mode, errors,
+        feeds: live?.feeds ?? [],
+        datasets: list?.datasets ?? [],
+        rangeStart: list?.rangeStart ?? null,
+        rangeEnd: list?.rangeEnd ?? null,
+        presets: list?.presets ?? [],
+        mock: list?.mock === true || live?.mock === true || (jobs.status === "fulfilled" && jobs.value.mock === true),
+        jobs: jobs.status === "fulfilled" ? jobs.value.jobs : [],
+        cancelDisabledReason: jobs.status === "fulfilled" ? jobs.value.cancelDisabledReason : "Jobs API unavailable.",
+        cancelRunning: jobs.status === "fulfilled" && jobs.value.cancelRunning,
+        health: health.status === "fulfilled" ? health.value.feeds : [],
+      })
+      if (id) setDetail({ path, period, data: detail.status === "fulfilled" ? detail.value : null,
+        error: detail.status === "rejected" ? message(detail.reason) : null })
+      setLoadError(null)
+      return mode === "Feeds" || list?.mock === true || jobs.status === "rejected"
+        || detail.status === "rejected" || jobs.value.jobs.some(isActiveJob) || list?.datasets.some(feed => feed.status === "syncing") === true
+    }, error => setLoadError(message(error)))
   }, [period, id, path, archive, mode, revision, study, strategy, liveSources, quality, marketPage, title])
 
   function navigate(href: string) {

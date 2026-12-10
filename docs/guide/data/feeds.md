@@ -16,7 +16,9 @@ order: 20
 
 After submitting a **Backfill**, use **View job #…** in the receipt to open
 that job's progress, status and error. The link still opens the same job
-after it moves from Active to Recent.
+after it moves from Active to Recent. If Feeds, Archive or Jobs cannot load,
+the dashboard shows the error and retries the read after three seconds.
+Backfill and cancel requests are sent only when you use their controls.
 
 In **Add feed**, **Keep fresh in mock mode** is available for Hyperliquid
 candles. The scheduler targets the latest eligible closed bucket after a
