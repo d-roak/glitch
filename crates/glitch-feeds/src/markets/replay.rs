@@ -414,10 +414,14 @@ mod tests {
         json!({"log_index": index, "data": format!("0x{a:064x}{b:064x}{c:064x}{d:064x}")})
     }
 
-    fn with_swaps(block: u64, time: i64, logs: Vec<Value>) -> Value {
+    fn with_swaps(block: u64, time: i64, logs: Vec<Value>) -> Result<Value> {
         let mut row = snapshot(block, time, 2_500_000_000_000);
-        row["swap_logs"] = json!(logs);
-        row
+        drop(
+            row.as_object_mut()
+                .ok_or("missing snapshot object")?
+                .insert("swap_logs".into(), json!(logs)),
+        );
+        Ok(row)
     }
 
     #[test]
@@ -429,31 +433,34 @@ mod tests {
         let now = START + 24_000;
         let data = Replay::parse(
             &serde_json::to_vec(&capture(vec![
-                with_swaps(20, START, vec![buy, complex, sell]),
-                with_swaps(21, START + 12_000, vec![]),
+                with_swaps(20, START, vec![buy, complex, sell])?,
+                with_swaps(21, START + 12_000, vec![])?,
                 snapshot(22, now, 2_500_000_000_000),
             ]))?,
             now,
         )?;
         let (_, trades) = data.route(TRADES, "", now)?;
-        assert_eq!(trades["status"], "ok");
-        assert_eq!(trades["mock"], false);
-        assert_eq!(trades["coverage"], "sampled_blocks");
-        assert_eq!(trades["latest_sampled_block_time_ms"], START + 12_000);
-        assert_eq!(trades["source_time_ms"], START);
-        assert_eq!(trades["omitted_swaps"], 1);
-        assert_eq!(trades["truncated"], false);
+        assert_eq!(trades.get("status"), Some(&json!("ok")));
+        assert_eq!(trades.get("mock"), Some(&json!(false)));
+        assert_eq!(trades.get("coverage"), Some(&json!("sampled_blocks")));
+        assert_eq!(
+            trades.get("latest_sampled_block_time_ms"),
+            Some(&json!(START + 12_000))
+        );
+        assert_eq!(trades.get("source_time_ms"), Some(&json!(START)));
+        assert_eq!(trades.get("omitted_swaps"), Some(&json!(1)));
+        assert_eq!(trades.get("truncated"), Some(&json!(false)));
         let id = |index| format!("0x{:064x}:{index}", 20);
         assert_eq!(
-            trades["trades"],
-            json!([
+            trades.get("trades"),
+            Some(&json!([
                 {"id": id(2), "source_time_ms": START, "side": "sell", "price": "2400.00000000", "size": "0.500000000000000000"},
                 {"id": id(12), "source_time_ms": START, "side": "buy", "price": "2450.00000000", "size": "1.000000000000000000"},
-            ])
+            ]))
         );
         assert_eq!(
-            data.route(TRADES, "", START + 180_000)?.1["status"],
-            "stale"
+            data.route(TRADES, "", START + 180_000)?.1.get("status"),
+            Some(&json!("stale"))
         );
         assert_eq!(data.route(TRADES, "window=5m", now)?.0, 400);
         Ok(())
@@ -462,20 +469,26 @@ mod tests {
     #[test]
     fn captured_trades_keep_empty_arrays_bound_rows_and_reject_invalid_logs() -> Result<()> {
         let data = Replay::parse(
-            &serde_json::to_vec(&capture(vec![with_swaps(20, START, vec![])]))?,
+            &serde_json::to_vec(&capture(vec![with_swaps(20, START, vec![])?]))?,
             START,
         )?;
-        assert_eq!(data.route(TRADES, "", START)?.1["trades"], json!([]));
+        assert_eq!(
+            data.route(TRADES, "", START)?.1.get("trades"),
+            Some(&json!([]))
+        );
         let trade = |index| log(index, [2_450_000_000, 0, 0, 10u128.pow(18)]);
         let parse = |logs| {
             Replay::parse(
-                &serde_json::to_vec(&capture(vec![with_swaps(20, START, logs)]))?,
+                &serde_json::to_vec(&capture(vec![with_swaps(20, START, logs)?]))?,
                 START,
             )
         };
         let (_, bounded) = parse((0..51).map(trade).collect())?.route(TRADES, "", START)?;
-        assert_eq!(bounded["truncated"], true);
-        let rows = bounded["trades"].as_array().ok_or("missing rows")?;
+        assert_eq!(bounded.get("truncated"), Some(&json!(true)));
+        let rows = bounded
+            .get("trades")
+            .and_then(Value::as_array)
+            .ok_or("missing rows")?;
         assert_eq!(rows.len(), 50);
         assert_eq!(
             rows.first().and_then(|row| row.get("id")),

@@ -1460,7 +1460,7 @@ mod serving_tests {
             .split_once("\r\n\r\n")
             .ok_or("missing response body")?;
         let body: serde_json::Value = serde_json::from_str(body)?;
-        assert_eq!(body["coverage"], "sampled_blocks");
+        assert_eq!(body.get("coverage"), Some(&json!("sampled_blocks")));
         assert_eq!(
             body.pointer("/trades/0/price"),
             Some(&json!("2500.00000000"))
