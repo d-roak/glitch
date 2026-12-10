@@ -12,6 +12,8 @@ use super::{
 };
 use crate::http::Response;
 
+mod trades;
+
 const PAIR: &str = "ETH-USDC";
 const VENUE: &str = "captured-pool";
 const CONTRACT: &str = "0xb4e16d0168e52d35cacd2c6185b44281ec28c9dc";
@@ -33,6 +35,7 @@ struct Snapshot {
     block_hash: String,
     block_timestamp_ms: i64,
     get_reserves_result: String,
+    swap_logs: Option<Vec<trades::Log>>,
 }
 
 struct Observation {
@@ -40,6 +43,7 @@ struct Observation {
     hash: String,
     time: i64,
     pool: amm::Pool,
+    trades: Option<trades::BlockTrades>,
 }
 
 pub(crate) struct Replay {
@@ -115,11 +119,17 @@ impl Replay {
                 return Err("invalid or unordered replay block".into());
             }
             let pool = reserves(&snapshot.get_reserves_result, time)?;
+            let hash = snapshot.block_hash.to_ascii_lowercase();
+            let trades = snapshot
+                .swap_logs
+                .map(|logs| trades::BlockTrades::decode(logs, &hash, time))
+                .transpose()?;
             history.push(Observation {
                 number: snapshot.block_number,
-                hash: snapshot.block_hash,
+                hash,
                 time,
                 pool,
+                trades,
             });
         }
         Ok(Self { history })
@@ -164,11 +174,9 @@ impl Replay {
                 }
                 unsupported()
             }
-            "/api/markets/ETH-USDC/venues/captured-pool/stats"
-            | "/api/markets/ETH-USDC/venues/captured-pool/trades"
-                if query.is_empty() =>
-            {
-                unsupported()
+            "/api/markets/ETH-USDC/venues/captured-pool/stats" if query.is_empty() => unsupported(),
+            "/api/markets/ETH-USDC/venues/captured-pool/trades" if query.is_empty() => {
+                trades::response(&self.history, now)
             }
             "/api/markets/ETH-USDC/depth"
             | "/api/markets/ETH-USDC/venues/captured-pool/book"
@@ -395,6 +403,89 @@ mod tests {
                 newest,
             )?;
             assert_eq!(result.get("status"), Some(&json!("not_supported")));
+        }
+        Ok(())
+    }
+
+    const TRADES: &str = "/api/markets/ETH-USDC/venues/captured-pool/trades";
+
+    fn log(index: u64, amounts: [u128; 4]) -> Value {
+        let [a, b, c, d] = amounts;
+        json!({"log_index": index, "data": format!("0x{a:064x}{b:064x}{c:064x}{d:064x}")})
+    }
+
+    fn with_swaps(block: u64, time: i64, logs: Vec<Value>) -> Value {
+        let mut row = snapshot(block, time, 2_500_000_000_000);
+        row["swap_logs"] = json!(logs);
+        row
+    }
+
+    #[test]
+    fn captured_trades_preserve_block_order_direction_and_coverage() -> Result<()> {
+        let weth = 10u128.pow(18);
+        let buy = log(12, [2_450_000_000, 0, 0, weth]);
+        let sell = log(2, [0, weth / 2, 1_200_000_000, 0]);
+        let complex = log(3, [0, weth, 0, weth / 2]);
+        let now = START + 24_000;
+        let data = Replay::parse(
+            &serde_json::to_vec(&capture(vec![
+                with_swaps(20, START, vec![buy, complex, sell]),
+                with_swaps(21, START + 12_000, vec![]),
+                snapshot(22, now, 2_500_000_000_000),
+            ]))?,
+            now,
+        )?;
+        let (_, trades) = data.route(TRADES, "", now)?;
+        assert_eq!(trades["status"], "ok");
+        assert_eq!(trades["mock"], false);
+        assert_eq!(trades["coverage"], "sampled_blocks");
+        assert_eq!(trades["latest_sampled_block_time_ms"], START + 12_000);
+        assert_eq!(trades["source_time_ms"], START);
+        assert_eq!(trades["omitted_swaps"], 1);
+        assert_eq!(trades["truncated"], false);
+        let id = |index| format!("0x{:064x}:{index}", 20);
+        assert_eq!(
+            trades["trades"],
+            json!([
+                {"id": id(2), "source_time_ms": START, "side": "sell", "price": "2400", "size": "0.5"},
+                {"id": id(12), "source_time_ms": START, "side": "buy", "price": "2450", "size": "1"},
+            ])
+        );
+        assert_eq!(
+            data.route(TRADES, "", START + 180_000)?.1["status"],
+            "stale"
+        );
+        assert_eq!(data.route(TRADES, "window=5m", now)?.0, 400);
+        Ok(())
+    }
+
+    #[test]
+    fn captured_trades_keep_empty_arrays_bound_rows_and_reject_invalid_logs() -> Result<()> {
+        let data = Replay::parse(
+            &serde_json::to_vec(&capture(vec![with_swaps(20, START, vec![])]))?,
+            START,
+        )?;
+        assert_eq!(data.route(TRADES, "", START)?.1["trades"], json!([]));
+        let trade = |index| log(index, [2_450_000_000, 0, 0, 10u128.pow(18)]);
+        let parse = |logs| {
+            Replay::parse(
+                &serde_json::to_vec(&capture(vec![with_swaps(20, START, logs)]))?,
+                START,
+            )
+        };
+        let (_, bounded) = parse((0..51).map(trade).collect())?.route(TRADES, "", START)?;
+        assert_eq!(bounded["truncated"], true);
+        let rows = bounded["trades"].as_array().ok_or("missing rows")?;
+        assert_eq!(rows.len(), 50);
+        assert_eq!(rows[0]["id"], format!("0x{:064x}:1", 20));
+        for invalid in [
+            vec![trade(1), trade(1)],
+            vec![json!({"log_index": 0, "data": "0x12"})],
+            vec![log(0, [0, 0, 0, 1])],
+            vec![log(0, [1 << 112, 0, 0, 1])],
+            (0..257).map(trade).collect(),
+        ] {
+            assert!(parse(invalid).is_err());
         }
         Ok(())
     }

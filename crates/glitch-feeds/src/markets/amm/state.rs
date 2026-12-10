@@ -20,7 +20,7 @@ const BITMAP: &str = "0x5339c296";
 const TICKS: &str = "0xf30dba93";
 const RESERVES: &str = "0x0902f1ac";
 
-fn words(data: &str, count: usize) -> Result<Vec<BigUint>> {
+pub(in crate::markets) fn words(data: &str, count: usize) -> Result<Vec<BigUint>> {
     let data = data.strip_prefix("0x").ok_or("missing ABI hex prefix")?;
     if data.len() != 64 * count || !data.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return Err("invalid ABI word length or digits".into());

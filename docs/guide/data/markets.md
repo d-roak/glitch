@@ -46,4 +46,7 @@ When the operator loads an Ethereum WETH/USDC reserve capture, choose
 ladder. The pair view shows the captured quote window and depth at the
 newest block. Missing minutes appear as gaps. Old blocks remain visible
 with a stale label and have no current rank. The capture currently
-supplies one pool. [Capture configuration](../../market-data-api.md#captured-eth-usdc-pool)
+supplies one pool. When sampled swap logs are included, open **Trades** to
+see the most recent usable swaps with their block times, sides, prices and
+sizes. Sampled blocks can leave gaps in the trade history.
+[Capture configuration](../../market-data-api.md#captured-eth-usdc-pool)
