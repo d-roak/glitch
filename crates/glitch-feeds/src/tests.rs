@@ -1669,7 +1669,12 @@ fn mock_connectors_parse_test_and_sync_through_the_dashboard_api() -> Result<()>
         (&definitions[3], "GLITCH_FEED_AUTH"),
     ] {
         let mut input = definition.clone();
-        input["auth_ref"] = json!(reference);
+        drop(
+            input
+                .as_object_mut()
+                .ok_or("invalid test definition")?
+                .insert("auth_ref".into(), json!(reference)),
+        );
         let body = serde_json::to_vec(&input)?;
         for path in ["/api/connectors/test", "/api/feeds"] {
             let response = request("POST", path, &body);
