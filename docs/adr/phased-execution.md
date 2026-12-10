@@ -58,10 +58,15 @@ independently verified reader and suitable test stage are prerequisites.
 Separate legs are non-atomic and pending legs consume capacity. Keep collateral,
 journals and credentials separate from the perpetual venue.
 
-**Deferred AMMs and pAMMs.** Transaction signing, custody permissions,
-transaction inclusion and finality, MEV, and pool-specific slippage need their
-own design, tests and owner decision. Solana memecoin work remains read-only
-and paper. This ADR grants no swap or transaction-building scope.
+**3. EVM MEV.** The [per-chain scope ADR](mev-execution-scope.md) defines
+the separate EVM boundary and its paper and unsigned shadow ceiling. Apply
+these gates per chain and strategy, substituting chain-specific inclusion,
+finality and recovery evidence for exchange order evidence.
+
+**Deferred AMMs and pAMMs outside this EVM scope.** Transaction signing, custody
+permissions, inclusion and finality, and pool-specific slippage need their own
+design, tests and owner decision. Solana memecoin work remains read-only and
+paper.
 
 ## Execution and operator boundaries
 
