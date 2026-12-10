@@ -2,7 +2,7 @@
 
 ## Objective
 
-Glitch is crypto-first. Market data and research include RWAs on crypto venues, including Hyperliquid crypto and RWA perpetuals and Polymarket BTC/ETH/SOL crypto up/down contracts. News and company profiles cover crypto only. Other venues outside crypto and RWA markets are out of scope. The owner expanded the execution scope to Polymarket on 2026-09-17. On 2026-12-07 the owner extended research to newly launched Solana memecoins for paper and offline studies only, built on Glitch core. Profitability is a hypothesis until reproducible out-of-sample results include all costs. The public trading product remains retired. Each venue has a separate execution and collateral boundary.
+Glitch is crypto-first. Market data and research include RWAs on crypto venues, including Hyperliquid crypto and RWA perpetuals and Polymarket BTC/ETH/SOL crypto up/down contracts. News and company profiles cover crypto only. Other venues outside crypto and RWA markets are out of scope. The owner expanded the execution scope to Polymarket on 2026-09-17. On 2026-12-07 the owner extended research to newly launched Solana memecoins for paper and offline studies only, built on Glitch core. Profitability is a hypothesis until reproducible out-of-sample results include all costs. The public trading product remains retired. Hyperliquid, Polymarket and each EVM chain have separate execution and collateral boundaries.
 
 ## Contributor guide
 
@@ -26,7 +26,11 @@ For `ziku-io/glitch`, direct commits and non-force pushes to `main` are permitte
 
 ## Trading invariants
 
-- Hyperliquid execution remains native perpetuals only. Polymarket is separately scoped to verified BTC/ETH/SOL up/down contracts; it is not a generic multi-venue router.
+- Hyperliquid execution remains native perpetuals only. Polymarket is separately scoped to verified BTC/ETH/SOL up/down contracts. [EVM MEV research](docs/adr/mev-execution-scope.md) covers atomic on-chain transactions within one chain at a time. Paper and unsigned shadow are the ceiling until separate per-chain, per-strategy approval under the phased execution ADR.
+- Reject any EVM chain without a validated profile and any block outside its validity window. Never apply Ethereum defaults to an unknown chain. Every simulated, submitted and landed record carries the profile hash used to price it.
+- EVM wei amounts use checked `U256` or `u128` arithmetic. Never use floats on bid, gas or profit paths. Keep simulated profit, bid, gas billed and realized profit in separate fields. Never sum simulated and realized profit.
+- An unknown EVM send locks its lane until reconciled. Never resend blindly. A fork switch atomically closes the chain's submission gate. Reopen only after pinned recovery.
+- EVM keys are environment-only and isolated by chain, network and lane kind (taker, maker/update, maintenance). Only the matching EVM executor may read them. Hyperliquid and Polymarket credentials stay outside the EVM executor. Tests and verification never sign or submit EVM transactions.
 - Solana memecoin studies reject unknown or stale data and keep dead, rugged, and vanished tokens in the study census. Use only evidence available at decision time. Model pool depth, slippage, and fees explicitly. Quote touches never establish fills. Live eligibility stays `false`.
 - Solana public collection honors source rate limits and stops on the first HTTP 429 or request-budget exhaustion. Paid data requires owner approval.
 - Commands are read-only or paper by default. Tests and verification never submit orders.
@@ -58,7 +62,7 @@ For `ziku-io/glitch`, direct commits and non-force pushes to `main` are permitte
 - Money paths use exact decimals and explicit rounding. No `f32` or `f64` in money paths. Validate integer ticks and lots at venue boundaries.
 - The study registry and evidence ledgers are append-only.
 - Frozen legacy code is never edited.
-- Research, bindings and the viewer must stay independent of execution, signing, order journals and outbound network code. Public collectors must stay independent of execution, signing and credentials.
+- Research, bindings and the viewer must stay independent of execution, signing, order journals and outbound network code. Public collectors must stay independent of execution, signing and credentials. `glitch-chain` is pure. `glitch-mev` may read via `glitch-feeds` and stays independent of execution, signing, credentials and execution journals.
 
 ## Code and tests
 
@@ -68,7 +72,7 @@ Use typed Python signatures and small dataclasses. Co-locate Python tests as `*_
 
 ## Scope boundaries
 
-A static public landing page is allowed. No other public webapp, customer auth, billing, waitlist, visual strategy graph or generic multi-venue router. The landing page has no order submission, wallet access, signing or outbound calls. Polymarket crypto up/down execution is the explicit exception added by the owner, not permission to restore the retired product.
+A static public landing page is allowed. No other public webapp, customer auth, billing, waitlist, visual strategy graph or generic multi-venue router. The landing page has no order submission, wallet access, signing or outbound calls. Polymarket crypto up/down and per-chain EVM scope leave the retired product closed. Cross-chain atomic arbitrage and netting, hedging an EVM bundle against a perpetual position, and a shared key store are out of scope.
 
 Solana memecoin research uses read-only public data and offline paper simulation. It has no execution, wallet access, keys, signing, swap or transaction building, or RPC write methods. Build only on `glitch-collect`, `glitch-data`, `glitch-num`, `glitch-engine`, `glitch-risk`, `glitch-store`, `glitch-lab`, and `glitch-py`. Exclude external bots, trading frameworks, signal providers, copied strategy code, and new third-party trading SDKs. Use Rust for core code and Python for strategy testing under ADR #161. Live execution requires a separate owner decision and audit.
 

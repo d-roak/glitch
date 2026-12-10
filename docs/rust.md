@@ -30,6 +30,10 @@ optional `glitch[research]` extra, outside money paths and the core wheel.
 The hourly study uses PyArrow through this extra. Use minimal venue-specific Rust signers under the
 approved execution design. The Polymarket SDK is outside the allowlist.
 
+The [per-chain MEV scope ADR](adr/mev-execution-scope.md) keeps Alloy
+execution-only, including its primitives and encoding crates. Foundry is
+scoped to isolated searcher contract compilation and fork tests under #763.
+
 [Cargo deny](../deny.toml) checks crate advisories, licenses, sources, and
 dependency bans. The [boundary tests](../tools/boundary/dependencies_test.py)
 check crate dependency isolation. The
