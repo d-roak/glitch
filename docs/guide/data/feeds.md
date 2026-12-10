@@ -104,7 +104,24 @@ cooldown.
 The output contains one normalized candle under `rows` and `"mock": false`.
 An empty, extra or invalid candle fails the dry run. The command does not
 register a feed or write evidence. Use the separate operator auth mode below for an endpoint that requires a
-bearer token. Dashboard public testing and collection remain disabled.
+bearer token.
+
+## Collect a public REST candle window
+
+```sh
+glitch-feeds collect-rest-window --public 72 < feed.json
+```
+
+This operator command uses the same feed definition and transport, starting
+at the configured UTC date. Request 1 to 750 consecutive candles. Offset
+pagination uses pages of up to 50 and a budget of 16 GETs, including any
+empty terminal page. A failed request, including HTTP 429, stops collection.
+The command writes normalized JSON to stdout only after validating the full
+window. Missing, duplicate, out-of-order, or extra candles fail collection.
+
+Public collection rejects auth references. It does not write to the feed
+registry or archive. Dashboard public testing and managed collection remain
+disabled.
 
 ## Import a Bitget v3 public session
 
