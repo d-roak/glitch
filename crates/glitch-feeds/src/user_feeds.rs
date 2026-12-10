@@ -283,6 +283,29 @@ impl Create {
         )
     }
 
+    pub fn rest_public_window(
+        &self,
+        candles: usize,
+        fetch: impl FnMut(&url::Url) -> Result<Vec<u8>>,
+    ) -> Result<Value> {
+        if self.connector != REST || !self.valid(true) {
+            return Err("expected valid REST connector parameters".into());
+        }
+        if self.auth_ref.is_some() {
+            return Err("public mode refuses auth references".into());
+        }
+        let endpoint = self.endpoint.as_deref().ok_or("missing REST endpoint")?;
+        let settings = self.rest_settings.as_ref().ok_or("missing REST settings")?;
+        settings.public_window(
+            endpoint,
+            &self.instrument,
+            self.interval_minutes,
+            date(&self.start)?,
+            candles,
+            fetch,
+        )
+    }
+
     pub fn sample(&self) -> Result<Value> {
         let start = date(&self.start)?;
         let interval = u64::try_from(self.interval_minutes)? * 60;

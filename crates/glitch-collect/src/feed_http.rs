@@ -35,7 +35,12 @@ pub enum FeedReply {
 pub struct FeedClient {
     http: Client,
     pacer: Pacer,
-    halted: bool,
+    halt: Option<Halt>,
+}
+
+enum Halt {
+    RateLimited,
+    GeoBlocked,
 }
 
 pub fn valid_feed_url(url: &Url) -> bool {
@@ -101,7 +106,7 @@ impl FeedClient {
                 .user_agent("glitch research feed reader")
                 .build()?,
             pacer: Pacer::shared_file("publisher-feed-rate-limit.json")?,
-            halted: false,
+            halt: None,
         })
     }
 
@@ -131,8 +136,10 @@ impl FeedClient {
         scope: &mut BudgetScope<'_>,
         authorization: Option<HeaderValue>,
     ) -> Result<FeedReply, Error> {
-        if self.halted {
-            return Err(Error::RateLimited);
+        match self.halt {
+            Some(Halt::RateLimited) => return Err(Error::RateLimited),
+            Some(Halt::GeoBlocked) => return Err(Error::GeoBlocked),
+            None => {}
         }
         if !valid_feed_url(url) {
             return Err(Error::InvalidFeedUrl);
@@ -151,21 +158,11 @@ impl FeedClient {
             request = request.header(IF_MODIFIED_SINCE, value.clone());
         }
         let response = request.send()?;
-        match response.status().as_u16() {
-            429 => {
-                self.halted = true;
-                self.pacer.cooldown(
-                    response
-                        .headers()
-                        .get(RETRY_AFTER)
-                        .map(|value| value.to_str().unwrap_or("")),
-                )?;
-                return Err(Error::RateLimited);
-            }
-            304 => return Ok(FeedReply::NotModified),
-            200 => {}
-            status => return Err(Error::HttpStatus(status)),
+        let status = response.status().as_u16();
+        if status == 304 {
+            return Ok(FeedReply::NotModified);
         }
+        self.check_status(status, response.headers().get(RETRY_AFTER))?;
         let headers = response.headers();
         let validator = |name| {
             headers
@@ -188,14 +185,70 @@ impl FeedClient {
         Ok(FeedReply::Updated(bytes, validators))
     }
 
+    fn check_status(
+        &mut self,
+        status: u16,
+        retry_after: Option<&HeaderValue>,
+    ) -> Result<(), Error> {
+        match status {
+            200 => Ok(()),
+            429 => {
+                self.halt = Some(Halt::RateLimited);
+                self.pacer
+                    .cooldown(retry_after.map(|value| value.to_str().unwrap_or("")))?;
+                Err(Error::RateLimited)
+            }
+            451 => {
+                self.halt = Some(Halt::GeoBlocked);
+                Err(Error::GeoBlocked)
+            }
+            status => Err(Error::HttpStatus(status)),
+        }
+    }
+
     pub fn halted(&self) -> bool {
-        self.halted
+        self.halt.is_some()
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn geographic_block_stops_public_and_authorized_requests() -> Result<(), Error> {
+        let directory = tempfile::tempdir()?;
+        let cache = directory.path().join("pacing.json");
+        let mut client = FeedClient {
+            http: Client::builder().no_proxy().build()?,
+            pacer: Pacer::at(cache.clone()),
+            halt: None,
+        };
+        assert!(matches!(
+            client.check_status(451, None),
+            Err(Error::GeoBlocked)
+        ));
+        assert!(client.halted());
+
+        // The check precedes URL validation, pacing and transport.
+        let other = Url::parse("http://example.net").map_err(|_| Error::InvalidFeedUrl)?;
+        let mut budget = crate::RequestBudget::new(1)?;
+        let mut scope = budget.scope();
+        assert!(matches!(
+            client.get(&other, &FeedValidators::default(), &mut scope),
+            Err(Error::GeoBlocked)
+        ));
+        assert!(matches!(
+            client.get_authorized(
+                &other,
+                &mut scope,
+                HeaderValue::from_static("Bearer example")
+            ),
+            Err(Error::GeoBlocked)
+        ));
+        assert!(!cache.exists());
+        Ok(())
+    }
 
     #[test]
     fn publisher_urls_and_dns_allow_only_public_https() -> Result<(), Box<dyn std::error::Error>> {
