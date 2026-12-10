@@ -129,12 +129,12 @@ impl MarketData {
                     "retention_ms": RETENTION, "quote_sample_ms": MINUTE}),
                 )
             };
-            if replay.is_some() {
+            if let Some(replay) = replay {
                 catalog
                     .get_mut("markets")
                     .and_then(Value::as_array_mut)
                     .ok_or("invalid market catalog")?
-                    .push(replay::Replay::metadata());
+                    .push(replay.metadata());
             }
             return Ok((200, catalog));
         }

@@ -332,6 +332,25 @@ each UTC minute, leaving minutes without observations empty. Depth uses
 the same block's reserve ratio and pre-fee marginal prices. Quotes use
 atomic reserve math with a 30 bps input fee and exclude gas. Stale
 observations remain visible and are excluded from the current ranking.
+### Comparing two captured pools
+
+Optionally add a `secondary` object to the existing capture with
+`contract: "0x397ff1542f962076d0bfe58ea045ffa2d347aca0"` and its own
+`snapshots`. The top-level `chain_id: 1` applies to both pools. Both use
+USDC as token 0, WETH as token 1 and a 30 bps input fee. The complete file
+still has an 8 MiB limit, with up to 10,000 observations per pool. Shared
+block numbers must agree on hash and time, and on parent hash if both
+supply it. Load authenticated reserve and swap observations independently
+for each contract. Omitting `secondary` preserves the single-pool capture.
+
+The second pool appears at `ETH-USDC/captured-pool-secondary`. Both venues
+use the same UTC minute grid ending at the newest captured block and keep
+unobserved minutes empty. The newest block supplies the reserve-ratio
+reference, with the primary pool chosen if timestamps tie. Only current
+two-sided quotes from that exact block are ranked. Depth shows each pool's
+own latest snapshot and source time against the shared reference. The
+comparison includes the reference and depth block hashes.
+
 ### Captured pool swap events
 
 Each snapshot can optionally include `swap_logs`. Supply the pool's Swap

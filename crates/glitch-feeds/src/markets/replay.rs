@@ -19,6 +19,8 @@ mod trades;
 const PAIR: &str = "ETH-USDC";
 const VENUE: &str = "captured-pool";
 const CONTRACT: &str = "0xb4e16d0168e52d35cacd2c6185b44281ec28c9dc";
+const SECOND_VENUE: &str = "captured-pool-secondary";
+const SECOND_CONTRACT: &str = "0x397ff1542f962076d0bfe58ea045ffa2d347aca0";
 const BASIS: &str = "block";
 const MAX_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_SNAPSHOTS: usize = 10_000;
@@ -28,6 +30,14 @@ const CAPTURE_AGE: i64 = RETENTION + 60 * MINUTE;
 #[serde(deny_unknown_fields)]
 struct Capture {
     chain_id: u64,
+    contract: String,
+    snapshots: Vec<Snapshot>,
+    secondary: Option<SecondaryCapture>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SecondaryCapture {
     contract: String,
     snapshots: Vec<Snapshot>,
 }
@@ -53,6 +63,13 @@ struct Observation {
 }
 
 pub(crate) struct Replay {
+    primary: PoolReplay,
+    secondary: Option<Box<PoolReplay>>,
+}
+
+struct PoolReplay {
+    venue: &'static str,
+    contract: &'static str,
     history: Vec<Observation>,
     volume: stats::Volume,
 }
@@ -97,16 +114,163 @@ impl Replay {
 
     fn parse(bytes: &[u8], now: i64) -> Result<Self> {
         let capture: Capture = serde_json::from_slice(bytes)?;
-        if capture.chain_id != 1
-            || !capture.contract.eq_ignore_ascii_case(CONTRACT)
-            || !(1..=MAX_SNAPSHOTS).contains(&capture.snapshots.len())
-        {
+        if capture.chain_id != 1 || !capture.contract.eq_ignore_ascii_case(CONTRACT) {
             return Err("invalid mainnet constant-product replay capture".into());
         }
+        let mut primary = PoolReplay::parse(VENUE, CONTRACT, capture.snapshots, now)?;
+        let mut secondary = capture
+            .secondary
+            .map(|capture| {
+                if !capture.contract.eq_ignore_ascii_case(SECOND_CONTRACT) {
+                    return Err("invalid secondary pool contract".into());
+                }
+                PoolReplay::parse(SECOND_VENUE, SECOND_CONTRACT, capture.snapshots, now)
+                    .map(Box::new)
+            })
+            .transpose()?;
+        if let Some(secondary) = &mut secondary {
+            primary.check_shared_blocks(secondary)?;
+            secondary
+                .history
+                .retain(|row| row.time >= now.saturating_sub(RETENTION));
+        }
+        primary
+            .history
+            .retain(|row| row.time >= now.saturating_sub(RETENTION));
+        Ok(Self { primary, secondary })
+    }
 
+    fn pools(&self) -> impl Iterator<Item = &PoolReplay> {
+        std::iter::once(&self.primary).chain(self.secondary.as_deref())
+    }
+
+    pub(super) fn metadata(&self) -> Value {
+        let venues = self.pools().map(PoolReplay::metadata).collect::<Vec<_>>();
+        json!({"pair": PAIR, "base": "ETH", "quote": "USDC", "venues": venues})
+    }
+
+    pub(super) fn route(&self, path: &str, query: &str, now: i64) -> Result<Response> {
+        let mut response = match path {
+            "/api/markets/ETH-USDC/quotes" => {
+                let Some((size, window)) = quote_query(query) else {
+                    return Ok(error(
+                        400,
+                        "expected positive base size and window=5m,15m,1h,4h,24h",
+                    ));
+                };
+                self.quotes(size, window, now)?
+            }
+            "/api/markets/ETH-USDC/depth" if query.is_empty() => self.depth(now)?,
+            "/api/markets/ETH-USDC/depth" => {
+                return Ok(error(400, "resource does not accept query parameters"));
+            }
+            _ => {
+                let Some((venue, resource)) = path
+                    .strip_prefix("/api/markets/ETH-USDC/venues/")
+                    .and_then(|route| route.split_once('/'))
+                else {
+                    return Ok(error(404, "unknown market route"));
+                };
+                let Some(pool) = self.pools().find(|pool| pool.venue == venue) else {
+                    return Ok(error(404, "unknown market route"));
+                };
+                match resource {
+                    "book" if query.is_empty() => pool.ladder(now)?,
+                    "candles" => {
+                        let Some(interval) =
+                            query.strip_prefix("interval=").and_then(candle_interval)
+                        else {
+                            return Ok(error(400, "expected interval=5m,15m,1h,4h"));
+                        };
+                        candles::response(&pool.history, interval, now)?
+                    }
+                    "stats" if query.is_empty() => pool.volume.response(now),
+                    "trades" if query.is_empty() => trades::response(&pool.history, now),
+                    "book" | "stats" | "trades" => {
+                        return Ok(error(400, "resource does not accept query parameters"));
+                    }
+                    _ => return Ok(error(404, "unknown market route")),
+                }
+            }
+        };
+        let fields = response
+            .as_object_mut()
+            .ok_or("invalid market replay response")?;
+        drop(fields.insert("mock".into(), Value::Bool(false)));
+        Ok((200, response))
+    }
+
+    fn reference(&self, now: i64) -> Result<(&Observation, Dec, Value)> {
+        let mut pool = &self.primary;
+        let mut latest = pool.latest()?;
+        for secondary in self.pools().skip(1) {
+            let other = secondary.latest()?;
+            if other.time > latest.time {
+                pool = secondary;
+                latest = other;
+            }
+        }
+        let mid = latest.pool.mid()?;
+        Ok((
+            latest,
+            mid,
+            json!({"venue": pool.venue, "price": text(mid),
+                "source_time_ms": latest.time, "time_basis": BASIS, "status": freshness(latest.time, now),
+                "block_hash": latest.hash,
+            }),
+        ))
+    }
+
+    fn quotes(&self, size: Dec, window: i64, now: i64) -> Result<Value> {
+        let (reference, mid, reference_mid) = self.reference(now)?;
+        let first = (reference.time / MINUTE * MINUTE - window + MINUTE).max(0);
+        let mut ranking = Vec::new();
+        let mut venues = Vec::new();
+        for pool in self.pools() {
+            venues.push(pool.quote_series(size, first, reference.time, now)?);
+            let latest = pool.latest()?;
+            if latest.number == reference.number
+                && latest.hash == reference.hash
+                && freshness(latest.time, now) == "ok"
+                && let (Quote::Priced { net: bid, .. }, Quote::Priced { net: ask, .. }) =
+                    latest.pool.quote(size)?
+            {
+                ranking.push(ranking_row(pool.venue, latest.time, bid, ask, mid)?);
+            }
+        }
+        ranking.sort_by(|(left, _), (right, _)| left.compare(right));
+        let ranking = ranking.into_iter().map(|(_, row)| row).collect::<Vec<_>>();
+        Ok(json!({
+            "pair": PAIR, "captured": true, "size": text(size), "window_ms": window,
+            "reference_mid": reference_mid, "venues": venues, "ranking": ranking,
+        }))
+    }
+
+    fn depth(&self, now: i64) -> Result<Value> {
+        let (_, mid, reference_mid) = self.reference(now)?;
+        let venues = self
+            .pools()
+            .map(|pool| pool.depth_side(now, mid))
+            .collect::<Result<Vec<_>>>()?;
+        Ok(json!({
+            "pair": PAIR, "captured": true, "reference_mid": reference_mid, "venues": venues,
+        }))
+    }
+}
+
+impl PoolReplay {
+    fn parse(
+        venue: &'static str,
+        contract: &'static str,
+        snapshots: Vec<Snapshot>,
+        now: i64,
+    ) -> Result<Self> {
+        if !(1..=MAX_SNAPSHOTS).contains(&snapshots.len()) {
+            return Err("invalid number of replay snapshots".into());
+        }
         let mut history: Vec<Observation> = Vec::new();
         let mut hashes = HashSet::new();
-        for snapshot in capture.snapshots {
+        for snapshot in snapshots {
             let time = snapshot.block_timestamp_ms;
             if time <= 0
                 || time > now
@@ -147,65 +311,51 @@ impl Replay {
             return Err("market replay newest block is outside retention".into());
         }
         let volume = stats::Volume::from_capture(&history)?;
-        history.retain(|row| row.time >= now.saturating_sub(RETENTION));
-        Ok(Self { history, volume })
+        Ok(Self {
+            venue,
+            contract,
+            history,
+            volume,
+        })
     }
 
-    pub(super) fn metadata() -> Value {
-        json!({"pair": PAIR, "base": "ETH", "quote": "USDC", "venues": [{
-            "id": VENUE, "kind": "amm", "symbol": "WETH/USDC",
-            "name": "Captured WETH/USDC pool", "instrument": "spot",
-            "native_quote_currency": "USDC",
-        }]})
+    fn check_shared_blocks(&self, other: &Self) -> Result<()> {
+        for row in &other.history {
+            if let Ok(index) = self
+                .history
+                .binary_search_by_key(&row.number, |block| block.number)
+            {
+                let shared = self
+                    .history
+                    .get(index)
+                    .ok_or("missing shared replay block")?;
+                if shared.hash != row.hash
+                    || shared.time != row.time
+                    || matches!((&shared.parent_hash, &row.parent_hash), (Some(a), Some(b)) if a != b)
+                {
+                    return Err("conflicting shared replay block".into());
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn metadata(&self) -> Value {
+        let name = if self.venue == VENUE {
+            "Captured WETH/USDC pool"
+        } else {
+            "Captured WETH/USDC pool 2"
+        };
+        json!({
+            "id": self.venue, "kind": "amm", "symbol": "WETH/USDC",
+            "name": name, "instrument": "spot", "native_quote_currency": "USDC",
+        })
     }
 
     fn latest(&self) -> Result<&Observation> {
         self.history
             .last()
             .ok_or_else(|| "empty market replay".into())
-    }
-
-    pub(super) fn route(&self, path: &str, query: &str, now: i64) -> Result<Response> {
-        let mut response = match path {
-            "/api/markets/ETH-USDC/quotes" => {
-                let Some((size, window)) = quote_query(query) else {
-                    return Ok(error(
-                        400,
-                        "expected positive base size and window=5m,15m,1h,4h,24h",
-                    ));
-                };
-                self.quotes(size, window, now)?
-            }
-            "/api/markets/ETH-USDC/depth" if query.is_empty() => self.depth(now)?,
-            "/api/markets/ETH-USDC/venues/captured-pool/book" if query.is_empty() => {
-                self.ladder(now)?
-            }
-            "/api/markets/ETH-USDC/venues/captured-pool/candles" => {
-                let Some(interval) = query.strip_prefix("interval=").and_then(candle_interval)
-                else {
-                    return Ok(error(400, "expected interval=5m,15m,1h,4h"));
-                };
-                candles::response(&self.history, interval, now)?
-            }
-            "/api/markets/ETH-USDC/venues/captured-pool/stats" if query.is_empty() => {
-                self.volume.response(now)
-            }
-            "/api/markets/ETH-USDC/venues/captured-pool/trades" if query.is_empty() => {
-                trades::response(&self.history, now)
-            }
-            "/api/markets/ETH-USDC/depth"
-            | "/api/markets/ETH-USDC/venues/captured-pool/book"
-            | "/api/markets/ETH-USDC/venues/captured-pool/stats"
-            | "/api/markets/ETH-USDC/venues/captured-pool/trades" => {
-                return Ok(error(400, "resource does not accept query parameters"));
-            }
-            _ => return Ok(error(404, "unknown market route")),
-        };
-        let fields = response
-            .as_object_mut()
-            .ok_or("invalid market replay response")?;
-        drop(fields.insert("mock".into(), Value::Bool(false)));
-        Ok((200, response))
     }
 
     fn ladder(&self, now: i64) -> Result<Value> {
@@ -218,24 +368,21 @@ impl Replay {
         Ok(json!({
             "status": freshness(observation.time, now), "source_time_ms": observation.time,
             "time_basis": BASIS, "block": format!("0x{:x}", observation.number),
-            "block_hash": observation.hash, "chain_id": 1, "pool": CONTRACT,
+            "block_hash": observation.hash, "chain_id": 1, "pool": self.contract,
             "fee": fee(), "quotes": quotes,
             "base_reserve": text(amm::decimal_units(&pool.base, 18)?), "quote_reserve": text(amm::decimal_units(&pool.counter, 6)?),
             "curve": "constant_product",
         }))
     }
 
-    fn quotes(&self, size: Dec, window: i64, now: i64) -> Result<Value> {
-        let latest = self.latest()?;
-        let mid = latest.pool.mid()?;
-        let first = (latest.time / MINUTE * MINUTE - window + MINUTE).max(0);
+    fn quote_series(&self, size: Dec, first: i64, end: i64, now: i64) -> Result<Value> {
         let mut history = self
             .history
             .iter()
             .filter(|row| row.time >= first)
             .peekable();
         let mut points = Vec::new();
-        for minute in (first..=latest.time).step_by(MINUTE as usize) {
+        for minute in (first..=end).step_by(MINUTE as usize) {
             let mut observed = None;
             while history.peek().is_some_and(|row| row.time < minute + MINUTE) {
                 observed = history.next();
@@ -250,30 +397,18 @@ impl Replay {
                 "bid": bid.view(), "ask": ask.view(),
             }));
         }
-        let mut ranking = Vec::new();
-        if freshness(latest.time, now) == "ok"
-            && let (Quote::Priced { net: bid, .. }, Quote::Priced { net: ask, .. }) =
-                latest.pool.quote(size)?
-        {
-            ranking.push(ranking_row(VENUE, latest.time, bid, ask, mid)?.1);
-        }
-        Ok(json!({
-            "pair": PAIR, "captured": true, "size": text(size), "window_ms": window,
-            "reference_mid": reference(latest, now, mid),
-            "venues": [{"venue": VENUE, "fee": fee(), "points": points}], "ranking": ranking,
+        Ok(json!({"venue": self.venue, "fee": fee(), "points": points,
+            "status": freshness(self.latest()?.time, now),
         }))
     }
 
-    fn depth(&self, now: i64) -> Result<Value> {
+    fn depth_side(&self, now: i64, mid: Dec) -> Result<Value> {
         let latest = self.latest()?;
-        let mid = latest.pool.mid()?;
         Ok(json!({
-            "pair": PAIR, "captured": true, "reference_mid": reference(latest, now, mid),
-            "venues": [{
-                "venue": VENUE, "status": freshness(latest.time, now),
-                "source_time_ms": latest.time, "time_basis": BASIS, "fee": fee(),
-                "bids": latest.pool.depth_side(mid, false)?, "asks": latest.pool.depth_side(mid, true)?,
-            }],
+            "venue": self.venue, "status": freshness(latest.time, now),
+            "source_time_ms": latest.time, "time_basis": BASIS, "fee": fee(),
+            "block_hash": latest.hash,
+            "bids": latest.pool.depth_side(mid, false)?, "asks": latest.pool.depth_side(mid, true)?,
         }))
     }
 }
@@ -310,11 +445,6 @@ fn reserves(result: &str, time: i64) -> Result<amm::Pool> {
 fn fee() -> Value {
     json!({"kind": "pool_input_fee", "bps": "30",
         "label": "Captured constant-product curve · 30 bps pool fee · excludes gas"})
-}
-
-fn reference(latest: &Observation, now: i64, mid: Dec) -> Value {
-    json!({"venue": VENUE, "price": text(mid), "source_time_ms": latest.time,
-        "time_basis": BASIS, "status": freshness(latest.time, now)})
 }
 
 #[cfg(test)]
@@ -435,6 +565,76 @@ mod tests {
             )?;
             assert_eq!(result.get("status"), Some(&json!("not_supported")));
         }
+        Ok(())
+    }
+
+    #[test]
+    fn compares_two_captured_pools_on_a_shared_block() -> Result<()> {
+        let mut body = capture(vec![snapshot(21, START, 2_500_000_000_000)]);
+        set_field(
+            &mut body,
+            "secondary",
+            json!({
+                "contract": SECOND_CONTRACT,
+                "snapshots": [snapshot(21, START, 1_300_000_000_000)],
+            }),
+        )?;
+        let parse = |body: &Value| Replay::parse(&serde_json::to_vec(body)?, START);
+        let data = parse(&body)?;
+        assert_eq!(
+            data.metadata().pointer("/venues/1/id"),
+            Some(&json!(SECOND_VENUE))
+        );
+        let quotes = |data: &Replay, now| {
+            data.route("/api/markets/ETH-USDC/quotes", "size=1&window=5m", now)
+        };
+        let (_, ranked) = quotes(&data, START)?;
+        assert_eq!(ranked.pointer("/reference_mid/venue"), Some(&json!(VENUE)));
+        assert_eq!(
+            ranked.pointer("/ranking/0/venue"),
+            Some(&json!(SECOND_VENUE))
+        );
+        assert_eq!(ranked.pointer("/ranking/1/venue"), Some(&json!(VENUE)));
+        assert_eq!(
+            quotes(&data, START + 3 * MINUTE)?.1.get("ranking"),
+            Some(&json!([]))
+        );
+        let (_, depth) = data.route("/api/markets/ETH-USDC/depth", "", START)?;
+        assert_eq!(
+            depth.pointer("/venues/1/source_time_ms"),
+            Some(&json!(START))
+        );
+        let offset = depth
+            .pointer("/venues/1/asks/0/offset_bps")
+            .and_then(Value::as_str)
+            .ok_or("missing secondary depth offset")?;
+        assert!(Dec::parse(offset)?.compare(&Dec::parse("-4000")?).is_lt());
+
+        let mut shifted = body.clone();
+        let other_time = START - MINUTE;
+        *shifted
+            .pointer_mut("/secondary/snapshots/0")
+            .ok_or("missing secondary snapshot")? = snapshot(20, other_time, 1_300_000_000_000);
+        let (_, quotes) = quotes(&parse(&shifted)?, START)?;
+        assert_eq!(quotes.pointer("/ranking/0/venue"), Some(&json!(VENUE)));
+        assert!(quotes.pointer("/ranking/1").is_none());
+        assert_eq!(
+            quotes.pointer("/venues/1/points/3/source_time_ms"),
+            Some(&json!(other_time))
+        );
+        assert_eq!(
+            quotes.pointer("/venues/1/points/4/bid/status"),
+            Some(&json!("missing"))
+        );
+
+        *shifted
+            .pointer_mut("/secondary/snapshots/0/block_number")
+            .ok_or("missing block number")? = json!(21);
+        assert!(parse(&shifted).is_err());
+        *body
+            .pointer_mut("/secondary/contract")
+            .ok_or("missing secondary contract")? = json!(CONTRACT);
+        assert!(parse(&body).is_err());
         Ok(())
     }
 
