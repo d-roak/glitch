@@ -2,7 +2,7 @@
 
 Run the read-only viewer on a settled registry snapshot:
 
-    glitch-lab serve /path/to/registry.sqlite --web-dir web/dist
+    glitch-lab serve /path/to/registry.sqlite --web-dir ../glitch-web/dist
 
 The Studies index groups imported snapshots by study ID. Native declarations
 are listed by registry run ID. Run pages keep the evidence badge, trial count

@@ -214,7 +214,7 @@ The native binary also supports `cargo run -p glitch-lab -- serve snapshot.db`.
 Imported legacy runs retain STALE and show their archived artifact and ledger
 references.
 
-Pass `--web-dir web/dist` to serve the built dashboard at `/` alongside
+Pass `--web-dir ../glitch-web/dist` to serve the built dashboard at `/` alongside
 the archived pages at `/studies/`. The server loads the bundle at startup,
 so restart it after rebuilding. Old study URLs redirect when the dashboard
 is enabled. Follow [the UI build instructions](../../docs/ui.md) to create the
@@ -402,10 +402,10 @@ checks. Review survivors manually. Live eligibility remains false.
 Build the dashboard bundle, then seed a new directory and serve its registry.
 
 ```sh
-pnpm --dir web install --frozen-lockfile --ignore-scripts
-pnpm --dir web build
+pnpm --dir ../glitch-web install --frozen-lockfile --ignore-scripts
+pnpm --dir ../glitch-web build
 cargo run --locked --offline -p glitch-lab -- seed-mock /tmp/glitch-lab-mock
-cargo run --locked --offline -p glitch-lab -- serve /tmp/glitch-lab-mock --web-dir web/dist
+cargo run --locked --offline -p glitch-lab -- serve /tmp/glitch-lab-mock --web-dir ../glitch-web/dist
 ```
 
 Open `/studies`, `/runs`, `/run/1`, `/funnel`, or `/ledger` on the Lab

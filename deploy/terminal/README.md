@@ -1,6 +1,6 @@
 # Container terminal
 
-Add `compose.terminal.yaml` to the Glitch Compose project when the operator
+Add `compose.terminal.yaml` to the glitch Compose project when the operator
 wants interactive access. The overlay also runs standalone for isolated
 testing. When combining files, set `GLITCH_TERMINAL_BUILD_CONTEXT` to
 `./deploy/terminal` relative to the first Compose file, or set an absolute path.

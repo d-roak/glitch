@@ -95,8 +95,10 @@ fn check_tree(path: &Path, root: bool) -> Result<()> {
                         | "jobs.sqlite3-shm"
                         | "jobs.sqlite3-wal"
                         | "jobs.sqlite3-journal"
+                        | "jobs.sqlite3.serve-lock"
                         | "mock-research.sqlite3"
                         | "mock-research.sqlite3-journal"
+                        | "mock-research.sqlite3.writer-lock"
                         | "feeds"
                 )
             )
@@ -325,6 +327,21 @@ mod tests {
         assert!(prepare(&root, &db, false).is_err());
         assert!(prepare(path.path(), &db, false).is_err());
         std::os::unix::fs::symlink(path.path().join("real.sqlite3"), &db)?;
+        assert!(prepare(&root, &db, true).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn restart_accepts_lock_sidecars_and_still_rejects_unknown_files() -> Result<()> {
+        let path = tempfile::tempdir()?;
+        let root = path.path().join("mock");
+        fs::create_dir(&root)?;
+        let db = root.join("jobs.sqlite3");
+        drop(prepare(&root, &db, true)?);
+        fs::write(root.join("jobs.sqlite3.serve-lock"), "")?;
+        fs::write(root.join("mock-research.sqlite3.writer-lock"), "")?;
+        drop(prepare(&root, &db, true)?);
+        fs::write(root.join("notes.txt"), "")?;
         assert!(prepare(&root, &db, true).is_err());
         Ok(())
     }

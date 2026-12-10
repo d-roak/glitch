@@ -20,8 +20,8 @@ order: 9
 From the repository root, after [setup](setup.md), run these checks.
 
 ```sh
-pnpm --dir web run typecheck
-pnpm --dir web run lint
-pnpm --dir web test
-pnpm --dir web run build
+pnpm --dir ../glitch-web run typecheck
+pnpm --dir ../glitch-web run lint
+pnpm --dir ../glitch-web test
+pnpm --dir ../glitch-web run build
 ```

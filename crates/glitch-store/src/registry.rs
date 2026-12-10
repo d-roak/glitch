@@ -82,8 +82,11 @@ impl Registry {
         Ok(Self { db, writable: true })
     }
 
-    /// Run a study session under a nonblocking advisory lock on the database
-    /// inode. SQLite's transaction locks still protect individual operations.
+    /// Run a study session under a nonblocking advisory lock on a sidecar
+    /// file. SQLite's transaction locks still protect individual operations.
+    /// The lock must not sit on the database inode: on macOS `flock` and
+    /// SQLite's `fcntl` locks share one lock table, so SQLite would report
+    /// "database is locked" to the lock holder's own writes.
     pub fn with_writer_lock<T, E: From<Error>>(
         &self,
         action: impl FnOnce() -> Result<T, E>,
@@ -92,10 +95,14 @@ impl Registry {
             return Err(Error::ReadOnly.into());
         }
         let path = Path::new(self.db.path().ok_or(Error::InvalidPath)?);
+        let mut lock_path = path.as_os_str().to_os_string();
+        lock_path.push(".writer-lock");
         let file = OpenOptions::new()
             .read(true)
             .write(true)
-            .open(path)
+            .create(true)
+            .truncate(false)
+            .open(&lock_path)
             .map_err(Error::from)?;
         file.try_lock().map_err(|error| match error {
             TryLockError::WouldBlock => Error::WriterLocked(path.into()),

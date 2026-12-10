@@ -1,6 +1,6 @@
 # Dashboard backtest evidence
 
-The feeds supervisor records each dashboard attempt in a Glitch Lab registry
+The feeds supervisor records each dashboard attempt in a glitch Lab registry
 before it hands the attempt to the paper replay sandbox. The sandbox receives
 the same job-scoped input as before. It has no registry mount, connection or
 credentials.

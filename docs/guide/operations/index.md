@@ -1,6 +1,6 @@
 ---
 title: Operations
-description: Running and operating Glitch.
+description: Running and operating glitch.
 order: 80
 ---
 

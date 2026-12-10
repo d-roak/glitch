@@ -1,12 +1,12 @@
 ---
-title: Contributing to Glitch
+title: Contributing to glitch
 description: Set up a checkout, verify changes, and take them through owner review.
 order: 1
 ---
 
-# Contributing to Glitch
+# Contributing to glitch
 
-Glitch is a research and paper workspace. Live eligibility is false. Read the
+glitch is a research and paper workspace. Live eligibility is false. Read the
 [repository rules](../../../AGENTS.md) before changing code or evidence.
 
 | Topic | What it covers |

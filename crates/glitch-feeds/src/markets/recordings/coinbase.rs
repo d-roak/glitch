@@ -11,7 +11,7 @@ use super::{
 use crate::markets::{bounded_decimal, live::source_time};
 
 const MAX_CAPTURE_BYTES: u64 = 8 * 1024 * 1024;
-const MAX_FRAME_BYTES: usize = 2 * 1024 * 1024;
+pub(super) const MAX_FRAME_BYTES: usize = 2 * 1024 * 1024;
 const MAX_LEVELS_PER_SIDE: usize = 32_768;
 
 #[derive(Deserialize)]
@@ -82,10 +82,10 @@ impl Ord for Price {
 }
 
 type Levels = BTreeMap<Price, WireLevel>;
-type Gap = std::result::Result<Option<(Option<i64>, Event)>, GapReason>;
+pub(super) type Gap = std::result::Result<Option<(Option<i64>, Event)>, GapReason>;
 
 #[derive(Default)]
-struct State {
+pub(super) struct State {
     book: Option<(Levels, Levels)>,
     book_time: Option<i64>,
     last_trade: Option<i64>,
@@ -133,7 +133,13 @@ fn venue_time(
 }
 
 impl State {
-    fn frame(&mut self, instrument: &str, depth: usize, received: i64, payload: &str) -> Gap {
+    pub(super) fn frame(
+        &mut self,
+        instrument: &str,
+        depth: usize,
+        received: i64,
+        payload: &str,
+    ) -> Gap {
         if payload.len() > MAX_FRAME_BYTES {
             return Err(GapReason::Overflow);
         }

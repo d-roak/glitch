@@ -9,11 +9,6 @@
 !crates/**
 crates/**/target/
 crates/**/__pycache__/
-!web/
-!web/**
-web/node_modules/
-web/dist/
-web/.env*
 !config/
 !config/live-sources.toml
 !config/data-feeds.toml
