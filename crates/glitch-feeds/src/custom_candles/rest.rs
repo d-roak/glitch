@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use url::Url;
 
-use super::{Candle, MINUTE_MS, Result};
+use super::{Candle, Connector as _, MINUTE_MS, Result, WireFormat};
 
 pub(super) const PAGE_SIZE: usize = 50;
 pub(super) const MAX_PAGES: usize = 16;
@@ -117,6 +117,33 @@ impl RestSettings {
             return Err("REST URL template changed origin".into());
         }
         Ok(url)
+    }
+
+    pub(crate) fn public_sample(
+        &self,
+        endpoint: &str,
+        instrument: &str,
+        interval: i64,
+        start: i64,
+        fetch: impl FnOnce(&Url) -> Result<Vec<u8>>,
+    ) -> Result<Value> {
+        let end = start + interval;
+        let url = self.request(endpoint, instrument, interval, start, end, 0)?;
+        let response: Value =
+            serde_json::from_slice(&fetch(&url)?).map_err(|_| "invalid REST JSON response")?;
+        if self.page_rows(&response)?.len() != 1 {
+            return Err("REST sample requires exactly one candle".into());
+        }
+        let rows = WireFormat::Rest
+            .parse(
+                &serde_json::to_vec(&[response])?,
+                Some(self),
+                instrument,
+                interval,
+                start..end,
+            )
+            .map_err(|_| "invalid REST sample candle")?;
+        Ok(serde_json::to_value(rows)?)
     }
 
     pub(super) fn mock_pages(

@@ -46,6 +46,49 @@ through the feed service. Each event identifies its time basis. Gap events
 mark where consumers should reset their state. The offline importer works
 with the default disabled live-source configuration.
 
+## Test a public REST endpoint
+
+The dashboard's **Test endpoint** button runs the connector against offline
+fixtures in mock mode. To make a one-time request to an unauthenticated public
+REST candle endpoint, run the Feeds CLI with explicit public access:
+
+```sh
+glitch-feeds test-rest-endpoint --public < feed.json
+```
+
+Use the REST feed definition accepted by **Add feed**, including its explicit
+`rest_settings` mapping. For example:
+
+```json
+{
+  "id": "user-eth-hourly",
+  "connector": "rest_candles",
+  "instrument": "ETH/USD",
+  "interval_minutes": 60,
+  "start": "2025-01-01",
+  "endpoint": "https://provider.example.net",
+  "rest_settings": {
+    "path_template": "/candles/{symbol}?interval={interval}&from={start_ms}&to={end_ms}",
+    "rows": "", "time": "/0", "open": "/1", "high": "/2", "low": "/3",
+    "close": "/4", "volume": "/5", "pagination": "none"
+  }
+}
+```
+
+Supply a public HTTPS DNS name on port 443. The command reads at most 16 KiB
+of configuration and makes one GET for the first UTC candle window, starting
+at offset zero for an offset-paginated mapping. The shared feed transport uses
+public IPv4 DNS answers directly, disables proxies, redirects and retries,
+and limits connection time to 3 seconds, HTTP time to 8 seconds, and the
+response to 512 KiB. An HTTP 429 stops the command and applies a shared
+cooldown.
+
+The output contains one normalized candle under `rows` and `"mock": false`.
+An empty, extra or invalid candle fails the dry run. The command does not
+register a feed or write evidence. Auth references and credentials are
+unsupported for this command. Dashboard public testing and collection remain
+disabled.
+
 ## Import a Bitget v3 public session
 
 Use the offline importer to replay a short, single-instrument capture of the

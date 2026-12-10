@@ -265,6 +265,24 @@ impl Create {
         })
     }
 
+    pub fn public_rest_sample(
+        &self,
+        fetch: impl FnOnce(&url::Url) -> Result<Vec<u8>>,
+    ) -> Result<Value> {
+        if self.connector != REST || self.auth_ref.is_some() || !self.valid(true) {
+            return Err("expected valid unauthenticated REST connector parameters".into());
+        }
+        let endpoint = self.endpoint.as_deref().ok_or("missing REST endpoint")?;
+        let settings = self.rest_settings.as_ref().ok_or("missing REST settings")?;
+        settings.public_sample(
+            endpoint,
+            &self.instrument,
+            self.interval_minutes,
+            date(&self.start)?,
+            fetch,
+        )
+    }
+
     pub fn sample(&self) -> Result<Value> {
         let start = date(&self.start)?;
         let interval = u64::try_from(self.interval_minutes)? * 60;
@@ -706,5 +724,41 @@ impl Queue {
         )?;
         tx.commit()?;
         Ok(Mutation::Applied)
+    }
+}
+
+#[cfg(test)]
+mod public_sample_tests {
+    use super::*;
+
+    #[test]
+    fn public_rest_sample_rejects_auth_unsafe_endpoints_and_missing_mappings() -> Result<()> {
+        let mut input: Create = serde_json::from_value(json!({
+            "id": "user-eth-hourly",
+            "connector": "rest_candles",
+            "instrument": "ETH/USD",
+            "interval_minutes": 60,
+            "start": "2025-01-01",
+            "endpoint": "https://provider.example",
+            "auth_ref": "GLITCH_FEED_AUTH",
+            "rest_settings": {
+                "path_template": "/candles/{symbol}?interval={interval}&from={start_ms}&to={end_ms}",
+                "rows": "", "time": "/0", "open": "/1", "high": "/2", "low": "/3",
+                "close": "/4", "volume": "/5", "pagination": "none"
+            }
+        }))?;
+        let reject = |input: &Create, expected: &str| {
+            let result = input.public_rest_sample(|_| Err("unexpected transport call".into()));
+            assert!(matches!(result, Err(error) if error.to_string() == expected));
+        };
+        let invalid = "expected valid unauthenticated REST connector parameters";
+        reject(&input, invalid);
+        input.auth_ref = None;
+        let endpoint = input.endpoint.replace("https://127.0.0.1".into());
+        reject(&input, invalid);
+        input.endpoint = endpoint;
+        input.rest_settings = None;
+        reject(&input, "missing REST settings");
+        Ok(())
     }
 }
