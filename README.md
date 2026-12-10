@@ -2,7 +2,7 @@
   <img src="glitch.gif" alt="glitch">
 </p>
 
-# glitch Trading
+# glitch trading
 
 ## Repositories
 

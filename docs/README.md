@@ -1,6 +1,6 @@
 # Documentation
 
-## Rust core and research lab
+## Rust core and research
 
 - [Architecture](architecture.md) covers the Rust core, Python research layer, and venue boundaries.
 - [Rust development](rust.md) covers the toolchain, dependency allowlist, and checks.
