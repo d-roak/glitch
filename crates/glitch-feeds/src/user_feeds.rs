@@ -265,12 +265,12 @@ impl Create {
         })
     }
 
-    pub fn public_rest_sample(
+    pub fn rest_sample(
         &self,
-        fetch: impl FnOnce(&url::Url) -> Result<Vec<u8>>,
+        fetch: impl FnOnce(&url::Url, Option<&str>) -> Result<Vec<u8>>,
     ) -> Result<Value> {
-        if self.connector != REST || self.auth_ref.is_some() || !self.valid(true) {
-            return Err("expected valid unauthenticated REST connector parameters".into());
+        if self.connector != REST || !self.valid(true) {
+            return Err("expected valid REST connector parameters".into());
         }
         let endpoint = self.endpoint.as_deref().ok_or("missing REST endpoint")?;
         let settings = self.rest_settings.as_ref().ok_or("missing REST settings")?;
@@ -279,7 +279,7 @@ impl Create {
             &self.instrument,
             self.interval_minutes,
             date(&self.start)?,
-            fetch,
+            |url| fetch(url, self.auth_ref.as_deref()),
         )
     }
 
@@ -732,7 +732,7 @@ mod public_sample_tests {
     use super::*;
 
     #[test]
-    fn public_rest_sample_rejects_auth_unsafe_endpoints_and_missing_mappings() -> Result<()> {
+    fn rest_sample_rejects_unsafe_endpoints_and_missing_mappings() -> Result<()> {
         let mut input: Create = serde_json::from_value(json!({
             "id": "user-eth-hourly",
             "connector": "rest_candles",
@@ -748,10 +748,11 @@ mod public_sample_tests {
             }
         }))?;
         let reject = |input: &Create, expected: &str| {
-            let result = input.public_rest_sample(|_| Err("unexpected transport call".into()));
+            let result = input.rest_sample(|_, _| Err("unexpected transport call".into()));
             assert!(matches!(result, Err(error) if error.to_string() == expected));
         };
-        let invalid = "expected valid unauthenticated REST connector parameters";
+        let invalid = "expected valid REST connector parameters";
+        input.auth_ref = Some("invalid".into());
         reject(&input, invalid);
         input.auth_ref = None;
         let endpoint = input.endpoint.replace("https://127.0.0.1".into());

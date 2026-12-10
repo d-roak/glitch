@@ -210,3 +210,31 @@ Input payloads are limited to 1 MiB and the reconstructed book holds at most
 10,000 levels per side.
 
 [Protocol references](../../data-feeds/binance.md#websocket-depth)
+
+### Test a REST endpoint with an auth reference
+
+For a single operator-run test, add `"auth_ref": "GLITCH_FEED_AUTH"` to the
+same feed definition and run:
+
+```sh
+glitch-feeds test-rest-endpoint --auth-env auth.env < feed.json
+```
+
+On Unix, create a regular UTF-8 file with mode `0600` in a directory you
+control. Use two literal assignments, one for the bearer token and one
+for the exact rendered request URL, including its query string:
+
+```dotenv
+GLITCH_FEED_AUTH=replace-with-operator-token
+GLITCH_FEED_AUTH_URL=https://provider.example.net/candles/ETH%2FUSD?interval=60&from=1735689600000&to=1735693200000
+```
+
+The two assignments can appear in either order. The CLI reads them directly
+without shell evaluation or environment fallback. The token must contain
+16–2048 characters in the bearer-token alphabet. Approval applies to this
+exact request, so changing the host, path, instrument or candle window
+requires updating the URL in the operator file. Keep credentials and their
+file out of source control. The CLI sends the value only in the Authorization
+header using the same guarded transport as the public dry run and rejects
+samples that echo the token. This command has no registry or archive access.
+The dashboard continues to use offline fixtures in mock mode.
