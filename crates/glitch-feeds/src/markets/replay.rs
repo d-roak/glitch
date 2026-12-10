@@ -458,7 +458,11 @@ mod tests {
                 _ => vec![],
             };
             let mut row = with_swaps(block, time, swaps)?;
-            row["parent_hash"] = json!(format!("0x{:064x}", block - 1));
+            set_field(
+                &mut row,
+                "parent_hash",
+                json!(format!("0x{:064x}", block - 1)),
+            )?;
             rows.push(row);
         }
         let root = tempfile::tempdir()?;
@@ -490,7 +494,7 @@ mod tests {
     #[test]
     fn captured_volume_distinguishes_complete_zero_from_missing_coverage() -> Result<()> {
         let mut end = with_swaps(21, START, vec![])?;
-        end["parent_hash"] = json!(format!("0x{:064x}", 20));
+        set_field(&mut end, "parent_hash", json!(format!("0x{:064x}", 20)))?;
         let check = |rows, status| -> Result<()> {
             let data = Replay::parse(&serde_json::to_vec(&capture(rows))?, START)?;
             let (_, result) = data.route(STATS, "", START)?;
@@ -507,16 +511,20 @@ mod tests {
         check(vec![anchor.clone(), end.clone()], "ok")?;
         check(vec![end.clone()], "missing")?;
         let mut bad_parent = end.clone();
-        bad_parent["parent_hash"] = json!(format!("0x{:064x}", 19));
+        set_field(
+            &mut bad_parent,
+            "parent_hash",
+            json!(format!("0x{:064x}", 19)),
+        )?;
         check(vec![anchor.clone(), bad_parent], "missing")?;
         let mut missing_block = end.clone();
-        missing_block["block_number"] = json!(22);
+        set_field(&mut missing_block, "block_number", json!(22))?;
         check(vec![anchor.clone(), missing_block], "missing")?;
         let mut unknown_logs = end.clone();
-        unknown_logs["swap_logs"] = Value::Null;
+        set_field(&mut unknown_logs, "swap_logs", Value::Null)?;
         let sampled_anchor = with_swaps(20, START - RETENTION, vec![])?;
         check(vec![sampled_anchor, unknown_logs], "missing")?;
-        end["swap_logs"] = json!([log(0, [1, 1, 1, 1])]);
+        set_field(&mut end, "swap_logs", json!([log(0, [1, 1, 1, 1])]))?;
         check(vec![anchor, end], "missing")?;
         Ok(())
     }
@@ -528,12 +536,17 @@ mod tests {
 
     fn with_swaps(block: u64, time: i64, logs: Vec<Value>) -> Result<Value> {
         let mut row = snapshot(block, time, 2_500_000_000_000);
+        set_field(&mut row, "swap_logs", json!(logs))?;
+        Ok(row)
+    }
+
+    fn set_field(row: &mut Value, key: &str, value: Value) -> Result<()> {
         drop(
             row.as_object_mut()
                 .ok_or("missing snapshot object")?
-                .insert("swap_logs".into(), json!(logs)),
+                .insert(key.into(), value),
         );
-        Ok(row)
+        Ok(())
     }
 
     fn candle_capture() -> Result<Vec<Value>> {
@@ -557,7 +570,7 @@ mod tests {
             snapshot(24, START + 5 * MINUTE, 2_500_000_000_000),
         ];
         for (index, row) in (20_u64..).zip(rows.iter_mut().skip(1)) {
-            row["parent_hash"] = json!(format!("0x{index:064x}"));
+            set_field(row, "parent_hash", json!(format!("0x{index:064x}")))?;
         }
         Ok(rows)
     }
