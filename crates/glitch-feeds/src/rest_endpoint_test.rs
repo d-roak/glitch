@@ -40,8 +40,11 @@ fn authorized_sample_passes_sensitive_header_and_returns_only_normalized_rows() 
             Ok(br#"[[1735689600000,"1","2","1","2","3"]]"#.to_vec())
         },
     )?;
-    assert_eq!(output["rows"][0]["close"], "2");
-    assert_eq!(output["mock"], false);
+    assert_eq!(
+        output.pointer("/rows/0/close").and_then(Value::as_str),
+        Some("2")
+    );
+    assert_eq!(output.get("mock").and_then(Value::as_bool), Some(false));
     assert!(!output.to_string().contains(TOKEN));
     Ok(())
 }
@@ -49,28 +52,40 @@ fn authorized_sample_passes_sensitive_header_and_returns_only_normalized_rows() 
 #[test]
 fn rejects_auth_without_exact_request_approval_before_transport() -> Result<()> {
     let mode = Mode::Authorized("auth.env".into());
-    let fetch = |_: &Url, _| panic!("unapproved transport call");
+    let fetch = |_: &Url, _| Err("unexpected transport call".into());
+    let read = |_: &Path| Err("unexpected file read".into());
     let input = definition(Some(REFERENCE))?;
-    for file in [
-        binding(&URL.replace("provider", "other"), TOKEN),
-        binding(&URL.replace("/candles/", "/other/"), TOKEN),
-        binding(&URL.replace("i=60", "i=15"), TOKEN),
-        binding(URL, "synthetic-token\rinjected"),
-        binding(URL, TOKEN).repeat(2),
-        binding(URL, TOKEN).replace(REFERENCE, "GLITCH_OTHER"),
+    let unapproved = "REST request URL is not approved by the auth file";
+    for (file, expected) in [
+        (
+            binding(&URL.replace("provider", "other"), TOKEN),
+            unapproved,
+        ),
+        (
+            binding(&URL.replace("/candles/", "/other/"), TOKEN),
+            unapproved,
+        ),
+        (binding(&URL.replace("i=60", "i=15"), TOKEN), unapproved),
+        (
+            binding(URL, "synthetic-token\rinjected"),
+            "invalid REST auth token",
+        ),
+        (binding(URL, TOKEN).repeat(2), "invalid REST auth file"),
+        (
+            binding(URL, TOKEN).replace(REFERENCE, "GLITCH_OTHER"),
+            "invalid REST auth file",
+        ),
     ] {
-        let error = sample(&input, &mode, |_| Ok(file), fetch).unwrap_err();
-        assert!(!error.to_string().contains(TOKEN));
+        let result = sample(&input, &mode, |_| Ok(file), fetch);
+        assert!(matches!(result, Err(error) if error.to_string() == expected));
     }
-    assert!(sample(&input, &Mode::Public, |_| panic!("unexpected read"), fetch).is_err());
+    let public = sample(&input, &Mode::Public, read, fetch);
     assert!(
-        sample(
-            &definition(None)?,
-            &mode,
-            |_| panic!("unexpected read"),
-            fetch
-        )
-        .is_err()
+        matches!(public, Err(error) if error.to_string() == "public mode refuses auth references")
+    );
+    let missing = sample(&definition(None)?, &mode, read, fetch);
+    assert!(
+        matches!(missing, Err(error) if error.to_string() == "auth mode requires an auth reference")
     );
     Ok(())
 }
@@ -89,21 +104,18 @@ fn rejects_reflected_credentials_in_wire_and_decoded_samples() -> Result<()> {
             r#"[[1735689600000,"1","2","1","2","12345678\u00390123456"]]"#,
         ),
     ] {
-        let error = sample(
+        let result = sample(
             &input,
             &mode,
             |_| Ok(binding(URL, token)),
             |_, _| Ok(body.as_bytes().to_vec()),
-        )
-        .unwrap_err();
-        assert_eq!(
-            error.to_string(),
-            if token == TOKEN {
-                "REST response contains the auth token"
-            } else {
-                "REST sample contains the auth token"
-            }
         );
+        let expected = if token == TOKEN {
+            "REST response contains the auth token"
+        } else {
+            "REST sample contains the auth token"
+        };
+        assert!(matches!(result, Err(error) if error.to_string() == expected));
     }
     Ok(())
 }
