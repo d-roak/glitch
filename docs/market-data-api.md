@@ -360,6 +360,32 @@ Candle and 24-hour volume coverage still depend on the complete block
 ranges described below. The command performs no automatic collection or
 installation.
 
+### Assembling longer pool captures
+
+Keep each successful collector batch as a separate JSON file. Combine
+them offline before installing a longer replay file:
+
+```sh
+glitch-feeds evm-amm-assemble batches/*.json > market-replay.next.json
+```
+
+The assembler accepts 1–1,024 regular files in any order, up to 8 MiB per
+file and 16 MiB total. It sorts each pool by block number and deduplicates
+identical observations. Conflicting overlaps, contradictory parent links
+at adjacent heights, mismatched pool identities, and captures that fail
+replay validation produce no JSON. Gaps remain gaps. A secondary pool
+must cover the primary's blocks within each two-pool batch. Primary-only
+batches contribute only primary observations.
+
+The resulting file must fit the normal 8 MiB replay limit, including its
+trailing newline, with at most 10,000 observations per pool. After a
+successful assembly, install the staged file and restart feeds as above.
+Use consecutive batches with complete swap logs for candles and 24-hour
+volume. For example, at a constant 12-second block cadence, a 24-hour
+volume window needs 7,201 linked blocks including its starting boundary.
+Busy windows may exceed the replay size limit. Assembly neither contacts
+the provider nor certifies the canonicality or completeness of its reports.
+
 ### Comparing two captured pools
 
 Optionally add a `secondary` object to the existing capture with
