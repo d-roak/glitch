@@ -138,19 +138,16 @@ fn auth_file_requires_regular_private_bounded_file() -> Result<()> {
 }
 
 fn paginated_definition() -> Result<Create> {
-    let mut definition: Value = serde_json::from_str(
-        r#"{
-            "id": "user-eth-hourly", "connector": "rest_candles",
-            "instrument": "ETH/USD", "interval_minutes": 60, "start": "2025-01-01",
-            "endpoint": "https://provider.example.net"
-        }"#,
-    )?;
-    definition["rest_settings"] = json!({
-        "path_template": "/candles/{symbol}?i={interval}&s={start_ms}&e={end_ms}&offset={offset}&limit={limit}",
-        "rows": "", "time": "/0", "open": "/1", "high": "/2", "low": "/3",
-        "close": "/4", "volume": "/5", "pagination": "offset",
-    });
-    Ok(serde_json::from_value(definition)?)
+    Ok(serde_json::from_value(json!({
+        "id": "user-eth-hourly", "connector": "rest_candles",
+        "instrument": "ETH/USD", "interval_minutes": 60, "start": "2025-01-01",
+        "endpoint": "https://provider.example.net",
+        "rest_settings": {
+            "path_template": "/candles/{symbol}?i={interval}&s={start_ms}&e={end_ms}&offset={offset}&limit={limit}",
+            "rows": "", "time": "/0", "open": "/1", "high": "/2", "low": "/3",
+            "close": "/4", "volume": "/5", "pagination": "offset",
+        },
+    }))?)
 }
 
 fn page(range: std::ops::Range<i64>) -> Result<Vec<u8>> {
@@ -185,9 +182,15 @@ fn collects_complete_window_across_offset_pages() -> Result<()> {
         page(offset..(offset + 50).min(51))
     })?;
     assert_eq!(offsets, [0, 50]);
-    assert_eq!(output["rows"].as_array().map(Vec::len), Some(51));
-    assert_eq!(output["rows"][50]["start_ms"], 1735869600000_i64);
-    assert_eq!(output["mock"], false);
+    assert_eq!(
+        output.get("rows").and_then(Value::as_array).map(Vec::len),
+        Some(51)
+    );
+    assert_eq!(
+        output.pointer("/rows/50/start_ms").and_then(Value::as_i64),
+        Some(1735869600000)
+    );
+    assert_eq!(output.get("mock").and_then(Value::as_bool), Some(false));
     Ok(())
 }
 
@@ -211,11 +214,17 @@ fn collection_stops_on_first_transport_error() -> Result<()> {
 
 #[test]
 fn collection_rejects_bad_counts_and_auth_before_fetch() -> Result<()> {
-    let fetch = |_: &Url| -> Result<Vec<u8>> { panic!("unexpected fetch") };
+    let fetch = |_: &Url| Err("unexpected fetch".into());
     for count in [0, 751, usize::MAX] {
-        assert!(collect(&definition(None)?, count, fetch).is_err());
+        let result = collect(&definition(None)?, count, fetch);
+        assert!(
+            matches!(result, Err(error) if error.to_string() == "REST collection requires 1 to 750 candles")
+        );
     }
-    assert!(collect(&definition(Some(REFERENCE))?, 1, fetch).is_err());
+    let result = collect(&definition(Some(REFERENCE))?, 1, fetch);
+    assert!(
+        matches!(result, Err(error) if error.to_string() == "public mode refuses auth references")
+    );
     for range in [0..1, 0..3, 1..3] {
         assert!(collect(&definition(None)?, 2, |_| page(range.clone())).is_err());
     }
