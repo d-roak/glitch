@@ -45,3 +45,14 @@ export function marketSection(path: string) {
   if (path === "/markets/news") return "News"
   if (path === "/markets/companies") return "Companies"
 }
+
+export function jobHref(id: number) {
+  return `/data/jobs?job=${id}`
+}
+
+export function selectedJobId(params: URLSearchParams) {
+  const [value, ...duplicates] = params.getAll("job")
+  if (!value || duplicates.length || !/^[1-9]\d*$/.test(value)) return null
+  const id = Number(value)
+  return Number.isSafeInteger(id) ? id : null
+}

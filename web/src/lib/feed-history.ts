@@ -22,3 +22,9 @@ export function freshnessPlot(history: readonly HistoryPoint[]): HistoryPoint[] 
   }
   return plot
 }
+
+const compactTick = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 })
+
+export function formatHistoryTick(value: number) {
+  return compactTick.format(value)
+}

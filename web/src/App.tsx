@@ -13,7 +13,7 @@ import { formatAge, isActiveJob } from "@/lib/feed-format"
 import { AddFeed } from "./add-feed"
 import { ArchivePage } from "./archive-page"
 import { FeedsPage } from "./feeds-page"
-import { canonicalDashboardLocation, containerRoute, dataPages, marketSection } from "@/lib/dashboard-routes"
+import { canonicalDashboardLocation, containerRoute, dataPages, jobHref, marketSection, selectedJobId } from "@/lib/dashboard-routes"
 import { marketRoute } from "@/markets/api"
 import { strategyPath } from "@/lib/strategies-api"
 import { JobsPage } from "./jobs-page"
@@ -70,7 +70,7 @@ export default function App() {
   const [detailResult, setDetail] = useState<{ path: string; period: string; data: Detail | DatasetDetail | null; error: string | null } | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
-  const [receipt, setReceipt] = useState<string | null>(null)
+  const [receipt, setReceipt] = useState<{ message: string; jobId: number } | null>(null)
   const [pending, setPending] = useState<string | null>(null)
   const [revision, refresh] = useState(0)
   const id = feedId(path)
@@ -157,7 +157,7 @@ export default function App() {
     setLocation(readLocation())
   }
 
-  async function mutate(key: string, operation: () => Promise<string>) {
+  async function mutate(key: string, operation: () => Promise<{ message: string; jobId: number }>) {
     setPending(key)
     setActionError(null)
     setReceipt(null)
@@ -169,6 +169,11 @@ export default function App() {
     } finally {
       setPending(null)
     }
+  }
+
+  async function submitBackfill(feed: string, jobPeriod: string) {
+    const { job_id: jobId } = await api.sync(feed, jobPeriod)
+    return { message: `Backfill accepted as job #${jobId}.`, jobId }
   }
 
   const stalled = snapshot?.health.filter(feed => feed.follow_state === "stalled") ?? []
@@ -211,18 +216,19 @@ export default function App() {
                 <Button className="mt-2" size="sm" variant="outline" onClick={() => { setActionError(null); refresh(value => value + 1) }}>Refresh data</Button>
               </AlertDescription>
             </Alert>}
-            {receipt && <p role="status" className="text-sm">{receipt} <Button variant="link" onClick={() => navigate("/data/jobs")}>View jobs</Button></p>}
+            {receipt && <p role="status" className="text-sm">{receipt.message} <Button variant="link" asChild><a href={jobHref(receipt.jobId)} onClick={event => {
+              if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+              event.preventDefault()
+              navigate(jobHref(receipt.jobId))
+            }}>View job #{receipt.jobId}</a></Button></p>}
             {!snapshot && !loadError && <Skeleton className="h-64 w-full" />}
             {snapshot && !loadError && (jobsPage ? (
-              <JobsPage retry={job => void mutate(String(job.id), async () => {
-                const result = await api.sync(job.feed, job.period)
-                return `Backfill accepted as job #${result.job_id}.`
-              })} jobs={snapshot.jobs} cancelRunning={snapshot.cancelRunning} cancelDisabledReason={snapshot.cancelDisabledReason} pending={pending !== null}
-                cancel={jobId => void mutate(String(jobId), async () => { const result = await api.cancel(jobId); return result === "requested" ? `Cancellation requested for job #${jobId}.` : `Cancelled job #${jobId}.` })} />
+              <JobsPage selectedId={selectedJobId(params)} retry={job => void mutate(String(job.id), () => submitBackfill(job.feed, job.period))} jobs={snapshot.jobs} cancelRunning={snapshot.cancelRunning} cancelDisabledReason={snapshot.cancelDisabledReason} pending={pending !== null}
+                cancel={jobId => void mutate(String(jobId), async () => { const result = await api.cancel(jobId); return { jobId, message: result === "requested" ? `Cancellation requested for job #${jobId}.` : `Cancelled job #${jobId}.` } })} />
             ) : archive ? (
               <ArchivePage period={period} rangeStart={snapshot.rangeStart} rangeEnd={snapshot.rangeEnd} presets={snapshot.presets} setPeriod={value => { if (value !== period) { setPeriod(value); setSnapshot(null) } }} feeds={snapshot.datasets.filter(row => matchesAssetClass(row.feed.class, assetClass))} jobs={snapshot.jobs} pending={pending}
                 open={id => navigate(`/data/archive/${encodeURIComponent(id)}`)}
-                sync={id => void mutate(id, async () => { const result = await api.sync(id, period); return `Backfill accepted as job #${result.job_id}.` })} />
+                sync={id => void mutate(id, () => submitBackfill(id, period))} />
             ) : (
               <FeedsPage mock={snapshot.mock} feeds={snapshot.feeds.filter(row => matchesAssetClass(row.feed.class, assetClass))} open={id => navigate(`/data/feeds/${encodeURIComponent(id)}`)}
                 addFeed={<AddFeed connectors={api.connectors} testEndpoint={snapshot.mock ? api.testEndpoint : undefined} create={async feeds => {

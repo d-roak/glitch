@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { freshnessPlot } from "../src/lib/feed-history.ts"
+import { formatHistoryTick, freshnessPlot } from "../src/lib/feed-history.ts"
 
 test("age rises until a recorded retrieval, then resets at that timestamp", () => {
   const history = [
@@ -26,4 +26,11 @@ test("freshness starts at the first observation and uses measured millisecond la
     { at_ms: next.at_ms - 1, data_age_seconds: 61, ingest_latency_ms: null },
     next,
   ])
+})
+
+test("chart ticks compact large values while keeping the axis units", () => {
+  assert.equal(formatHistoryTick(0), "0")
+  assert.equal(formatHistoryTick(250), "250")
+  assert.equal(formatHistoryTick(12_500), "12.5K")
+  assert.equal(formatHistoryTick(240_000_000), "240M")
 })

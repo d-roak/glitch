@@ -28,8 +28,9 @@ export function JobTable({ jobs, cancel }: { jobs: Job[]; cancel?: (job: Job) =>
   return <div className="overflow-hidden rounded-lg border"><DashboardTable data={jobs} columns={columns} empty="No jobs to show." /></div>
 }
 
-export function JobsPage({ jobs, cancel, retry, cancelDisabledReason, cancelRunning, pending }: {
+export function JobsPage({ jobs, selectedId, cancel, retry, cancelDisabledReason, cancelRunning, pending }: {
   jobs: Job[]
+  selectedId: number | null
   cancel: (id: number) => void
   retry: (job: Job) => void
   cancelDisabledReason: string | null
@@ -37,6 +38,32 @@ export function JobsPage({ jobs, cancel, retry, cancelDisabledReason, cancelRunn
   pending: boolean
 }) {
   const active = jobs.filter(isActiveJob)
+  const selected = jobs.find(job => job.id === selectedId)
+  function action(job: Job) {
+    if (isActiveJob(job)) {
+      return <Button size="sm" variant="destructive" aria-label={`Cancel job ${job.id}`}
+        disabled={pending || cancelDisabledReason !== null || job.cancel_requested || (job.state === "running" && !cancelRunning)}
+        onClick={() => cancel(job.id)}>{job.cancel_requested ? "Cancelling…" : "Cancel"}</Button>
+    }
+    if (job.scheduled_bucket_end_ms == null && (job.state === "failed" || job.state === "cancelled")) {
+      return <Button size="sm" variant="outline" disabled={pending} onClick={() => retry(job)}>Retry</Button>
+    }
+  }
+
+  if (selectedId !== null) {
+    return (
+      <Card>
+        <CardHeader><CardTitle className="text-lg">Job #{selectedId}</CardTitle></CardHeader>
+        <CardContent className="space-y-3">
+          {selected ? <>
+            {cancelDisabledReason && isActiveJob(selected) && <p className="text-xs text-muted-foreground">{cancelDisabledReason}</p>}
+            <JobTable jobs={[selected]} cancel={action} />
+          </> : <p className="text-sm text-muted-foreground">Job #{selectedId} is unavailable in the active and recent jobs list.</p>}
+          <Button variant="outline" asChild><a href="/data/jobs">All jobs</a></Button>
+        </CardContent>
+      </Card>
+    )
+  }
   return (
     <Card>
       <CardHeader><CardTitle className="text-lg">Data jobs</CardTitle></CardHeader>
@@ -48,15 +75,9 @@ export function JobsPage({ jobs, cancel, retry, cancelDisabledReason, cancelRunn
           </TabsList>
           <TabsContent value="active" className="mt-2">
             {cancelDisabledReason && active.length > 0 && <p className="mb-3 text-xs text-muted-foreground">{cancelDisabledReason}</p>}
-            <JobTable jobs={active} cancel={job => (
-              <Button size="sm" variant="destructive" aria-label={`Cancel job ${job.id}`}
-                disabled={pending || cancelDisabledReason !== null || job.cancel_requested || (job.state === "running" && !cancelRunning)} onClick={() => cancel(job.id)}>{job.cancel_requested ? "Cancelling…" : "Cancel"}</Button>
-            )} />
+            <JobTable jobs={active} cancel={action} />
           </TabsContent>
-          <TabsContent value="recent" className="mt-2"><JobTable jobs={jobs.filter(job => !isActiveJob(job))} cancel={job =>
-            job.scheduled_bucket_end_ms == null && (job.state === "failed" || job.state === "cancelled") &&
-              <Button size="sm" variant="outline" disabled={pending} onClick={() => retry(job)}>Retry</Button>
-          } /></TabsContent>
+          <TabsContent value="recent" className="mt-2"><JobTable jobs={jobs.filter(job => !isActiveJob(job))} cancel={action} /></TabsContent>
         </Tabs>
       </CardContent>
     </Card>
