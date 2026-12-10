@@ -18,3 +18,4 @@ Rust: validate data -> simulate fills and costs -> record evidence
 
 [Compose topology](compose-topology.md) maps the running services. [Proxy request path](proxy-request-path.md) shows how dashboard requests reach them. [Strategy sandbox](strategy-sandbox.md) explains what authored Python can access and which components it must trust.
 [EVM chain profiles](chain-profiles.md) describes the validated, block-specific rules for paper and shadow decisions.
+[Offline ordering bids](ordering-bids.md) describes the mechanism-specific win curves and unsigned shadow evidence.
