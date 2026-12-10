@@ -129,12 +129,16 @@ mod tests {
         fs::rename(&staged, &path)?;
         refresh(&source.current, &mut accepted, root.path(), name, now)?;
         assert_eq!(
-            source.snapshot()?.route(route, "", now)?.1["source_time_ms"],
-            now
+            source
+                .snapshot()?
+                .route(route, "", now)?
+                .1
+                .get("source_time_ms"),
+            Some(&json!(now))
         );
         assert_eq!(
-            first.route(route, "", now)?.1["source_time_ms"],
-            now - 12_000
+            first.route(route, "", now)?.1.get("source_time_ms"),
+            Some(&json!(now - 12_000))
         );
         Ok(())
     }
