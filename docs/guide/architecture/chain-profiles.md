@@ -42,7 +42,9 @@ For an unsigned type-2 call, pass the block-selected profile to
 and cold storage reads for each address. Derive those guarantees across all
 paths, including early exits and reverts. Exclude touches that may already
 be warm without the list and account for warmth rolled back by failed call
-frames. The planner consumes the evidence supplied by the caller.
+frames. The planner consumes the evidence supplied by the caller. A profile
+without a base-fee market and type-2 transactions returns
+`Reject::UnsupportedEnvelope`, matching the gas evaluator.
 
 The gas schedule supplies the account and per-unit savings. Slot-priced
 profiles consider each distinct slot. Page-priced profiles keep the lowest

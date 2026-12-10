@@ -3,7 +3,10 @@
 use std::collections::BTreeMap;
 
 use glitch_chain::ChainCatalog;
-use glitch_mev::access_list::{GuaranteedTouches, plan};
+use glitch_mev::{
+    Reject,
+    access_list::{GuaranteedTouches, plan},
+};
 
 const SLOT: &str = include_str!("../../glitch-chain/tests/fixtures/slot.toml");
 const PAGE: &str = include_str!("../../glitch-chain/tests/fixtures/page.toml");
@@ -32,7 +35,7 @@ fn slot_savings_must_cover_the_address_overhead() {
         ([4; 20], touches(true, [])),
     ]);
     assert_eq!(
-        plan(profile, &evidence),
+        plan(profile, &evidence).unwrap(),
         BTreeMap::from([
             ([2; 20], (0..13).map(key).collect()),
             ([3; 20], vec![key(0), key(1)]),
@@ -47,7 +50,7 @@ fn negative_key_savings_omit_keys_even_when_the_account_is_profitable() {
     let profile = catalog.at(900002, 100).unwrap();
     let evidence = BTreeMap::from([([1; 20], touches(true, [0, 64]))]);
     assert_eq!(
-        plan(profile, &evidence),
+        plan(profile, &evidence).unwrap(),
         BTreeMap::from([([1; 20], vec![])])
     );
 }
@@ -62,16 +65,16 @@ fn page_savings_use_one_observed_key_per_page() {
         ([2; 20], touches(false, [60, 63, 64, 65, u16::MAX])),
     ]);
     assert_eq!(
-        plan(profile, &evidence),
+        plan(profile, &evidence).unwrap(),
         BTreeMap::from([([2; 20], vec![key(60), key(64), key(u16::MAX)])])
     );
 }
 
 #[test]
-fn the_evaluator_does_not_quote_lists_without_type_two_support() {
+fn rejects_profiles_without_type_two_support() {
     let slot = SLOT.replace("tx_types = [0, 1, 2, 4]", "tx_types = [0, 1, 4]");
     let catalog = ChainCatalog::from_toml([slot.as_str()]).unwrap();
     let profile = catalog.at(900001, 100).unwrap();
     let evidence = BTreeMap::from([([1; 20], touches(true, [0]))]);
-    assert!(plan(profile, &evidence).is_empty());
+    assert_eq!(plan(profile, &evidence), Err(Reject::UnsupportedEnvelope));
 }

@@ -4,6 +4,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use glitch_chain::{ChainProfile, FeeMarket, StorageUnit, lanes::Address};
 
+use crate::Reject;
+
 /// Evidence must cover every path, including early exits and reverts.
 /// Count only savings that survive the path's call-frame rollbacks.
 #[derive(Debug, Default)]
@@ -21,10 +23,12 @@ pub struct GuaranteedTouches {
 pub fn plan(
     profile: &ChainProfile,
     touches: &BTreeMap<Address, GuaranteedTouches>,
-) -> BTreeMap<Address, Vec<[u8; 32]>> {
+) -> Result<BTreeMap<Address, Vec<[u8; 32]>>, Reject> {
     let rules = profile.rules();
+    // Same envelope rule as the evaluator: an empty plan here would read as
+    // "no list pays" when the chain cannot carry a type-2 list at all.
     if !matches!(rules.fee_market, FeeMarket::BaseFee { .. }) || !rules.tx_types.contains(&2) {
-        return BTreeMap::new();
+        return Err(Reject::UnsupportedEnvelope);
     }
 
     let schedule = &rules.gas_schedule;
@@ -59,5 +63,5 @@ pub fn plan(
             list.insert(address, keys);
         }
     }
-    list
+    Ok(list)
 }
