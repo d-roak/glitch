@@ -96,8 +96,10 @@ export function AddFeed({ connectors, create, testEndpoint }: {
         volume: String(fields.get("volume")),
         pagination: fields.get("pagination") === "offset" ? "offset" : "none",
       } satisfies RestSettings : undefined
+      const authRef = fields.get("auth_ref")
       const inputs = instruments.flatMap(instrument => orderedIntervals.map(interval_minutes => ({
         connector: connector.kind, instrument, interval_minutes, start,
+        ...(typeof authRef === "string" && authRef && { auth_ref: authRef }),
         ...(keepFresh && { keep_fresh: true }),
         ...(rest_settings && { rest_settings }),
         ...(terms && { terms_acceptance: terms.version }),
@@ -165,6 +167,10 @@ export function AddFeed({ connectors, create, testEndpoint }: {
                   <span className="text-xs text-muted-foreground">Mock mode stores the URL and uses a simulated response. Use a public URL without credentials or query parameters.</span>
                 </label>
               ) : <p className="text-sm break-all text-muted-foreground">{connector.endpoint}</p>}
+              {connector.params_schema.properties.auth_ref && <label className="grid gap-1.5">Auth reference (optional)
+                <Input name="auth_ref" placeholder="GLITCH_FEED_AUTH" pattern={connector.params_schema.properties.auth_ref.pattern} maxLength={64} disabled={pending !== null} />
+                <span className="text-xs text-muted-foreground">Enter the reference name only. Mock requests use fixtures.</span>
+              </label>}
               {restSchema && <fieldset className="grid gap-2 rounded-md border p-3">
                 <legend>REST response format</legend>
                 <label className="grid gap-1">Pagination
