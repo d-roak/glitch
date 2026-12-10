@@ -64,7 +64,7 @@ struct Observation {
 
 pub(crate) struct Replay {
     primary: PoolReplay,
-    secondary: Option<PoolReplay>,
+    secondary: Option<Box<PoolReplay>>,
 }
 
 struct PoolReplay {
@@ -125,6 +125,7 @@ impl Replay {
                     return Err("invalid secondary pool contract".into());
                 }
                 PoolReplay::parse(SECOND_VENUE, SECOND_CONTRACT, capture.snapshots, now)
+                    .map(Box::new)
             })
             .transpose()?;
         if let Some(secondary) = &mut secondary {
@@ -140,7 +141,7 @@ impl Replay {
     }
 
     fn pools(&self) -> impl Iterator<Item = &PoolReplay> {
-        std::iter::once(&self.primary).chain(self.secondary.iter())
+        std::iter::once(&self.primary).chain(self.secondary.as_deref())
     }
 
     pub(super) fn metadata(&self) -> Value {
