@@ -53,3 +53,23 @@ conflicting lifecycle record or a transport failure closes readiness.
 
 This library boundary has no node transport, pinned-read client, wrapped-native
 decoder, consensus adapter, or searcher runtime wiring.
+
+## Speculative fork fixtures
+
+`glitch_feeds::fork_state` tracks normalized proposals by permanent chain ID.
+A completed block advances paper or unsigned shadow state only when its
+parent is the active tip and the gate is open. Other proposals retain their
+metadata for selection by consensus. A parent-hash break or a switch closes
+the gate. A switch within the profile depth replaces the state through a
+recovery callback at the selected block-end hash. Failed recovery leaves
+state unavailable. Crossing the configured reorg depth halts the consumer.
+
+The state view pairs the data with its intent basis. Check that basis again
+at handoff while holding the same stream owner. Finalization drops abandoned
+branches and expires intent bases below the new finalized anchor. Staging
+capacity is explicit and exhaustion halts the consumer.
+
+The existing node-local stream still uses its linear validator. An adapter
+must supply permanent IDs and consensus events, enforce canonical reads on
+one endpoint for each recovery, and rebuild from a fresh snapshot once the
+profile's state lookback expires. This component has no signing or send path.
