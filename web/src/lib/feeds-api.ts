@@ -72,6 +72,7 @@ interface HistoryPoint {
 }
 
 export interface FeedDetail extends FeedSummary {
+  mock?: boolean
   jobs: Job[]
   history?: HistoryPoint[]
 }
