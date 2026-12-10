@@ -152,8 +152,10 @@ archive batch at 256 KiB. An import records its session boundaries as gaps.
 On a corrupt or unsupported frame it commits the validated prefix and a gap,
 then exits with an error. Start again from a fresh snapshot after a gap.
 
-Zero-size updates are unverified in the v3 JSON depth specification used
-here. The importer rejects them and writes a gap. It also rejects crossed
+The live v3 feed deletes a level with size `"0"`, which the published
+specification omits; the importer removes that level. Futures trade frames can
+list fills out of time order, so the importer orders each frame's fills by
+venue time and keeps wire order for ties. It rejects negative sizes, crossed
 or one-sided books, legacy trade snapshots and sequence resets. Bitget
 removed the v3 checksum field in May 2026. Sequence continuity is the
 documented integrity check.
@@ -196,17 +198,52 @@ last observation time, receipt-minus-venue time, gaps and reconnects.
 Dashboard health still describes the server's collector availability.
 The standalone capture command does not start with the server or in mock mode.
 
+## Stream live market data
+
+`glitch-feeds serve --live-sources FILE` connects to the public WebSocket feed
+of every venue with `real = true` and records each configured instrument into
+the rolling replay archive. It is off in mock mode and in the checked-in
+configuration. Copy `config/live-sources.toml`, set `real = true` per venue,
+and for Binance add the accepted terms version:
+
+```toml
+[venues.binance]
+real = true
+terms = "binance-terms-of-use-v1"
+instruments = ["BTCUSDC", "ETHUSDC", "SOLUSDC", "BTCUSDT", "ETHUSDT", "SOLUSDT"]
+```
+
+The loader rejects Binance real mode without that value, any other value, and
+`terms` on other venues.
+
+| Venue | Endpoint | Channels |
+| --- | --- | --- |
+| Hyperliquid | `wss://api.hyperliquid.xyz/ws` | `l2Book`, `trades`, `activeAssetCtx` |
+| Coinbase | `wss://ws-feed.exchange.coinbase.com` | `level2_batch`, `matches` |
+| Bitget | `wss://ws.bitget.com/v3/ws/public` | `books`, `publicTrade` |
+| Binance Spot | `wss://stream.binance.com:9443` | `@depth@100ms`, `@trade`, REST depth snapshot |
+| Binance USD-M | `wss://fstream.binance.com` | `@depth@100ms`, `@aggTrade`, REST depth snapshot |
+
+Each instrument has its own connection and uses the importer's decoder and
+validation. A rejected frame, sequence break, stale book (45 seconds), missed
+pong or disconnect writes a gap, logs the venue, instrument and decoder message
+to stderr, and reconnects with a fresh book after a jittered backoff of up to
+32 seconds. A session that recorded data resets the backoff. HTTP 418, 429 or
+451 on the WebSocket upgrade or the Binance snapshot stops that instrument as
+`blocked` until the server restarts. Hyperliquid publishes `l2Book` every few
+seconds, so its book count grows slower than its trade count.
+
 ## Live sources
 
-Open **Data → Live sources** to inspect the WebSocket source configuration
-loaded by the service. The page lists venue state, configured instruments and
-the age and payload limits per instrument. **Off** means collection is disabled.
-**Blocked** includes the server's reason, such as an unavailable collector.
-The page refreshes its status from the service every five seconds after each
-request finishes.
+Open **Data → Live sources** to see each venue's state, configured instruments,
+retention limits and terms. States are **Off**, **Connecting**, **Live** (every
+instrument streaming), **Degraded** (some instruments streaming) and
+**Blocked** with the reason. Under the state the page shows how many streams
+are live, the last message time, the highest receipt-minus-venue latency, and
+total reconnects and gaps. It refreshes every five seconds.
 
-The page is read-only and links to the required Binance terms. Acceptance for
-managed archive feeds does not grant permission to start WebSocket collection.
+Acceptance for managed archive feeds does not grant permission to start
+WebSocket collection. Binance live collection needs the `terms` value above.
 The **MOCK DATA** badge identifies the offline service mode. Offline replay can
 contain recorded events even while the corresponding collector is off.
 
@@ -214,10 +251,8 @@ contain recorded events even while the corresponding collector is off.
 
 The collection crate can reconstruct a single Binance Spot or USD-M depth
 stream from a REST snapshot and raw diff payloads supplied by a caller. The
-decoder has no network access. The Feeds service still refuses Binance
-WebSocket collection. Live collection requires an operator-recorded acceptance
-of the applicable terms and a transport that enforces the live feed limits.
-The Feeds page links to the terms in real mode. The live-venue API is read-only.
+decoder has no network access. `serve` supplies the transport when Binance
+real mode has recorded terms acceptance (see Stream live market data).
 
 Spot uses the diff's first and final update IDs. USD-M requires the first
 accepted diff to cover the snapshot ID and subsequent diffs to link through

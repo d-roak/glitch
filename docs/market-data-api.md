@@ -249,12 +249,17 @@ The request does not trigger an upstream call.
 
 The embedded `config/live-sources.toml` defaults every venue's `real` flag to
 false. Pass `--live-sources FILE` to `serve` to load a validated replacement.
-The loader rejects `real = true` for Binance until live-feed terms acceptance
-can be recorded. Archive terms acceptance does not enable live collection.
-`GET /api/live/venues` lists configured venues, and non-mock `GET /api/health`
-includes the same list as `live_venues`. A requested real connection reports
-`blocked` with `adapter_unavailable` until an adapter is installed. Replay
-does not update connection counters or clocks.
+Outside mock mode `serve` streams every instrument of each `real = true`
+venue into the archive. Binance real mode requires
+`terms = "binance-terms-of-use-v1"`; archive terms acceptance does not enable
+live collection. `GET /api/live/venues` lists configured venues, and non-mock
+`GET /api/health` includes the same list as `live_venues`. Each venue row has
+`state` (`disabled`, `connecting`, `live`, `degraded`, `blocked`),
+`blocked_reason` (`http_418`, `http_429`, `http_451`, `stream_error`),
+`terms_accepted`, the newest `last_message_ms`, the highest `latency_ms`,
+summed `reconnect_count` and `gap_count`, and `streams`: one row per
+instrument with its own state (`connecting`, `live`, `reconnecting`, `blocked`),
+counters, `records` and `books`. Import and replay do not update these.
 
 Import a local batch into an existing archive root with
 `glitch-feeds recordings-import config/live-sources.toml ARCHIVE_ROOT hyperliquid BTC < events.ndjson`.

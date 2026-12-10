@@ -13,6 +13,11 @@ for these feeds** before creating them. The service requires the current
 version with the managed feed. Mock mode exercises the consent UI without
 sending a Binance request.
 
+Binance live WebSocket collection is separate: the owner accepted Binance's
+Terms of Use for public market streams on 2026-12-10, recorded as
+`terms = "binance-terms-of-use-v1"` in the live-source configuration. See
+[Stream live market data](feeds.md#stream-live-market-data).
+
 Use the source-specific references for direct collection. The dashboard
 acceptance field belongs to managed feed creation.
 

@@ -14,6 +14,7 @@ mod binance;
 pub(crate) mod bitget;
 mod coinbase;
 mod hyperliquid;
+pub(crate) mod stream;
 
 pub(crate) use binance::import as import_binance;
 pub(crate) use coinbase::import as import_coinbase;
@@ -25,14 +26,21 @@ const MAX_BATCH: u64 = 256 * 1024;
 const MAX_RECORD: usize = 32 * 1024;
 const ARCHIVE: &str = "market-recordings.sqlite3";
 
-#[derive(Deserialize)]
+/// Version of Binance's Terms of Use and API terms the owner accepted on 2026-12-10
+/// for public live market streams. Archive feeds record `binance-vision-v1` separately.
+pub(crate) const BINANCE_LIVE_TERMS: &str = "binance-terms-of-use-v1";
+
+#[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Sources {
     recording: Limits,
     venues: std::collections::BTreeMap<String, Source>,
+    /// Runtime health of streams started by `serve`, keyed by `venue/instrument`.
+    #[serde(skip)]
+    pub(crate) streams: stream::Registry,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Limits {
     depth: usize,
@@ -45,6 +53,8 @@ struct Limits {
 struct Source {
     real: bool,
     instruments: Vec<String>,
+    #[serde(default)]
+    terms: Option<String>,
 }
 
 impl Sources {
@@ -69,8 +79,20 @@ impl Sources {
             return Err("invalid live source limits or venue list".into());
         }
         for (venue, source) in &config.venues {
-            if venue == "binance" && source.real {
-                return Err("Binance real mode requires recorded terms acceptance".into());
+            match (venue.as_str(), source.terms.as_deref()) {
+                (_, None) if venue != "binance" || !source.real => {}
+                ("binance", Some(BINANCE_LIVE_TERMS)) => {}
+                ("binance", None) => {
+                    return Err(format!(
+                        "Binance real mode requires terms = \"{BINANCE_LIVE_TERMS}\""
+                    )
+                    .into());
+                }
+                _ => {
+                    return Err(
+                        "terms are only accepted for Binance, as the current version".into(),
+                    );
+                }
             }
             let instruments = &allowed
                 .venues
@@ -100,17 +122,22 @@ impl Sources {
         self.venues
             .iter()
             .map(|(venue, source)| {
-                let blocked = source.real && !mock;
+                let streams = self.streams.snapshot(venue);
+                let summary = stream::summarize(source.real && !mock, &streams);
                 json!({
                     "venue": venue, "real": source.real,
                     "instruments": source.instruments,
                     "requires_terms": venue == "binance",
+                    "terms_accepted": source.terms.is_some(),
                     "retention_hours": self.recording.retention_hours,
                     "payload_bytes_per_stream": self.recording.payload_bytes_per_stream,
-                    "state": if blocked { "blocked" } else { "disabled" },
-                    "blocked_reason": blocked.then_some("adapter_unavailable"),
-                    "last_message_ms": null, "latency_ms": null,
-                    "reconnect_count": 0, "gap_count": 0,
+                    "state": summary.state,
+                    "blocked_reason": summary.blocked_reason,
+                    "last_message_ms": summary.last_message_ms,
+                    "latency_ms": summary.latency_ms,
+                    "reconnect_count": summary.reconnect_count,
+                    "gap_count": summary.gap_count,
+                    "streams": streams,
                 })
             })
             .collect()
@@ -583,8 +610,9 @@ mod tests {
             .iter()
             .find(|row| row["venue"] == "hyperliquid")
             .unwrap();
-        assert_eq!(venue["state"], "blocked");
-        assert_eq!(venue["blocked_reason"], "adapter_unavailable");
+        // Enabled outside mock mode but no stream has reported yet.
+        assert_eq!(venue["state"], "connecting");
+        assert_eq!(venue["blocked_reason"], json!(null));
         assert!(
             enabled
                 .health(true)
@@ -621,11 +649,38 @@ mod tests {
             ),
         )
         .unwrap();
-        let error = Sources::load(Some(&config)).err().unwrap();
-        assert_eq!(
-            error.to_string(),
-            "Binance real mode requires recorded terms acceptance"
-        );
+        assert!(Sources::load(Some(&config)).is_err());
+        let accepted = format!("terms = \"{BINANCE_LIVE_TERMS}\"");
+        for bad in [
+            defaults.replace(
+                "[venues.binance]\nreal = false",
+                "[venues.binance]\nreal = true\nterms = \"binance-vision-v1\"",
+            ),
+            defaults.replace(
+                "[venues.coinbase]\nreal = false",
+                &format!("[venues.coinbase]\nreal = false\n{accepted}"),
+            ),
+        ] {
+            fs::write(&config, bad).unwrap();
+            assert!(Sources::load(Some(&config)).is_err());
+        }
+        fs::write(
+            &config,
+            defaults.replace(
+                "[venues.binance]\nreal = false",
+                &format!("[venues.binance]\nreal = true\n{accepted}"),
+            ),
+        )
+        .unwrap();
+        let sources = Sources::load(Some(&config)).unwrap();
+        let health = sources.health(false);
+        let binance = health
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["venue"] == "binance")
+            .unwrap();
+        assert_eq!(binance["terms_accepted"], true);
     }
 
     #[test]

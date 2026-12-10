@@ -1,4 +1,4 @@
-//! JSON codecs and hashing for Glitch research records.
+//! JSON codecs and hashing for glitch research records.
 mod decode;
 mod encode;
 pub mod manifest;

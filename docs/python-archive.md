@@ -34,7 +34,7 @@ original dependency lock and the harnesses from that revision.
 git worktree add ../glitch-archive 79b7b70a3bdc2ae1b57cc28b471e43eaa20df864
 ```
 
-[pre-removal]: https://github.com/d-roak/glitch/tree/79b7b70a3bdc2ae1b57cc28b471e43eaa20df864
+[pre-removal]: https://github.com/glitch-trading/glitch-core/tree/79b7b70a3bdc2ae1b57cc28b471e43eaa20df864
 
 Preview a checkout before creating a registry:
 

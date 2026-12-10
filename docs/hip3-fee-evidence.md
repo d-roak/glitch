@@ -1,6 +1,6 @@
 # HIP-3 fee evidence for the RWA screens
 
-[Issue #28](https://github.com/ziku-io/glitch/issues/28) tracks fees for a separate reproduction of the fixed RWA screens. Start with the [expanded screen](experiments/strategy-batch-001.md) window, February 27, 2026 19:00 UTC through September 15, 2026 19:00 UTC. For the [published-rule replication](experiments/replication-001.md), check the exact bounds of each cached input separately, including the shorter pair histories.
+[Issue #28](https://github.com/glitch-trading/glitch-core/issues/28) tracks fees for a separate reproduction of the fixed RWA screens. Start with the [expanded screen](experiments/strategy-batch-001.md) window, February 27, 2026 19:00 UTC through September 15, 2026 19:00 UTC. For the [published-rule replication](experiments/replication-001.md), check the exact bounds of each cached input separately, including the shorter pair histories.
 
 ## Evidence status
 

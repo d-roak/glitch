@@ -246,7 +246,7 @@ fn main() -> Result<()> {
             }
             let sources = Sources::load(Some(Path::new(&config)))?;
             let health =
-                recordings::bitget::live::record(Path::new(&root), &sources, &instrument, seconds)?;
+                recordings::stream::record(Path::new(&root), &sources, &instrument, seconds)?;
             println!("{}", serde_json::to_string(&health)?);
             if !health.completed() {
                 return Err(
@@ -322,12 +322,16 @@ fn main() -> Result<()> {
     fs::create_dir_all(&root)?;
     let _archive_guard = mock::prepare(&root, Path::new(&database), options.mock)?;
     let listener = TcpListener::bind(options.bind)?;
+    // One serve process per jobs database. The lock sits on a sidecar file because on macOS a
+    // `flock` on the database inode blocks SQLite's own `fcntl` locks ("database is locked").
+    let mut guard_path = Path::new(&database).as_os_str().to_os_string();
+    guard_path.push(".serve-lock");
     let guard = fs::OpenOptions::new()
         .read(true)
         .write(true)
         .create(true)
         .truncate(false)
-        .open(&database)?;
+        .open(guard_path)?;
     guard.try_lock()?;
     let evidence_path = options.research_registry.unwrap_or_else(|| {
         Path::new(&database).with_file_name(if options.mock {
@@ -384,6 +388,11 @@ fn main() -> Result<()> {
         mock: options.mock,
         live_sources: Some(live_sources),
     });
+    if !api.mock
+        && let Some(sources) = &api.live_sources
+    {
+        recordings::stream::start(&api.root, sources)?;
+    }
     for index in 0..options.workers {
         let api = Arc::clone(&api);
         let database = PathBuf::from(&database);

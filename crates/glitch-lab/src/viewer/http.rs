@@ -33,7 +33,7 @@ pub(super) fn serve(
     let listener = TcpListener::bind(bind)?;
     listener.set_nonblocking(true)?;
     let host = glitch_web::http_authority(listener.local_addr()?);
-    eprintln!("Glitch Lab listening at http://{host}/");
+    eprintln!("glitch Lab listening at http://{host}/");
     while keep_running() {
         let stream = match listener.accept() {
             Ok((stream, _)) => stream,
@@ -45,7 +45,7 @@ pub(super) fn serve(
             Err(error) => return Err(error),
         };
         if let Err(error) = handle(viewer, stream, &host, proxy) {
-            eprintln!("Glitch Lab request ended: {error}");
+            eprintln!("glitch Lab request ended: {error}");
         }
     }
     Ok(())

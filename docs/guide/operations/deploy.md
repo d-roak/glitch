@@ -4,7 +4,7 @@ description: Validate the Compose configuration and choose which paper research 
 order: 10
 ---
 
-Glitch is for research and paper replay. Live eligibility is false. Start
+glitch is for research and paper replay. Live eligibility is false. Start
 from a reviewed checkout and keep the same Compose project name and file
 order across upgrades so the services reuse the intended volumes.
 

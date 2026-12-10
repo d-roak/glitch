@@ -3,6 +3,8 @@ services:
     build:
       context: .
       dockerfile: deploy/feeds.Dockerfile
+      additional_contexts:
+        web: ${GLITCH_WEB_DIR:-../glitch-web}
       target: feeds
     environment:
       GLITCH_FEEDS_MODE: ${GLITCH_FEEDS_MODE:-mock}
@@ -46,6 +48,8 @@ services:
     build:
       context: .
       dockerfile: deploy/feeds.Dockerfile
+      additional_contexts:
+        web: ${GLITCH_WEB_DIR:-../glitch-web}
       target: lab
     environment:
       GLITCH_LAB_MODE: ${GLITCH_LAB_MODE:-mock}

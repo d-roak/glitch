@@ -4,7 +4,7 @@ description: Trace a study through its run details, inspection history and hypot
 order: 5
 ---
 
-The dashboard opens on a static research landing page at `/`. Select **Dashboard** to open Strategies, or use a direct link such as `/data/feeds` or `/markets`. The Glitch link in the sidebar returns to the landing page.
+The dashboard opens on a static landing page at `/`. Select **Dashboard** to open Strategies, or use a direct link such as `/data/feeds` or `/markets`. The glitch link in the sidebar returns to the landing page.
 
 The [read-only viewer](../../lab/paper-viewer.md) reads a snapshot taken at startup. Refresh the snapshot and restart the viewer to see later records.
 

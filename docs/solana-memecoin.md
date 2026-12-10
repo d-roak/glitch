@@ -3,11 +3,11 @@
 ## Scope
 
 The owner extended research to newly launched Solana memecoins on
-2026-12-07. Glitch uses read-only public data and runs paper studies offline.
+2026-12-07. glitch uses read-only public data and runs paper studies offline.
 All live eligibility flags stay `false`. This venue has no wallet access,
 keys, signing, swap or transaction building, RPC write methods, or live
 execution. Any move to live execution requires a separate owner decision and
-audit. The pipeline uses only the Glitch crates below, with Rust for the core
+audit. The pipeline uses only the glitch crates below, with Rust for the core
 and Python for strategy testing under ADR #161. External bots, trading
 frameworks, signal providers, copied strategy code, and new third-party
 trading SDKs are outside scope.

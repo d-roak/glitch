@@ -62,16 +62,16 @@ impl From<Gap> for GapReason {
     }
 }
 
-type Update = std::result::Result<Option<(i64, Event)>, GapReason>;
+pub(super) type Update = std::result::Result<Option<(i64, Event)>, GapReason>;
 
 #[derive(Default)]
-struct Segment {
-    snapshot: Option<String>,
+pub(super) struct Segment {
+    pub(super) snapshot: Option<String>,
     last_trade: Option<(i64, i64)>,
 }
 
 impl Segment {
-    fn trade(&mut self, market: Market, instrument: &str, payload: &str) -> Update {
+    pub(super) fn trade(&mut self, market: Market, instrument: &str, payload: &str) -> Update {
         let trade: Trade = serde_json::from_str(payload).map_err(|_| GapReason::Malformed)?;
         let id = match (
             market,
@@ -114,7 +114,7 @@ impl Segment {
         )))
     }
 
-    fn depth(&mut self, depth: &mut Depth, received_ms: u64, payload: &str) -> Update {
+    pub(super) fn depth(&mut self, depth: &mut Depth, received_ms: u64, payload: &str) -> Update {
         if let Some(snapshot) = self.snapshot.take() {
             depth.snapshot(snapshot.as_bytes(), payload.as_bytes())?;
         }

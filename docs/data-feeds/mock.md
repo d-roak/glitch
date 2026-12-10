@@ -1,13 +1,13 @@
 # Mock feed dashboard
 
-Build the dashboard with `pnpm --dir web install --frozen-lockfile --ignore-scripts` and `pnpm --dir web run build`. Use a dedicated registry and archive root for mock sessions.
+Build the dashboard with `pnpm --dir ../glitch-web install --frozen-lockfile --ignore-scripts` and `pnpm --dir ../glitch-web run build`. Use a dedicated registry and archive root for mock sessions.
 
 ```sh
 mkdir -p .feedback/mock-feeds
 printf 'feeds = []\n' > .feedback/mock-registry.toml
 cargo run --locked -p glitch-feeds -- serve .feedback/mock-registry.toml \
   .feedback/mock-feeds .feedback/mock-feeds/jobs.sqlite3 \
-  127.0.0.1:8080 1 0 --web-dir web/dist --mock
+  127.0.0.1:8080 1 0 --web-dir ../glitch-web/dist --mock
 ```
 
 Open `http://127.0.0.1:8080/feeds` and look for the **MOCK DATA** banner. Under **Add feed**, choose a connector, a UTC start date, and an interval. Choose **Test endpoint** to see a parsed sample before creating a feed. The sample uses the submitted settings and leaves the archive and job queue untouched.

@@ -11,9 +11,7 @@ use serde_json::value::RawValue;
 
 use super::*;
 
-pub(crate) mod live;
-
-const MAX_FRAME: u64 = 256 * 1024;
+pub(super) const MAX_FRAME: u64 = 256 * 1024;
 const MAX_LEVELS: usize = 1_000;
 const MAX_TRADES: usize = 512;
 const MAX_INPUT: u64 = 4 * 1024 * 1024;
@@ -21,10 +19,10 @@ const GAP_RESERVE: usize = 256;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Receipt<'a> {
-    received_ms: i64,
+pub(super) struct Receipt<'a> {
+    pub(super) received_ms: i64,
     #[serde(borrow)]
-    frame: &'a RawValue,
+    pub(super) frame: &'a RawValue,
 }
 
 #[derive(Deserialize)]
@@ -85,10 +83,10 @@ struct Fill {
     v: String,
 }
 
-struct Session<'a> {
-    symbol: &'a str,
-    product: &'static str,
-    depth: usize,
+pub(super) struct Session<'a> {
+    pub(super) symbol: &'a str,
+    pub(super) product: &'static str,
+    pub(super) depth: usize,
     sequence: Option<(i64, bool)>,
     bids: Vec<(Dec, Dec)>,
     asks: Vec<(Dec, Dec)>,
@@ -100,7 +98,11 @@ fn data<T: DeserializeOwned>(message: &Message<'_>) -> Result<T> {
 }
 
 impl Session<'_> {
-    fn decode(&mut self, receipt: &Receipt<'_>, failure: &mut GapReason) -> Result<Vec<Record>> {
+    pub(super) fn decode(
+        &mut self,
+        receipt: &Receipt<'_>,
+        failure: &mut GapReason,
+    ) -> Result<Vec<Record>> {
         let raw = receipt.frame.get();
         if raw == r#""pong""# {
             return Ok(Vec::new());
@@ -157,7 +159,7 @@ impl Session<'_> {
                 if fills.is_empty() || fills.len() > MAX_TRADES {
                     return Err("invalid Bitget trade batch length".into());
                 }
-                fills
+                let mut records = fills
                     .into_iter()
                     .map(|fill| {
                         Ok(Record {
@@ -171,7 +173,11 @@ impl Session<'_> {
                             },
                         })
                     })
-                    .collect()
+                    .collect::<Result<Vec<_>>>()?;
+                // Futures frames can list fills out of time order. A frame has one receipt
+                // time, so order by venue time and keep wire order for ties.
+                records.sort_by_key(|record| record.venue_ms);
+                Ok(records)
             }
             _ => Err("unexpected Bitget public message".into()),
         }
@@ -185,8 +191,12 @@ fn apply(book: &mut Vec<(Dec, Dec)>, rows: Vec<[String; 2]>, ordering: Ordering)
     let mut previous: Option<Dec> = None;
     for [price, size] in rows {
         let price = recording_price(&price)?;
-        // The v3 JSON depth specification does not define zero-size updates.
-        let size = recording_price(&size)?;
+        // The live v3 feed deletes a level with size "0"; the published spec omits this.
+        let size = if size == "0" {
+            None
+        } else {
+            Some(recording_price(&size)?)
+        };
         if previous.is_some_and(|last| last.compare(&price) != ordering) {
             return Err("unordered or duplicate Bitget levels".into());
         }
@@ -199,8 +209,17 @@ fn apply(book: &mut Vec<(Dec, Dec)>, rows: Vec<[String; 2]>, ordering: Ordering)
                 result
             }
         }) {
-            Ok(index) => *book.get_mut(index).ok_or("invalid Bitget level index")? = (price, size),
-            Err(index) => book.insert(index, (price, size)),
+            Ok(index) => match size {
+                Some(size) => {
+                    *book.get_mut(index).ok_or("invalid Bitget level index")? = (price, size)
+                }
+                None => drop(book.remove(index)),
+            },
+            Err(index) => {
+                if let Some(size) = size {
+                    book.insert(index, (price, size));
+                }
+            }
         }
     }
     if book.len() > MAX_LEVELS {
@@ -219,7 +238,7 @@ fn top(book: &[(Dec, Dec)], depth: usize) -> Vec<WireLevel> {
         .collect()
 }
 
-fn session(instrument: &str, depth: usize) -> Session<'_> {
+pub(super) fn session(instrument: &str, depth: usize) -> Session<'_> {
     let (symbol, product) = instrument
         .strip_suffix("-PERP")
         .map_or((instrument, "spot"), |symbol| (symbol, "usdt-futures"));
@@ -313,13 +332,13 @@ pub(crate) fn import(
     Ok(count)
 }
 
-fn write_line(batch: &mut Vec<u8>, record: &Record) -> Result<()> {
+pub(super) fn write_line(batch: &mut Vec<u8>, record: &Record) -> Result<()> {
     serde_json::to_writer(&mut *batch, record)?;
     batch.push(b'\n');
     Ok(())
 }
 
-fn write_gap(batch: &mut Vec<u8>, received_ms: i64, reason: GapReason) -> Result<()> {
+pub(super) fn write_gap(batch: &mut Vec<u8>, received_ms: i64, reason: GapReason) -> Result<()> {
     write_line(
         batch,
         &Record {

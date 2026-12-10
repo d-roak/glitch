@@ -692,7 +692,7 @@ mod tests {
     #[ignore = "requires a running strategy runner and a configured supervisor"]
     fn breakout_trial_runs_in_sandbox() -> Result<()> {
         let interpreter = std::env::var_os("GLITCH_BACKTEST_PYTHON")
-            .ok_or("set GLITCH_BACKTEST_PYTHON to the installed Glitch Python interpreter")?;
+            .ok_or("set GLITCH_BACKTEST_PYTHON to the installed glitch Python interpreter")?;
         let directory = tempfile::tempdir()?;
         let mut api = api(
             Queue::new(Connection::open(directory.path().join("jobs.sqlite3"))?)?,

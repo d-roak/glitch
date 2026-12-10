@@ -1094,7 +1094,7 @@ pub(crate) fn serve(
 ) -> Result<()> {
     let addr = listener.local_addr()?;
     let access = Access::new(addr, proxy_hosts, proxy_token);
-    eprintln!("Glitch Feeds listening on {addr}");
+    eprintln!("glitch Feeds listening on {addr}");
     for incoming in listener.incoming() {
         let mut stream = incoming?;
         if let Err(error) = handle(api, &mut stream, &access, bundle) {

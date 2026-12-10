@@ -8,13 +8,7 @@ use tokio::{
 use tokio_websockets::ServerBuilder;
 
 fn capture<'a>(root: &'a Path, sources: &'a Sources, instrument: &'a str) -> Capture<'a> {
-    Capture {
-        root,
-        sources,
-        instrument,
-        batch: Vec::new(),
-        health: Health::default(),
-    }
+    Capture::new(root, sources, "bitget", instrument).unwrap()
 }
 
 #[tokio::test]
@@ -49,8 +43,11 @@ async fn terminal_http_responses_do_not_reconnect() {
                     .is_err()
             );
         };
-        let collect = capture(dir.path(), &sources, "BTCUSDT")
-            .run(client(&endpoint).unwrap(), sleep(Duration::from_secs(2)));
+        let collect = capture(dir.path(), &sources, "BTCUSDT").run(
+            client(&endpoint, MAX_FRAME as usize).unwrap(),
+            sleep(Duration::from_secs(2)),
+            Some(ATTEMPTS),
+        );
         let (health, ()) = tokio::join!(collect, reply);
         let health = health.unwrap();
         assert_eq!(health.state, "blocked");
@@ -131,8 +128,11 @@ async fn resubscribes_and_rebuilds_after_sequence_gap() {
         stop.send(()).unwrap();
         assert!(fourth.next().await.unwrap().unwrap().is_close());
     };
-    let collect = capture(dir.path(), &sources, "BTCUSDT-PERP")
-        .run(client(&endpoint).unwrap(), async { stopped.await.unwrap() });
+    let collect = capture(dir.path(), &sources, "BTCUSDT-PERP").run(
+        client(&endpoint, MAX_FRAME as usize).unwrap(),
+        async { stopped.await.unwrap() },
+        Some(ATTEMPTS),
+    );
     let (health, ()) = timeout(Duration::from_secs(15), async {
         tokio::join!(collect, replay_frames)
     })
@@ -142,7 +142,7 @@ async fn resubscribes_and_rebuilds_after_sequence_gap() {
     assert!(health.completed());
     assert_eq!(health.reconnect_count, 3);
     assert_eq!(health.records, 4);
-    let (_, page) = super::super::super::replay(
+    let (_, page) = super::super::replay(
         dir.path(),
         &sources,
         "bitget/BTCUSDT-PERP",
@@ -180,7 +180,11 @@ async fn oversized_message_ends_the_session_before_decoding() {
     let endpoint = format!("ws://{}/public", listener.local_addr().unwrap());
     let mut capture = capture(dir.path(), &sources, "BTCUSDT");
     let collect = async {
-        let (mut socket, _) = client(&endpoint).unwrap().connect().await.unwrap();
+        let (mut socket, _) = client(&endpoint, MAX_FRAME as usize)
+            .unwrap()
+            .connect()
+            .await
+            .unwrap();
         capture.session(&mut socket).await.unwrap()
     };
     let oversized = async {
@@ -195,6 +199,129 @@ async fn oversized_message_ends_the_session_before_decoding() {
     })
     .await
     .unwrap();
-    assert!(matches!(gap, GapReason::Overflow));
+    assert!(matches!(gap, Stop::Gap(GapReason::Overflow)));
     assert!(capture.batch.is_empty());
+}
+
+#[tokio::test]
+async fn coinbase_accepts_a_full_book_snapshot_above_the_default_frame_limit() {
+    let dir = tempfile::tempdir().unwrap();
+    let sources = Sources::load(None).unwrap();
+    let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+        .await
+        .unwrap();
+    let endpoint = format!("ws://{}/", listener.local_addr().unwrap());
+    let mut capture = Capture::new(dir.path(), &sources, "coinbase", "BTC-USD").unwrap();
+    // 2 x 8,000 levels is about 400 KiB, over the 256 KiB Bitget frame cap.
+    let side = |first: u32, step: i64| {
+        (0..8_000_i64)
+            .map(|index| json!([format!("{}.01", i64::from(first) + step * index), "1"]))
+            .collect::<Vec<_>>()
+    };
+    let snapshot = json!({"type": "snapshot", "product_id": "BTC-USD",
+        "bids": side(40_000, -1), "asks": side(50_000, 1)})
+    .to_string();
+    assert!(snapshot.len() > MAX_FRAME as usize);
+    let max_frame = capture.max_frame;
+    let collect = async {
+        let (mut socket, _) = client(&endpoint, max_frame)
+            .unwrap()
+            .connect()
+            .await
+            .unwrap();
+        capture.session(&mut socket).await.unwrap()
+    };
+    let serve = async {
+        let (stream, _) = listener.accept().await.unwrap();
+        let (_, mut socket) = ServerBuilder::new().accept(stream).await.unwrap();
+        let request = socket.next().await.unwrap().unwrap();
+        let subscription: serde_json::Value =
+            serde_json::from_str(request.as_text().unwrap()).unwrap();
+        assert_eq!(subscription["channels"], json!(["level2_batch", "matches"]));
+        socket.send(Message::text(snapshot)).await.unwrap();
+        socket.close().await.unwrap();
+    };
+    let (stop, ()) = timeout(Duration::from_secs(5), async {
+        tokio::join!(collect, serve)
+    })
+    .await
+    .unwrap();
+    assert!(matches!(stop, Stop::Gap(GapReason::Disconnect)));
+    assert_eq!(capture.health.books, 1);
+}
+
+#[tokio::test]
+async fn binance_snapshot_refusal_blocks_the_stream() {
+    let dir = tempfile::tempdir().unwrap();
+    let sources = Sources::load(None).unwrap();
+    let rest = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+        .await
+        .unwrap();
+    let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+        .await
+        .unwrap();
+    let endpoint = format!("ws://{}/stream", listener.local_addr().unwrap());
+    let mut capture = Capture::new(dir.path(), &sources, "binance", "BTCUSDT").unwrap();
+    capture.snapshot_url = Some(format!("http://{}/depth", rest.local_addr().unwrap()));
+    let collect = async {
+        let (mut socket, _) = client(&endpoint, MAX_FRAME as usize)
+            .unwrap()
+            .connect()
+            .await
+            .unwrap();
+        capture.session(&mut socket).await.unwrap()
+    };
+    let refuse = async {
+        let (mut stream, _) = rest.accept().await.unwrap();
+        let mut request = [0; 1024];
+        let length = stream.read(&mut request).await.unwrap();
+        assert!(request[..length].starts_with(b"GET /depth HTTP/1.1"));
+        stream
+            .write_all(
+                b"HTTP/1.1 451 Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            )
+            .await
+            .unwrap();
+    };
+    let serve = async {
+        let (stream, _) = listener.accept().await.unwrap();
+        let (_, mut socket) = ServerBuilder::new().accept(stream).await.unwrap();
+        let diff = json!({"stream": "btcusdt@depth@100ms", "data": {"e": "depthUpdate",
+            "E": 200, "s": "BTCUSDT", "U": 5, "u": 6, "pu": 4,
+            "b": [["10", "1"]], "a": [["11", "1"]]}});
+        socket.send(Message::text(diff.to_string())).await.unwrap();
+        // Keep the socket open until the session ends.
+        let _ = socket.next().await;
+    };
+    let (stop, (), ()) = timeout(Duration::from_secs(5), async {
+        tokio::join!(collect, refuse, serve)
+    })
+    .await
+    .unwrap();
+    assert!(matches!(stop, Stop::Blocked("http_451")));
+}
+
+#[test]
+fn venue_state_rolls_up_stream_states() {
+    let stream = |state, blocked_reason| StreamHealth {
+        instrument: "BTC".into(),
+        health: Health {
+            state,
+            blocked_reason,
+            ..Health::default()
+        },
+    };
+    let live = || stream("live", None);
+    assert_eq!(summarize(false, &[live()]).state, "disabled");
+    assert_eq!(summarize(true, &[]).state, "connecting");
+    assert_eq!(summarize(true, &[live(), live()]).state, "live");
+    assert_eq!(
+        summarize(true, &[live(), stream("reconnecting", None)]).state,
+        "degraded"
+    );
+    let blocked = summarize(true, &[live(), stream("blocked", Some("http_429"))]);
+    assert_eq!(
+        (blocked.state, blocked.blocked_reason),
+        ("blocked", Some("http_429"))
+    );
 }

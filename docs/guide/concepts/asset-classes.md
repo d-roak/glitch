@@ -6,7 +6,7 @@ order: 90
 
 # Asset classes
 
-Glitch is crypto-first. [RWA](../glossary.md) market data covers
+glitch is crypto-first. [RWA](../glossary.md) market data covers
 real-world references on crypto venues. News and company profiles cover crypto.
 
 **Worked example (configured feeds).** Two declarations both use a 60-minute

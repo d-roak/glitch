@@ -4,7 +4,7 @@ description: Follow a hypothesis from draft through independent validation and a
 order: 1
 ---
 
-Glitch uses archived data and paper accounting to try to falsify crypto strategy hypotheses. Research and paper runs keep live eligibility false.
+glitch uses archived data and paper accounting to try to falsify crypto strategy hypotheses. Research and paper runs keep live eligibility false.
 
 | Stage | Record and hand off |
 | --- | --- |

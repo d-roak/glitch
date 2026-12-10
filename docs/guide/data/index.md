@@ -1,12 +1,12 @@
 ---
 title: "Market data"
-description: "Find public market observations and archived inputs for Glitch research."
+description: "Find public market observations and archived inputs for glitch research."
 order: 10
 ---
 
 # Market data
 
-Glitch uses public observations for research and paper simulation. Live trading
+glitch uses public observations for research and paper simulation. Live trading
 eligibility is false. Market data covers crypto and includes archived RWA
 perpetuals on crypto venues.
 

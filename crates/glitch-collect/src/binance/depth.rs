@@ -162,6 +162,11 @@ impl Depth {
         Ok(())
     }
 
+    /// Whether a snapshot has initialized the book since construction or the last gap.
+    pub fn ready(&self) -> bool {
+        self.state.is_some()
+    }
+
     /// Consume an unwrapped diff payload. Old buffered events produce no observation.
     pub fn apply(&mut self, payload: &[u8], received_ms: u64) -> Result<Option<Book>, Gap> {
         let mut state = self.state.take().ok_or(Gap::Sequence)?;
