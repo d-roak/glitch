@@ -2,6 +2,7 @@
 
 import json
 import subprocess
+import tomllib
 from collections import deque
 from pathlib import Path
 from typing import TypedDict
@@ -49,21 +50,36 @@ def violations(metadata: Metadata) -> list[str]:
     for member in metadata["workspace_members"]:
         # The operator CLI also owns the execution entry points. The viewer lives in glitch-lab.
         member_name = names[member]
-        if member_name in {"glitch-cli", "glitch-journal"} or member_name.startswith("glitch-exec-"):
+        if member_name in {"glitch-cli", "glitch-journal"}:
             continue
-        pending: deque[tuple[str, ...]] = deque([(member,)])
-        seen = {member}
+        executor = member_name.startswith("glitch-exec-")
+        pending: deque[tuple[tuple[str, ...], bool]] = deque([((member,), False)])
+        seen = {(member, False)}
         while pending:
-            path = pending.popleft()
+            path, via_feeds = pending.popleft()
             package_id = path[-1]
             name = names[package_id]
-            if execution_crate(name) or (member_name not in NETWORK_OWNERS and outbound_crate(name)):
+            cross_executor = (
+                package_id != member
+                and executor
+                and (
+                    (member_name == "glitch-exec-evm" and (name.startswith("glitch-exec-") or name == "glitch-cli"))
+                    or name == "glitch-exec-evm"
+                )
+            )
+            network_allowed = member_name in NETWORK_OWNERS or (member_name == "glitch-mev" and via_feeds)
+            if cross_executor or (
+                not executor
+                and (execution_crate(name) or name == "glitch-cli" or (not network_allowed and outbound_crate(name)))
+            ):
                 failures.append(" -> ".join(names[step] for step in path))
                 continue
             for dependency in graph[package_id]:
-                if dependency not in seen:
-                    seen.add(dependency)
-                    pending.append((*path, dependency))
+                through_feeds = member_name == "glitch-mev" and (via_feeds or names[dependency] == "glitch-feeds")
+                visit = (dependency, through_feeds)
+                if visit not in seen:
+                    seen.add(visit)
+                    pending.append(((*path, dependency), through_feeds))
     return sorted(failures)
 
 
@@ -115,3 +131,69 @@ def test_dependency_checker(
         },
     }
     assert violations(metadata) == expected
+
+
+@pytest.mark.parametrize(
+    ("member", "edges", "expected"),
+    [
+        ("glitch-mev", {"glitch-mev": ["glitch-exec-evm"]}, ["glitch-mev -> glitch-exec-evm"]),
+        (
+            "glitch-mev",
+            {"glitch-mev": ["helper"], "helper": ["glitch-exec-evm"]},
+            ["glitch-mev -> helper -> glitch-exec-evm"],
+        ),
+        ("glitch-mev", {"glitch-mev": ["alloy-primitives"]}, ["glitch-mev -> alloy-primitives"]),
+        ("glitch-feeds", {"glitch-feeds": ["alloy-rlp"]}, ["glitch-feeds -> alloy-rlp"]),
+        ("glitch-chain", {"glitch-chain": ["glitch-feeds"]}, ["glitch-chain -> glitch-feeds"]),
+        ("glitch-mev", {"glitch-mev": ["reqwest"]}, ["glitch-mev -> reqwest"]),
+        (
+            "glitch-mev",
+            {"glitch-mev": ["glitch-chain", "glitch-feeds"], "glitch-feeds": ["reqwest"]},
+            [],
+        ),
+        (
+            "glitch-mev",
+            {
+                "glitch-mev": ["glitch-feeds", "helper"],
+                "glitch-feeds": ["helper"],
+                "helper": ["reqwest"],
+            },
+            ["glitch-mev -> helper -> reqwest"],
+        ),
+        (
+            "glitch-lab",
+            {"glitch-lab": ["glitch-mev"], "glitch-mev": ["glitch-feeds"]},
+            ["glitch-lab -> glitch-mev -> glitch-feeds"],
+        ),
+        (
+            "glitch-exec-evm",
+            {"glitch-exec-evm": ["glitch-exec-hl"]},
+            ["glitch-exec-evm -> glitch-exec-hl"],
+        ),
+        (
+            "glitch-exec-pm",
+            {"glitch-exec-pm": ["helper"], "helper": ["glitch-exec-evm"]},
+            ["glitch-exec-pm -> helper -> glitch-exec-evm"],
+        ),
+    ],
+)
+def test_mev_dependency_boundary(member: str, edges: dict[str, list[str]], expected: list[str]) -> None:
+    packages = {member, *edges, *(dependency for deps in edges.values() for dependency in deps)}
+    metadata: Metadata = {
+        "packages": [{"id": name, "name": name} for name in sorted(packages)],
+        "workspace_members": [member],
+        "resolve": {
+            "nodes": [{"id": name, "dependencies": edges.get(name, [])} for name in sorted(packages)],
+        },
+    }
+    assert violations(metadata) == expected
+
+
+def test_lab_invariants_approved_python_runtime_dependencies() -> None:
+    with (ROOT / "python" / "pyproject.toml").open("rb") as manifest:
+        project = tomllib.load(manifest)["project"]
+    # Review changes to this list alongside the dependency decision.
+    assert sorted(project.get("dependencies", [])) == []
+    assert {name: sorted(requirements) for name, requirements in project["optional-dependencies"].items()} == {
+        "research": ["pyarrow==24.0.0"],
+    }

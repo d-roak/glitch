@@ -1,14 +1,25 @@
 //! Research metrics and statistical diagnostics.
 
+pub mod adaptive_replay;
+pub mod adaptive_scoring;
+pub mod adaptive_trials;
+pub mod bar_drift;
 pub mod calibration;
+mod daily_hac;
+pub mod funding_clock;
 pub mod hour_drift;
+pub mod integrated_ofi;
 pub mod lead_lag;
+pub mod metrics;
 pub mod multitest;
+pub mod order_flow_challenger;
 pub mod permutation;
 pub mod predictive_gate;
+pub mod relative_drift;
 pub mod scoring;
 mod sharpe;
 pub mod stability;
+pub mod time_series_drift;
 pub mod validation;
 
 pub use sharpe::*;

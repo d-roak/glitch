@@ -12,9 +12,140 @@ fn response(viewer: &Viewer, method: &str, path: &str, host: &str) -> String {
     let request = format!("{method} {path} HTTP/1.1\r\nHost: {host}\r\n\r\n");
     let mut output = Vec::new();
     viewer
-        .respond(request.as_bytes(), HOST, &mut output)
+        .respond(request.as_bytes(), HOST, None, &mut output)
         .unwrap();
     String::from_utf8(output).unwrap()
+}
+
+#[test]
+fn dashboard_trial_appears_in_runs_and_ledger() {
+    use crate::evidence::dashboard;
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("registry.sqlite3");
+    let mut registry = Registry::open_rw(&path).unwrap();
+    dashboard::import(
+        &mut registry,
+        1,
+        vec![dashboard::Attempt {
+            identity: HASH.into(),
+            strategy_id: "breakout".into(),
+            provenance: json!({"mock": false}),
+            outcome: Some(json!({"state": "cancelled"})),
+            start: false,
+            claim_owner: None,
+        }],
+    )
+    .unwrap();
+    drop(registry);
+
+    let viewer = Viewer::open(&path, None, None).unwrap();
+    assert_eq!(
+        api_json(&viewer, "runs").pointer("/runs/0/study"),
+        Some(&json!("Dashboard backtest"))
+    );
+    for endpoint in ["runs", "studies"] {
+        assert_eq!(
+            api_json(&viewer, endpoint).pointer("/runs/0/strategy_id"),
+            Some(&json!("breakout"))
+        );
+    }
+    let detail = api_json(&viewer, "runs/1");
+    assert_eq!(detail.get("strategy_id"), Some(&json!("breakout")));
+    assert_eq!(detail.get("trial_number"), Some(&json!(1)));
+    assert!(
+        detail
+            .get("outcome_json")
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|outcome| outcome.contains("cancelled"))
+    );
+    assert_eq!(
+        api_json(&viewer, "ledger")
+            .get("trials")
+            .and_then(serde_json::Value::as_array)
+            .map(Vec::len),
+        Some(2)
+    );
+}
+
+#[test]
+fn head_matches_get_headers_without_a_body() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("registry.db");
+    drop(Registry::open_rw(&db).unwrap());
+    let mut viewer = Viewer::open(&db, None, None).unwrap();
+    let web = dir.path().join("web");
+    fs::create_dir(&web).unwrap();
+    fs::write(web.join("index.html"), "<title>Fixture</title>").unwrap();
+    fs::write(web.join("favicon.svg"), "<svg/>").unwrap();
+    viewer.enable_web(&web).unwrap();
+
+    for path in [
+        "/healthz",
+        "/api/lab/studies",
+        "/studies",
+        "/studies/",
+        "/favicon.svg",
+    ] {
+        let get = response(&viewer, "GET", path, HOST);
+        let (headers, _) = get.split_once("\r\n\r\n").unwrap();
+        assert_eq!(
+            response(&viewer, "HEAD", path, HOST),
+            format!("{headers}\r\n\r\n")
+        );
+    }
+
+    let health = response(&viewer, "GET", "/healthz", HOST);
+    assert!(health.starts_with("HTTP/1.1 200 OK"));
+    assert!(health.contains("Content-Type: text/plain; charset=utf-8"));
+    assert!(health.contains("Cache-Control: no-store"));
+    assert_eq!(health.split_once("\r\n\r\n").unwrap().1, "ok\n");
+
+    for (path, host, status) in [
+        ("/../ledger", HOST, "404"),
+        ("/healthz", "other.example", "400"),
+    ] {
+        let head = response(&viewer, "HEAD", path, host);
+        assert!(head.starts_with(&format!("HTTP/1.1 {status}")));
+        assert!(head.ends_with("\r\n\r\n"));
+    }
+    for method in ["POST", "PUT", "DELETE"] {
+        let rejected = response(&viewer, method, "/healthz", HOST);
+        assert!(rejected.starts_with("HTTP/1.1 405"));
+        assert!(rejected.contains("Allow: GET, HEAD\r\n"));
+    }
+}
+
+#[test]
+fn proxy_listener_requires_one_matching_host_and_token() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("registry.db");
+    drop(Registry::open_rw(&db).unwrap());
+    let viewer = Viewer::open(&db, None, None).unwrap();
+    let proxy = http::Proxy {
+        host: "lab.test",
+        token: HASH.into(),
+    };
+    let token = format!("X-Glitch-Proxy-Token: {HASH}\r\n");
+    for (host, headers, expected) in [
+        ("lab.test", token.clone(), "200"),
+        ("wrong.test", token.clone(), "403"),
+        ("lab.test", String::new(), "403"),
+        ("lab.test", format!("{token}{token}"), "403"),
+        ("lab.test", format!("Host: lab.test\r\n{token}"), "403"),
+    ] {
+        for path in ["/api/lab/studies", "/healthz"] {
+            let request = format!("GET {path} HTTP/1.1\r\nHost: {host}\r\n{headers}\r\n");
+            let mut output = Vec::new();
+            viewer
+                .respond(request.as_bytes(), HOST, Some(&proxy), &mut output)
+                .unwrap();
+            assert!(
+                String::from_utf8(output)
+                    .unwrap()
+                    .starts_with(&format!("HTTP/1.1 {expected}"))
+            );
+        }
+    }
 }
 
 #[test]
@@ -112,7 +243,7 @@ fn routes_use_archive_and_never_mutate_registry() {
     );
     assert!(response(&viewer, "POST", "/api/lab/studies", HOST).starts_with("HTTP/1.1 405"));
     assert!(
-        response(&viewer, "GET", "/api/lab/studies", "other.example").starts_with("HTTP/1.1 403")
+        response(&viewer, "GET", "/api/lab/studies", "other.example").starts_with("HTTP/1.1 400")
     );
     let detail = api_json(&viewer, &format!("runs/{id}"));
     assert_eq!(
@@ -137,10 +268,10 @@ fn routes_use_archive_and_never_mutate_registry() {
             .unwrap()
             .contains("0.001")
     );
-    for method in ["POST", "PUT", "DELETE", "HEAD"] {
+    for method in ["POST", "PUT", "DELETE"] {
         assert!(response(&viewer, method, "/", HOST).starts_with("HTTP/1.1 405"));
     }
-    assert!(response(&viewer, "GET", "/", "other.example").starts_with("HTTP/1.1 403"));
+    assert!(response(&viewer, "GET", "/", "other.example").starts_with("HTTP/1.1 400"));
     for path in [
         "/run/999",
         "/../ledger",
@@ -152,8 +283,19 @@ fn routes_use_archive_and_never_mutate_registry() {
     let unknown_code = Viewer::open(&path, None, None).unwrap();
     assert_eq!(
         api_json(&unknown_code, &format!("runs/{id}")).pointer("/summary/evidence"),
-        Some(&json!("STALE"))
+        Some(&json!("STALE + EXPLORATORY"))
     );
+    let stale = api_json(&unknown_code, &format!("runs/{id}"));
+    assert_eq!(
+        stale.pointer("/evidence/badge"),
+        Some(&json!("EXPLORATORY"))
+    );
+    assert_eq!(stale.pointer("/evidence/stale"), Some(&json!(true)));
+    assert_eq!(
+        stale.pointer("/evidence/consistent_return_demonstrated"),
+        Some(&json!(false))
+    );
+    assert_eq!(stale.pointer("/evidence/changed_paths"), Some(&json!([])));
     assert_eq!(std::fs::read(&path).unwrap(), before);
     assert!(Viewer::open(&dir.path().join("missing.db"), None, None).is_err());
     std::fs::write(dir.path().join("registry.db-wal"), b"unsettled").unwrap();
@@ -220,7 +362,7 @@ fn committed_ibs_study_matches_the_static_tear_sheet() {
     let viewer = Viewer::open(&db, None, Some(&comparison)).unwrap();
     let legacy = api_json(&viewer, &format!("runs/{id}"));
     assert_eq!(legacy["summary"]["study"], "ibs-001");
-    assert_eq!(legacy["summary"]["evidence"], "STALE");
+    assert_eq!(legacy["summary"]["evidence"], "STALE + EXPLORATORY");
     assert_eq!(legacy["live_eligible"], false);
     assert!(
         legacy["archive_json"]
@@ -585,7 +727,7 @@ fn web_bundle_serves_spa_assets_and_canonical_study_routes() {
     assert!(
         response(&viewer, "POST", "/assets/index-Ab1-_XyZ.js", HOST).starts_with("HTTP/1.1 405")
     );
-    assert!(response(&viewer, "GET", "/feeds", "other.example").starts_with("HTTP/1.1 403"));
+    assert!(response(&viewer, "GET", "/feeds", "other.example").starts_with("HTTP/1.1 400"));
 }
 
 fn api_json(viewer: &Viewer, endpoint: &str) -> serde_json::Value {
@@ -738,4 +880,96 @@ fn mock_seed_populates_every_lab_evidence_view() {
     crate::seed_mock::seed(&other).unwrap();
     let second = Viewer::open_mock(&other, None).unwrap();
     assert_eq!(viewer.api, second.api);
+}
+
+#[test]
+fn registered_pre_twap_provenance_appears_in_run_view() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("registry.sqlite");
+    let payload_path = dir.path().join("archive.json");
+    let manifest_path = dir.path().join("manifest.json");
+    let (payload, manifest, pin) = crate::catalog_test::pinned_fixture();
+    fs::write(&payload_path, payload).unwrap();
+    fs::write(&manifest_path, manifest).unwrap();
+    let mut registry = Registry::open_rw(&db).unwrap();
+    let entry = crate::catalog::Catalog::register_archive(
+        &mut registry,
+        123,
+        &payload_path,
+        &manifest_path,
+        1,
+        &pin,
+    )
+    .unwrap();
+    crate::catalog::Catalog::register(
+        &mut registry,
+        123,
+        crate::catalog::Kind::HlTicks,
+        &payload_path,
+        &manifest_path,
+        1000..3000,
+    )
+    .unwrap();
+    let id = declare_study(
+        &registry,
+        1,
+        HASH,
+        &[Cell {
+            id: "archive".into(),
+            dataset: entry.record().clone(),
+            config: json!({}),
+        }],
+    )
+    .unwrap();
+    drop(registry);
+    let before = fs::read(&db).unwrap();
+    fs::remove_file(payload_path).unwrap();
+    fs::remove_file(manifest_path).unwrap();
+    let viewer = Viewer::open(&db, Some(HASH), None).unwrap();
+    let coverage = response(&viewer, "GET", "/api/lab/coverage", HOST);
+    assert!(coverage.starts_with("HTTP/1.1 200"));
+    assert!(coverage.contains("<svg"));
+    assert!(coverage.contains("2050–2100 (50 ms)"));
+    assert!(coverage.contains("pre_twap: true"));
+    assert!(coverage.contains("pre_framework_inspected: true"));
+    assert!(coverage.contains("Regime windows"));
+    assert!(coverage.contains("coarse: true"));
+    assert!(coverage.contains("Gap evidence unavailable."));
+    assert!(coverage.contains("coarse: unavailable · pre_twap: unavailable"));
+    let (headers, _) = coverage.split_once("\r\n\r\n").unwrap();
+    assert_eq!(
+        response(&viewer, "HEAD", "/api/lab/coverage", HOST),
+        format!("{headers}\r\n\r\n")
+    );
+    assert!(coverage.contains(&format!("id=\"{}\"", entry.record().id())));
+    let run_path = format!("/api/lab/calibration/{id}");
+    let calibration = response(&viewer, "GET", &run_path, HOST);
+    assert!(calibration.starts_with("HTTP/1.1 200"));
+    assert!(calibration.contains("not computed"));
+    assert!(!calibration.contains("<svg"));
+    for route in [
+        "/api/lab/calibration/0",
+        "/api/lab/calibration/01",
+        "/api/lab/calibration/999",
+    ] {
+        assert!(response(&viewer, "GET", route, HOST).starts_with("HTTP/1.1 404"));
+    }
+    assert!(response(&viewer, "POST", "/api/lab/coverage", HOST).starts_with("HTTP/1.1 405"));
+    assert_eq!(fs::read(&db).unwrap(), before);
+    let body = api_json(&viewer, &format!("runs/{id}"));
+    assert_eq!(
+        body.pointer("/cells/0/coverage_href"),
+        Some(&json!(format!("/api/lab/coverage#{}", entry.record().id())))
+    );
+    assert_eq!(
+        body.pointer("/summary/evidence"),
+        Some(&json!("EXPLORATORY"))
+    );
+    assert_eq!(
+        body.pointer("/evidence_reason"),
+        Some(&json!(
+            "archive predates the current settlement/delay regime"
+        ))
+    );
+    assert_eq!(body.pointer("/live_eligible"), Some(&json!(false)));
 }

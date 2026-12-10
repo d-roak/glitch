@@ -5,7 +5,20 @@ from decimal import Decimal
 
 import pytest
 from glitch.models.binary_fair_value import TECHNIQUE_ID, ProbabilityBounds, scenario_up
-from glitch.models.volatility import MinuteClose, forecasts
+from glitch.models.volatility import (
+    MinuteClose,
+    MinuteOHLC,
+    MinuteRange,
+    bipower_forecasts,
+    forecasts,
+    garman_klass_forecasts,
+    hourly_seasonality_forecasts,
+    medrv_forecasts,
+    minrv_forecasts,
+    parkinson_forecasts,
+    phase_seasonality_forecasts,
+    yang_zhang_forecasts,
+)
 
 D = Decimal
 VOLATILITY = D("0.03")
@@ -81,7 +94,30 @@ def test_estimator_refuses_precision_loss() -> None:
 
 def test_scenario_accepts_causal_volatility_in_price_units_per_sqrt_second() -> None:
     observations = tuple(MinuteClose(index * 60_000, D(100 + index * 3)) for index in range(61))
-    for forecast in forecasts(observations)[0]:
-        sigma = forecast.sigma
+    for forecast_pair in (
+        forecasts,
+        bipower_forecasts,
+        minrv_forecasts,
+        medrv_forecasts,
+        hourly_seasonality_forecasts,
+        phase_seasonality_forecasts,
+    ):
+        for forecast in forecast_pair(observations)[0]:
+            sigma = forecast.sigma
+            assert sigma is not None
+            assert bounds(Market(), volatility=sigma).label == "uncalibrated_normal_scenario"
+
+
+def test_scenario_accepts_parkinson_sigma() -> None:
+    bars = tuple(MinuteRange(index * 60_000, D(100), D(102), D(98)) for index in range(61))
+    sigma = parkinson_forecasts(bars)[0][1].sigma
+    assert sigma is not None
+    assert bounds(Market(), volatility=sigma).label == "uncalibrated_normal_scenario"
+
+
+def test_scenario_accepts_ohlc_sigma() -> None:
+    bars = tuple(MinuteOHLC(index * 60_000, D(100), D(102), D(98), D(99)) for index in range(61))
+    for forecast_pair in (garman_klass_forecasts, yang_zhang_forecasts):
+        sigma = forecast_pair(bars)[0][1].sigma
         assert sigma is not None
         assert bounds(Market(), volatility=sigma).label == "uncalibrated_normal_scenario"

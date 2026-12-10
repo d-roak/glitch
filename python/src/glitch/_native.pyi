@@ -1,4 +1,5 @@
 from collections.abc import Callable
+from pathlib import Path
 
 def ping() -> str: ...
 def causal_difference(
@@ -15,6 +16,8 @@ def run_offline_study(
     declared_at_ms: int,
     evaluate: Callable[[str, bytes, str], str],
 ) -> list[str]: ...
+def start_proxy_archive(run: Path, declaration: bytes) -> None: ...
+def finish_proxy_archive(run: Path, result: bytes) -> None: ...
 def replay_hourly(
     bars: list[tuple[int, str, str, str, str]],
     funding: list[tuple[int, str]],

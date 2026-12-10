@@ -4,7 +4,7 @@ mod artifact;
 mod registry;
 
 pub use artifact::ArtifactStore;
-pub use registry::{Record, Registry, Table};
+pub use registry::{Record, Registry, Table, TrialAppend};
 
 use glitch_canon::sha256_hex as sha256;
 use thiserror::Error;
@@ -23,10 +23,16 @@ pub enum Error {
     UnsupportedVersion(i32),
     #[error("SQLite schema does not match the lab registry")]
     InvalidRegistrySchema,
+    #[error("registry snapshot source and destination must be in separate directories")]
+    SnapshotDirectory,
+    #[error("registry is busy; retry the snapshot export")]
+    SnapshotBusy,
     #[error("registry has SQLite sidecars; an immutable reader requires a settled snapshot")]
     UnsettledSnapshot,
     #[error("cannot represent this path as a SQLite file URI")]
     InvalidPath,
+    #[error("registry writer is locked: {0}")]
+    WriterLocked(std::path::PathBuf),
     #[error("registry was opened read-only")]
     ReadOnly,
     #[error("registry table changed since the checkpoint; reload before resuming")]

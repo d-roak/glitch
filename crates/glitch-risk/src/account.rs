@@ -244,14 +244,31 @@ pub struct AccountSnapshot {
     pub positions: BTreeMap<String, Dec>,
     pub orders: Vec<OpenOrder>,
     pub marks: BTreeMap<String, Dec>,
-    pub daily_pnl: Dec,
+    pub daily_pnl: Option<Dec>,
     pub started: ClockSample,
     pub clock: ClockEvidence,
     pub withdrawable: Dec,
-    pub opening_equity: Dec,
+    pub opening_equity: Option<Dec>,
 }
 
 impl AccountSnapshot {
+    /// This gate leaves reconciliation and separately validated reduce-only orders available.
+    pub fn daily_baseline_block(&self, reduce_only: bool) -> Option<&'static str> {
+        (!reduce_only && (self.daily_pnl.is_none() || self.opening_equity.is_none()))
+            .then_some("awaiting_daily_baseline")
+    }
+
+    pub fn apply_daily_baseline(&mut self, baseline: &DailyBaseline) -> Result<(), AccountError> {
+        self.daily_pnl = Some(baseline.pnl(
+            self.equity,
+            self.clock.exchange_ms,
+            &self.binding,
+            self.venue,
+        )?);
+        self.opening_equity = Some(baseline.opening_equity);
+        Ok(())
+    }
+
     pub fn has_unidentified_orders(&self) -> bool {
         self.orders
             .iter()

@@ -12,12 +12,20 @@ const TIMEOUT: Duration = Duration::from_secs(2);
 
 pub use glitch_web::parse_bind;
 
+pub(super) struct Proxy<'a> {
+    pub host: &'a str,
+    pub token: String,
+}
+
 pub(super) fn serve(
     viewer: &Viewer,
     bind: SocketAddr,
+    proxy: Option<&Proxy<'_>>,
     mut keep_running: impl FnMut() -> bool,
 ) -> io::Result<()> {
-    if !glitch_web::allowed_ip(bind.ip()) {
+    if !(glitch_web::allowed_ip(bind.ip())
+        || proxy.is_some() && bind.ip() == std::net::Ipv4Addr::UNSPECIFIED)
+    {
         return Err(io::Error::other(
             "bind must be loopback or a chosen Tailscale IP",
         ));
@@ -25,7 +33,7 @@ pub(super) fn serve(
     let listener = TcpListener::bind(bind)?;
     listener.set_nonblocking(true)?;
     let host = glitch_web::http_authority(listener.local_addr()?);
-    eprintln!("Glitch Lab listening at http://{host}/");
+    eprintln!("glitch Lab listening at http://{host}/");
     while keep_running() {
         let stream = match listener.accept() {
             Ok((stream, _)) => stream,
@@ -36,14 +44,19 @@ pub(super) fn serve(
             Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
             Err(error) => return Err(error),
         };
-        if let Err(error) = handle(viewer, stream, &host) {
-            eprintln!("Glitch Lab request ended: {error}");
+        if let Err(error) = handle(viewer, stream, &host, proxy) {
+            eprintln!("glitch Lab request ended: {error}");
         }
     }
     Ok(())
 }
 
-fn handle(viewer: &Viewer, mut stream: TcpStream, host: &str) -> io::Result<()> {
+fn handle(
+    viewer: &Viewer,
+    mut stream: TcpStream,
+    host: &str,
+    proxy: Option<&Proxy<'_>>,
+) -> io::Result<()> {
     let deadline = Instant::now() + TIMEOUT;
     stream.set_write_timeout(Some(TIMEOUT))?;
     let mut buffer = [0; LIMIT];
@@ -64,11 +77,10 @@ fn handle(viewer: &Viewer, mut stream: TcpStream, host: &str) -> io::Result<()> 
         used += count;
         let (bytes, _) = buffer.split_at(used);
         if let Some(end) = bytes.windows(4).position(|part| part == b"\r\n\r\n") {
-            return viewer.respond(buffer.split_at(end + 4).0, host, stream);
+            return viewer.respond(buffer.split_at(end + 4).0, host, proxy, stream);
         }
     }
-    reply(
-        stream,
+    Response::new(stream, &buffer).error(
         "431 Request Header Fields Too Large",
         "",
         "Request headers too large",
@@ -79,57 +91,96 @@ impl Viewer {
     pub(super) fn respond(
         &self,
         request: &[u8],
-        expected_host: &str,
+        listener_host: &str,
+        proxy: Option<&Proxy<'_>>,
         output: impl Write,
     ) -> io::Result<()> {
+        let response = Response::new(output, request);
         let Ok(text) = std::str::from_utf8(request) else {
-            return reply(output, "400 Bad Request", "", "Invalid request");
+            return response.error("400 Bad Request", "", "Invalid request");
         };
         let mut lines = text.split("\r\n");
         let mut parts = lines.next().unwrap_or_default().split(' ');
         let (Some(method), Some(path), Some("HTTP/1.1" | "HTTP/1.0"), None) =
             (parts.next(), parts.next(), parts.next(), parts.next())
         else {
-            return reply(output, "400 Bad Request", "", "Invalid request line");
+            return response.error("400 Bad Request", "", "Invalid request line");
         };
-        if method != "GET" {
-            return reply(
-                output,
+        if !matches!(method, "GET" | "HEAD") {
+            return response.error(
                 "405 Method Not Allowed",
-                "Allow: GET\r\n",
-                "Only GET is supported",
+                "Allow: GET, HEAD\r\n",
+                "Only GET and HEAD are supported",
             );
         }
-        let mut hosts = lines
+        let headers = lines
             .take_while(|line| !line.is_empty())
             .filter_map(|line| {
                 let (name, value) = line.split_once(':')?;
-                name.eq_ignore_ascii_case("host").then_some(value.trim())
+                Some((name, value.trim()))
             });
+        let mut hosts = headers
+            .clone()
+            .filter_map(|(name, value)| name.eq_ignore_ascii_case("host").then_some(value));
+        let expected_host = proxy.map_or(listener_host, |access| access.host);
         if hosts.next() != Some(expected_host) || hosts.next().is_some() {
-            return reply(
-                output,
-                "403 Forbidden",
-                "",
-                "Use the listener address shown by glitch-lab",
-            );
+            let status = if proxy.is_some() {
+                "403 Forbidden"
+            } else {
+                "400 Bad Request"
+            };
+            return response.error(status, "", "Use the listener address shown by glitch-lab");
+        }
+        if let Some(access) = proxy {
+            let mut tokens = headers.filter_map(|(name, value)| {
+                name.eq_ignore_ascii_case("x-glitch-proxy-token")
+                    .then_some(value)
+            });
+            if !tokens
+                .next()
+                .is_some_and(|value| glitch_web::proxy_token_matches(&access.token, value))
+                || tokens.next().is_some()
+            {
+                return response.error("403 Forbidden", "", "Proxy authorization required");
+            }
         }
         let (route, _) = path.split_once('?').unwrap_or((path, ""));
+        if route == "/healthz" {
+            return response.send("200 OK", "", "text/plain; charset=utf-8", "ok\n");
+        }
+        let report = route.strip_prefix("/api/lab").unwrap_or(route);
+        if report == "/coverage" {
+            return response.html(&self.coverage_html);
+        }
+        if let Some(id) = report.strip_prefix("/calibration/") {
+            if run_id(id) && self.api.contains_key(&format!("runs/{id}")) {
+                let badge = if self.mock {
+                    "<p><strong>Mock snapshot · synthetic fixtures</strong></p>"
+                } else {
+                    ""
+                };
+                return response.html(&super::standalone_report(
+                    "Calibration",
+                    &format!(
+                        r#"<p><a href="/strategies/lab/{id}">Run {id}</a></p>{badge}<p>Calibration report: not computed.</p>"#
+                    ),
+                ));
+            }
+            return response.error("404 Not Found", "", "Run not found");
+        }
         if let Some(endpoint) = route.strip_prefix("/api/lab/") {
             return match self.api.get(endpoint) {
-                Some(body) => json_reply(output, "200 OK", "", body),
-                None if self.mock => json_reply(
-                    output,
+                Some(body) => response.json("200 OK", "", body),
+                None if self.mock => response.json(
                     "404 Not Found",
                     "",
                     r#"{"error":"Lab report unavailable","mock":true}"#,
                 ),
-                None => reply(output, "404 Not Found", "", "Lab report unavailable"),
+                None => response.error("404 Not Found", "", "Lab report unavailable"),
             };
         }
         if let Some(location) = study_redirect(route) {
-            return reply(
-                output,
+            return response.error(
                 "308 Permanent Redirect",
                 &format!("Location: {location}\r\n"),
                 "",
@@ -142,10 +193,14 @@ impl Viewer {
                 web.get(route)
             };
             if let Some(file) = file {
-                return file.write_response(output);
+                return if response.head {
+                    file.write_headers(response.output)
+                } else {
+                    file.write_response(response.output)
+                };
             }
         }
-        reply(output, "404 Not Found", "", "Page not found")
+        response.error("404 Not Found", "", "Page not found")
     }
 }
 
@@ -181,22 +236,54 @@ fn study_redirect(path: &str) -> Option<String> {
     Some(format!("/run/{id}"))
 }
 
-fn reply(output: impl Write, status: &str, headers: &str, message: &str) -> io::Result<()> {
-    let body = if message.is_empty() {
-        String::new()
-    } else {
-        serde_json::json!({"error": message}).to_string()
-    };
-    json_reply(output, status, headers, &body)
+struct Response<W> {
+    output: W,
+    head: bool,
 }
 
-fn json_reply(mut output: impl Write, status: &str, headers: &str, body: &str) -> io::Result<()> {
-    write!(
-        output,
-        "HTTP/1.1 {status}\r\n{headers}Content-Type: application/json\r\n\
-         Content-Length: {}\r\nConnection: close\r\nCache-Control: no-store\r\n\
-         Content-Security-Policy: default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'\r\n\
-         X-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\n\r\n{body}",
-        body.len()
-    )
+impl<W: Write> Response<W> {
+    fn new(output: W, request: &[u8]) -> Self {
+        Self {
+            output,
+            head: request.starts_with(b"HEAD "),
+        }
+    }
+
+    fn error(self, status: &str, headers: &str, message: &str) -> io::Result<()> {
+        let body = if message.is_empty() {
+            String::new()
+        } else {
+            serde_json::json!({"error": message}).to_string()
+        };
+        self.json(status, headers, &body)
+    }
+
+    fn html(self, body: &str) -> io::Result<()> {
+        self.send("200 OK", "", "text/html; charset=utf-8", body)
+    }
+
+    fn json(self, status: &str, headers: &str, body: &str) -> io::Result<()> {
+        self.send(status, headers, "application/json", body)
+    }
+
+    fn send(
+        mut self,
+        status: &str,
+        headers: &str,
+        content_type: &str,
+        body: &str,
+    ) -> io::Result<()> {
+        write!(
+            self.output,
+            "HTTP/1.1 {status}\r\n{headers}Content-Type: {content_type}\r\n\
+             Content-Length: {}\r\nConnection: close\r\nCache-Control: no-store\r\n\
+             Content-Security-Policy: default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'\r\n\
+             X-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\n\r\n",
+            body.len()
+        )?;
+        if !self.head {
+            self.output.write_all(body.as_bytes())?;
+        }
+        Ok(())
+    }
 }

@@ -52,10 +52,23 @@ pub(crate) enum Cancel {
     Missing,
 }
 
-pub(crate) struct Queue(Mutex<Connection>);
+pub(crate) struct Queue(
+    Mutex<Connection>,
+    Option<(String, Mutex<glitch_store::Registry>)>,
+);
+
+pub(crate) struct DatasetCatalogEntry {
+    pub label: Option<String>,
+    pub hidden: bool,
+}
 
 impl Queue {
-    pub fn new(mut db: Connection) -> Result<Self> {
+    #[cfg(test)]
+    pub fn new(db: Connection) -> Result<Self> {
+        Self::open(db, None)
+    }
+
+    pub fn open(mut db: Connection, evidence: Option<glitch_store::Registry>) -> Result<Self> {
         db.execute_batch("
             CREATE TABLE IF NOT EXISTS user_feeds (
                 id TEXT PRIMARY KEY NOT NULL,
@@ -65,6 +78,11 @@ impl Queue {
                 start TEXT NOT NULL,
                 enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0, 1)),
                 deleted INTEGER NOT NULL DEFAULT 0 CHECK(deleted IN (0, 1))
+            ) STRICT;
+            CREATE TABLE IF NOT EXISTS dataset_catalog (
+                id TEXT PRIMARY KEY NOT NULL,
+                label TEXT,
+                hidden INTEGER NOT NULL CHECK(hidden IN (0, 1))
             ) STRICT;
             CREATE TABLE IF NOT EXISTS feed_jobs (
                 id INTEGER PRIMARY KEY,
@@ -136,13 +154,80 @@ impl Queue {
         }
         crate::strategies::initialize(&mut db)?;
         crate::backtests::initialize(&db)?;
-        Ok(Self(Mutex::new(db)))
+        crate::research_notes::initialize(&db)?;
+        let evidence = if let Some(mut registry) = evidence {
+            let identity = crate::backtests::evidence::reconcile(&db, &mut registry)?;
+            Some((identity, Mutex::new(registry)))
+        } else {
+            None
+        };
+        let queue = Self(Mutex::new(db), evidence);
+        queue.sync_evidence(&*queue.db()?)?;
+        Ok(queue)
+    }
+
+    pub(crate) fn sync_evidence(&self, db: &Connection) -> Result<()> {
+        self.sync_backtest(db, None)
+    }
+
+    pub(crate) fn sync_backtest(&self, db: &Connection, claim: Option<i64>) -> Result<()> {
+        if let Some((identity, evidence)) = &self.1 {
+            let mut registry = evidence
+                .lock()
+                .map_err(|_| "evidence database lock poisoned")?;
+            crate::backtests::evidence::sync(db, &mut registry, identity, claim)?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn evidence(&self) -> Result<MutexGuard<'_, glitch_store::Registry>> {
+        self.1
+            .as_ref()
+            .ok_or("evidence database unavailable")?
+            .1
+            .lock()
+            .map_err(|_| "evidence database lock poisoned".into())
     }
 
     pub(crate) fn db(&self) -> Result<MutexGuard<'_, Connection>> {
         self.0
             .lock()
             .map_err(|_| "job database lock poisoned".into())
+    }
+
+    pub fn dataset_catalog(
+        &self,
+    ) -> Result<std::collections::BTreeMap<String, DatasetCatalogEntry>> {
+        let db = self.db()?;
+        let mut query = db.prepare("SELECT id, label, hidden FROM dataset_catalog")?;
+        Ok(query
+            .query_map([], |row| {
+                Ok((
+                    row.get(0)?,
+                    DatasetCatalogEntry {
+                        label: row.get(1)?,
+                        hidden: row.get(2)?,
+                    },
+                ))
+            })?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn label_dataset(&self, id: &str, label: &str) -> Result<bool> {
+        Ok(self.db()?.execute(
+            "INSERT INTO dataset_catalog (id, label, hidden) VALUES (?1, ?2, 0)
+             ON CONFLICT(id) DO UPDATE SET label=excluded.label WHERE hidden=0",
+            params![id, label],
+        )? != 0)
+    }
+
+    pub fn hide_dataset(&self, id: &str) -> Result<()> {
+        self.db()?.execute(
+            "INSERT INTO dataset_catalog (id, hidden) VALUES (?1, 1)
+             ON CONFLICT(id) DO UPDATE SET hidden=1",
+            [id],
+        )?;
+        Ok(())
     }
 
     #[cfg(test)]
@@ -242,7 +327,10 @@ impl Queue {
                 &format!(
                     "INSERT INTO feed_jobs (feed, period, state, buckets_total, started_at)
                 SELECT ?1, ?2, 'running', 1, unixepoch()
-                WHERE NOT EXISTS(SELECT 1 FROM paused_feed_schedules WHERE feed=?1)
+                WHERE (?1 NOT LIKE 'user-%' OR EXISTS (
+                    SELECT 1 FROM user_feeds WHERE id=?1 AND enabled=1 AND deleted=0 AND keep_fresh=1
+                  ))
+                  AND NOT EXISTS(SELECT 1 FROM paused_feed_schedules WHERE feed=?1)
                   AND NOT EXISTS(SELECT 1 FROM scheduled_feed_jobs
                                  WHERE feed=?1 AND bucket_end_ms>=?3)
                   AND NOT EXISTS(SELECT 1 FROM feed_jobs

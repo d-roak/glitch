@@ -54,6 +54,21 @@ def test_rust_cannot_allow_list_a_research_crate(tmp_path: Path) -> None:
         scan_rust(tmp_path, {"crates/glitch-lab/src/lib.rs": ["PRIVATE_KEY"]})
 
 
+@pytest.mark.parametrize(
+    ("crate", "prefix"),
+    [
+        ("glitch-exec-hl", "GLITCH_EVM_KEY_"),
+        ("glitch-exec-pm", "GLITCH_EVM_KEY_"),
+        ("glitch-cli", "GLITCH_EVM_KEY_"),
+        ("glitch-exec-evm", "HYPERLIQUID_"),
+        ("glitch-exec-evm", "POLYMARKET_"),
+    ],
+)
+def test_rust_cannot_allow_list_cross_boundary_credentials(tmp_path: Path, crate: str, prefix: str) -> None:
+    with pytest.raises(ValueError, match="invalid Rust source exception"):
+        scan_rust(tmp_path, {f"crates/{crate}/src/lib.rs": [prefix]})
+
+
 def test_rust_workspace_source_boundary() -> None:
     allowlist = tomllib.loads((Path(__file__).with_name("rust-allowlist.toml")).read_text(encoding="utf-8"))
     assert scan_rust(ROOT, allowlist["files"]) == []

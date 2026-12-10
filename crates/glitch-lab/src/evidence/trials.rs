@@ -16,6 +16,7 @@ use crate::study::{Cell, StudyDeclaration, canonical_json};
 #[serde(rename_all = "snake_case")]
 pub enum TrialOutcome {
     Passed,
+    Scored,
     Rejected,
     Failed,
     Unavailable,
@@ -39,6 +40,8 @@ pub(crate) enum Event {
         outcome: TrialOutcome,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         daily_returns: Option<DailyReturns>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        artifact_sha256: Option<String>,
     },
     Gated {
         verdict: serde_json::Value,
@@ -51,6 +54,17 @@ pub(crate) enum Event {
     },
     MissingCells {
         cells: Vec<Cell>,
+    },
+    DashboardStarted {
+        strategy_id: String,
+        trial_number: u32,
+    },
+    DashboardClaimed {
+        owner: String,
+    },
+    DashboardFinished {
+        strategy_id: String,
+        outcome: serde_json::Value,
     },
     Complete,
 }
@@ -86,7 +100,7 @@ impl<'a> TrialLedger<'a> {
         outcome: TrialOutcome,
         at_ms: i64,
     ) -> Result<(), EvidenceError> {
-        self.record_result(cell, outcome, None, at_ms)
+        self.record_result(cell, outcome, None, None, at_ms)
     }
 
     /// Append the outcome and its exact, contiguous UTC-day net returns together.
@@ -101,7 +115,18 @@ impl<'a> TrialLedger<'a> {
         at_ms: i64,
     ) -> Result<(), EvidenceError> {
         let series = DailyReturns::new(first_utc_day, net_returns)?;
-        self.record_result(cell, outcome, Some(series), at_ms)
+        self.record_result(cell, outcome, Some(series), None, at_ms)
+    }
+
+    /// Append a terminal outcome linked to an artifact already stored by the caller.
+    pub fn record_artifact(
+        &mut self,
+        cell: &Cell,
+        outcome: TrialOutcome,
+        artifact_sha256: String,
+        at_ms: i64,
+    ) -> Result<(), EvidenceError> {
+        self.record_result(cell, outcome, None, Some(artifact_sha256), at_ms)
     }
 
     fn record_result(
@@ -109,6 +134,7 @@ impl<'a> TrialLedger<'a> {
         cell: &Cell,
         outcome: TrialOutcome,
         daily_returns: Option<DailyReturns>,
+        artifact_sha256: Option<String>,
         at_ms: i64,
     ) -> Result<(), EvidenceError> {
         let event = self.append(at_ms, |entries| {
@@ -125,6 +151,7 @@ impl<'a> TrialLedger<'a> {
                     cell: cell.clone(),
                     outcome,
                     daily_returns,
+                    artifact_sha256,
                 }
             }
         })?;
@@ -164,6 +191,8 @@ impl<'a> TrialLedger<'a> {
         struct Row<'a> {
             cell: &'a Cell,
             outcome: Option<TrialOutcome>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            artifact_sha256: Option<&'a str>,
         }
         #[derive(Serialize)]
         struct Snapshot<'a> {
@@ -181,6 +210,17 @@ impl<'a> TrialLedger<'a> {
         )
         .map_err(glitch_store::Error::from)?;
         let outcomes = outcomes(&entries);
+        let artifacts: BTreeMap<_, _> = entries
+            .iter()
+            .filter_map(|entry| match &entry.event {
+                Event::Recorded {
+                    cell,
+                    artifact_sha256: Some(digest),
+                    ..
+                } => Some((cell, digest.as_str())),
+                _ => None,
+            })
+            .collect();
         Ok(canonical_json(&Snapshot {
             version: 1,
             declaration_sha256: self.study.sha256(),
@@ -194,6 +234,7 @@ impl<'a> TrialLedger<'a> {
                 .map(|cell| Row {
                     cell,
                     outcome: outcomes.get(cell).copied(),
+                    artifact_sha256: artifacts.get(cell).copied(),
                 })
                 .collect(),
             rejections: entries
@@ -227,6 +268,7 @@ impl<'a> TrialLedger<'a> {
                     cell,
                     outcome,
                     daily_returns,
+                    ..
                 } => Some((cell, (*outcome, daily_returns.as_ref()))),
                 _ => None,
             })
@@ -240,6 +282,19 @@ impl<'a> TrialLedger<'a> {
             study,
             registry: Registry::open_ro(path)?,
         })
+    }
+
+    /// Read the recorded outcome for each completed cell, including failures.
+    pub fn recorded_outcomes(&self) -> Result<BTreeMap<Cell, TrialOutcome>, EvidenceError> {
+        let entries = entries(
+            self.registry.records(Table::LedgerEntries)?,
+            self.study.sha256(),
+        )
+        .map_err(glitch_store::Error::from)?;
+        Ok(outcomes(&entries)
+            .into_iter()
+            .map(|(cell, outcome)| (cell.clone(), outcome))
+            .collect())
     }
 
     fn append(
@@ -304,7 +359,7 @@ pub(super) fn trial_count(entries: &[Entry]) -> Result<u32, glitch_store::Error>
                     .ok_or(glitch_store::Error::InvalidIdentity)?
             }
             Event::Gated { .. } if !started.contains(&entry.declaration_sha256) => 1,
-            Event::Recorded { .. } => 1,
+            Event::Recorded { .. } | Event::DashboardStarted { .. } => 1,
             _ => 0,
         };
         count = count
@@ -390,6 +445,33 @@ mod tests {
     use serde_json::json;
 
     use super::{EvidenceError, Registry, append_gate, reserve_gate};
+
+    #[test]
+    fn dashboard_attempt_advances_the_next_gate_even_before_completion() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut registry = Registry::open_rw(&directory.path().join("registry.sqlite3")).unwrap();
+        assert_eq!(reserve_gate(&mut registry, "first", 1, 2).unwrap(), 3);
+        for at_ms in [2, 3] {
+            assert_eq!(
+                super::super::dashboard::import(
+                    &mut registry,
+                    at_ms,
+                    vec![super::super::dashboard::Attempt {
+                        identity: "dashboard".into(),
+                        strategy_id: "strategy".into(),
+                        provenance: json!({}),
+                        outcome: None,
+                        start: false,
+                        claim_owner: None,
+                    }]
+                )
+                .unwrap()
+                .0,
+                vec![super::super::dashboard::ImportResult::Recorded(4)],
+            );
+        }
+        assert_eq!(reserve_gate(&mut registry, "next", 4, 0).unwrap(), 5);
+    }
 
     #[test]
     fn concurrent_reservations_count_once_even_without_a_verdict() {

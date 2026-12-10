@@ -36,6 +36,24 @@ previously inspected. Format validation and gap extraction belong to format
 adapters. The sequential study runner still accepts its existing in-memory
 catalog and verifies the exact bytes passed to each evaluator.
 
+## Installed registry commands
+
+```sh
+glitch-lab init --home reports/lab
+glitch-lab declare study.toml --home reports/lab --json
+glitch-lab plan my-study --home reports/lab --json
+glitch-lab ledger my-study --home reports/lab --export ledger.json
+glitch-lab verify --home reports/lab --json
+```
+
+The default home is `reports/lab`. Use a settled registry for inspection and
+stop writers before running `plan`, `ledger`, or `verify`. A declaration
+publishes the canonical study and its trial count before any execution.
+Planning reads the frozen declaration by study ID. The ledger includes every
+declared cell in order, including pending cells, and its optional JSON export
+requires a new path. Verification checks the registry schema and payload
+digests, plus the content and identity of published declaration artifacts.
+
 ## Rust source manifests
 
 Call `code_manifest::collect_rust` at a Git workspace root with the names of the
@@ -68,7 +86,12 @@ implementation. The runner compares digests and cannot inspect a Rust closure.
 
 Call `run_study` with that ID, the local catalog and paths for each dataset and
 its provenance. The evaluator receives the exact verified dataset bytes and a
-deterministic seed digest. Keep evaluation offline and free of side effects.
+deterministic seed digest. Before evaluating any cell, the runner compares the
+registered records with the declaration and verifies bound content and provenance
+hashes. Drift detected in this preflight returns `StudyError::DatasetChanged`
+without appending outcomes. Missing files still produce unavailable outcomes.
+The runner rechecks inputs when it binds each cell. Keep evaluation offline and
+free of side effects.
 The runner stores completed, unavailable and untestable outcomes in declaration
 order. It uses the declaration timestamp for those logical records. After
 interruption, use the same registry and inputs. Committed outcomes are terminal,
@@ -119,6 +142,32 @@ unavailable results last. Every report marks the selection adjustment
 rendered text in a `content` field with its `format`. Reports contain no
 generation time or input path.
 
+### Export a native runner record
+
+```sh
+glitch-lab report 42 --registry snapshot.sqlite3 --html run-42.html --md run-42.md
+```
+
+Use a settled copy of the registry. The numeric ID selects a native runner
+record, and the report validates its declaration and outcome checkpoints.
+Pass `--code-sha256` with the current evaluator digest to compare it to the
+recorded digest. A missing or different digest shows STALE. Runner v1 only
+records the digest, so individual changed paths are unavailable.
+
+Each format preserves declared cells, recorded outcomes, pending cells,
+reasons and dataset coverage metadata. Failed attempts and inherited counts
+are unknown from the final outcomes. Reported versioned engine metrics are
+descriptive. Raw evaluator config and arbitrary metric extensions are omitted.
+These exports do not rank cells or establish live eligibility.
+
+With neither output option, the command creates
+`reports/lab/tearsheets/<id>.html`. Use `--out` as an alias for `--html`,
+including for an existing local `.feedback/` directory, which Git ignores.
+Explicit output paths need existing parent directories. The command refuses to
+overwrite files and caps each output at 2 MiB. The native binary and the Python
+console use the same Rust implementation. Comparison-file reports still use
+the stdout interface above.
+
 ## Archive legacy studies
 
 ```sh
@@ -165,7 +214,7 @@ The native binary also supports `cargo run -p glitch-lab -- serve snapshot.db`.
 Imported legacy runs retain STALE and show their archived artifact and ledger
 references.
 
-Pass `--web-dir web/dist` to serve the built dashboard at `/` alongside
+Pass `--web-dir ../glitch-web/dist` to serve the built dashboard at `/` alongside
 the archived pages at `/studies/`. The server loads the bundle at startup,
 so restart it after rebuilding. Old study URLs redirect when the dashboard
 is enabled. Follow [the UI build instructions](../../docs/ui.md) to create the
@@ -353,10 +402,10 @@ checks. Review survivors manually. Live eligibility remains false.
 Build the dashboard bundle, then seed a new directory and serve its registry.
 
 ```sh
-pnpm --dir web install --frozen-lockfile --ignore-scripts
-pnpm --dir web build
+pnpm --dir ../glitch-web install --frozen-lockfile --ignore-scripts
+pnpm --dir ../glitch-web build
 cargo run --locked --offline -p glitch-lab -- seed-mock /tmp/glitch-lab-mock
-cargo run --locked --offline -p glitch-lab -- serve /tmp/glitch-lab-mock --web-dir web/dist
+cargo run --locked --offline -p glitch-lab -- serve /tmp/glitch-lab-mock --web-dir ../glitch-web/dist
 ```
 
 Open `/studies`, `/runs`, `/run/1`, `/funnel`, or `/ledger` on the Lab
@@ -365,3 +414,76 @@ and a study declaration. It requires a new or empty directory and uses no networ
 The API advertises mock mode and the dashboard labels all mock Lab reports.
 This snapshot contains synthetic evidence with live eligibility set to false.
 The same root includes the bundled comparison, series quality and maker reports.
+
+## Declare a factorial study
+
+`glitch-lab declare study.toml registry.sqlite3 artifacts/` validates the plan,
+prints the trial-axis arithmetic and `n_declared`, and freezes canonical JSON in
+an existing artifact directory before appending its reference to the registry.
+Use the same registry across the research program. A retry of the same
+canonical declaration keeps the original timestamp. A changed declaration
+requires a new study ID. The command does not start a run.
+
+Add `[factorial]` to a study declaration to derive trial axes from its
+pipeline layers. For example, this plan yields 2 × 2 = 4 cells.
+
+```toml
+id = "trend-or-breakout"
+splitter = "chronological"
+cost_cases = ["base", "stress"]
+delays = ["0", "1"]
+controls = ["flat"]
+thresholds = { min_trades = "30" }
+
+[factorial]
+trial_layers = ["probability"]
+max_cells = 20
+
+[grid]
+market = ["BTC", "ETH"]
+
+[layers.probability]
+primary = "trend"
+challengers = ["breakout"]
+guards = ["bounds"]
+```
+
+Each listed layer contributes its primary and challengers. Guards and
+unlisted primaries apply across cells. Costs, delays and controls do not
+multiply trials. Other axes such as `market` come from `[grid]`. The example's
+cells are BTC/breakout, BTC/trend, ETH/breakout, and ETH/trend in that order.
+An optional `declared_trials` acts as an assertion. The validator checks
+`max_cells` and the existing 100,000-cell hard limit before expansion.
+Supplemental cells remain available in the legacy explicit-grid format.
+
+The factorial declaration checks the structure and freezes technique names.
+Technique catalog metadata, dataset requirements, and staged selection links
+are still tracked in #138.
+
+### Declared-study leaderboard
+
+```sh
+glitch-lab leaderboard study.toml registry.sqlite3 scores.json
+glitch-lab leaderboard study.toml registry.sqlite3 scores.json --sort metric --top 5 --format html
+```
+
+The leaderboard uses the declaration's canonical cell order and reads recorded
+outcomes from the registry. The score archive is a JSON object with
+`declaration_sha256`, `metric`, and `scores`. Each score has a `cell` object
+mapping axis names to options, a decimal-string `value`, and an optional
+`interval` object with decimal-string `low` and `high`. Only passed or rejected
+cells can carry scores. The score archive must use a single metric and cost
+basis, with higher values preferred for sorting. Score and interval provenance
+are unverified.
+
+Completed counts cover passed and rejected outcomes. Failed, unavailable,
+untestable, and pending counts are reported separately. A study remains
+`INCOMPLETE` while a declared cell has no recorded outcome. Sorted output
+includes the full declared-plus-inherited trial count, even when truncated.
+An unknown inherited count prevents sorting. Results are marked unadjusted.
+Markdown is the default output, with HTML and JSON also available.
+
+The Rust `Leaderboard::ablation(axis)` API requires a complete, fully scored
+declaration. It reports exact decimal differences of matched cells that share
+all other axis values. The difference is the later cell's score minus the
+earlier cell's score in canonical declaration order.

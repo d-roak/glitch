@@ -45,7 +45,7 @@ All requests use GET and return `Cache-Control: no-store`. Invalid proxy credent
 | `/api/system/containers` | Array of running and stopped containers with name, image, state, creation time as Unix seconds and ports. `since`, `restarts`, `cpu`, and `memory` are null pending dedicated data sources. |
 | `/api/system/logs` | JSON page with timestamped string `lines`, a string `cursor`, `truncated`, `context_limited`, and `status`. |
 | `/api/system/logs?…&follow=1` | One bounded Server-Sent Events window. Its `end` event contains the JSON page. The dashboard reconnects automatically. |
-| `/api/system/terminal` | `{configured, url}`. The operator supplies a separately authenticated HTTPS ttyd URL on another hostname. |
+| `/api/system/terminal` | `{configured, url}`. The operator supplies the separately authenticated HTTPS origin of the [container terminal](../deploy/terminal/README.md) on another hostname. The URL must carry no credentials, query or fragment. |
 
 The logs endpoint requires `source=container:<name>`. It resolves the exact name against a fresh inventory and requests logs by immutable container ID. `since` accepts Unix seconds and the dashboard presets `15m`, `1h`, `24h`, and `7d`. The default lookback is one hour and the ceiling is seven days. The optional cursor resumes within that range. An expired cursor is clamped and marks the result truncated. `until` applies to snapshots and defaults to the current time. Search supports up to 256 characters and runs only on redacted text.
 
@@ -82,6 +82,12 @@ location ^~ /api/system/ {
 }
 
 # In a server with root set to the built dashboard:
+location = /containers {
+    try_files /index.html =404;
+}
+location ^~ /containers/ {
+    try_files /index.html =404;
+}
 location = /system {
     try_files /index.html =404;
 }

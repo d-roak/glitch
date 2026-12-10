@@ -3,7 +3,8 @@
 import ast
 from pathlib import Path, PurePosixPath
 
-RUST_MARKERS = ("PRIVATE_KEY", "wallet.json", "state/", "HYPERLIQUID_", "POLYMARKET_")
+EVM_KEY_PREFIX = "GLITCH_EVM_KEY_"
+RUST_MARKERS = ("PRIVATE_KEY", "wallet.json", "state/", "HYPERLIQUID_", "POLYMARKET_", EVM_KEY_PREFIX)
 
 
 def scan_rust(root: Path, allowed: dict[str, list[str]]) -> list[str]:
@@ -15,6 +16,8 @@ def scan_rust(root: Path, allowed: dict[str, list[str]]) -> list[str]:
             or (path.parts[1] != "glitch-cli" and not path.parts[1].startswith("glitch-exec-"))
             or ".." in path.parts
             or path.suffix != ".rs"
+            or (EVM_KEY_PREFIX in markers and path.parts[1] != "glitch-exec-evm")
+            or (path.parts[1] == "glitch-exec-evm" and {"HYPERLIQUID_", "POLYMARKET_"}.intersection(markers))
             or not markers
             or any(marker not in RUST_MARKERS for marker in markers)
         ):

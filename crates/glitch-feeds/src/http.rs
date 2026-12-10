@@ -12,14 +12,15 @@ use serde_json::{Value, json};
 
 use crate::{
     Period, Queue, Registry, Result, coinbase,
-    coverage::{ArchiveCoverage, Buckets, Feed, FetcherName, valid_id},
+    coverage::{ArchiveCoverage, AssetClass, Buckets, Feed, FetcherName, valid_id},
     freshness::{FetchedWindow, Freshness, calculate, history},
     queue::{Cancel, Job, Noop},
-    user_feeds::{self, Create, Edit, Mutation},
+    user_feeds::{self, Create, CreateRequest, Edit, Mutation},
 };
 
 const HEADER_LIMIT: usize = 8192;
 const BODY_LIMIT: usize = 1024;
+const FEED_DEFINITION_BODY_LIMIT: usize = 16 * BODY_LIMIT;
 const RESEARCH_BODY_LIMIT: usize = 64 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(2);
 
@@ -29,6 +30,9 @@ pub(crate) struct Api {
     pub queue: Queue,
     pub min_free_bytes: u64,
     pub mock: bool,
+    pub news: Option<crate::news::LiveNews>,
+    pub markets: Option<crate::markets::MarketData>,
+    pub live_sources: Option<crate::markets::recordings::Sources>,
 }
 
 pub(crate) type Response = (u16, Value);
@@ -54,6 +58,12 @@ struct FollowRequest {
 struct BackfillRequest {
     dataset_id: String,
     period: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DatasetLabel {
+    label: String,
 }
 
 struct Header<'a> {
@@ -101,7 +111,11 @@ impl<'a> Header<'a> {
             None => 0,
         };
         let path = target.split_once('?').map_or(target, |(path, _)| path);
-        let limit = if research_path(path) {
+        let limit = if (method == "POST" && matches!(target, "/api/feeds" | "/api/connectors/test"))
+            || (method == "PATCH" && target.strip_prefix("/api/feeds/").is_some_and(valid_id))
+        {
+            FEED_DEFINITION_BODY_LIMIT
+        } else if research_path(path) {
             RESEARCH_BODY_LIMIT
         } else {
             BODY_LIMIT
@@ -122,11 +136,17 @@ impl<'a> Header<'a> {
 struct Access {
     direct_host: Option<String>,
     proxy_hosts: Vec<String>,
+    proxy_token: Option<String>,
 }
 
 impl Access {
-    fn new(addr: std::net::SocketAddr, proxy_hosts: &[String]) -> Self {
+    fn new(
+        addr: std::net::SocketAddr,
+        proxy_hosts: &[String],
+        proxy_token: Option<String>,
+    ) -> Self {
         Self {
+            proxy_token,
             direct_host: (!addr.ip().is_unspecified()).then(|| glitch_web::http_authority(addr)),
             proxy_hosts: proxy_hosts
                 .iter()
@@ -136,6 +156,13 @@ impl Access {
     }
 
     fn authorizes(&self, header: &Header<'_>) -> bool {
+        if let Some(expected) = &self.proxy_token
+            && !header
+                .header("x-glitch-proxy-token")
+                .is_some_and(|token| glitch_web::proxy_token_matches(expected, token))
+        {
+            return false;
+        }
         let Some(host) = header.header("host") else {
             return false;
         };
@@ -166,11 +193,12 @@ impl Api {
                 let access = Access {
                     direct_host: Some(host.into()),
                     proxy_hosts: Vec::new(),
+                    proxy_token: None,
                 };
                 if access.authorizes(&header) {
                     self.route(&header, body)
                 } else {
-                    error(403, "invalid Host or Origin")
+                    error(403, "request not authorized")
                 }
             },
         )
@@ -186,11 +214,89 @@ impl Api {
         (code, response)
     }
 
+    fn company_news(&self, id: &str) -> Value {
+        // Use the same read-only interface as the Markets News page. Older builds
+        // without the News slice return an unavailable section.
+        let target = format!("/api/news?company={id}");
+        let (status, news) = self.route_inner(
+            &Header {
+                method: "GET",
+                target: &target,
+                fields: BTreeMap::new(),
+                length: 0,
+            },
+            &[],
+        );
+        if status != 200 {
+            return Value::Null;
+        }
+        let items: Vec<_> = news
+            .get("items")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .take(5)
+            .collect();
+        json!(items)
+    }
+
     fn route_inner(&self, header: &Header<'_>, body: &[u8]) -> Response {
         if body.len() != header.length {
             return error(400, "invalid body length");
         }
         let (path, query) = header.target.split_once('?').unwrap_or((header.target, ""));
+        if path == "/api/companies" || path.starts_with("/api/companies/") {
+            if header.method != "GET" || !body.is_empty() {
+                return error(405, "company routes are read-only");
+            }
+            return crate::companies::route(self.mock, path, query, |id| self.company_news(id));
+        }
+        if path == "/api/news" || path.starts_with("/api/news/") {
+            if header.method != "GET" || !body.is_empty() {
+                return error(405, "news routes are read-only");
+            }
+            return internal(
+                now_ms()
+                    .map(|now| crate::news::route(self.mock, self.news.as_ref(), path, query, now)),
+            );
+        }
+        if path == "/api/live/venues" {
+            if header.method != "GET" || !body.is_empty() {
+                return error(405, "live venue routes are read-only");
+            }
+            if !query.is_empty() {
+                return error(400, "unexpected live venue query");
+            }
+            return (
+                200,
+                json!({"venues": self.live_venues(), "mock": self.mock}),
+            );
+        }
+        if path == "/api/markets" || path.starts_with("/api/markets/") {
+            if header.method != "GET" || !body.is_empty() {
+                return error(405, "market routes are read-only");
+            }
+            if let Some(stream) = path.strip_prefix("/api/markets/recordings/") {
+                return match &self.live_sources {
+                    Some(sources) if !self.mock => internal(now_ms().and_then(|now| {
+                        crate::markets::recordings::replay(&self.root, sources, stream, query, now)
+                    })),
+                    _ => error(404, "market replay is unavailable"),
+                };
+            }
+            let response = match &self.markets {
+                Some(markets) => internal(now_ms().and_then(|now| markets.route(path, query, now))),
+                None if path == "/api/markets" && query.is_empty() => (
+                    200,
+                    json!({"markets": [], "mock": false, "status": "not_supported"}),
+                ),
+                None => error(404, "market data source is not enabled"),
+            };
+            if path == "/api/markets" && query.is_empty() && !self.mock {
+                return internal(crate::markets::with_rwa_archives(self, response));
+            }
+            return response;
+        }
         if research_path(path) {
             if matches!(header.method, "POST" | "PUT")
                 && !path.ends_with("/cancel")
@@ -206,6 +312,13 @@ impl Api {
                 body,
             ));
         }
+        if header.method == "GET" && header.target == "/api/connectors/evm/mock-quotes" {
+            return if self.mock {
+                crate::evm_quotes::mock_quotes()
+            } else {
+                error(404, "EVM quote fixture requires mock mode")
+            };
+        }
         let feed_path = path.strip_prefix("/api/feeds/");
         let dataset_path = path.strip_prefix("/api/datasets/");
         let result = match header.method {
@@ -213,30 +326,44 @@ impl Api {
                 if header.header("content-type") != Some("application/json") {
                     return error(415, "expected application/json");
                 }
-                let Ok(input) = serde_json::from_slice::<Create>(body) else {
-                    return error(400, "invalid connector parameters");
-                };
-                if !input.valid(self.mock) {
-                    return error(400, "invalid connector parameters");
-                }
                 if header.target == "/api/connectors/test" {
+                    let Ok(input) = serde_json::from_slice::<Create>(body) else {
+                        return error(400, "invalid connector parameters");
+                    };
+                    if !input.valid(self.mock) {
+                        return error(400, "invalid connector parameters");
+                    }
                     if !self.mock {
                         return error(409, "Test endpoint is available in mock mode");
                     }
                     return internal(input.sample().map(|rows| (200, json!({"rows": rows}))));
                 }
+                let Ok(request) = serde_json::from_slice::<CreateRequest>(body) else {
+                    return error(400, "invalid connector parameters");
+                };
+                let feeds = request.into_feeds();
                 self.queue
-                    .create_user_feed(&input)
+                    .create_user_feeds(&feeds, self.mock)
                     .map(|result| match result {
-                        Mutation::Applied => (201, json!({"created": true})),
-                        _ => error(409, "feed ID already used or registry capacity reached"),
+                        Some(Mutation::Applied) => (201, json!({"created": true})),
+                        Some(_) => error(409, "feed ID already used or registry capacity reached"),
+                        None => error(400, "expected 1 to 16 valid feed definitions"),
                     })
             }
             "PATCH"
                 if !header.target.contains('?')
                     && let Some(id) = feed_path.and_then(|tail| tail.strip_suffix("/follow")) =>
             {
-                let Some(feed) = self.registry.0.get(id) else {
+                let managed = match self.queue.user_feeds() {
+                    Ok(feeds) => feeds,
+                    Err(error) => return internal(Err(error)),
+                };
+                let Some(feed) = self.registry.0.get(id).or_else(|| {
+                    managed
+                        .iter()
+                        .find(|user| self.mock && user.enabled && user.feed.id == id)
+                        .map(|user| &user.feed)
+                }) else {
                     return error(404, "unknown scheduled feed");
                 };
                 if feed.keep_fresh.is_none() {
@@ -252,6 +379,12 @@ impl Api {
                     .set_following(id, input.following)
                     .map(|()| (200, json!({"following": input.following})))
             }
+            "PATCH" | "DELETE"
+                if !header.target.contains('?')
+                    && let Some(id) = dataset_path =>
+            {
+                self.change_dataset(header, id, body)
+            }
             "PATCH" | "DELETE" if feed_path.is_some() && !header.target.contains('?') => {
                 let Some(id) = feed_path.filter(|id| valid_id(id)) else {
                     return error(404, "unknown feed");
@@ -264,24 +397,34 @@ impl Api {
                         return error(415, "expected application/json");
                     }
                     let Ok(edit) = serde_json::from_slice::<Edit>(body) else {
-                        return error(400, "expected enabled as a boolean");
+                        return error(400, "invalid feed edit");
                     };
-                    match (edit.enabled, edit.endpoint) {
-                        (Some(enabled), None) => Some(enabled),
-                        (None, Some(endpoint))
-                            if self.mock && user_feeds::valid_endpoint(&endpoint) =>
+                    match (
+                        edit.enabled,
+                        edit.endpoint,
+                        edit.auth_ref.as_deref(),
+                        edit.rest_settings.as_ref(),
+                    ) {
+                        (Some(enabled), None, None, None) => Some(enabled),
+                        (None, Some(endpoint), auth_ref, settings)
+                            if self.mock
+                                && user_feeds::valid_endpoint(&endpoint)
+                                && auth_ref.is_none_or(user_feeds::valid_auth_ref)
+                                && settings.is_none_or(|settings| settings.valid(&endpoint)) =>
                         {
-                            return internal(self.queue.edit_mock_endpoint(id, &endpoint).map(
-                                |result| match result {
-                                    Mutation::Applied => (200, json!({"updated": true})),
-                                    _ => error(
-                                        409,
-                                        "only unsynced mock feed endpoints can be edited",
-                                    ),
-                                },
-                            ));
+                            return internal(
+                                self.queue.edit_mock_source(id, &endpoint, auth_ref, settings).map(
+                                    |result| match result {
+                                        Mutation::Applied => (200, json!({"updated": true})),
+                                        _ => error(
+                                            409,
+                                            "source edits require an unsynced mock feed with matching connector settings",
+                                        ),
+                                    },
+                                ),
+                            );
                         }
-                        _ => return error(400, "expected enabled or a valid mock endpoint"),
+                        _ => return error(400, "expected enabled or valid mock source settings"),
                     }
                 } else {
                     if !body.is_empty() {
@@ -368,6 +511,12 @@ impl Api {
                     if !period.available_at(now) {
                         return Ok(error(400, "sync period extends beyond today (UTC)"));
                     }
+                    if !feed.sync_allowed(period, now)? {
+                        return Ok(error(
+                            409,
+                            "funding requires a complete UTC calendar month within feed history",
+                        ));
+                    }
                     let buckets = feed.expected_at(period, now)?;
                     if feed.uses_daily_sync() && buckets.is_empty() {
                         return Ok(error(
@@ -400,10 +549,20 @@ impl Api {
                     }));
                 }
                 if header.target == "/api/jobs" {
+                    let managed = match self.queue.user_feeds() {
+                        Ok(feeds) => feeds,
+                        Err(error) => return internal(Err(error)),
+                    };
                     let schedules: Vec<_> = self
                         .registry
                         .0
                         .values()
+                        .chain(
+                            managed
+                                .iter()
+                                .filter(|user| self.mock && user.enabled)
+                                .map(|user| &user.feed),
+                        )
                         .filter_map(|feed| {
                             feed.keep_fresh.map(|schedule| {
                                 json!({
@@ -449,7 +608,7 @@ impl Api {
             .registry
             .0
             .values()
-            .filter(|feed| feed.keep_fresh.is_some())
+            .filter(|feed| feed.keep_fresh.is_some() || feed.asset_class == AssetClass::Rwa)
             .map(|feed| (feed, None))
             .chain(users.iter().map(|user| (&user.feed, Some(user.enabled))));
         let now = now_ms()?;
@@ -471,12 +630,19 @@ impl Api {
             if let Value::Object(metrics) = serde_json::to_value(freshness)? {
                 value.extend(metrics);
             }
-            if feed.keep_fresh.is_some() {
+            if feed.keep_fresh.is_some() && enabled != Some(false) {
                 value.insert("following".into(), json!(self.queue.following(&feed.id)?));
             }
             if id.is_some() {
+                let catalog = self.queue.dataset_catalog()?;
+                let archive_visible = !catalog.get(&feed.id).is_some_and(|entry| entry.hidden);
+                value.insert("archive_visible".into(), json!(archive_visible));
                 value.insert("history".into(), json!(history(now, &windows)));
                 let jobs: Vec<_> = jobs.iter().filter(|job| job.feed == feed.id).collect();
+                if self.mock && matches!(feed.fetcher, Some(FetcherName::RestCandles)) {
+                    let settings = feed.rest_settings.clone().unwrap_or_default();
+                    value.insert("rest_settings".into(), serde_json::to_value(settings)?);
+                }
                 value.insert("jobs".into(), json!(jobs));
                 return Ok((200, Value::Object(value)));
             }
@@ -489,6 +655,44 @@ impl Api {
         })
     }
 
+    fn change_dataset(&self, header: &Header<'_>, id: &str, body: &[u8]) -> Result<Response> {
+        if !valid_id(id)
+            || (!self.registry.0.contains_key(id)
+                && !self
+                    .queue
+                    .user_series(true)?
+                    .iter()
+                    .any(|user| user.feed.id == id))
+        {
+            return Ok(error(404, "unknown dataset"));
+        }
+        if header.method == "DELETE" {
+            if !body.is_empty() {
+                return Ok(error(400, "unexpected body"));
+            }
+            self.queue.hide_dataset(id)?;
+            return Ok((200, json!({"removed": true})));
+        }
+        if header.header("content-type") != Some("application/json") {
+            return Ok(error(415, "expected application/json"));
+        }
+        let Ok(input) = serde_json::from_slice::<DatasetLabel>(body) else {
+            return Ok(error(400, "expected a dataset label"));
+        };
+        let label = input.label.trim();
+        if label.is_empty() || label.chars().count() > 80 || label.chars().any(char::is_control) {
+            return Ok(error(
+                400,
+                "expected a label of 1 to 80 characters without control characters",
+            ));
+        }
+        Ok(if self.queue.label_dataset(id, label)? {
+            (200, json!({"label": label}))
+        } else {
+            error(404, "unknown dataset")
+        })
+    }
+
     fn coverage_response(
         &self,
         id: Option<&str>,
@@ -497,12 +701,18 @@ impl Api {
         archive: bool,
     ) -> Result<Response> {
         let users = self.queue.user_series(archive)?;
+        let catalog = if archive {
+            self.queue.dataset_catalog()?
+        } else {
+            BTreeMap::new()
+        };
         let entries = self
             .registry
             .0
             .values()
             .map(|feed| (feed, None))
-            .chain(users.iter().map(|user| (&user.feed, Some(user.enabled))));
+            .chain(users.iter().map(|user| (&user.feed, Some(user.enabled))))
+            .filter(|(feed, _)| !catalog.get(&feed.id).is_some_and(|entry| entry.hidden));
         let range_start = entries.clone().map(|(feed, _)| feed.start.as_str()).min();
         let jobs = self.queue.list()?;
         let now = now_ms()?;
@@ -511,7 +721,14 @@ impl Api {
         }
         if let Some(id) = id {
             let Some((feed, enabled)) = entries.into_iter().find(|(feed, _)| feed.id == id) else {
-                return Ok(error(404, "unknown feed"));
+                return Ok(error(
+                    404,
+                    if archive {
+                        "unknown dataset"
+                    } else {
+                        "unknown feed"
+                    },
+                ));
             };
             return self
                 .feed(feed, enabled, period, &jobs, true, now)
@@ -519,7 +736,13 @@ impl Api {
                     (
                         200,
                         if archive {
-                            dataset_row(row, &feed.id)
+                            dataset_row(
+                                row,
+                                &feed.id,
+                                catalog
+                                    .get(&feed.id)
+                                    .and_then(|entry| entry.label.as_deref()),
+                            )
                         } else {
                             row
                         },
@@ -531,7 +754,13 @@ impl Api {
             .map(|(feed, enabled)| {
                 let row = self.feed(feed, enabled, period, &jobs, false, now)?;
                 Ok(if archive {
-                    dataset_row(row, &feed.id)
+                    dataset_row(
+                        row,
+                        &feed.id,
+                        catalog
+                            .get(&feed.id)
+                            .and_then(|entry| entry.label.as_deref()),
+                    )
                 } else {
                     row
                 })
@@ -563,6 +792,12 @@ impl Api {
         Ok((200, Value::Object(response)))
     }
 
+    fn live_venues(&self) -> Value {
+        self.live_sources
+            .as_ref()
+            .map_or_else(|| json!([]), |sources| sources.health(self.mock))
+    }
+
     fn health(&self) -> Result<Value> {
         let now = now_ms()?;
         let period = Period::parse("1970-01")?;
@@ -584,7 +819,11 @@ impl Api {
             let freshness = self.freshness(feed, now, archive.as_ref(), &windows)?;
             feeds.extend(health_entry(&feed.id, &freshness));
         }
-        Ok(json!({"feeds": feeds}))
+        Ok(if !self.mock && self.live_sources.is_some() {
+            json!({"feeds": feeds, "live_venues": self.live_venues()})
+        } else {
+            json!({"feeds": feeds})
+        })
     }
 
     fn freshness(
@@ -657,16 +896,24 @@ impl Api {
             ("period".into(), json!(period_label)),
             ("status".into(), json!(state)),
             ("live_eligible".into(), json!(false)),
-            ("sync_period_allowed".into(), json!(period.sync_allowed())),
+            (
+                "sync_period_allowed".into(),
+                json!(feed.sync_allowed(period, now)?),
+            ),
         ]);
         if let Value::Object(metrics) = serde_json::to_value(freshness)? {
             value.extend(metrics);
         }
         let capabilities = feed.fetcher.map(|fetcher| match fetcher {
-            FetcherName::MockHyperliquid => crate::mock::capabilities(feed),
+            FetcherName::MockHyperliquid | FetcherName::MockHyperliquidFunding => {
+                crate::mock::capabilities(feed)
+            }
             FetcherName::Noop => Noop::capabilities(),
             FetcherName::CoinbaseCandles => coinbase::capabilities(feed),
-            FetcherName::BinanceKlines => crate::binance::capabilities(feed),
+            FetcherName::BinanceKlines
+            | FetcherName::BinanceUsdMKlines
+            | FetcherName::BinanceUsdMMarkPriceKlines
+            | FetcherName::BinanceUsdMFunding => crate::binance::capabilities(feed),
             FetcherName::UniswapV3 | FetcherName::RestCandles => {
                 crate::custom_candles::capabilities(feed)
             }
@@ -743,10 +990,11 @@ fn rate_limited<'a>(mut jobs: impl Iterator<Item = &'a Job>) -> bool {
         .is_some_and(|error| error == glitch_collect::Error::RateLimited.to_string())
 }
 
-fn dataset_row(mut row: Value, id: &str) -> Value {
+fn dataset_row(mut row: Value, id: &str, label: Option<&str>) -> Value {
     // Keep the existing archive series key so the runner can continue using feed_id.
     if let Value::Object(fields) = &mut row {
         fields.insert("dataset_id".into(), json!(id));
+        fields.insert("label".into(), json!(label));
     }
     row
 }
@@ -761,9 +1009,11 @@ fn ledger_coverage(
     let mut spans: Vec<_> = windows
         .iter()
         .filter(|window| {
-            window.last_candle_end_ms.is_some_and(|end| {
-                end > 0 || !matches!(feed.fetcher, Some(FetcherName::MockHyperliquid))
-            })
+            // Funding windows are validated archive spans without candle closes.
+            feed.monthly_sync()
+                || window.last_candle_end_ms.is_some_and(|end| {
+                    end > 0 || !feed.fetcher.is_some_and(FetcherName::is_mock_hyperliquid)
+                })
         })
         .map(|window| (window.start, window.end))
         .collect();
@@ -839,11 +1089,12 @@ pub(crate) fn serve(
     api: &Api,
     listener: TcpListener,
     proxy_hosts: &[String],
+    proxy_token: Option<String>,
     bundle: Option<&WebBundle>,
 ) -> Result<()> {
     let addr = listener.local_addr()?;
-    let access = Access::new(addr, proxy_hosts);
-    eprintln!("Glitch Feeds listening on {addr}");
+    let access = Access::new(addr, proxy_hosts, proxy_token);
+    eprintln!("glitch Feeds listening on {addr}");
     for incoming in listener.incoming() {
         let mut stream = incoming?;
         if let Err(error) = handle(api, &mut stream, &access, bundle) {
@@ -932,16 +1183,26 @@ fn dispatch(
     body: &[u8],
     access: &Access,
     bundle: Option<&WebBundle>,
-    output: impl Write,
+    mut output: impl Write,
 ) -> io::Result<()> {
     if !access.authorizes(header) {
-        return reply(output, error(403, "invalid Host or Origin"));
+        return reply(output, error(403, "request not authorized"));
     }
     let path = header.target.split('?').next().unwrap_or_default();
     if header.method == "GET"
         && body.is_empty()
         && let Some(file) = bundle.and_then(|bundle| bundle.get(path))
     {
+        let clean = path.trim_end_matches('/');
+        if (clean == "/data/markets" || clean.starts_with("/data/markets/"))
+            && header.target.bytes().all(|byte| byte.is_ascii_graphic())
+        {
+            let destination = header.target.strip_prefix("/data").unwrap_or(header.target);
+            return write!(
+                output,
+                "HTTP/1.1 308 Permanent Redirect\r\nLocation: {destination}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            );
+        }
         return file.write_response(output);
     }
     reply(output, api.route(header, body))
@@ -977,6 +1238,166 @@ mod tests {
     use crate::freshness::Policy;
 
     #[test]
+    fn connector_definitions_share_the_bounded_request_size() {
+        let accepts = |route: &str, length| {
+            Header::parse(&format!("{route} HTTP/1.1\r\nContent-Length: {length}")).is_some()
+        };
+        for route in [
+            "POST /api/feeds",
+            "POST /api/connectors/test",
+            "PATCH /api/feeds/user-rest",
+        ] {
+            assert!(accepts(route, FEED_DEFINITION_BODY_LIMIT));
+            assert!(!accepts(route, FEED_DEFINITION_BODY_LIMIT + 1));
+        }
+        assert!(!accepts(
+            "PATCH /api/feeds/user-rest/follow",
+            BODY_LIMIT + 1
+        ));
+    }
+
+    #[test]
+    fn market_recordings_use_the_read_only_api_and_stay_out_of_mock_mode() -> Result<()> {
+        use crate::markets::recordings::{self, Sources};
+        let root = tempfile::tempdir()?;
+        let sources = Sources::load(None)?;
+        let now = now_ms()?;
+        let input = json!({
+            "received_ms": now,
+            "event": {"kind": "ticker", "price": "120.5"},
+        })
+        .to_string();
+        recordings::append(
+            root.path(),
+            &sources,
+            "hyperliquid",
+            "BTC",
+            now,
+            input.as_bytes(),
+        )?;
+        let mut api = Api {
+            registry: Registry::parse(include_str!("../../../config/data-feeds.toml"))?,
+            root: root.path().to_path_buf(),
+            queue: Queue::new(rusqlite::Connection::open_in_memory()?)?,
+            min_free_bytes: 0,
+            markets: None,
+            live_sources: Some(sources),
+            news: None,
+            mock: false,
+        };
+        let request = |api: &Api, method, path| {
+            api.respond(
+                &format!("{method} {path} HTTP/1.1\r\nHost: localhost\r\nOrigin: http://localhost"),
+                &[],
+                "localhost",
+            )
+        };
+        let path = "/api/markets/recordings/hyperliquid/BTC";
+        let (status, page) = request(&api, "GET", path);
+        assert_eq!(status, 200);
+        assert_eq!(page.pointer("/events/0/price"), Some(&json!("120.5")));
+        assert_eq!(request(&api, "POST", path).0, 405);
+        assert_eq!(request(&api, "POST", "/api/live/venues").0, 405);
+        let (status, venues) = request(&api, "GET", "/api/live/venues");
+        assert_eq!(status, 200);
+        assert_eq!(venues.get("mock"), Some(&json!(false)));
+        let binance = venues
+            .pointer("/venues/0")
+            .ok_or("missing Binance status")?;
+        assert_eq!(binance.get("venue"), Some(&json!("binance")));
+        assert_eq!(binance.get("state"), Some(&json!("disabled")));
+        assert_eq!(
+            binance.get("instruments"),
+            Some(&json!([
+                "BTCUSDC", "ETHUSDC", "SOLUSDC", "BTCUSDT", "ETHUSDT", "SOLUSDT"
+            ]))
+        );
+        assert_eq!(binance.get("requires_terms"), Some(&json!(true)));
+        assert_eq!(binance.get("retention_hours"), Some(&json!(24)));
+        assert_eq!(
+            binance.get("payload_bytes_per_stream"),
+            Some(&json!(8_388_608))
+        );
+        assert_eq!(request(&api, "POST", "/api/live/venues").0, 405);
+        assert_eq!(
+            request(&api, "GET", "/api/health").1.get("live_venues"),
+            venues.get("venues")
+        );
+        api.mock = true;
+        assert_eq!(
+            request(&api, "GET", "/api/live/venues").1.get("mock"),
+            Some(&json!(true))
+        );
+        assert_eq!(request(&api, "GET", path).0, 404);
+        assert!(
+            request(&api, "GET", "/api/health")
+                .1
+                .get("live_venues")
+                .is_none()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn rwa_registry_is_visible_without_live_market_sources() -> Result<()> {
+        let api = Api {
+            registry: Registry::parse(include_str!("../../../config/data-feeds.toml"))?,
+            root: PathBuf::new(),
+            queue: Queue::new(rusqlite::Connection::open_in_memory()?)?,
+            min_free_bytes: 0,
+            markets: None,
+            live_sources: None,
+            news: None,
+            mock: false,
+        };
+        let request = |target| {
+            api.respond(
+                &format!("GET {target} HTTP/1.1\r\nHost: localhost"),
+                &[],
+                "localhost",
+            )
+        };
+        let (status, feed) = request("/api/feeds/hl-xyz-gold-1h");
+        assert_eq!(status, 200);
+        assert_eq!(feed.get("archive_visible"), Some(&json!(true)));
+        assert_eq!(
+            feed.pointer("/feed/class").and_then(Value::as_str),
+            Some("rwa")
+        );
+        let (status, archive) = request("/api/datasets/hl-xyz-gold-1h?period=2026-03");
+        assert_eq!(status, 200);
+        assert_eq!(
+            archive.pointer("/feed/class").and_then(Value::as_str),
+            Some("rwa")
+        );
+        let (status, catalog) = request("/api/markets");
+        assert_eq!(status, 200);
+        let gold = catalog
+            .get("markets")
+            .and_then(Value::as_array)
+            .and_then(|rows| {
+                rows.iter()
+                    .find(|row| row.get("pair").and_then(Value::as_str) == Some("xyz-GOLD-USD"))
+            })
+            .ok_or("missing gold registry market")?;
+        assert_eq!(gold.get("class").and_then(Value::as_str), Some("rwa"));
+        assert_eq!(
+            gold.pointer("/venues/0/archives"),
+            Some(&json!(["hl-xyz-gold-1h", "hl-xyz-gold-5m"]))
+        );
+        assert_eq!(request("/api/markets/xyz-GOLD-USD/quotes").0, 404);
+        api.queue.hide_dataset("hl-xyz-gold-1h")?;
+        let (status, feed) = request("/api/feeds/hl-xyz-gold-1h");
+        assert_eq!(status, 200);
+        assert_eq!(feed.get("archive_visible"), Some(&json!(false)));
+        assert_eq!(
+            request("/api/datasets/hl-xyz-gold-1h?period=2026-03").0,
+            404
+        );
+        Ok(())
+    }
+
+    #[test]
     fn health_includes_only_affected_feeds_and_age() {
         let policy = Policy {
             interval: 1,
@@ -1010,10 +1431,141 @@ mod serving_tests {
     use std::fs;
 
     #[test]
+    fn captured_pool_routes_require_proxy_access_and_get() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let now = now_ms()? / 1000 * 1000;
+        fs::write(
+            root.path().join("market-replay.json"),
+            serde_json::to_vec(&json!({
+                "chain_id": 1,
+                "contract": "0xb4e16d0168e52d35cacd2c6185b44281ec28c9dc",
+                "snapshots": [{
+                    "block_number": 20,
+                    "block_hash": format!("0x{:064x}", 20),
+                    "block_timestamp_ms": now,
+                    "get_reserves_result": format!(
+                        "0x{:064x}{:064x}{:064x}", 2_500_000_000_000_u64, 10_u128.pow(21), 0
+                    ),
+                    "swap_logs": [{
+                        "log_index": 0,
+                        "data": format!("0x{:064x}{:064x}{:064x}{:064x}", 2_500_000_000_u64, 0, 0, 10_u128.pow(18)),
+                    }],
+                }],
+                "secondary": {
+                    "contract": "0x397ff1542f962076d0bfe58ea045ffa2d347aca0",
+                    "snapshots": [{
+                        "block_number": 20,
+                        "block_hash": format!("0x{:064x}", 20),
+                        "block_timestamp_ms": now,
+                        "get_reserves_result": format!(
+                            "0x{:064x}{:064x}{:064x}", 2_600_000_000_000_u64, 10_u128.pow(21), 0
+                        ),
+                    }],
+                },
+            }))?,
+        )?;
+        let api = Api {
+            registry: Registry::parse(include_str!("../../../config/data-feeds.toml"))?,
+            root: root.path().into(),
+            queue: Queue::new(rusqlite::Connection::open_in_memory()?)?,
+            min_free_bytes: 0,
+            markets: Some(crate::markets::MarketData::replay_only(root.path(), now)?),
+            live_sources: None,
+            news: None,
+            mock: false,
+        };
+        let token = "a".repeat(64);
+        let access = Access::new(
+            "0.0.0.0:8080".parse()?,
+            &["feeds.example.net".into()],
+            Some(token.clone()),
+        );
+        let send = |method, path, host, origin, suffix: &str| -> Result<String> {
+            let raw =
+                format!("{method} {path} HTTP/1.1\r\nHost: {host}\r\nOrigin: {origin}{suffix}");
+            let header = Header::parse(&raw).ok_or("invalid fixture")?;
+            let mut output = Vec::new();
+            dispatch(&api, &header, &[], &access, None, &mut output)?;
+            Ok(String::from_utf8(output)?)
+        };
+        let secondary_book = "/api/markets/ETH-USDC/venues/captured-pool-secondary/book";
+        let book = "/api/markets/ETH-USDC/venues/captured-pool/book";
+        let trades = "/api/markets/ETH-USDC/venues/captured-pool/trades";
+        let candles = "/api/markets/ETH-USDC/venues/captured-pool/candles?interval=5m";
+        let stats = "/api/markets/ETH-USDC/venues/captured-pool/stats";
+        let host = "feeds.example.net";
+        let origin = "https://feeds.example.net";
+        let authorized = format!("\r\nX-Glitch-Proxy-Token: {token}");
+        for (host, origin, suffix) in [
+            (host, origin, ""),
+            ("other.example.net", origin, authorized.as_str()),
+            (host, "https://other.example.net", authorized.as_str()),
+        ] {
+            for path in [book, secondary_book, trades, candles, stats] {
+                assert!(send("GET", path, host, origin, suffix)?.starts_with("HTTP/1.1 403"));
+            }
+        }
+        let catalog = send("GET", "/api/markets", host, origin, &authorized)?;
+        assert!(catalog.contains("captured-pool-secondary"));
+        let response = send("GET", secondary_book, host, origin, &authorized)?;
+        assert!(response.starts_with("HTTP/1.1 200"));
+        assert!(response.contains("0x397ff1542f962076d0bfe58ea045ffa2d347aca0"));
+        assert!(catalog.contains("xyz-GOLD-USD"));
+        let response = send("GET", book, host, origin, &authorized)?;
+        assert!(response.starts_with("HTTP/1.1 200"));
+        assert!(response.contains("constant_product"));
+        let response = send("GET", trades, host, origin, &authorized)?;
+        assert!(response.starts_with("HTTP/1.1 200"));
+        let (_, body) = response
+            .split_once("\r\n\r\n")
+            .ok_or("missing response body")?;
+        let body: serde_json::Value = serde_json::from_str(body)?;
+        assert_eq!(body.get("coverage"), Some(&json!("sampled_blocks")));
+        assert_eq!(
+            body.pointer("/trades/0/price"),
+            Some(&json!("2500.00000000"))
+        );
+        let response = send("GET", candles, host, origin, &authorized)?;
+        assert!(response.starts_with("HTTP/1.1 200"));
+        assert!(response.contains("not_supported"));
+        let response = send("GET", stats, host, origin, &authorized)?;
+        assert!(response.starts_with("HTTP/1.1 200"));
+        assert!(response.contains("not_supported"));
+        for path in [book, trades, candles, stats] {
+            assert!(send("POST", path, host, origin, &authorized)?.starts_with("HTTP/1.1 405"));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn wildcard_listener_requires_the_proxy_token_even_with_matching_host_and_origin() -> Result<()>
+    {
+        let token = "a".repeat(64);
+        let access = Access::new(
+            "0.0.0.0:8080".parse()?,
+            &["glitch.example".into()],
+            Some(token.clone()),
+        );
+        let request = "POST /api/strategies HTTP/1.1\r\nHost: glitch.example\r\nOrigin: https://glitch.example";
+        let accepts =
+            |request: &str| Header::parse(request).is_some_and(|header| access.authorizes(&header));
+        assert!(!accepts(request));
+        assert!(!accepts(&format!(
+            "{request}\r\nX-Glitch-Proxy-Token: {}",
+            "b".repeat(64)
+        )));
+        assert!(accepts(&format!(
+            "{request}\r\nX-Glitch-Proxy-Token: {token}"
+        )));
+        Ok(())
+    }
+
+    #[test]
     fn proxy_origins_must_match_the_request_host() -> Result<()> {
         let access = Access::new(
             "127.0.0.1:8080".parse()?,
             &["glitch.droak.sh".into(), "other.example".into()],
+            None,
         );
         let accepts = |method, host, origin: Option<&str>| {
             let origin = origin.map_or_else(String::new, |value| format!("\r\nOrigin: {value}"));
@@ -1053,9 +1605,12 @@ mod serving_tests {
             root: PathBuf::new(),
             queue: Queue::new(rusqlite::Connection::open_in_memory()?)?,
             min_free_bytes: 0,
+            markets: None,
+            live_sources: None,
+            news: None,
             mock: false,
         };
-        let access = Access::new("127.0.0.1:8080".parse()?, &["glitch.droak.sh".into()]);
+        let access = Access::new("127.0.0.1:8080".parse()?, &["glitch.droak.sh".into()], None);
         let body = br#"{"period":"2024-02"}"#;
         for (origin, status) in [
             ("http://glitch.droak.sh", "403 Forbidden"),
@@ -1071,6 +1626,40 @@ mod serving_tests {
             assert!(String::from_utf8(output)?.starts_with(&format!("HTTP/1.1 {status}")));
         }
         assert_eq!(api.queue.list()?.len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn companies_api_is_read_only_and_returns_server_side_fixtures() -> Result<()> {
+        let api = Api {
+            registry: Registry::parse(crate::tests::REGISTRY)?,
+            root: PathBuf::new(),
+            queue: Queue::new(rusqlite::Connection::open_in_memory()?)?,
+            min_free_bytes: 0,
+            markets: None,
+            live_sources: None,
+            news: None,
+            mock: true,
+        };
+        let request = |method, path| {
+            api.respond(
+                &format!("{method} {path} HTTP/1.1\r\nHost: localhost\r\nOrigin: http://localhost"),
+                &[],
+                "localhost",
+            )
+        };
+        let (status, list) = request("GET", "/api/companies?type=exchange&q=Example");
+        assert_eq!(status, 200);
+        assert_eq!(
+            list.pointer("/companies/0/id"),
+            Some(&json!("mock-exchange"))
+        );
+        let (status, detail) = request("GET", "/api/companies/mock-exchange");
+        assert_eq!(status, 200);
+        assert_eq!(detail.pointer("/company/class"), Some(&json!("crypto")));
+        assert!(detail.get("recent_news").is_some());
+        assert_eq!(request("GET", "/api/companies/unknown").0, 404);
+        assert_eq!(request("POST", "/api/companies/mock-exchange").0, 405);
         Ok(())
     }
 
@@ -1091,9 +1680,12 @@ mod serving_tests {
             root: root.path().into(),
             queue: Queue::new(rusqlite::Connection::open_in_memory()?)?,
             min_free_bytes: 0,
+            markets: None,
+            live_sources: None,
+            news: None,
             mock: false,
         };
-        let access = Access::new("127.0.0.1:8080".parse()?, &["glitch.droak.sh".into()]);
+        let access = Access::new("127.0.0.1:8080".parse()?, &["glitch.droak.sh".into()], None);
         let request = |target, host| -> Result<String> {
             let raw = format!("GET {target} HTTP/1.1\r\nHost: {host}");
             let header = Header::parse(&raw).ok_or("invalid fixture")?;
@@ -1124,20 +1716,52 @@ mod serving_tests {
             "/strategies/",
             "/strategies/1",
             "/strategies/abc-123/",
+            "/strategies?view=backtests",
+            "/studies/",
+            "/run/1",
+            "/data/quality",
+            "/data/live-sources",
+            "/markets",
+            "/markets/news",
+            "/markets/companies",
+            "/markets/ETH-USDC",
+            "/markets/ETH-USDC/hyperliquid",
+            "/markets/ETH-USDC/captured-pool",
+            "/markets/ETH-USDC/captured-pool-secondary",
+            "/markets/companies/mock-exchange",
+            "/containers/glitch-feeds/logs",
+            "/containers/glitch-feeds/terminal",
         ] {
             let strategy = request(target, "glitch.droak.sh")?;
             assert!(strategy.starts_with("HTTP/1.1 200"), "{target}");
             assert!(strategy.contains("script-src 'self'"));
             assert!(strategy.ends_with("\r\n\r\ndashboard"));
         }
+        for (old, destination) in [
+            ("/data/markets", "/markets"),
+            (
+                "/data/markets/ETH-USDC?window=5m",
+                "/markets/ETH-USDC?window=5m",
+            ),
+            (
+                "/data/markets/ETH-USDC/hyperliquid",
+                "/markets/ETH-USDC/hyperliquid",
+            ),
+        ] {
+            let response = request(old, "glitch.droak.sh")?;
+            assert!(response.starts_with("HTTP/1.1 308"));
+            assert!(response.contains(&format!("Location: {destination}\r\n")));
+        }
         let asset = request("/assets/app-B4A1Cd23.js", "glitch.droak.sh")?;
         assert!(asset.contains("Content-Type: text/javascript"));
         assert!(asset.ends_with("export {};"));
         for target in [
             "/api/unknown",
+            "/markets/companies/%2e%2e",
+            "/markets/companies/mock-exchange/extra",
             "/strategies/1/edit",
             "/strategies/%2e%2e",
-            "/studies/",
+            "/studies/unknown",
             "/assets/../index.html",
             "/feeds/%2e%2e",
             "/archive/%2e%2e",

@@ -1,0 +1,116 @@
+services:
+  feeds:
+    build:
+      context: .
+      dockerfile: deploy/feeds.Dockerfile
+      additional_contexts:
+        web: ${GLITCH_WEB_DIR:-../glitch-web}
+      target: feeds
+    environment:
+      GLITCH_FEEDS_MODE: ${GLITCH_FEEDS_MODE:-mock}
+      GLITCH_MARKET_COINBASE_TAKER_BPS: ${GLITCH_MARKET_COINBASE_TAKER_BPS:-}
+      GLITCH_MARKET_REPLAY_FILE: ${GLITCH_MARKET_REPLAY_FILE:-}
+      GLITCH_MARKET_REPLAY_RELOAD: ${GLITCH_MARKET_REPLAY_RELOAD:-false}
+      GLITCH_MARKET_SPOT_PAIRS: ${GLITCH_MARKET_SPOT_PAIRS-BTC-USD}
+      GLITCH_MARKET_MOCK_TAKER_BPS: ${GLITCH_MARKET_MOCK_TAKER_BPS:-4.5,10,60}
+      GLITCH_FEEDS_HOST: ${GLITCH_FEEDS_HOST:-glitch.test}
+    secrets:
+      - feeds-proxy-token
+    read_only: true
+    init: true
+    user: "10001:10001"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    cpus: 2
+    mem_limit: 1g
+    pids_limit: 128
+    volumes:
+      - feeds-data:/var/lib/glitch
+      - strategy-socket:/run/glitch-runner
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=16m,mode=1777
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          token=$$(cat /run/secrets/feeds-proxy-token) &&
+          printf 'X-Glitch-Proxy-Token: %s\n' "$$token" |
+          curl -fsS --noproxy '*' --max-time 5 -H "Host: $$GLITCH_FEEDS_HOST"
+          -H @- http://127.0.0.1:8080/api/health >/dev/null
+      interval: 10s
+      timeout: 6s
+      retries: 6
+      start_period: 30s
+    restart: unless-stopped
+
+  lab:
+    profiles: [lab]
+    build:
+      context: .
+      dockerfile: deploy/feeds.Dockerfile
+      additional_contexts:
+        web: ${GLITCH_WEB_DIR:-../glitch-web}
+      target: lab
+    environment:
+      GLITCH_LAB_MODE: ${GLITCH_LAB_MODE:-mock}
+      GLITCH_LAB_HOST: ${GLITCH_LAB_HOST:-lab.test}
+    secrets:
+      - lab-proxy-token
+    read_only: true
+    init: true
+    user: "10001:10001"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    cpus: 1
+    mem_limit: 512m
+    pids_limit: 64
+    volumes:
+      - lab-data:/var/lib/glitch-lab:ro
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          token=$$(cat /run/secrets/lab-proxy-token) &&
+          printf 'X-Glitch-Proxy-Token: %s\n' "$$token" |
+          curl -fsS --noproxy '*' --max-time 5 -H "Host: $$GLITCH_LAB_HOST"
+          -H @- http://127.0.0.1:8080/api/lab/studies >/dev/null
+      interval: 10s
+      timeout: 6s
+      retries: 6
+      start_period: 30s
+    restart: unless-stopped
+
+  strategy-runner:
+    build:
+      context: .
+      dockerfile: deploy/strategy-runner.Dockerfile
+    network_mode: none
+    ipc: none
+    cgroup: private
+    init: false
+    read_only: true
+    user: "10001:10001"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    cpus: 1
+    mem_limit: 128m
+    memswap_limit: 128m
+    pids_limit: 16
+    tmpfs:
+      - /dev/mqueue:ro,noexec,nosuid,nodev,size=4k,mode=0555
+    volumes:
+      - strategy-socket:/run/glitch-runner:ro
+    logging:
+      driver: none
+    restart: unless-stopped
+
+volumes:
+  strategy-socket:
+  feeds-data:
+  lab-data:
+
+secrets:
+  feeds-proxy-token:
+    file: ${GLITCH_FEEDS_PROXY_TOKEN_FILE:?set GLITCH_FEEDS_PROXY_TOKEN_FILE to the proxy token file}
+  lab-proxy-token:
+    file: ${GLITCH_LAB_PROXY_TOKEN_FILE:-/dev/null}

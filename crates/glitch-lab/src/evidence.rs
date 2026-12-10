@@ -1,10 +1,14 @@
 //! Evidence records for offline research.
 
+mod classification;
+pub mod dashboard;
 mod ideas;
 mod inspection;
 mod sharpe;
 pub(crate) mod trials;
 
+pub use classification::{Badge, DatasetEvidence, Evidence, RunEvidence, classify};
+pub(crate) use classification::{archive_unverified, unverified};
 pub use ideas::Idea;
 pub use inspection::{Access, InspectionLedger, Window};
 pub use trials::{TrialLedger, TrialOutcome};
@@ -50,46 +54,4 @@ pub enum EvidenceError {
         "expected a nonempty contiguous return series and exact round-trippable net return decimals at or above -1"
     )]
     InvalidDailyReturns,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
-#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
-pub enum Badge {
-    Stale,
-    Exploratory,
-    Prospective,
-    Synthetic,
-}
-
-/// Supply a holdout start only for a successful, ledgered holdout access.
-/// Times are milliseconds since the Unix epoch.
-pub fn badge(
-    recorded_code_hash: &str,
-    current_code_hash: &str,
-    synthetic: bool,
-    holdout_start_ms: Option<u64>,
-    frozen_at_ms: u64,
-) -> (Badge, &'static str) {
-    if recorded_code_hash.is_empty() || recorded_code_hash != current_code_hash {
-        return (
-            Badge::Stale,
-            "recorded code identity is missing or differs from current code",
-        );
-    }
-    if synthetic {
-        return (
-            Badge::Synthetic,
-            "synthetic inputs establish diagnostics only",
-        );
-    }
-    if holdout_start_ms.is_some_and(|start| start > frozen_at_ms) {
-        return (
-            Badge::Prospective,
-            "sealed holdout begins after declaration freeze",
-        );
-    }
-    (
-        Badge::Exploratory,
-        "no sealed holdout beginning after freeze",
-    )
 }

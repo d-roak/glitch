@@ -1,6 +1,7 @@
 //! Versioned, local-only Polymarket research archives.
 pub mod cost_ledger;
 pub mod fill_ledger;
+pub mod pit;
 mod records;
 
 use glitch_canon::{DecimalString, Strict, sha256_hex};
@@ -21,6 +22,7 @@ pub enum Error {
     Json(serde_json::Error),
     Market(glitch_polymarket::Error),
     Invalid(&'static str),
+    Unavailable(&'static str),
     Integrity(&'static str),
 }
 
@@ -30,6 +32,7 @@ impl std::fmt::Display for Error {
             Self::Io(error) => write!(formatter, "archive I/O: {error}"),
             Self::Json(error) => write!(formatter, "archive JSON: {error}"),
             Self::Market(error) => write!(formatter, "archive market: {error}"),
+            Self::Unavailable(reason) => write!(formatter, "unavailable: {reason}"),
             Self::Invalid(reason) => write!(formatter, "invalid archive: {reason}"),
             Self::Integrity(file) => write!(formatter, "{file} byte count or SHA-256 mismatch"),
         }

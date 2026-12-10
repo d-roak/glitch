@@ -275,3 +275,25 @@ fn rejects_missing_capture_metadata_and_unknown_options() -> Result<(), Box<dyn 
     }
     Ok(())
 }
+
+#[test]
+fn replay_rejects_replacing_the_opening_after_restart() -> Result<(), Box<dyn std::error::Error>> {
+    let dir = tempfile::tempdir()?;
+    let record = replay_record("1060", 86_580_050);
+    let first = replay(&dir, record.clone())?;
+    assert_eq!(
+        first.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&first.stderr)
+    );
+    let mut replacement = record;
+    let opening = replacement
+        .pointer_mut("/snapshot/baseline/opening_equity")
+        .ok_or("missing opening")?;
+    *opening = serde_json::json!("1001");
+    let second = replay(&dir, replacement)?;
+    assert_eq!(second.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&second.stderr).contains("immutable daily opening"));
+    Ok(())
+}

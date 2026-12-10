@@ -1,0 +1,307 @@
+# Curated crypto profiles. Dates record manual source review in UTC.
+# For an unknown value, the source is the document reviewed without establishing the fact.
+
+[[companies]]
+id = "coinbase"
+class = "crypto"
+name = { value = "Coinbase", source = "https://www.coinbase.com/about", checked = "2026-12-09" }
+type = { value = "exchange", source = "https://www.coinbase.com/about", checked = "2026-12-09" }
+jurisdiction = { value = "Texas, United States", source = "https://www.sec.gov/Archives/edgar/data/1679788/000167978826000015/coin-20251231.htm", checked = "2026-12-09" }
+website = { value = "https://www.coinbase.com/about", source = "https://www.coinbase.com/about", checked = "2026-12-09" }
+tokens = []
+aliases = [{ value = "Coinbase Global, Inc.", source = "https://www.sec.gov/Archives/edgar/data/1679788/000167978826000015/coin-20251231.htm", checked = "2026-12-09" }]
+equity_identifier = { value = "COIN", source = "https://www.coinbase.com/about", checked = "2026-12-09" }
+notes = { value = "Operates a spot crypto exchange.", source = "https://www.coinbase.com/about", checked = "2026-12-09" }
+related_markets = [{ value = { pair = "BTC-USD", venue = "coinbase" }, source = "https://github.com/glitch-trading/glitch-core/blob/9a28b91de1d2c4cf5c914c474082e6648290a682/crates/glitch-feeds/src/markets.rs", checked = "2026-12-09" }]
+
+[[companies]]
+id = "binance"
+class = "crypto"
+name = { value = "Binance", source = "https://www.binance.com/en/about", checked = "2026-12-09" }
+type = { value = "exchange", source = "https://www.binance.com/en/about", checked = "2026-12-09" }
+jurisdiction = { value = "unknown", source = "https://www.binance.com/en/about", checked = "2026-12-09" }
+website = { value = "https://www.binance.com/en/about", source = "https://www.binance.com/en/about", checked = "2026-12-09" }
+tokens = [{ value = "BNB", source = "https://www.binance.com/en/research/projects/bnb", checked = "2026-12-09" }]
+aliases = []
+notes = { value = "Operates a digital asset exchange with spot markets.", source = "https://www.binance.com/en/about", checked = "2026-12-09" }
+related_markets = [{ value = { pair = "BTC-USD", venue = "binance" }, source = "https://github.com/glitch-trading/glitch-core/blob/9a28b91de1d2c4cf5c914c474082e6648290a682/crates/glitch-feeds/src/markets.rs", checked = "2026-12-09" }]
+
+[[companies]]
+id = "hyperliquid"
+class = "crypto"
+name = { value = "Hyperliquid", source = "https://hyperliquid.gitbook.io/hyperliquid-docs", checked = "2026-12-09" }
+type = { value = "protocol_or_foundation", source = "https://hyperliquid.gitbook.io/hyperliquid-docs", checked = "2026-12-09" }
+jurisdiction = { value = "unknown", source = "https://hyperliquid.gitbook.io/hyperliquid-docs", checked = "2026-12-09" }
+website = { value = "https://app.hyperliquid.xyz/", source = "https://hyperliquid.gitbook.io/hyperliquid-docs", checked = "2026-12-09" }
+tokens = [{ value = "HYPE", source = "https://hyperliquid.gitbook.io/hyperliquid-docs/hypercore/staking", checked = "2026-12-09" }]
+aliases = []
+notes = { value = "HyperCore runs onchain order books for perpetual and spot markets.", source = "https://hyperliquid.gitbook.io/hyperliquid-docs", checked = "2026-12-09" }
+related_markets = [{ value = { pair = "BTC-USD", venue = "hyperliquid" }, source = "https://github.com/glitch-trading/glitch-core/blob/9a28b91de1d2c4cf5c914c474082e6648290a682/crates/glitch-feeds/src/markets.rs", checked = "2026-12-09" }]
+
+[[companies]]
+id = "uniswap"
+class = "crypto"
+name = { value = "Uniswap Protocol", source = "https://support.uniswap.org/hc/en-us/articles/8671701219853-What-is-the-Uniswap-protocol", checked = "2026-12-09" }
+type = { value = "protocol_or_foundation", source = "https://support.uniswap.org/hc/en-us/articles/8671701219853-What-is-the-Uniswap-protocol", checked = "2026-12-09" }
+jurisdiction = { value = "unknown", source = "https://support.uniswap.org/hc/en-us/articles/8671701219853-What-is-the-Uniswap-protocol", checked = "2026-12-09" }
+website = { value = "https://uniswap.org/", source = "https://support.uniswap.org/hc/en-us/articles/8671701219853-What-is-the-Uniswap-protocol", checked = "2026-12-09" }
+tokens = [{ value = "UNI", source = "https://support.uniswap.org/hc/en-us/articles/8671701219853-What-is-the-Uniswap-protocol", checked = "2026-12-09" }]
+aliases = []
+notes = { value = "Uses automated market makers for token swaps and liquidity provision.", source = "https://support.uniswap.org/hc/en-us/articles/8671701219853-What-is-the-Uniswap-protocol", checked = "2026-12-09" }
+related_markets = []
+
+[[companies]]
+id = "circle"
+class = "crypto"
+name = { value = "Circle", source = "https://www.circle.com/usdc", checked = "2026-12-09" }
+type = { value = "stablecoin_issuer", source = "https://www.circle.com/usdc", checked = "2026-12-09" }
+jurisdiction = { value = "unknown", source = "https://www.circle.com/usdc", checked = "2026-12-09" }
+website = { value = "https://www.circle.com/", source = "https://www.circle.com/usdc", checked = "2026-12-09" }
+tokens = [{ value = "USDC", source = "https://www.circle.com/usdc", checked = "2026-12-09" }]
+aliases = []
+notes = { value = "Issues the USDC stablecoin.", source = "https://www.circle.com/usdc", checked = "2026-12-09" }
+related_markets = []
+
+[[companies]]
+id = "tether"
+class = "crypto"
+name = { value = "Tether", source = "https://tether.to/en/", checked = "2026-12-09" }
+type = { value = "stablecoin_issuer", source = "https://tether.to/en/", checked = "2026-12-09" }
+jurisdiction = { value = "unknown", source = "https://tether.to/en/", checked = "2026-12-09" }
+website = { value = "https://tether.to/en/", source = "https://tether.to/en/", checked = "2026-12-09" }
+tokens = [{ value = "USD₮", source = "https://tether.to/en/", checked = "2026-12-09" }]
+aliases = []
+notes = { value = "Issues the USD₮ stablecoin across multiple blockchains.", source = "https://tether.to/en/", checked = "2026-12-09" }
+related_markets = []
+
+[[companies]]
+id = "kraken"
+class = "crypto"
+name = { value = "Kraken", source = "https://www.kraken.com/why-kraken", checked = "2026-12-09" }
+type = { value = "exchange", source = "https://www.kraken.com/why-kraken", checked = "2026-12-09" }
+jurisdiction = { value = "unknown", source = "https://www.kraken.com/why-kraken", checked = "2026-12-09" }
+website = { value = "https://www.kraken.com/why-kraken", source = "https://www.kraken.com/why-kraken", checked = "2026-12-09" }
+tokens = []
+aliases = []
+notes = { value = "Operates crypto spot and derivatives markets.", source = "https://www.kraken.com/why-kraken", checked = "2026-12-09" }
+related_markets = []
+
+[[companies]]
+id = "okx"
+class = "crypto"
+name = { value = "OKX", source = "https://www.okx.com/about", checked = "2026-12-09" }
+type = { value = "exchange", source = "https://www.okx.com/about", checked = "2026-12-09" }
+jurisdiction = { value = "unknown", source = "https://www.okx.com/about", checked = "2026-12-09" }
+website = { value = "https://www.okx.com/about", source = "https://www.okx.com/about", checked = "2026-12-09" }
+tokens = []
+aliases = []
+notes = { value = "Operates spot and derivatives crypto markets.", source = "https://www.okx.com/about", checked = "2026-12-09" }
+related_markets = []
+
+[[companies]]
+id = "bybit"
+class = "crypto"
+name = { value = "Bybit", source = "https://www.bybit.com/", checked = "2026-12-09" }
+type = { value = "exchange", source = "https://www.bybit.com/", checked = "2026-12-09" }
+jurisdiction = { value = "unknown", source = "https://www.bybit.com/", checked = "2026-12-09" }
+website = { value = "https://www.bybit.com/", source = "https://www.bybit.com/", checked = "2026-12-09" }
+tokens = []
+aliases = []
+notes = { value = "Operates crypto spot and derivatives markets.", source = "https://www.bybit.com/", checked = "2026-12-09" }
+related_markets = []
+
+[[companies]]
+id = "ethereum"
+class = "crypto"
+name = { value = "Ethereum", source = "https://ethereum.org/what-is-ether/", checked = "2026-12-09" }
+type = { value = "protocol_or_foundation", source = "https://ethereum.org/what-is-ether/", checked = "2026-12-09" }
+jurisdiction = { value = "unknown", source = "https://ethereum.org/what-is-ether/", checked = "2026-12-09" }
+website = { value = "https://ethereum.org/what-is-ether/", source = "https://ethereum.org/what-is-ether/", checked = "2026-12-09" }
+tokens = [{ value = "ETH", source = "https://ethereum.org/what-is-ether/", checked = "2026-12-09" }]
+aliases = [{ value = "Ether", source = "https://ethereum.org/what-is-ether/", checked = "2026-12-09" }]
+notes = { value = "ETH is the native asset used to pay Ethereum transaction fees.", source = "https://ethereum.org/what-is-ether/", checked = "2026-12-09" }
+related_markets = []
+
+[[companies]]
+id = "solana"
+class = "crypto"
+name = { value = "Solana", source = "https://solana.com/developers/docs/references/terminology", checked = "2026-12-09" }
+type = { value = "protocol_or_foundation", source = "https://solana.com/developers/docs/references/terminology", checked = "2026-12-09" }
+jurisdiction = { value = "unknown", source = "https://solana.com/developers/docs/references/terminology", checked = "2026-12-09" }
+website = { value = "https://solana.com/developers/docs/references/terminology", source = "https://solana.com/developers/docs/references/terminology", checked = "2026-12-09" }
+tokens = [{ value = "SOL", source = "https://solana.com/developers/docs/references/terminology", checked = "2026-12-09" }]
+aliases = []
+notes = { value = "SOL is the network’s native token.", source = "https://solana.com/developers/docs/references/terminology", checked = "2026-12-09" }
+related_markets = []
+
+[[companies]]
+id = "bitcoin"
+class = "crypto"
+name = { value = "Bitcoin", source = "https://bitcoin.org/en/", checked = "2026-12-09" }
+type = { value = "protocol_or_foundation", source = "https://bitcoin.org/en/", checked = "2026-12-09" }
+jurisdiction = { value = "unknown", source = "https://bitcoin.org/en/", checked = "2026-12-09" }
+website = { value = "https://bitcoin.org/en/", source = "https://bitcoin.org/en/", checked = "2026-12-09" }
+tokens = [{ value = "BTC", source = "https://bitcoin.org/en/vocabulary", checked = "2026-12-09" }]
+aliases = []
+notes = { value = "An open-source peer-to-peer payment network.", source = "https://bitcoin.org/en/", checked = "2026-12-09" }
+related_markets = []
+
+[[companies]]
+id = "chainlink"
+class = "crypto"
+name = { value = "Chainlink", source = "https://chain.link/", checked = "2026-12-09" }
+type = { value = "infrastructure", source = "https://chain.link/", checked = "2026-12-09" }
+jurisdiction = { value = "unknown", source = "https://chain.link/", checked = "2026-12-09" }
+website = { value = "https://chain.link/", source = "https://chain.link/", checked = "2026-12-09" }
+tokens = [{ value = "LINK", source = "https://chain.link/", checked = "2026-12-09" }]
+aliases = []
+notes = { value = "Provides oracle data and cross-chain infrastructure.", source = "https://chain.link/", checked = "2026-12-09" }
+related_markets = []
+
+[[companies]]
+id = "pyth"
+class = "crypto"
+name = { value = "Pyth Network", source = "https://docs.pyth.network/", checked = "2026-12-09" }
+type = { value = "infrastructure", source = "https://docs.pyth.network/", checked = "2026-12-09" }
+jurisdiction = { value = "unknown", source = "https://docs.pyth.network/", checked = "2026-12-09" }
+website = { value = "https://docs.pyth.network/", source = "https://docs.pyth.network/", checked = "2026-12-09" }
+tokens = []
+aliases = []
+notes = { value = "Provides price-feed infrastructure.", source = "https://docs.pyth.network/", checked = "2026-12-09" }
+related_markets = []
+
+[[companies]]
+id = "aave"
+class = "crypto"
+name = { value = "Aave", source = "https://aave.com/docs", checked = "2026-12-09" }
+type = { value = "protocol_or_foundation", source = "https://aave.com/docs", checked = "2026-12-09" }
+jurisdiction = { value = "unknown", source = "https://aave.com/docs", checked = "2026-12-09" }
+website = { value = "https://aave.com/docs", source = "https://aave.com/docs", checked = "2026-12-09" }
+tokens = []
+aliases = []
+notes = { value = "A protocol for supplying and borrowing crypto assets.", source = "https://aave.com/docs", checked = "2026-12-09" }
+related_markets = []
+
+[[companies]]
+id = "lido"
+class = "crypto"
+name = { value = "Lido", source = "https://docs.lido.fi/", checked = "2026-12-09" }
+type = { value = "protocol_or_foundation", source = "https://docs.lido.fi/", checked = "2026-12-09" }
+jurisdiction = { value = "unknown", source = "https://docs.lido.fi/", checked = "2026-12-09" }
+website = { value = "https://docs.lido.fi/", source = "https://docs.lido.fi/", checked = "2026-12-09" }
+tokens = [{ value = "stETH", source = "https://docs.lido.fi/", checked = "2026-12-09" }]
+aliases = []
+notes = { value = "A liquid staking protocol for Ethereum.", source = "https://docs.lido.fi/", checked = "2026-12-09" }
+related_markets = []
+
+[[companies]]
+id = "bitgo"
+class = "crypto"
+name = { value = "BitGo", source = "https://www.bitgo.com/", checked = "2026-12-09" }
+type = { value = "custodian", source = "https://www.bitgo.com/", checked = "2026-12-09" }
+jurisdiction = { value = "unknown", source = "https://www.bitgo.com/", checked = "2026-12-09" }
+website = { value = "https://www.bitgo.com/", source = "https://www.bitgo.com/", checked = "2026-12-09" }
+tokens = []
+aliases = []
+notes = { value = "Offers digital asset custody.", source = "https://www.bitgo.com/", checked = "2026-12-09" }
+related_markets = []
+
+[[companies]]
+id = "fireblocks"
+class = "crypto"
+name = { value = "Fireblocks", source = "https://www.fireblocks.com/", checked = "2026-12-09" }
+type = { value = "infrastructure", source = "https://www.fireblocks.com/", checked = "2026-12-09" }
+jurisdiction = { value = "unknown", source = "https://www.fireblocks.com/", checked = "2026-12-09" }
+website = { value = "https://www.fireblocks.com/", source = "https://www.fireblocks.com/", checked = "2026-12-09" }
+tokens = []
+aliases = []
+notes = { value = "Provides digital asset wallet and payments infrastructure.", source = "https://www.fireblocks.com/", checked = "2026-12-09" }
+related_markets = []
+
+[[companies]]
+id = "wintermute"
+class = "crypto"
+name = { value = "Wintermute", source = "https://www.wintermute.com/", checked = "2026-12-09" }
+type = { value = "market_maker", source = "https://www.wintermute.com/", checked = "2026-12-09" }
+jurisdiction = { value = "unknown", source = "https://www.wintermute.com/", checked = "2026-12-09" }
+website = { value = "https://www.wintermute.com/", source = "https://www.wintermute.com/", checked = "2026-12-09" }
+tokens = []
+aliases = []
+notes = { value = "Provides market making for digital assets.", source = "https://www.wintermute.com/", checked = "2026-12-09" }
+related_markets = []
+
+[[companies]]
+id = "gsr"
+class = "crypto"
+name = { value = "GSR", source = "https://www.gsr.io/", checked = "2026-12-09" }
+type = { value = "market_maker", source = "https://www.gsr.io/", checked = "2026-12-09" }
+jurisdiction = { value = "unknown", source = "https://www.gsr.io/", checked = "2026-12-09" }
+website = { value = "https://www.gsr.io/", source = "https://www.gsr.io/", checked = "2026-12-09" }
+tokens = []
+aliases = []
+notes = { value = "Provides digital asset market making and liquidity services.", source = "https://www.gsr.io/", checked = "2026-12-09" }
+related_markets = []
+
+[[companies]]
+id = "strategy"
+class = "crypto"
+name = { value = "Strategy", source = "https://www.strategy.com/press/strategy-announces-digital-credit-capital-framework_06-29-2026", checked = "2026-12-09" }
+type = { value = "fund_or_treasury_company", source = "https://www.strategy.com/press/strategy-announces-digital-credit-capital-framework_06-29-2026", checked = "2026-12-09" }
+jurisdiction = { value = "unknown", source = "https://www.strategy.com/press/strategy-announces-digital-credit-capital-framework_06-29-2026", checked = "2026-12-09" }
+website = { value = "https://www.strategy.com/", source = "https://www.strategy.com/press/strategy-announces-digital-credit-capital-framework_06-29-2026", checked = "2026-12-09" }
+tokens = []
+aliases = []
+equity_identifier = { value = "MSTR", source = "https://www.strategy.com/press/strategy-announces-digital-credit-capital-framework_06-29-2026", checked = "2026-12-09" }
+notes = { value = "Holds bitcoin as a treasury reserve asset.", source = "https://www.strategy.com/press/strategy-announces-digital-credit-capital-framework_06-29-2026", checked = "2026-12-09" }
+related_markets = []
+
+[[companies]]
+id = "mara"
+class = "crypto"
+name = { value = "MARA Holdings", source = "https://ir.mara.com/sec-filings/all-sec-filings/content/0001507605-26-000028/mara-20260930.htm", checked = "2026-12-09" }
+type = { value = "miner", source = "https://ir.mara.com/sec-filings/all-sec-filings/content/0001507605-26-000028/mara-20260930.htm", checked = "2026-12-09" }
+jurisdiction = { value = "unknown", source = "https://ir.mara.com/sec-filings/all-sec-filings/content/0001507605-26-000028/mara-20260930.htm", checked = "2026-12-09" }
+website = { value = "https://www.mara.com/", source = "https://ir.mara.com/sec-filings/all-sec-filings/content/0001507605-26-000028/mara-20260930.htm", checked = "2026-12-09" }
+tokens = []
+aliases = []
+equity_identifier = { value = "MARA", source = "https://ir.mara.com/sec-filings/all-sec-filings/content/0001507605-26-000028/mara-20260930.htm", checked = "2026-12-09" }
+notes = { value = "Operates Bitcoin mining infrastructure.", source = "https://ir.mara.com/sec-filings/all-sec-filings/content/0001507605-26-000028/mara-20260930.htm", checked = "2026-12-09" }
+related_markets = []
+
+[[companies]]
+id = "riot-platforms"
+class = "crypto"
+name = { value = "Riot Platforms", source = "https://www.riotplatforms.com/", checked = "2026-12-09" }
+type = { value = "miner", source = "https://www.riotplatforms.com/", checked = "2026-12-09" }
+jurisdiction = { value = "unknown", source = "https://www.riotplatforms.com/", checked = "2026-12-09" }
+website = { value = "https://www.riotplatforms.com/", source = "https://www.riotplatforms.com/", checked = "2026-12-09" }
+tokens = []
+aliases = []
+equity_identifier = { value = "RIOT", source = "https://www.riotplatforms.com/", checked = "2026-12-09" }
+notes = { value = "Operates Bitcoin mining and data center infrastructure.", source = "https://www.riotplatforms.com/", checked = "2026-12-09" }
+related_markets = []
+
+[[companies]]
+id = "cleanspark"
+class = "crypto"
+name = { value = "CleanSpark", source = "https://investors.cleanspark.com/news/news-details/2026/CleanSpark-Releases-August-2026-Operational-Update/default.aspx", checked = "2026-12-09" }
+type = { value = "miner", source = "https://investors.cleanspark.com/news/news-details/2026/CleanSpark-Releases-August-2026-Operational-Update/default.aspx", checked = "2026-12-09" }
+jurisdiction = { value = "unknown", source = "https://investors.cleanspark.com/news/news-details/2026/CleanSpark-Releases-August-2026-Operational-Update/default.aspx", checked = "2026-12-09" }
+website = { value = "https://www.cleanspark.com/", source = "https://investors.cleanspark.com/news/news-details/2026/CleanSpark-Releases-August-2026-Operational-Update/default.aspx", checked = "2026-12-09" }
+tokens = []
+aliases = []
+equity_identifier = { value = "CLSK", source = "https://investors.cleanspark.com/news/news-details/2026/CleanSpark-Releases-August-2026-Operational-Update/default.aspx", checked = "2026-12-09" }
+notes = { value = "Operates Bitcoin mining infrastructure.", source = "https://investors.cleanspark.com/news/news-details/2026/CleanSpark-Releases-August-2026-Operational-Update/default.aspx", checked = "2026-12-09" }
+related_markets = []
+
+[[companies]]
+id = "polymarket"
+class = "crypto"
+name = { value = "Polymarket", source = "https://docs.polymarket.com/", checked = "2026-12-09" }
+type = { value = "exchange", source = "https://docs.polymarket.com/", checked = "2026-12-09" }
+jurisdiction = { value = "unknown", source = "https://docs.polymarket.com/", checked = "2026-12-09" }
+website = { value = "https://docs.polymarket.com/", source = "https://docs.polymarket.com/", checked = "2026-12-09" }
+tokens = []
+aliases = []
+notes = { value = "Provides prediction markets, including markets about crypto.", source = "https://docs.polymarket.com/", checked = "2026-12-09" }
+related_markets = []

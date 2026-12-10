@@ -1,0 +1,10 @@
+**
+!Dockerfile
+!package.json
+!package-lock.json
+!broker.mjs
+!docker.mjs
+!Caddyfile
+!index.html
+!terminal.js
+!terminal.css

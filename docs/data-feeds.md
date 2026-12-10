@@ -1,7 +1,14 @@
 # Data feeds backend
 
 `glitch-feeds` serves archive coverage and sync job history for local paper and
-offline research. Coinbase Exchange candles can be synced through the queue.
+offline research. glitch is crypto-first and includes RWA market data and research
+on crypto venues. News and Companies cover crypto only. Registry entries default
+to `class = "crypto"`. Set `class = "rwa"` for tokenized or synthetic real-world
+assets, such as Hyperliquid xyz commodities, equities, and indices. Feed and
+archive APIs expose the class on the feed object. Backtest archive entries expose
+it alongside their coverage ranges. The dashboard starts with all asset classes.
+
+Coinbase Exchange candles can be synced through the queue.
 `noop` exercises the queue in test registries. Every feed response sets
 `live_eligible=false`.
 
@@ -15,7 +22,8 @@ The service defaults to `127.0.0.1:8080`. Use a numeric loopback or Tailscale
 socket address. Tailscale ranges are `100.64.0.0/10` and `fd7a:115c:a1e0::/48`.
 Optional positional arguments after the bind address set the worker count
 (1–16, default 2) and the minimum free archive bytes (default 1 GiB). The
-explicit `--allow-wildcard` switch permits `0.0.0.0` with at least one
+explicit `--allow-wildcard` switch requires a `--proxy-token-file` and permits
+`0.0.0.0` with at least one
 `--allowed-host`. Use it only with network isolation that limits ingress to
 the tailnet. Host and Origin checks do not authenticate clients. A registry
 with real fetchers requires the service to run at niceness 10 or higher.
@@ -26,6 +34,9 @@ seconds. Queued and running jobs share a unique feed/period key. Only one job
 per feed runs at a time. A repeat sync
 after termination can create a new job. If a queued declaration becomes
 unavailable, the worker cancels that job.
+
+The [market data API](market-data-api.md) serves the mock venue catalog, books,
+trades, candles, stats, size quotes and cumulative depth from the same server.
 
 ## Registry and coverage
 
@@ -40,7 +51,7 @@ the two UTC days. Omit sessions for 24-hour coverage. DST and holiday calendars
 require a future calendar adapter.
 
 A static base feed needs `archive` (relative to the operator-supplied archive root)
-and `format`. Use `hyperliquid_candles` for Glitch's legacy v1 mainnet candle
+and `format`. Use `hyperliquid_candles` for glitch's legacy v1 mainnet candle
 JSON or `timestamp_rows` for a JSON array with integer Unix millisecond
 `timestamp_ms` values. Tick and snapshot rows mark the interval containing
 their timestamp. Coverage measures timestamp presence. It does not certify price
@@ -87,6 +98,8 @@ candle closed during the last completed UTC day.
 | `GET /api/feeds` or `GET /api/feeds/{id}` | Follow and freshness metrics without a historical period. |
 | `PATCH /api/feeds/{id}/follow` | Send `{"following":false}` to pause a configured schedule or `true` to resume. A job already running can finish. |
 | `GET /api/datasets?period=2026-09` or `GET /api/datasets/{dataset_id}?period=2026-09` | Browse coverage and read gap ranges and recorded quarantine reasons. The dataset ID is the existing archive series ID. |
+| `PATCH /api/datasets/{dataset_id}` | Set a display label with `{"label":"BTC reference candles"}`. Labels apply across date ranges. |
+| `DELETE /api/datasets/{dataset_id}` | Hide the series from Archive and the backtest picker. Files, job history, live following and explicit legacy `feed_id` reads are preserved. |
 | `GET /api/backfills` | Manual backfill job history. |
 | `POST /api/backfills` | Send `{"dataset_id":"hl-btc-1h","period":"2026-09"}` to queue a backfill for a series with a fetcher. A follow schedule is optional. Cancel with the jobs endpoint. Retry by submitting the same selection. |
 | `GET /api/feeds?period=2026-09` | Legacy coverage summaries, optionally filtered with `&venue=hyperliquid`. |
@@ -106,11 +119,10 @@ and query keys, and caps headers and body size.
 
 ## Tailnet dashboard
 
-Pass `--web-dir /absolute/path/to/web/dist` after building the dashboard.
+Pass `--web-dir /absolute/path/to/glitch-web/dist` after building the dashboard.
 Point it at the build output only. The process loads a snapshot of the
-bundle at startup. Restart it after replacing a build. The dashboard routes
-`/`, `/feeds`, `/feeds/{id}` and `/jobs` serve the SPA even on direct
-navigation. Missing assets and unknown API routes return 404. Use relative
+bundle at startup. Restart it after replacing a build. Strategies, Data,
+and Containers support direct navigation, including their detail routes. Missing assets and unknown API routes return 404. Use relative
 `/api/…` URLs in the dashboard so reads and sync share the page's origin.
 
 Example systemd user unit (`~/.config/systemd/user/glitch-feeds.service`).
@@ -119,12 +131,12 @@ the state directory before starting the unit.
 
 ```ini
 [Unit]
-Description=Glitch research data feeds
+Description=glitch research data feeds
 
 [Service]
 Type=simple
 WorkingDirectory=%h/glitch
-ExecStart=%h/glitch/target/release/glitch-feeds serve config/data-feeds.toml . state/feeds.sqlite3 100.64.0.10:8080 2 --allowed-host glitch.droak.sh --web-dir web/dist
+ExecStart=%h/glitch/target/release/glitch-feeds serve config/data-feeds.toml . state/feeds.sqlite3 100.64.0.10:8080 2 --allowed-host glitch.droak.sh --web-dir ../glitch-web/dist
 Nice=10
 Restart=on-failure
 RestartSec=5s
@@ -141,14 +153,16 @@ existing TLS configuration. Keep Caddy and both upstream ports reachable
 only over the tailnet, with access limited to trusted clients.
 
 Run the existing lab viewer separately on the same Tailscale address at
-port 8081 without a dashboard bundle. Route the study namespace and its
-legacy aliases to it. Its Host check still expects its own numeric
-authority. All other paths go to feeds and retain the original Host.
+port 8081 with the dashboard bundle for legacy study page links. Route
+`/api/lab/*` and the old study page URLs to it. Its Host check still expects
+its own numeric authority. New Strategies and Data pages use the feeds
+bundle and request Lab evidence through the same-origin API. Container
+pages and `/api/system/*` require the admin gateway described in the dashboard README.
 
 ```caddyfile
 glitch.droak.sh {
     bind 100.64.0.10
-    @studies path /studies /studies/* /runs /run/* /funnel /ledger /compare /series-quality /maker-competition
+    @studies path /api/lab/* /studies /studies/* /runs /run/* /funnel /ledger /compare /series-quality /maker-competition
     handle @studies {
         reverse_proxy 100.64.0.10:8081 {
             header_up Host 100.64.0.10:8081
@@ -244,10 +258,8 @@ outside this service.
 
 - Census and adapters for other operator archives, including native tick and
   snapshot formats, plus venue timezone, holiday and DST calendars.
-- Add Binance and Hyperliquid queue adapters, with the Binance Vision operator
-  acceptance gate and Hyperliquid retention-limited coverage.
-- Add a scheduled single-bucket path for venue adapters. Until then only `noop`
-  feeds accept `keep_fresh`.
+- Connect real Hyperliquid collection to the queue with retention-limited coverage.
+- Extend scheduled collection beyond the built-in and managed mock feeds.
 
 ## Binance USD-M futures archives
 
@@ -262,7 +274,7 @@ assent to the terms.
 
 The [archive documentation](https://github.com/binance/binance-public-data)
 describes the publication cadence and SHA-256 sidecars. It does not publish an
-archive-specific request allowance. Glitch uses its shared Binance pacing
+archive-specific request allowance. glitch uses its shared Binance pacing
 limit of 240 weighted requests per rolling minute and at least 100 ms between
 requests. The ZIP and checksum each reserve one unit against the CLI's
 155-attempt budget. The first HTTP 429 or access denial ends the run.
@@ -279,11 +291,31 @@ UTC month or day. A current month request tries completed daily units.
 Publication varies by dataset and cadence. Prefer monthly units for funding.
 An unpublished unit reports a missing archive and can be retried later.
 
+In **Add feed**, choose Binance USD-M trade candles, mark-price candles or
+funding. Select one or more symbols and the applicable intervals. One create
+action adds the selected combinations, up to the managed registry limit.
+The operator must read and accept the linked dataset terms before the
+dashboard can create Binance feeds. Mock mode uses generated wire data and
+makes no Binance requests.
+
+Trade and mark-price candles backfill completed UTC days. Funding uses
+complete UTC calendar months. Set the start date to the first of a month
+and select a completed month in Archive. Funding coverage counts archive
+hours verified by the funding parser. Settlement timestamps and rates are
+preserved at their original cadence. Unpublished archives report a missing
+unit and can be retried after publication.
+
+For dashboard-managed Hyperliquid candles in mock mode, select **Keep fresh
+in mock mode** when adding a feed. The scheduler fetches the latest eligible
+closed bucket after a five-second offset. The Feeds detail shows follow
+state, ingest latency and source round-trip time. Use Stop following to
+pause the schedule or disable the feed to stop all collection.
+
 USD-M timestamps are in milliseconds. The spot-only January 2025 unit
 change does not apply. Both candle datasets enforce complete coverage,
 OHLC validation and the shared archive jump policy. Binance labels the
 non-price fields in [mark-price bars](https://developers.binance.com/docs/derivatives/usds-margined-futures/market-data/rest-api/Mark-Price-Kline-Candlestick-Data)
-as ignored. Glitch uses a zero placeholder for the research archive's
+as ignored. glitch uses a zero placeholder for the research archive's
 required volume field. A mark-price bar provides no traded volume evidence.
 
 The `usd-m-<dataset>-` filename prefix separates futures from Spot and from
@@ -342,20 +374,131 @@ into a new draft to edit it.
 | `POST /api/backtests/{id}/cancel` | Cancels a queued trial immediately or requests cooperative cancellation of a running trial. |
 
 Backtest timestamps are UTC Unix milliseconds. The requested range is
-hour-aligned and half-open, with a maximum span of 366 days. Fees are numeric
-basis points and parameters are a JSON object or null. The initial selector
+hour-aligned and half-open, with a span of 2 to 512 hours. Fees are numeric
+basis points below 10,000 and parameters are a JSON object or null. The initial selector
 accepts configured hourly Hyperliquid candle archives. It resolves the ID
-to a local archive reference at enqueue time. This interface is also the
-integration point for dataset IDs from #492. It does not initiate a network
-fetch. The runner must hash the exact input it replays.
+to a local archive reference at enqueue time. Pass the `dataset_id` from
+`/api/archive` in the existing `feed_id` field. The runner requires complete
+hourly candles and funding and records the SHA-256 of the selected OHLC and
+funding rows. It makes no network requests.
 
-Each accepted trial receives a monotonically increasing number within its
-strategy, across all versions. Failed, interrupted and cancelled trials count.
+Each accepted trial uses its global journal ID as the trial number, including
+trials recorded before global numbering. Failed, interrupted and cancelled
+trials count across drafts and versions.
 The response labels mock selections with `mock: true`, and `live_eligible`
 is always false. Limits include 8 KiB per source, 64 versions per draft, 128
 user drafts including deleted drafts, 32 active trials, 4,096 total trials,
-8 KiB of log, and 512 KiB per result.
+8 KiB of log, and 512 KiB per persisted result. The range cap leaves room for both full
+series and up to two fills per hour.
 
-Until the sandbox adapter is connected, accepted trials end with
-`sandbox backtest runner is unavailable`. API tests use a fixture runner to
-exercise result handling without running submitted Python.
+The worker runs one trial at a time through the [strategy sandbox](strategy-sandbox.md).
+On success the response includes native next-open fills, bar-close equity in
+USDC, signed fractional return and drawdown, closed trades, and the sample
+hourly Sharpe ratio (zero risk-free rate, unannualized, null for zero variance).
+The paper model uses 10,000 USDC starting equity, 25% exposure, a 10 USDC
+minimum notional, five quantity decimals, the requested fee, zero slippage,
+and the archived funding observations. These are shared paper assumptions for
+the first hourly adapter.
+
+Mock mode writes a deterministic 48-hour replay fixture beginning at each
+eligible hourly declaration's start date. For the built-in BTC hourly archive,
+use `hl-btc-1h`, 2026-02-27 00:00 UTC through 2026-03-01 00:00 UTC, with the
+end exclusive. This archived fixture is separate from simulated provider
+backfill jobs. Fixture files carry a mock marker and a synthetic source identity.
+Real workers reject those files even when copied into a real archive root.
+
+The dashboard lists pairs at `/markets`, compares venues at `/markets/{pair}`,
+and opens a venue at `/markets/{pair}/{venue}`. Existing `/data/markets` links
+redirect. The real catalog lists registered Hyperliquid xyz RWA markets with
+links to their archive datasets, even when live providers are disabled. Those
+archive entries do not supply streaming market data. The offline mock market
+catalog contains crypto pairs only.
+
+## Operator EVM RPC check
+
+The feeds server keeps AMM and pAMM market routes on offline fixtures. To
+verify an operator-selected EVM endpoint separately, create a local TOML file
+and run the explicit read-only check.
+
+```toml
+chain_id = 1
+endpoint = "https://rpc.example.com/ethereum"
+contracts = ["0x0000000000000000000000000000000000000001"]
+```
+
+```sh
+glitch-feeds evm-rpc-check /path/to/evm-rpc.toml
+```
+
+Replace the placeholder endpoint and contract with operator-verified values.
+Use the numeric EVM chain ID and list each permitted pool, quoter or log
+emitter address. There is no default configuration. Keep the file outside
+version control and restrict its permissions if the provider URL contains a
+path or query credential. The check verifies the reported chain ID, fetches a
+block number and checks that the returned header has that number. It prints
+only chain ID, block number and source time. It does not call any contract.
+
+The shared transport accepts only `eth_chainId`, `eth_blockNumber`,
+`eth_getBlockByNumber` without expanded transactions, `eth_call` with
+calldata and either a numeric block or a canonical EIP-1898 block hash,
+and `eth_getLogs` for one configured contract, block hash and event topic.
+A pAMM quote batch reads the height once and resolves the hash from that
+block header. All pAMM calls and logs use that hash. Both commands trust
+the provider for the returned chain data.
+
+The client uses HTTPS with certificate validation and does not follow
+redirects or use proxy settings. It rejects nonpublic IP literals and DNS
+answers, including mixed public and private answers, and passes only the
+validated addresses to the connector. All transport instances in the
+process serialize requests with at least 250 ms between starts. Each
+request has a five-second network deadline and a 1 MiB response cap. The
+first HTTP 429 stops further reads on that client instance without retrying.
+RPC diagnostics use fixed error categories and omit the URL and provider
+error text.
+
+### Collect a configured pAMM snapshot
+
+The one-shot sampler uses the same RPC configuration as the endpoint check
+and a separate ladder file. Replace the illustrative addresses with verified
+addresses for the configured chain. Include each quoter and optional pool in
+the RPC file's `contracts` allowlist.
+
+```toml
+base_token = "0x0000000000000000000000000000000000000004"
+quote_token = "0x0000000000000000000000000000000000000005"
+base_inputs = ["100000000000000000", "1000000000000000000"]
+quote_inputs = ["250000000", "2500000000"]
+
+[[venues]]
+id = "example-pamm"
+quoter = "0x0000000000000000000000000000000000000001"
+abi = "quoter_v2"
+fee_pips = 500
+
+# Omit this table if no compatible single-pool Swap event is available.
+[venues.swaps]
+v3_pool = "0x0000000000000000000000000000000000000003"
+token0_is_base = false
+```
+
+```sh
+glitch-feeds evm-pamm-sample /path/to/evm-rpc.toml /path/to/ladder.toml
+```
+
+Use strictly increasing positive decimal strings in atomic input units, up to
+eight sizes per direction and eight venues per batch. Only the QuoterV2
+exact-input ABI and optional v3 Swap event layout are supported. The operator
+verifies the contract ABI and pool token order. The JSON report preserves the
+exact sampled inputs, outputs, errors, source timestamp and common block hash.
+A provider that rejects the hash selector yields failed observations. The gas
+estimate covers quoter gas times the block base fee. Configured fee pips are
+an ABI argument. Itemized fees and executed transaction gas are unavailable.
+The command writes the observation to stdout and leaves the server's AMM and
+pAMM routes on mock fixtures.
+
+## Bitget v3 protocol references
+
+[Bitget v3 connection and limits](https://www.bitget.com/docs/uta/quick-start#websocket) ·
+[Bitget v3 depth](https://www.bitget.com/docs/uta/websocket/public/Order-Book-Channel) ·
+[Bitget v3 trades](https://www.bitget.com/docs/uta/websocket/public/New-Trades-Channel) ·
+[Bitget v3 changelog](https://www.bitget.com/legacy-docs/uta/changelog)

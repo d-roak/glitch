@@ -6,7 +6,7 @@ open-source evaluations. The dataset license is CC BY-NC-SA 4.0 unless otherwise
 specified. Redistribution of derivatives requires Binance Vision attribution
 and the same license. Commercial use requires a separate written license.
 Access or attempted access constitutes assent to the dataset terms and the
-supplemental Binance Terms of Use. Keep Glitch's collected data local to
+supplemental Binance Terms of Use. Keep glitch's collected data local to
 noncommercial offline research. Live eligibility is false.
 
 - [Binance Vision Dataset Terms, v1.0, August 26, 2026](https://github.com/binance/binance-public-data/blob/master/TERMS_AND_CONDITIONS.md)
@@ -74,3 +74,14 @@ Enter the Binance symbol without a separator. The registry checks its format
 (2–32 uppercase ASCII letters or digits) at creation. Sync checks data
 availability when it fetches the selected period from Binance. Choose a start
 date when the pair was trading on Binance.
+
+## WebSocket depth
+
+- [Spot diff depth and snapshot procedure](https://github.com/binance/binance-spot-api-docs/blob/master/web-socket-streams.md#how-to-manage-a-local-order-book-correctly)
+- [USD-M diff depth and snapshot procedure](https://developers.binance.com/docs/derivatives/usds-margined-futures/websocket-market-streams/How-to-manage-a-local-order-book-correctly)
+
+## WebSocket trades
+
+- [Spot stream format](https://developers.binance.com/en/docs/catalog/core-trading-spot-trading/api/ws-streams/~)
+- [USD-M depth synchronization](https://developers.binance.com/en/docs/products/derivatives-trading-usds-futures/websocket-market-streams/How-to-manage-a-local-order-book-correctly)
+- [USD-M aggregate trade format](https://developers.binance.com/docs/derivatives/usds-margined-futures/websocket-market-streams/Aggregate-Trade-Streams)

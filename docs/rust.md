@@ -9,7 +9,7 @@ toolchain. The Python research wheel uses PyO3 and maturin with the Python
 
 ## Dependency allowlist v1
 
-The [owner's decisions in #161](https://github.com/ziku-io/glitch/issues/161)
+The [owner's decisions in #161](https://github.com/glitch-trading/glitch-core/issues/161)
 approve the following dependencies by role. Prefer the standard libraries and
 existing workspace crates. Record an owner decision in an issue before adding
 a dependency outside the allowlist or introducing a new dependency to a
@@ -21,7 +21,7 @@ direct dependencies.
 | Core | serde, serde_json, thiserror, tracing, tracing-subscriber, sha2, hex, rusqlite (bundled), flate2, toml, clap, rand_chacha, indexmap |
 | Exact decimals | dec, the selected backend |
 | Python bindings and data interchange | PyO3, maturin, pyo3-arrow, optional Rust numpy bindings, Arrow with minimal features |
-| Network, confined to collection and execution | tokio, reqwest with rustls, tokio-tungstenite, rustls |
+| Network, confined to collection, execution and the `glitch-host` Docker socket reader | tokio, reqwest with rustls (`glitch-host`: blocking over a local Unix socket, no TLS), tokio-tungstenite, rustls |
 | Execution only | alloy for signing and EIP-712, secrecy, zeroize |
 | Tests and tooling | proptest, insta, cargo-nextest, cargo-deny, cargo-audit |
 
@@ -29,6 +29,10 @@ Python packages numpy, pyarrow, polars, and duckdb are permitted only in the
 optional `glitch[research]` extra, outside money paths and the core wheel.
 The hourly study uses PyArrow through this extra. Use minimal venue-specific Rust signers under the
 approved execution design. The Polymarket SDK is outside the allowlist.
+
+The [per-chain MEV scope ADR](adr/mev-execution-scope.md) keeps Alloy
+execution-only, including its primitives and encoding crates. Foundry is
+scoped to isolated searcher contract compilation and fork tests under #763.
 
 [Cargo deny](../deny.toml) checks crate advisories, licenses, sources, and
 dependency bans. The [boundary tests](../tools/boundary/dependencies_test.py)

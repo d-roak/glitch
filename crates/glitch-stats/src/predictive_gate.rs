@@ -261,7 +261,7 @@ fn overlap_sizes(mut intervals: Vec<(u64, u64)>) -> Vec<usize> {
     sizes
 }
 
-fn hac_variance(centered: &[f64], lags: usize) -> f64 {
+pub(crate) fn hac_variance(centered: &[f64], lags: usize) -> f64 {
     let mut variance = centered.iter().map(|x| x * x).sum::<f64>();
     for lag in 1..=lags {
         let weight = 1.0 - lag as f64 / (lags + 1) as f64;

@@ -26,3 +26,7 @@ clock, measured after shared pacing admission through receipt of the complete bo
 Validated pages retain the exact latest venue candle close or funding timestamp in the
 manifest. These fields let #442 calculate follow state and ingest latency for #444.
 The polling capability describes data collection, with `live_eligible: false` for trading.
+
+## WebSocket frame reference
+
+[Hyperliquid WebSocket subscriptions](https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/api/websocket/subscriptions) documents the public book snapshots, trades and asset context used by the offline recorder import.

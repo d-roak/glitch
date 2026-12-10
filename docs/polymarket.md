@@ -4,7 +4,7 @@ Scope: BTC, ETH and SOL up/down contracts. This is a separate venue from Hyperli
 
 Live integration is blocked. On 2026-09-17, direct requests to market discovery and the official eligibility endpoint returned HTTP 451 in this environment. No proxy, alternate market endpoint or location workaround was attempted. No Polymarket order, approval, bridge transfer or wallet deployment was submitted.
 
-Issues opened before implementation: [execution #34](https://github.com/ziku-io/glitch/issues/34) and [research #35](https://github.com/ziku-io/glitch/issues/35).
+Issues opened before implementation: [execution #34](https://github.com/glitch-trading/glitch-core/issues/34) and [research #35](https://github.com/glitch-trading/glitch-core/issues/35).
 
 The later [public-wallet and copy-trading request](polymarket-copy-trading.md) is tracked separately in #36. It does not identify or accuse any wallet of insider trading.
 
@@ -41,7 +41,7 @@ For verified strikes K_low < K_high, Up(K_low) plus Down(K_high) has a payout fl
 An uncalibrated normal-price scenario converts distance to the opening strike into a probability interval. Volatility is in underlying-price units per square-root second, not annualized percentage returns. Futures/oracle basis uncertainty, TWAP uncertainty and a probability haircut are explicit inputs. The observed basis must fit inside the declared allowance. The point-price scenario excludes the final TWAP window and remains available as a comparison benchmark.
 
 The original #71 benchmark, including its pre-opening and hourly variants,
-is preserved in [PR #244](https://github.com/ziku-io/glitch/pull/244).
+is preserved in [PR #244](https://github.com/glitch-trading/glitch-core/pull/244).
 The current same-close research benchmark is described below.
 
 The entry ladder requires a conservative probability minus all-in acquisition cost edge of 4, 6 and 8 percentage points. Each increment is 5 shares, at least 60 seconds apart, with a maximum of 3 clips. One aggregate cash budget covers BTC/ETH/SOL together. Pending exposure blocks new entries. A falling mark price alone is never a reason to add; there is no size doubling.
@@ -153,6 +153,33 @@ events with a common occurrence and ordered deadlines. Contracts with different
 closing windows do not inherit that ordering. This diagnostic is an offline
 API for supplied intervals.
 
+#### Archived book comparison
+
+`horizon_book_coherence` accepts four archived ask books (Up and Down for
+each contract), a share clip, an explicit receipt cutoff and freshness
+limit, and an additional cost tolerance per share. All four books must share
+one source timestamp while both contracts are open. Each market declares
+its fee evidence ID and half-open validity period covering both the source
+timestamp and decision cutoff. The caller verifies the cited rates, market
+rules, opening strikes and common source clock.
+
+The diagnostic walks each ask book for the entire clip and includes
+nonlinear taker fees at each depth level. If an Up share costs `U` and a Down
+share costs `D` on average, the interval is `[max(0, 1 − D), min(1, U)]`.
+These are the values at which buying Up or Down would break even on a unit
+payout. Unit costs round upward to 18 decimal places, widening the interval
+conservatively. Crossed implied intervals, insufficient depth and
+incompatible contracts are rejected. The existing strike-order check
+reports the minimum gap and flags it only if it strictly exceeds the
+declared additional tolerance. Price, size, fees and gaps use Decimal
+throughout. The report retains the four depth estimates, fee evidence IDs,
+source time, and decision cutoff.
+
+The fixture uses synthetic books and exercises fee and depth arithmetic.
+The output is labelled `same_close_book_diagnostic`. Real comparisons still
+require an independently verified archive, and replay must account for
+quote changes between observation and any hypothetical fill.
+
 #### Conditional TWAP benchmark
 
 `glitch.models.twap_fair_value.twap_up_diagnostic` estimates an Up probability
@@ -196,3 +223,220 @@ Venue sampling, an independently verified archive, simultaneous books,
 dated depth and fee allowances, and a declared chronological trial ledger
 remain outside this benchmark. Any future Hyperliquid inputs must be
 explicitly identified as proxies.
+
+#### Synthetic conditioning on completed 5m signs
+
+`glitch.models.twap_segment_signs.segment_sign_diagnostic` takes a synthetic
+opening point, shared opening strike, and fixed price-unit volatility. It
+estimates the 15m Up probability after zero, one or two consecutive 5m signs.
+The first 5m segment shares the 15m strike. The second segment compares its
+closing average to the first closing average. The 15m outcome compares the
+third closing average to the original strike. Each synthetic close uses the
+last 60 seconds of its segment, with Up on equality. This fixed payoff
+definition accepts no venue contract metadata or market data.
+
+Under the #71 arithmetic Brownian model, start each 60-second window after a
+240-second independent increment. For unit volatility and window width
+`w = 60`, write `E = B(w)` and `A = ∫ B(t) dt / w`. Integrating the
+[Brownian covariance identity](https://ocw.mit.edu/courses/15-070j-advanced-stochastic-processes-fall-2013/6774cb366bae388320c0c8a251ee8daf_MIT15_070JF13_Lec6.pdf)
+gives `Var(E) = w`, `Var(A) = w/3`, and `Cov(A,E) = w/2`. Thus
+`A = E/2 + R`, with independent Gaussian residual `R` of variance `w/12`.
+The shared increment preserves dependence between the average and the point
+that carries over to the next segment. This is a model adaptation to ordered
+price changes. The cited deadline ladder study orders occurrence events by
+deadline.
+
+The fixed recipe declares seed 101, 32,768 paths and all seven sign histories
+before simulation. Each row gives the number of matching paths and 15m Ups.
+A row without matching paths has no estimate. Opening displacement and
+volatility round-trip at the float boundary. Gaussian sampling and price
+offsets use float, and probabilities are Decimal ratios of integer counts
+at 28-digit precision. Tests reconcile the counts and compare every row
+against an independent seeded five-second path simulation.
+
+The result is labelled `synthetic_segment_sign_diagnostic`. Real segment
+events still require independent verification of strikes, windows, receipt
+times and settlement rules. The historical walk-forward, append-only trial
+ledger, labelled Hyperliquid proxy and synchronized archive study remain open.
+
+#### Chronological minute-close proxy replay
+
+`glitch.models.twap_proxy.replay_proxy` takes a frozen `ProxyDeclaration` and
+contiguous `MinuteClose` observations. Declare the asset, provenance, inclusive
+UTC 15-minute close range and a Decimal probability-gap tolerance before
+looking at results. The fixed recipe evaluates the existing trailing
+60-return and EWMA 0.94 estimators at every declared close, five minutes
+before settlement. Both use only closes through the forecast timestamp.
+The earliest warm-up starts at the first declared 4h opening. The recipe
+keeps both variants and every timestamp, including unavailable estimates.
+
+A completed minute close stands in for each opening or terminal average.
+The forecast-time close stands in for the current point. At this lead the
+Brownian TWAP benchmark uses 260 effective seconds (240 to the last minute
+plus 60/3). The event used for scoring compares the terminal close proxy
+against each horizon's opening close proxy, with Up on equality. This
+approximates the observation process and assumes availability at the
+minute boundary. The 5m strike proxy equals the forecast-time point by
+construction, so its forecast is always 0.5 when volatility is available.
+The 4h windows overlap, so the trial rows are dependent.
+
+The typed report includes a digest of the consumed timestamp/price pairs,
+the two trials per close, three per-horizon Brier contributions per trial,
+and the largest breach of the shared-close strike ordering. A breach must
+strictly exceed the declared tolerance to be flagged. This tolerance is
+a model diagnostic threshold. Venue fees and executable depth belong to
+the separate archived-book diagnostic. Prices and gaps are Decimal, and
+Brier contributions use 28-digit Decimal arithmetic. The report lists
+the float quantities used by the volatility and TWAP estimators. Incoming
+prices, displacement and sigma are checked at the float boundary.
+
+Every report is exploratory. The typed API emits a complete per-run trial
+ledger. To retain it, call
+`glitch.models.twap_proxy_archive.archive_proxy_replay(run, declaration, closes)`
+with a new directory under an existing local archive directory. It writes
+`declaration.json` before inspecting the observations and publishes the
+complete `result.json` after replay. Decimal values are stored as strings.
+A rejected dataset publishes the validation error and re-raises it. A run
+directory with a declaration and no result marks an incomplete attempt.
+Use a fresh directory for each retry. Existing attempts are preserved.
+
+To replay a frozen local dataset from the shell, use:
+
+```sh
+uv run --locked python -m glitch.models.twap_proxy_cli study.json closes.csv reports/new-run
+```
+
+The declaration must contain exactly these fields:
+
+| Field | Required value |
+| --- | --- |
+| `asset` | `BTC`, `ETH`, or `SOL` |
+| `source` | `synthetic` or `hyperliquid_settlement_proxy` |
+| `first_close_ms`, `last_close_ms` | Inclusive UTC 15-minute trial boundaries as JSON integers |
+| `gap_tolerance` | Probability-gap threshold as fixed-point decimal text |
+| `recipe_id` | `fair_value.same_close_minute_proxy@1`, `fair_value.same_close_minute_proxy@2`, or `fair_value.same_close_minute_proxy@3` |
+| `input_sha256` | Lowercase SHA-256 of the entire CSV file, including its header and line endings |
+| `source_reference` | A nonempty reference to the dataset's origin and minute-close construction |
+
+Use an ASCII CSV with header `as_of_ms,price`, UTC millisecond timestamps at
+completed minute boundaries, and fixed-point price text. Record the source
+reference and checksum before evaluation. The command freezes the declaration and
+the estimator list before opening the CSV. It checks the raw file checksum before
+parsing prices and records input failures in `result.json`. The report retains
+the existing separate digest of the observations consumed by the model. The
+source reference is supplied by the operator and requires independent verification
+for a historical study. Every local run remains exploratory.
+
+For a raw archived Hyperliquid one-minute candle response, pass its
+`response.json` in place of the CSV and add these two declaration fields:
+
+| Field | Required value |
+| --- | --- |
+| `input_format` | `hyperliquid_candle_snapshot_1m` |
+| `retrieved_at_ms` | Archive retrieval time from the capture manifest, as a UTC millisecond JSON integer |
+
+Use `hyperliquid_settlement_proxy` as the source and freeze the SHA-256 of
+the raw response bytes. Record the original capture reference and use the
+retrieval time from that capture. Each row must match the declared asset,
+carry interval `1m`, and be an aligned, completed candle in a contiguous
+sequence. The venue's inclusive last millisecond `T` becomes the completed
+minute boundary `T + 1`. The replay rejects candles completing after the
+declared retrieval time. Forecasts still assume historical availability at
+the minute boundary. The capture timestamp documents when the archive was
+retrieved.
+
+The `@2` recipe predeclares two controls on each estimator and horizon
+row. The constant control predicts 0.5. The point-price control uses the
+same forecast-time point, opening proxy and lagged volatility as the TWAP
+model. Under driftless arithmetic Brownian motion, the terminal increment is
+normal with variance equal to volatility squared times 300 seconds. The
+point-price Up probability is the standard normal CDF of the displacement
+from strike divided by that standard deviation. This adapts the point
+diffusion in [Çelik, §3.1, equation 1](https://www.erenege.dev/writing/polymarket-5min-microstructure#31-a-diffusion-probability-and-a-fitted-price-description)
+to the replay’s minute-close inputs. The TWAP model continues to use 260
+effective seconds.
+
+Each horizon in the `@2` report adds Decimal `point_probability`,
+`point_brier`, `constant_probability` and `constant_brier` fields. The
+point control uses float standard deviation and CDF arithmetic with
+round-trip-checked Decimal inputs, as the TWAP estimator does. Both models
+and the constant control use the same binary outcome and Brier formula.
+Pairwise comparisons use rows with all scores present. An unavailable
+model pair retains the row, the reason and the constant score. The
+`@1` report format is unchanged.
+
+The `@3` recipe keeps the same forecasts and trial rows as `@2` and adds
+six summary cells, one per declared estimator and horizon. Each cell reports
+`trials`, `paired`, and `unavailable`. The `twap_brier`, `point_brier`, and
+`constant_brier` fields are arithmetic means of the corresponding Decimal
+row scores over the same complete pairs. All three are null when there are
+no complete pairs. This uses the existing 28-digit Decimal context and keeps
+all failure reasons in the trial rows. Read the means with their coverage.
+Overlapping horizons and shared observations make these descriptive scores
+dependent.
+
+A historical proxy dataset run and a comparison against independently verified
+simultaneous venue books remain open. The tests use synthetic closes and
+exercise causal ordering, proxy scoring, unavailable trials and archive
+publication.
+
+#### Conditional forecast versus archived books
+
+The Rust `horizon_model_book_gap` diagnostic compares a supplied
+`TwapForecast` with the same contract's dated Up and Down books. To use the
+Python benchmark, carry over its probability as exact decimal text, its
+observation and availability times, its source label, and the original
+contract metadata used to compute it. The Rust API checks its standard
+Decimal precision and range limits and rejects values outside those limits.
+The forecast and both books must share a source timestamp, and all evidence
+must be available by the specified cutoff. The caller verifies the clocks
+and original evidence. Synthetic inputs retain their label.
+
+The gap is the Decimal distance from the probability to the nearest point
+in the existing fee- and depth-adjusted interval. The distance is zero
+inside the interval. Only a gap strictly above the declared additional cost
+per share sets the diagnostic flag. Depth and fees are already included in
+the interval. Repeat for each horizon and use `horizon_book_coherence` for the
+cross-contract strike-order check. This API has fixture coverage and requires
+verified simultaneous books and underlying observations for an empirical study.
+
+## Paired execution-risk sensitivity
+
+In Rust, declare an `ExecutionRiskGrid` of explicit decimal probability points
+and a collateral cost per attempt that incurs a chain revert. Evaluate the grid
+against `PairedBooks::CompleteSet` or `PairedBooks::ThresholdDominance` with the
+existing clip, buffer and quote-time inputs. The typed report carries the engine
+ID, pair and quote-time inputs, plus an ordered row for each declared point.
+Rows retain negative and zero EV, a failed floor or buffer gate, and pricing
+errors such as insufficient bid depth. All quantities, fees, probabilities and
+outputs are decimal. This API has no serialized configuration or CLI surface.
+
+The paired plan supplies the after-fee payout floor. When only one leg settles,
+the unwind sells that token into its own bid side, consuming the best levels
+first. Proceeds round down to six decimal places and the existing taker fee
+rounds up per level. Stranded loss is the greater of zero and entry cost minus
+net sale proceeds. Both legs must have sufficient bid depth for the full clip.
+A snapshot prices a counterfactual unwind at displayed depth. Later bid depth
+and actual fills are unobserved.
+
+By linearity of expectation, multiply the paired plan's net floor by the
+probability of both legs settling, then subtract each leg's unwind loss times
+the probability of only that leg settling. Subtract the incremental revert
+cost times the probability of a revert. These are unconditional probabilities
+for one paired attempt. The two one-leg outcomes and the both-settled outcome
+are mutually exclusive. A revert may overlap a one-leg outcome, in which
+case both charges apply. Attempts with no settlement and no revert contribute
+zero. Only strictly positive EV on an available plan marks a paper candidate.
+
+The depth walk follows the distinction between ask costs and bid proceeds in
+[Gebele, Mutzel and Matthes](https://arxiv.org/html/2608.00666v1). The separation
+of off-chain matching and chain reverts follows the transaction lifecycle in
+[Shen et al.](https://arxiv.org/html/2606.16852v2). The EV is a deterministic
+accounting adaptation of those mechanisms. The grid probabilities and
+incremental revert cost are scenario inputs with no empirical estimates.
+
+Multi-strike optimization and the monotone KL diagnostic remain out of this
+slice. The checked [Chainlink opening-price rule](https://docs.polymarket.com/changelog/predictions)
+and [hourly Binance example](https://polymarket.com/event/bitcoin-up-or-down-september-14-2026-4pm-et)
+use the opening reference for the named window. A set of three distinct
+strikes sharing a verified in-scope settlement rule was not established.

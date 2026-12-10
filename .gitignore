@@ -21,3 +21,6 @@ state/
 /python/src/glitch/_native*.so
 .feedback/
 *.snap.new
+
+# Leftover local installs from before glitch-web moved to its own repository.
+/web/

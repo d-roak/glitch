@@ -13,8 +13,8 @@ use glitch_risk::account::{DailyBaseline, Network, Venue, check_bounded};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-const STEP_MS: i64 = 180_000;
-const DAY_MS: i64 = 86_400_000;
+use crate::btc_signal::{DAY_MS, STEP_MS, UtcVwap, update_ema};
+
 const MAX_SNAPSHOT_AGE_MS: i64 = 5_000;
 const MAX_RECORD_BYTES: u64 = 2 * 1024 * 1024;
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
@@ -70,7 +70,7 @@ pub fn run(record_path: &Path, journal_path: &Path, mut output: impl Write) -> R
     if let Some(reason) = journal.halt_reason()? {
         return Err(format!("replay halted: {reason}").into());
     }
-    let report = match evaluate(record_path, &journal) {
+    let report = match evaluate(record_path, &mut journal) {
         Ok(report) => report,
         Err(error) => {
             journal.halt(&error.to_string())?;
@@ -82,7 +82,7 @@ pub fn run(record_path: &Path, journal_path: &Path, mut output: impl Write) -> R
     Ok(())
 }
 
-fn evaluate(path: &Path, journal: &Journal) -> Result<Value> {
+fn evaluate(path: &Path, journal: &mut Journal) -> Result<Value> {
     if !journal.unresolved()?.is_empty() {
         return Err("unresolved intents require verified client-ID reconciliation".into());
     }
@@ -99,7 +99,7 @@ fn evaluate(path: &Path, journal: &Journal) -> Result<Value> {
     if record.market != "BTC" {
         return Err("expected native BTC perpetual".into());
     }
-    let (price, available) = record.snapshot.validate(record.decision_ms)?;
+    let (price, available) = record.snapshot.validate(record.decision_ms, journal)?;
     let signal = signal(&record.candles, record.decision_ms)?;
     let mut entry = None;
     let mut conditional_bracket = None;
@@ -134,7 +134,7 @@ fn decimal_text(value: Dec) -> String {
 }
 
 impl Snapshot {
-    fn validate(&self, decision_ms: i64) -> Result<(Dec, Dec)> {
+    fn validate(&self, decision_ms: i64, journal: &mut Journal) -> Result<(Dec, Dec)> {
         if self.observed_ms <= 0
             || !(0..=MAX_SNAPSHOT_AGE_MS).contains(&decision_ms.saturating_sub(self.observed_ms))
             || self.observed_ms / DAY_MS != decision_ms / DAY_MS
@@ -182,6 +182,11 @@ impl Snapshot {
             transfers_through_ms: self.baseline.transfers_through_ms,
         };
         let pnl = baseline.pnl(equity, self.observed_ms, &binding, Venue::Default)?;
+        journal.pin_daily_opening(
+            Venue::Default.dex(),
+            baseline.utc_day,
+            baseline.opening_equity,
+        )?;
         let loss_floor =
             baseline
                 .opening_equity
@@ -254,13 +259,9 @@ fn signal(candles: &[Candle], decision_ms: i64) -> Result<Signal> {
         return Err("candle coverage must end at the latest completed three-minute bar".into());
     }
     let ctx = PyContext::default28();
-    let zero = Dec::parse("0")?;
     let alpha = Dec::parse("0.2")?;
-    let three = Dec::parse("3")?;
     let mut ema = amount(&first.close, "close", true)?;
-    let mut volume = zero;
-    let mut turnover = zero;
-    let mut day = -1;
+    let mut vwap = UtcVwap::new()?;
     let mut expected = first.start_ms;
     let mut previous = (false, None);
     let mut direction_defined = false;
@@ -277,21 +278,13 @@ fn signal(candles: &[Candle], decision_ms: i64) -> Result<Signal> {
         if low.compare(&close).is_gt() || high.compare(&close).is_lt() {
             return Err("invalid candle price range".into());
         }
-        if candle.start_ms / DAY_MS != day {
-            day = candle.start_ms / DAY_MS;
-            volume = zero;
-            turnover = zero;
-        }
-        ema = ctx.add(&ema, &ctx.mul(&alpha, &ctx.sub(&close, &ema)?)?)?;
-        volume = ctx.add(&volume, &size)?;
-        let hlc = ctx.add(&ctx.add(&high, &low)?, &close)?;
-        turnover = ctx.add(&turnover, &ctx.mul(&hlc, &size)?)?;
+        ema = update_ema(&ctx, ema, close, alpha)?;
+        vwap.add(&ctx, candle.start_ms / DAY_MS, high, low, close, size)?;
         previous = (direction_defined, direction);
-        direction_defined = index >= 8 && volume.compare(&zero).is_gt();
+        direction_defined = index >= 8 && vwap.has_volume();
         direction = None;
         if direction_defined {
-            let weighted_ema = ctx.mul(&ctx.mul(&ema, &three)?, &volume)?;
-            direction = match weighted_ema.compare(&turnover) {
+            direction = match vwap.compare(&ctx, ema)? {
                 std::cmp::Ordering::Less => Some(Direction::Sell),
                 std::cmp::Ordering::Greater => Some(Direction::Buy),
                 std::cmp::Ordering::Equal => None,
@@ -301,7 +294,7 @@ fn signal(candles: &[Candle], decision_ms: i64) -> Result<Signal> {
     if !direction_defined {
         return Err("missing current UTC volume or candle warm-up".into());
     }
-    let vwap = ctx.div(&turnover, &ctx.mul(&three, &volume)?)?;
+    let vwap = vwap.value(&ctx)?;
     Ok(Signal {
         ema,
         vwap,

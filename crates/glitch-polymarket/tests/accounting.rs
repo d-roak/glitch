@@ -533,3 +533,117 @@ fn settlement_entry_applies_lock_charge_before_admitting_a_tranche() {
     assert!(decide(policy(0, "0")).1.is_some());
     assert!(decide(policy(31_536_000_000, "0.01")).1.is_none());
 }
+
+fn risk_book(market: &Market, token: &str, ask: &str, bids: &[(&str, &str)]) -> Book {
+    Book::new(
+        market.spec().condition_id.clone(),
+        token.into(),
+        NOW.now_ms,
+        NOW.now_ms,
+        bids.iter()
+            .map(|(price, size)| Level::new(d(price), d(size)).unwrap())
+            .collect(),
+        vec![Level::new(d(ask), d("5")).unwrap()],
+    )
+    .unwrap()
+}
+
+fn risk_point(both: &str, first: &str, second: &str, revert: &str) -> glitch_polymarket::RiskPoint {
+    glitch_polymarket::RiskPoint {
+        both_settled: d(both),
+        first_only: d(first),
+        second_only: d(second),
+        reverted: d(revert),
+    }
+}
+
+#[test]
+fn paired_risk_grid_preserves_net_floor_and_prices_each_stranded_exit() {
+    use glitch_polymarket::{ExecutionRiskGrid, PairedBooks};
+    let market = Market::new(spec()).unwrap();
+    let up = risk_book(&market, "1", "0.40", &[("0.38", "2"), ("0.30", "3")]);
+    let down = risk_book(&market, "2", "0.50", &[("0.45", "5")]);
+    let points = vec![
+        risk_point("1", "0", "0", "0"),
+        risk_point("0.5", "0.2", "0.1", "0.1"),
+        risk_point("0.5", "0.2", "0.1", "0.5"),
+        risk_point("0", "0", "0", "0"),
+    ];
+    let report = ExecutionRiskGrid::new(points.clone(), d("0.2"))
+        .unwrap()
+        .evaluate(
+            PairedBooks::CompleteSet(&market, &up, &down),
+            d("5"),
+            d("0.01"),
+            NOW,
+        );
+    let plan = complete_set(&market, &up, &down, d("5"), d("0.01"), NOW)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        report.rows.iter().map(|row| row.point).collect::<Vec<_>>(),
+        points
+    );
+    let priced = report.pricing.as_ref().unwrap().as_ref().unwrap();
+    assert_eq!(priced.plan, plan);
+    assert!(!priced.plan.atomic() && !priced.plan.live_eligible());
+    assert_eq!(priced.stranded_loss, [d("0.50109"), d("0.42413")]);
+    assert_eq!(report.rows[0].expected_value, Ok(Some(plan.net_floor)));
+    assert_eq!(report.rows[1].expected_value, Ok(Some(d("0.001619"))));
+    assert_eq!(report.rows[2].expected_value, Ok(Some(d("-0.078381"))));
+    assert_eq!(report.rows[3].expected_value, Ok(Some(d("0"))));
+    assert!(report.rows[1].candidate());
+    assert!(!report.rows[2].candidate());
+    assert!(!report.rows[3].candidate());
+}
+
+#[test]
+fn paired_risk_rejects_bad_declarations_and_keeps_unavailable_rows() {
+    use glitch_polymarket::{ExecutionRiskGrid, PairedBooks};
+    let certain = risk_point("1", "0", "0", "0");
+    for points in [
+        vec![],
+        vec![certain, certain],
+        vec![risk_point("0.9", "0.1", "1e-18", "0")],
+        vec![risk_point("0.9", "0", "0", "0.100000000000000001")],
+        vec![risk_point("0", "-0.1", "0", "0")],
+        vec![risk_point("NaN", "0", "0", "0")],
+    ] {
+        assert!(ExecutionRiskGrid::new(points, d("0")).is_err());
+    }
+    assert!(ExecutionRiskGrid::new(vec![certain], d("-0.01")).is_err());
+    let grid =
+        ExecutionRiskGrid::new(vec![certain, risk_point("0", "0", "0", "0")], d("0")).unwrap();
+    let low = Market::new(spec()).unwrap();
+    let mut high = spec();
+    high.condition_id = format!("0x{}", "c".repeat(64));
+    high.up_token = "3".into();
+    high.down_token = "4".into();
+    high.strike = d("200");
+    let high = Market::new(high).unwrap();
+    let up = risk_book(&low, "1", "0.40", &[("0.38", "5")]);
+    let thin = risk_book(&high, "4", "0.50", &[("0.45", "4.99")]);
+    let full = risk_book(&high, "4", "0.50", &[("0.45", "5")]);
+    let evaluate = |down, buffer| {
+        grid.evaluate(
+            PairedBooks::ThresholdDominance((&low, &up), (&high, down)),
+            d("5"),
+            d(buffer),
+            NOW,
+        )
+    };
+    let paired = threshold_dominance((&low, &up), (&high, &full), d("5"), d("0"), NOW)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        evaluate(&full, "0").rows[0].expected_value,
+        Ok(Some(paired.net_floor))
+    );
+    let unavailable = evaluate(&thin, "0");
+    assert_eq!(unavailable.rows.len(), 2);
+    for row in &unavailable.rows {
+        assert_eq!(row.expected_value, Err(Error::ExitDepth));
+        assert!(!row.candidate());
+    }
+    assert_eq!(evaluate(&full, "0.07").rows[0].expected_value, Ok(None));
+}

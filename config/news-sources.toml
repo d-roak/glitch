@@ -1,0 +1,22 @@
+# Set GLITCH_NEWS_CONFIG to this file (or an operator copy) and enable only
+# sources whose publisher terms permit this use. A public feed is not a license.
+[[sources]]
+id = "coindesk"
+name = "CoinDesk"
+url = "https://www.coindesk.com/arc/outboundfeeds/rss/"
+terms = "https://www.coindesk.com/terms-of-use"
+enabled = false
+
+[[sources]]
+id = "ethereum-foundation"
+name = "Ethereum Foundation Blog"
+url = "https://blog.ethereum.org/en/feed.xml"
+terms = "https://ethereum.org/en/terms-of-use/"
+enabled = false
+
+[[sources]]
+id = "kraken-blog"
+name = "Kraken Blog"
+url = "https://blog.kraken.com/feed"
+terms = "https://www.kraken.com/legal"
+enabled = false

@@ -21,6 +21,24 @@ pub struct LagGrid {
     pub lags_ms: Vec<i64>,
 }
 
+impl LagGrid {
+    /// Reject an empty, duplicated or unordered lag grid.
+    /// # Errors
+    /// Returns an error if the lag grid is invalid.
+    pub fn validate(&self) -> Result<(), EstimateError> {
+        if self.lags_ms.is_empty()
+            || self
+                .lags_ms
+                .iter()
+                .zip(self.lags_ms.iter().skip(1))
+                .any(|(a, b)| a >= b)
+        {
+            return Err(EstimateError::Grid);
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Report {
@@ -37,7 +55,7 @@ pub struct Trial {
     pub outcome: TrialOutcome,
 }
 
-#[derive(Debug, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(tag = "status", rename_all = "snake_case", deny_unknown_fields)]
 pub enum TrialOutcome {
     Measured {
@@ -142,15 +160,7 @@ pub fn estimate(
     leader: &[Sample],
     follower: &[Sample],
 ) -> Result<Report, EstimateError> {
-    if grid.lags_ms.is_empty()
-        || grid
-            .lags_ms
-            .iter()
-            .zip(grid.lags_ms.iter().skip(1))
-            .any(|(a, b)| a >= b)
-    {
-        return Err(EstimateError::Grid);
-    }
+    grid.validate()?;
     let x = increments(leader)?;
     let y = increments(follower)?;
     let norm = |series: &[Increment]| {

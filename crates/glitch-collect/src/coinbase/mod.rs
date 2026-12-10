@@ -42,6 +42,14 @@ pub enum Product {
 }
 
 impl Product {
+    pub fn base(self) -> &'static str {
+        match self {
+            Self::Btc => "BTC",
+            Self::Eth => "ETH",
+            Self::Sol => "SOL",
+        }
+    }
+
     pub fn id(self) -> &'static str {
         match self {
             Self::Btc => "BTC-USD",
@@ -162,11 +170,76 @@ impl CoinbaseClient {
         })
     }
 
+    /// Fetch an aggregated public spot book with the shared request budget.
+    pub fn market_book(
+        &mut self,
+        product: Product,
+        budget: &mut BudgetScope<'_>,
+    ) -> Result<PageResponse, Error> {
+        self.market_get(product, "book?level=2", budget)
+    }
+
+    /// Maximum number of observations in a public spot trades request.
+    pub const MARKET_TRADE_LIMIT: usize = 50;
+
+    pub fn market_trades(
+        &mut self,
+        product: Product,
+        budget: &mut BudgetScope<'_>,
+    ) -> Result<PageResponse, Error> {
+        self.market_get(
+            product,
+            &format!("trades?limit={}", Self::MARKET_TRADE_LIMIT),
+            budget,
+        )
+    }
+
+    pub fn market_stats(
+        &mut self,
+        product: Product,
+        budget: &mut BudgetScope<'_>,
+    ) -> Result<PageResponse, Error> {
+        self.market_get(product, "stats", budget)
+    }
+
+    fn market_get(
+        &mut self,
+        product: Product,
+        resource: &str,
+        budget: &mut BudgetScope<'_>,
+    ) -> Result<PageResponse, Error> {
+        let url = format!(
+            "https://api.exchange.coinbase.com/products/{}/{resource}",
+            product.id()
+        );
+        self.fetch_public(&url, budget, Duration::from_secs(5))
+    }
+
     /// Fetch one page from the declared public endpoint.
     pub fn fetch_page(
         &mut self,
         request: Backfill,
         budget: &mut BudgetScope<'_>,
+    ) -> Result<PageResponse, Error> {
+        self.fetch_page_with_timeout(request, budget, Duration::from_secs(120))
+    }
+
+    /// Fetch completed five-minute spot candles with a bounded polling deadline.
+    pub fn market_candles(
+        &mut self,
+        product: Product,
+        window: Window,
+        budget: &mut BudgetScope<'_>,
+    ) -> Result<PageResponse, Error> {
+        let request = Backfill::new(product, 300, window.start, window.end)?;
+        self.fetch_page_with_timeout(request, budget, Duration::from_secs(5))
+    }
+
+    fn fetch_page_with_timeout(
+        &mut self,
+        request: Backfill,
+        budget: &mut BudgetScope<'_>,
+        timeout: Duration,
     ) -> Result<PageResponse, Error> {
         request.check_page()?;
         let window = request.window;
@@ -181,12 +254,18 @@ impl CoinbaseClient {
             // Exclude the next bucket even if the server treats its end as inclusive.
             iso8601(window.end - 1),
         );
-        let response = self.0.get_raw(
-            &url,
-            REQUEST_WEIGHT,
-            budget,
-            Instant::now() + Duration::from_secs(120),
-        )?;
+        self.fetch_public(&url, budget, timeout)
+    }
+
+    fn fetch_public(
+        &mut self,
+        url: &str,
+        budget: &mut BudgetScope<'_>,
+        timeout: Duration,
+    ) -> Result<PageResponse, Error> {
+        let response = self
+            .0
+            .get_raw(url, REQUEST_WEIGHT, budget, Instant::now() + timeout)?;
         let result = status(response.status, &response.bytes);
         if matches!(result, Err(Error::GeoBlocked)) {
             self.0.halt_geographic();
@@ -262,7 +341,9 @@ impl Backfill {
             .rev()
             .map(|slot| {
                 let start = self.window.start + slot * self.granularity;
-                [start, 99, 103, 100, 102, 12]
+                let [open, high, low, close] =
+                    crate::mock_candles::prices(start * 1000, self.granularity * 1000);
+                [start, low, high, open, close, 12]
             })
             .collect();
         Ok(PageResponse {

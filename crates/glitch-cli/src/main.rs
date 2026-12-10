@@ -9,6 +9,8 @@ use glitch_collect::ticks::verify_archive;
 use glitch_engine::catalog::{Coverage, STRATEGIES};
 use serde::Serialize;
 
+mod imbalance_study;
+
 #[derive(Parser)]
 #[command(
     about = "Hyperliquid and Polymarket research tools",
@@ -28,6 +30,17 @@ enum OperatorCommand {
         /// Directory containing the capture declaration, summary, source and chunks.
         #[arg(long)]
         capture: PathBuf,
+    },
+    /// Evaluate declared queue-imbalance variants and record Lab trial evidence.
+    QueueImbalance {
+        #[arg(long)]
+        plan: PathBuf,
+        #[arg(long)]
+        capture: PathBuf,
+        #[arg(long)]
+        registry: PathBuf,
+        #[arg(long)]
+        artifacts: PathBuf,
     },
     /// Plan a dry-run BTC EMA/VWAP decision from an offline recording.
     ReplayBtcEmaVwap {
@@ -79,6 +92,12 @@ fn main() -> ExitCode {
         OperatorCommand::SummarizeTicks { capture } => {
             write_tick_summary(&capture, io::stdout().lock())
         }
+        OperatorCommand::QueueImbalance {
+            plan,
+            capture,
+            registry,
+            artifacts,
+        } => imbalance_study::command(&plan, &capture, &registry, &artifacts),
         OperatorCommand::ReplayBtcEmaVwap { record, journal } => {
             glitch_exec_hl::btc_replay::run(&record, &journal, io::stdout().lock())
         }

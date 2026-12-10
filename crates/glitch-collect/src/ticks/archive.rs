@@ -8,7 +8,7 @@ use std::{
 use flate2::bufread::MultiGzDecoder;
 use glitch_canon::{Strict, sha256_hex, sha256_reader};
 use glitch_data::tick::schema::{MAX_FRAME_BYTES, ParsedMessage, parse_message};
-use serde::{Deserialize, Deserializer, Serialize, de};
+use serde::{Deserialize, Deserializer, de};
 use serde_json::{Value, value::RawValue};
 
 const GIB: u64 = 1024 * 1024 * 1024;
@@ -39,17 +39,7 @@ impl From<io::Error> for ArchiveError {
     }
 }
 
-#[derive(Debug, Serialize)]
-pub struct VerifiedArchive {
-    pub declaration_sha256: String,
-    pub summary_sha256: String,
-    pub records: u64,
-    pub raw_bytes: u64,
-    pub trade_events: u64,
-    pub complete: bool,
-    pub continuous_connection: bool,
-    pub live_eligible: bool,
-}
+pub use glitch_data::lead_lag::VerifiedArchive;
 
 // Historical metadata contains additional runtime and environment fields.
 #[derive(Deserialize)]
@@ -353,11 +343,7 @@ pub fn verify_archive(capture: &Path) -> Result<VerifiedArchive, ArchiveError> {
     scan_archive(capture, None, &mut |_| Ok(()))
 }
 
-pub(super) fn scan_archive(
-    capture: &Path,
-    scope: Option<(&str, u64)>,
-    visit: &mut Visitor<'_>,
-) -> Result<VerifiedArchive, ArchiveError> {
+fn checked_capture_path(capture: &Path) -> Result<std::path::PathBuf, ArchiveError> {
     let capture = std::path::absolute(capture)?;
     for path in capture.ancestors().collect::<Vec<_>>().into_iter().rev() {
         require(
@@ -365,6 +351,43 @@ pub(super) fn scan_archive(
             "capture path contains a symlink",
         )?;
     }
+    Ok(capture)
+}
+
+/// Check the identity of bounded archive metadata before reading any events.
+/// Full validation still belongs to the archive scanner.
+pub fn verify_archive_identity(
+    capture: &Path,
+    declaration_sha256: &str,
+    summary_sha256: &str,
+) -> Result<(), ArchiveError> {
+    let capture = checked_capture_path(capture)?;
+    for (name, expected, reason) in [
+        (
+            "declaration.json",
+            declaration_sha256,
+            "declaration.json: capture hash differs from the study declaration",
+        ),
+        (
+            "summary.json",
+            summary_sha256,
+            "summary.json: capture hash differs from the study declaration",
+        ),
+    ] {
+        require(
+            sha256_hex(&bounded_file(&capture.join(name))?) == expected,
+            reason,
+        )?;
+    }
+    Ok(())
+}
+
+pub(super) fn scan_archive(
+    capture: &Path,
+    scope: Option<(&[&str], u64)>,
+    visit: &mut Visitor<'_>,
+) -> Result<VerifiedArchive, ArchiveError> {
+    let capture = checked_capture_path(capture)?;
     let (declaration, declaration_sha256): (Declaration, _) =
         metadata(&capture.join("declaration.json"))?;
     let (summary, summary_sha256): (Summary, _) = metadata(&capture.join("summary.json"))?;
@@ -374,7 +397,11 @@ pub(super) fn scan_archive(
     )?;
     validate_declaration(&declaration, &summary)?;
     require(
-        scope.is_none_or(|(coin, _)| declaration.coins.iter().any(|declared| declared == coin)),
+        scope.is_none_or(|(coins, _)| {
+            coins
+                .iter()
+                .all(|coin| declaration.coins.iter().any(|declared| declared == coin))
+        }),
         "requested market was not declared in the archive",
     )?;
     require(

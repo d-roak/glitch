@@ -1,0 +1,34 @@
+services:
+  recordings-import:
+    profiles: [recordings]
+    build:
+      context: .
+      dockerfile: deploy/feeds.Dockerfile
+      additional_contexts:
+        web: ${GLITCH_WEB_DIR:-../glitch-web}
+      target: recordings-import
+    network_mode: none
+    read_only: true
+    init: true
+    user: "10001:10001"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    cpus: 0.5
+    mem_limit: 128m
+    memswap_limit: 128m
+    pids_limit: 16
+    stdin_open: true
+    restart: "no"
+    logging:
+      driver: none
+    volumes:
+      - type: volume
+        source: recordings-data
+        target: /var/lib/glitch-recordings
+        volume:
+          nocopy: true
+
+volumes:
+  recordings-data:
+    external: true
+    name: ${GLITCH_RECORDINGS_VOLUME:-glitch-recordings}

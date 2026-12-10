@@ -2,18 +2,131 @@ use std::io;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+use glitch_lab::compare::leaderboard::command as leaderboard;
 use glitch_lab::viewer::{SERVE_USAGE, maker_competition_html, serve_command};
 use glitch_lab::{
     evidence::TrialLedger, maker_report, series_quality::Report, study::StudyDeclaration,
 };
 
+mod declare_command;
 mod gate_command;
+mod golden;
 mod idea_command;
 mod polymarket_costs;
 mod solana_fills;
 
+const SNAPSHOT_USAGE: &str = "glitch-lab export-snapshot <registry.sqlite3> <new-snapshot-file>";
+
+fn export_snapshot(
+    source: &std::path::Path,
+    destination: &std::path::Path,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let source = source.canonicalize()?;
+    if source
+        .file_name()
+        .is_some_and(|name| name == "mock-research.sqlite3")
+        || glitch_lab::seed_mock::is_marked_registry(&source)?
+    {
+        return Err("mock registries cannot be exported as real Lab snapshots".into());
+    }
+    glitch_store::Registry::export_snapshot(&source, destination)?;
+    Ok(())
+}
+
 fn main() -> ExitCode {
     let mut args = std::env::args_os().skip(1).peekable();
+    if args
+        .peek()
+        .is_some_and(|command| command == "export-snapshot")
+    {
+        let paths: Vec<_> = args.skip(1).map(PathBuf::from).collect();
+        if matches!(paths.as_slice(), [flag] if flag == std::path::Path::new("--help") || flag == std::path::Path::new("-h"))
+        {
+            println!("Usage: {SNAPSHOT_USAGE}");
+            return ExitCode::SUCCESS;
+        }
+        let [source, destination] = paths.as_slice() else {
+            eprintln!("Usage: {SNAPSHOT_USAGE}");
+            return ExitCode::FAILURE;
+        };
+        return match export_snapshot(source, destination) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("glitch-lab: {error}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    if args.peek().is_some_and(|command| command == "report") {
+        let options: Result<Vec<_>, _> = args.skip(1).map(|arg| arg.into_string()).collect();
+        return match options {
+            Ok(options) if matches!(options.as_slice(), [flag] if flag == "--help" || flag == "-h") =>
+            {
+                println!("Usage: {}", glitch_lab::tearsheet::run::USAGE);
+                ExitCode::SUCCESS
+            }
+            Ok(options) => match glitch_lab::tearsheet::run::command(&options) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("glitch-lab: {error}");
+                    ExitCode::FAILURE
+                }
+            },
+            Err(_) => {
+                eprintln!("glitch-lab: report arguments must be UTF-8");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    if args.peek().is_some_and(|command| command == "leaderboard") {
+        let options: Vec<_> = args.skip(1).collect();
+        return match leaderboard::run(&options) {
+            Ok(output) => {
+                println!("{}", output.trim_end());
+                ExitCode::SUCCESS
+            }
+            Err(error) => {
+                eprintln!("glitch-lab: {error}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    if args.peek().is_some_and(|command| command == "declare") {
+        let options: Vec<_> = args.skip(1).map(PathBuf::from).collect();
+        return match declare_command::run(&options) {
+            Ok(output) => {
+                println!("{output}");
+                ExitCode::SUCCESS
+            }
+            Err(error) => {
+                eprintln!("glitch-lab: {error}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    if args.peek().is_some_and(|command| command == "golden") {
+        let options: Vec<_> = args.skip(1).map(PathBuf::from).collect();
+        let root = match options.as_slice() {
+            [check] if check == std::path::Path::new("check") => std::path::Path::new("golden"),
+            [check, root] if check == std::path::Path::new("check") => root,
+            _ => {
+                eprintln!("Usage: glitch-lab golden check [golden-directory]");
+                return ExitCode::FAILURE;
+            }
+        };
+        return match golden::check(root) {
+            Ok(digests) => {
+                for digest in digests {
+                    println!("{digest}");
+                }
+                ExitCode::SUCCESS
+            }
+            Err(error) => {
+                eprintln!("glitch-lab: {error}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     if args.peek().is_some_and(|command| command == "seed-mock") {
         let paths: Vec<_> = args.skip(1).map(PathBuf::from).collect();
         let [root] = paths.as_slice() else {
@@ -155,17 +268,28 @@ fn main() -> ExitCode {
             }
         };
     }
-    if let (Some(command), Some(source), Some(destination), None) =
-        (args.next(), args.next(), args.next(), args.next())
-        && command == "import-legacy"
+    if args
+        .peek()
+        .is_some_and(|command| command == "import-legacy")
     {
-        let result =
-            glitch_lab::legacy::import(&PathBuf::from(source), &PathBuf::from(destination))
-                .and_then(|runs| {
-                    serde_json::to_writer_pretty(io::stdout().lock(), &runs)?;
-                    println!();
-                    Ok(())
-                });
+        let options: Vec<_> = args.skip(1).map(PathBuf::from).collect();
+        let dry_run = std::path::Path::new("--dry-run");
+        let result = match options.as_slice() {
+            [flag, source] if flag == dry_run => glitch_lab::legacy::preview(source),
+            [source, destination] if destination != dry_run => {
+                glitch_lab::legacy::import(source, destination).map(serde_json::Value::Array)
+            }
+            _ => {
+                eprintln!("Usage: glitch-lab import-legacy <checkout> <registry-directory>");
+                eprintln!("       glitch-lab import-legacy --dry-run <checkout>");
+                return ExitCode::FAILURE;
+            }
+        }
+        .and_then(|report| {
+            serde_json::to_writer_pretty(io::stdout().lock(), &report)?;
+            println!();
+            Ok(())
+        });
         return match result {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
@@ -175,13 +299,19 @@ fn main() -> ExitCode {
         };
     }
 
+    eprintln!("       glitch-lab golden check [golden-directory]");
     eprintln!("Usage: glitch-lab import-legacy <checkout> <registry-directory>");
+    eprintln!("       glitch-lab import-legacy --dry-run <checkout>");
     eprintln!("       glitch-lab sharpe-report <declaration.toml> <registry.sqlite3>");
+    eprintln!("       {}", declare_command::USAGE);
     eprintln!("       {MULTITEST_USAGE}");
+    eprintln!("       {}", leaderboard::USAGE);
     eprintln!("       {}", solana_fills::USAGE);
     eprintln!("       {}", polymarket_costs::USAGE);
     eprintln!("       glitch-lab validate-series <archive.json>");
     eprintln!("       {SERVE_USAGE}");
+    eprintln!("       {SNAPSHOT_USAGE}");
+    eprintln!("       {}", glitch_lab::tearsheet::run::USAGE);
     eprintln!("       {}", glitch_lab::seed_mock::USAGE);
     eprintln!("       {MAKER_USAGE}");
     eprintln!("       {}", gate_command::USAGE);

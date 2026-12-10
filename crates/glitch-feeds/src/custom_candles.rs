@@ -11,6 +11,9 @@ use crate::{
     queue::{Capabilities, Fetcher, LiveCapability, Work},
 };
 
+mod rest;
+pub(crate) use rest::RestSettings;
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PoolResponse {
@@ -43,7 +46,7 @@ struct Pool {
 }
 
 #[derive(Serialize)]
-struct Candle {
+pub(crate) struct Candle {
     start_ms: i64,
     end_ms: i64,
     open: String,
@@ -54,6 +57,35 @@ struct Candle {
     volume_usd: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     volume: Option<String>,
+}
+
+const POOL_QUERY: &str = "query PoolDays($pool: String!, $start: Int!, $end: Int!) {
+    poolDayDatas(first: 31, orderBy: date, orderDirection: asc,
+        where: {pool: $pool, date_gte: $start, date_lt: $end}) {
+        date pool { id } open high low close volumeUSD
+    }
+}";
+
+fn pool_request(pool: &str, start: i64, end: i64) -> Value {
+    json!({"query": POOL_QUERY, "variables": {"pool": pool, "start": start * 60, "end": end * 60}})
+}
+
+fn mock_pool_response(request: &Value) -> Result<Vec<u8>> {
+    let pool = request
+        .pointer("/variables/pool")
+        .and_then(Value::as_str)
+        .ok_or("missing pool variable")?;
+    let start = request
+        .pointer("/variables/start")
+        .and_then(Value::as_i64)
+        .ok_or("missing start variable")?
+        / 60;
+    let end = request
+        .pointer("/variables/end")
+        .and_then(Value::as_i64)
+        .ok_or("missing end variable")?
+        / 60;
+    pool_payload(pool, start, end)
 }
 
 fn pool_payload(pool: &str, start: i64, end: i64) -> Result<Vec<u8>> {
@@ -94,29 +126,38 @@ struct RestCandle {
     volume: String,
 }
 
-impl WireFormat {
-    fn directory(self) -> &'static str {
-        match self {
-            Self::Uniswap => "feeds/uniswap",
-            Self::Rest => "feeds/rest",
-        }
-    }
+fn rest_payload(instrument: &str, interval: i64, start: i64, end: i64) -> Result<Value> {
+    let rows: Vec<_> = (start..end)
+        .step_by(usize::try_from(interval)?)
+        .map(|minute| {
+            let time = minute * MINUTE_MS;
+            let [open, high, low, close] = if interval == 60 {
+                glitch_collect::mock_candles::prices(time.unsigned_abs(), 3_600_000)
+            } else {
+                [100, 102, 99, 101]
+            };
+            json!({
+                "start_ms": time, "open": (open + 100).to_string(),
+                "high": (high + 100).to_string(), "low": (low + 100).to_string(),
+                "close": (close + 100).to_string(), "volume": "50",
+            })
+        })
+        .collect();
+    Ok(json!({
+        "symbol": instrument, "interval_minutes": interval, "candles": rows,
+    }))
+}
 
+impl WireFormat {
     fn payload(self, instrument: &str, interval: i64, start: i64, end: i64) -> Result<Vec<u8>> {
         match self {
-            Self::Uniswap => pool_payload(instrument, start, end),
-            Self::Rest => {
-                let rows: Vec<_> = (start..end)
-                    .step_by(usize::try_from(interval)?)
-                    .map(|minute| json!({
-                        "start_ms": minute * MINUTE_MS,
-                        "open": "200", "high": "202", "low": "199", "close": "201", "volume": "50",
-                    }))
-                    .collect();
-                Ok(serde_json::to_vec(&json!({
-                    "symbol": instrument, "interval_minutes": interval, "candles": rows,
-                }))?)
+            Self::Uniswap => {
+                let request = pool_request(instrument, start, end);
+                mock_pool_response(&request)
             }
+            Self::Rest => Ok(serde_json::to_vec(&rest_payload(
+                instrument, interval, start, end,
+            )?)?),
         }
     }
 
@@ -181,13 +222,92 @@ impl WireFormat {
         };
         validate(rows, start_ms, end_ms, step_ms)
     }
+}
 
-    pub fn sample(self, instrument: &str, interval: i64, start: i64) -> Result<Value> {
+pub(crate) trait Connector {
+    fn directory(&self) -> &'static str;
+    fn mock_bytes(
+        &self,
+        endpoint: Option<&str>,
+        settings: Option<&RestSettings>,
+        instrument: &str,
+        interval: i64,
+        window: std::ops::Range<i64>,
+    ) -> Result<Vec<u8>>;
+    fn parse(
+        &self,
+        bytes: &[u8],
+        settings: Option<&RestSettings>,
+        instrument: &str,
+        interval: i64,
+        window: std::ops::Range<i64>,
+    ) -> Result<Vec<Candle>>;
+
+    fn sample(
+        &self,
+        endpoint: Option<&str>,
+        settings: Option<&RestSettings>,
+        instrument: &str,
+        interval: i64,
+        start: i64,
+    ) -> Result<Value> {
         let end = start + interval;
-        let bytes = self.payload(instrument, interval, start, end)?;
-        Ok(serde_json::to_value(
-            self.rows(&bytes, instrument, interval, start, end)?,
-        )?)
+        let bytes = self.mock_bytes(endpoint, settings, instrument, interval, start..end)?;
+        Ok(serde_json::to_value(self.parse(
+            &bytes,
+            settings,
+            instrument,
+            interval,
+            start..end,
+        )?)?)
+    }
+}
+
+impl Connector for WireFormat {
+    fn directory(&self) -> &'static str {
+        match self {
+            Self::Uniswap => "feeds/uniswap",
+            Self::Rest => "feeds/rest",
+        }
+    }
+
+    fn mock_bytes(
+        &self,
+        endpoint: Option<&str>,
+        settings: Option<&RestSettings>,
+        instrument: &str,
+        interval: i64,
+        window: std::ops::Range<i64>,
+    ) -> Result<Vec<u8>> {
+        match settings {
+            Some(settings) => Ok(serde_json::to_vec(&settings.mock_pages(
+                endpoint.ok_or("missing REST endpoint")?,
+                instrument,
+                interval,
+                window.start,
+                window.end,
+            )?)?),
+            None => self.payload(instrument, interval, window.start, window.end),
+        }
+    }
+
+    fn parse(
+        &self,
+        bytes: &[u8],
+        settings: Option<&RestSettings>,
+        instrument: &str,
+        interval: i64,
+        window: std::ops::Range<i64>,
+    ) -> Result<Vec<Candle>> {
+        match settings {
+            Some(settings) => validate(
+                settings.rows(bytes)?,
+                window.start * MINUTE_MS,
+                window.end * MINUTE_MS,
+                interval * MINUTE_MS,
+            ),
+            None => self.rows(bytes, instrument, interval, window.start, window.end),
+        }
     }
 }
 
@@ -228,18 +348,25 @@ fn validate(rows: Vec<Candle>, start_ms: i64, end_ms: i64, step_ms: i64) -> Resu
 }
 
 pub(crate) fn capabilities(feed: &Feed) -> Capabilities {
+    let (page_size, request_budget) = match feed.rest_settings.as_ref() {
+        Some(settings) if settings.offset() => {
+            (Some(rest::PAGE_SIZE as u64), rest::MAX_PAGES as u64)
+        }
+        Some(_) => (None, 1),
+        None => (Some(31), 1),
+    };
     Capabilities {
         live: LiveCapability::None,
         poll_offset_ms: None,
         history_start: Some(feed.start.clone()),
-        page_size: Some(31),
-        request_budget: Some(1),
+        page_size,
+        request_budget: Some(request_budget),
         empty_windows: false,
     }
 }
 
 pub(crate) struct CustomCandles<'a> {
-    pub format: WireFormat,
+    pub connector: &'a dyn Connector,
     pub feed: &'a Feed,
     pub root: &'a Path,
     pub period: Period,
@@ -255,7 +382,10 @@ impl Fetcher for CustomCandles<'_> {
         let interval = self.feed.interval_minutes;
         let end = start + work.job.buckets_total * interval;
         let instrument = self.feed.instrument.as_str();
-        let directory = self.root.join(self.format.directory()).join(&self.feed.id);
+        let directory = self
+            .root
+            .join(self.connector.directory())
+            .join(&self.feed.id);
         crate::coinbase::disk_guard(self.root, self.min_free_bytes)?;
         fs::create_dir_all(&directory)?;
         let lock = fs::File::open(&directory)?;
@@ -263,12 +393,25 @@ impl Fetcher for CustomCandles<'_> {
         let archive = directory.join(format!("{start}-{end}.json"));
         let (bytes, publish) = match fs::read(&archive) {
             Ok(bytes) => (bytes, false),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                (self.format.payload(instrument, interval, start, end)?, true)
-            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => (
+                self.connector.mock_bytes(
+                    self.feed.endpoint.as_deref(),
+                    self.feed.rest_settings.as_ref(),
+                    instrument,
+                    interval,
+                    start..end,
+                )?,
+                true,
+            ),
             Err(error) => return Err(error.into()),
         };
-        let rows = self.format.rows(&bytes, instrument, interval, start, end)?;
+        let rows = self.connector.parse(
+            &bytes,
+            self.feed.rest_settings.as_ref(),
+            instrument,
+            interval,
+            start..end,
+        )?;
         if publish {
             let total =
                 crate::coinbase::archive_bytes(&directory)?.saturating_add(bytes.len() as u64);

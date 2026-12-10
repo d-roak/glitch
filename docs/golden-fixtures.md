@@ -8,7 +8,7 @@ rounding by default. Verify the committed fixtures from the repository root:
 python3 -m tools.golden.export verify --base origin/main
 ```
 
-The allowlist in [record.py](https://github.com/d-roak/glitch/blob/python-final/tools/golden/record.py) wraps calls from the
+The allowlist in [record.py](https://github.com/glitch-trading/glitch-core/blob/python-final/tools/golden/record.py) wraps calls from the
 existing pytest tests and runs additional fixed boundary vectors. Each call
 records the pytest node ID or generated edge name, the call ordinal, the Python
 function, and bound inputs including defaults. Successful cases contain
@@ -41,3 +41,27 @@ aborts the export. The current count is stored in
 [rounding-sites.json](../golden/rounding-sites.json). The initial snapshot measured 197 failures, and the snapshot refreshed against
 the Rust workspace and binding changes measured 201. The issue's earlier
 scratch count of 199 remains unverified.
+
+## Rust hourly replay
+
+From a repository checkout run `cargo run --locked -p glitch-lab -- golden
+check`. The command prints SHA-256 digests for generated inputs and replay
+outputs and exits with an error on any mismatch. An optional final argument
+selects a golden archive directory. CI runs this check through the Rust tests
+and independently verifies the full archive against the base commit's manifest.
+
+The hourly fixture specifies its generator seed, signal schedule and costs.
+Its six Monday-aligned weeks of candles and hourly funding are entirely
+synthetic. The input digest covers the generated bars, funding and signals as
+canonical JSON. The result digest covers all hourly replay fields, including
+the equity path, fills, signed funding, skipped entries and closed PnL. Decimal
+values are JSON strings. The summary uses fractional return and drawdown
+rounded half-even to 12 decimal places. The fixture evaluates accounting
+behavior only. The history supplies no evidence of profitability or live eligibility.
+
+Hourly manifest entries record the SHA-256 of the Rust accounting source used
+when capturing a result. The engine is `hourly-paper-v1` with its native replay
+record. The checked `EngineResult` candle adapter and equivalent binary
+adapter are separate work. When an engine's behavior changes, preserve the
+historical snapshot and its versioned engine or pipeline and append a new
+fixture with a reason.

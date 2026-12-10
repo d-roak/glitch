@@ -171,8 +171,9 @@ pub(crate) fn date(input: &str) -> Result<i64> {
 
 #[derive(Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
-enum Dataset {
+pub(crate) enum Dataset {
     Candles,
+    Funding,
     Ticks,
     Snapshots,
 }
@@ -198,15 +199,52 @@ pub(crate) enum FetcherName {
     Noop,
     CoinbaseCandles,
     BinanceKlines,
+    BinanceUsdMKlines,
+    BinanceUsdMMarkPriceKlines,
+    BinanceUsdMFunding,
     MockHyperliquid,
+    MockHyperliquidFunding,
     UniswapV3,
     RestCandles,
+}
+
+impl FetcherName {
+    pub fn is_mock_hyperliquid(self) -> bool {
+        matches!(self, Self::MockHyperliquid | Self::MockHyperliquidFunding)
+    }
+
+    pub fn is_binance(self) -> bool {
+        matches!(
+            self,
+            Self::BinanceKlines
+                | Self::BinanceUsdMKlines
+                | Self::BinanceUsdMMarkPriceKlines
+                | Self::BinanceUsdMFunding
+        )
+    }
+
+    pub fn managed_dataset(self) -> Dataset {
+        match self {
+            Self::MockHyperliquidFunding | Self::BinanceUsdMFunding => Dataset::Funding,
+            _ => Dataset::Candles,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum AssetClass {
+    #[default]
+    Crypto,
+    Rwa,
 }
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Feed {
     pub id: String,
+    #[serde(default, rename = "class")]
+    pub asset_class: AssetClass,
     source: String,
     pub venue: String,
     pub instrument: String,
@@ -228,6 +266,10 @@ pub(crate) struct Feed {
     pub keep_fresh: Option<Schedule>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub endpoint: Option<String>,
+    #[serde(default, skip_deserializing, skip_serializing_if = "Option::is_none")]
+    pub auth_ref: Option<String>,
+    #[serde(skip)]
+    pub rest_settings: Option<crate::custom_candles::RestSettings>,
     parent: Option<String>,
 }
 
@@ -239,7 +281,7 @@ const fn default_stall() -> i64 {
 }
 
 impl Feed {
-    pub fn managed_candles(
+    pub fn managed(
         id: String,
         instrument: String,
         interval_minutes: i64,
@@ -249,21 +291,28 @@ impl Feed {
     ) -> Self {
         let (source, venue) = match fetcher {
             FetcherName::BinanceKlines => ("binance-spot", "binance"),
+            FetcherName::BinanceUsdMKlines => ("binance-usd-m", "binance"),
+            FetcherName::BinanceUsdMMarkPriceKlines => ("binance-usd-m-mark-price", "binance"),
+            FetcherName::BinanceUsdMFunding => ("binance-usd-m-funding", "binance"),
             FetcherName::CoinbaseCandles => ("coinbase-exchange", "coinbase"),
             FetcherName::UniswapV3 => ("uniswap-v3", "uniswap"),
             FetcherName::RestCandles => ("rest-candles", "rest"),
-            FetcherName::Noop | FetcherName::MockHyperliquid => {
+            FetcherName::MockHyperliquid | FetcherName::MockHyperliquidFunding => {
+                ("hyperliquid-info", "hyperliquid")
+            }
+            FetcherName::Noop => {
                 unreachable!("not a managed connector")
             }
         };
         Self {
             id,
+            asset_class: AssetClass::Crypto,
             source: source.into(),
             venue: venue.into(),
             instrument,
             interval_minutes,
             start,
-            dataset: Dataset::Candles,
+            dataset: fetcher.managed_dataset(),
             max_lag_intervals: default_lag(),
             stall_intervals: default_stall(),
             timezone: "UTC".into(),
@@ -274,6 +323,8 @@ impl Feed {
             byte_budget: Some(2 * 1024 * 1024 * 1024),
             keep_fresh: None,
             endpoint,
+            auth_ref: None,
+            rest_settings: None,
             parent: None,
         }
     }
@@ -296,8 +347,21 @@ impl Feed {
         }
     }
 
+    pub fn monthly_sync(&self) -> bool {
+        matches!(self.fetcher, Some(FetcherName::BinanceUsdMFunding))
+    }
+
+    pub fn sync_allowed(&self, period: Period, now_ms: i64) -> Result<bool> {
+        if self.monthly_sync() {
+            let (start, end) = period.bounds();
+            Ok(period.range.is_none() && start >= date(&self.start)? && end <= now_ms / MINUTE_MS)
+        } else {
+            Ok(period.sync_allowed())
+        }
+    }
+
     pub fn expected_at(&self, period: Period, now_ms: i64) -> Result<Vec<i64>> {
-        let limit = if matches!(self.fetcher, Some(FetcherName::MockHyperliquid)) {
+        let limit = if self.fetcher.is_some_and(FetcherName::is_mock_hyperliquid) {
             now_ms / MINUTE_MS / self.interval_minutes * self.interval_minutes
         } else if self.uses_daily_sync() {
             now_ms / MINUTE_MS / DAY * DAY
@@ -313,6 +377,8 @@ impl Feed {
             Some(
                 FetcherName::CoinbaseCandles
                     | FetcherName::BinanceKlines
+                    | FetcherName::BinanceUsdMKlines
+                    | FetcherName::BinanceUsdMMarkPriceKlines
                     | FetcherName::UniswapV3
                     | FetcherName::RestCandles
             )
@@ -320,7 +386,9 @@ impl Feed {
     }
 
     pub fn uses_ledger_coverage(&self) -> bool {
-        self.uses_daily_sync() || matches!(self.fetcher, Some(FetcherName::MockHyperliquid))
+        self.monthly_sync()
+            || self.uses_daily_sync()
+            || self.fetcher.is_some_and(FetcherName::is_mock_hyperliquid)
     }
 
     pub fn enable_mock(&mut self) {
@@ -333,7 +401,7 @@ impl Feed {
             if matches!(self.id.as_str(), "hl-btc-5m" | "hl-eth-5m" | "hl-sol-5m") {
                 self.keep_fresh = Some(Schedule {
                     interval_minutes: self.interval_minutes,
-                    poll_offset_ms: 5_000,
+                    poll_offset_ms: crate::mock::POLL_OFFSET_MS,
                 });
             }
         }
@@ -534,20 +602,17 @@ impl Registry {
             {
                 return Err(format!("invalid feed: {}", feed.id).into());
             }
-            if matches!(feed.fetcher, Some(FetcherName::MockHyperliquid)) {
+            if feed.fetcher.is_some_and(FetcherName::is_mock_hyperliquid) {
                 return Err(
                     "mock Hyperliquid requires the --mock flag and a built-in archive declaration"
                         .into(),
                 );
             }
             if feed.endpoint.is_some()
+                || feed.fetcher.is_some_and(FetcherName::is_binance)
                 || matches!(
                     feed.fetcher,
-                    Some(
-                        FetcherName::BinanceKlines
-                            | FetcherName::UniswapV3
-                            | FetcherName::RestCandles
-                    )
+                    Some(FetcherName::UniswapV3 | FetcherName::RestCandles)
                 )
             {
                 return Err("custom endpoints and Binance require managed feeds".into());
@@ -603,6 +668,7 @@ impl Registry {
                     || parent.is_coinbase()
                     || feed.source != parent.source
                     || feed.instrument != parent.instrument
+                    || feed.asset_class != parent.asset_class
                     || feed.dataset != parent.dataset
                     || feed.session != parent.session
                     || feed.start < parent.start

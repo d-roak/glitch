@@ -1,6 +1,9 @@
 //! Delayed features computed during a verified, local archive scan.
 
-use std::{collections::BTreeMap, path::Path};
+use std::{
+    collections::{BTreeMap, VecDeque},
+    path::Path,
+};
 
 use glitch_data::tick::order_flow::{
     Book, FlowError, Level, OrderFlow, Snapshot, Trade, TradeFlow, Window, order_flow, trade_flow,
@@ -12,6 +15,8 @@ use super::{
     archive::{Event, scan_archive},
 };
 
+pub use glitch_data::tick::order_flow::MAX_BATCH_DECISIONS;
+
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error(transparent)]
@@ -22,6 +27,10 @@ pub enum Error {
         "request requires a market, one or five ranks, and positive quote gap and source age limits"
     )]
     Request,
+    #[error(
+        "batch requires 1 to 32 decisions for one market with strictly increasing decision times and cutoffs"
+    )]
+    Schedule,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -36,9 +45,11 @@ pub struct FlowRequest<'a> {
     pub max_clock_divergence_ms: u64,
 }
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct Features<const N: usize> {
     pub book: OrderFlow<N>,
+    /// Last qualified quote at or before the delayed cutoff.
+    pub cutoff_snapshot: Snapshot<N>,
     pub trades: TradeFlow,
     /// Repeated trade receipts within the feature window.
     pub duplicate_trades: usize,
@@ -49,6 +60,18 @@ pub struct Replay<const N: usize> {
     pub archive: VerifiedArchive,
     /// Unavailable when the two streams cannot cover the delayed window.
     pub features: Option<Features<N>>,
+}
+
+#[derive(Debug)]
+pub struct ReplayRow<const N: usize> {
+    pub decision_ms: u64,
+    pub features: Option<Features<N>>,
+}
+
+#[derive(Debug)]
+pub struct BatchReplay<const N: usize> {
+    pub archive: VerifiedArchive,
+    pub rows: Vec<ReplayRow<N>>,
 }
 
 struct Segment<const N: usize> {
@@ -117,7 +140,7 @@ impl<const N: usize> Segment<N> {
 
     fn record_trades(
         &mut self,
-        data: Value,
+        data: &Value,
         received: u64,
         start: u64,
         max_age: u64,
@@ -135,7 +158,7 @@ impl<const N: usize> Segment<N> {
                 .and_then(Value::as_u64)
                 .ok_or(ArchiveError::Invalid("validated trade ID missing"))?;
             if let Some(first) = self.seen.get(&(time, tid)) {
-                if first != &trade {
+                if first != trade {
                     return Err(ArchiveError::Invalid(
                         "conflicting payloads for a trade identity",
                     ));
@@ -148,7 +171,7 @@ impl<const N: usize> Segment<N> {
                 if received > start {
                     self.trades.push((received, trade.clone()));
                 }
-                self.seen.insert((time, tid), trade);
+                self.seen.insert((time, tid), trade.clone());
             }
         }
         Ok(true)
@@ -161,11 +184,11 @@ impl<const N: usize> Segment<N> {
         cutoff: u64,
         request: FlowRequest<'_>,
     ) -> Result<Option<Features<N>>, Error> {
+        let Some(cutoff_snapshot) = self.books.last() else {
+            return Ok(None);
+        };
         if self.trades_ack_ms.is_none_or(|ack| ack > start)
-            || self
-                .books
-                .last()
-                .is_none_or(|book| cutoff - book.receipt_ms > request.max_quote_gap_ms)
+            || cutoff - cutoff_snapshot.receipt_ms > request.max_quote_gap_ms
             || self
                 .last_source_ms
                 .is_none_or(|source| !fresh(cutoff, source, request.max_source_age_ms))
@@ -193,6 +216,7 @@ impl<const N: usize> Segment<N> {
             .collect::<Result<Vec<_>, ArchiveError>>()?;
         Ok(Some(Features {
             book,
+            cutoff_snapshot: cutoff_snapshot.clone(),
             trades: trade_flow(window, &trades)?,
             duplicate_trades: self.duplicate_trades,
         }))
@@ -222,7 +246,7 @@ fn level(row: &Value) -> Result<Level, ArchiveError> {
     })
 }
 
-fn decode_book<const N: usize>(data: &Value) -> Result<Option<Book<N>>, ArchiveError> {
+pub(super) fn decode_book<const N: usize>(data: &Value) -> Result<Option<Book<N>>, ArchiveError> {
     let (bids, asks) = if N == 1 {
         let pair = data
             .get("bbo")
@@ -264,52 +288,59 @@ fn decode_book<const N: usize>(data: &Value) -> Result<Option<Book<N>>, ArchiveE
     Ok(Some(Book { bids, asks }))
 }
 
-/// Replay a single decision using BBO for one rank or fast L2 for five ranks.
-/// Whole-archive integrity is checked before any results are returned.
-pub fn replay_order_flow<const N: usize>(
-    capture: &Path,
-    request: FlowRequest<'_>,
-) -> Result<Replay<N>, Error> {
-    if !matches!(N, 1 | 5)
-        || request.coin.is_empty()
-        || request.max_quote_gap_ms == 0
-        || request.max_source_age_ms == 0
-    {
-        return Err(Error::Request);
+struct Pending<'a, const N: usize> {
+    request: FlowRequest<'a>,
+    window: Window,
+    start: u64,
+    cutoff: u64,
+    segment: Option<Segment<N>>,
+}
+
+impl<'a, const N: usize> Pending<'a, N> {
+    fn new(request: FlowRequest<'a>) -> Result<Self, Error> {
+        if !matches!(N, 1 | 5)
+            || request.coin.is_empty()
+            || request.max_quote_gap_ms == 0
+            || request.max_source_age_ms == 0
+        {
+            return Err(Error::Request);
+        }
+        let window = Window::new(
+            request.decision_ms,
+            request.width_ms,
+            request.delay_ms,
+            request.measured_latency_ms,
+        )?;
+        let cutoff = request.decision_ms - request.delay_ms;
+        Ok(Self {
+            request,
+            window,
+            start: cutoff - request.width_ms,
+            cutoff,
+            segment: None,
+        })
     }
-    let window = Window::new(
-        request.decision_ms,
-        request.width_ms,
-        request.delay_ms,
-        request.measured_latency_ms,
-    )?;
-    let cutoff = request.decision_ms - request.delay_ms;
-    let start = cutoff - request.width_ms;
-    let mut segment: Option<Segment<N>> = None;
-    let mut past_cutoff = false;
-    let archive = scan_archive(capture, Some((request.coin, cutoff)), &mut |mut event| {
-        past_cutoff |= event.received_ms > cutoff;
-        if past_cutoff {
-            return Ok(());
-        }
+
+    fn observe(&mut self, event: &Event<'_>) -> Result<(), ArchiveError> {
+        let request = self.request;
         if event.kind == "connected" {
-            segment = Some(Segment::new(&event));
+            self.segment = Some(Segment::new(event));
         } else if event.kind != "message" {
-            segment = None;
+            self.segment = None;
         }
-        let Some(current) = &mut segment else {
+        let Some(current) = &mut self.segment else {
             return Ok(());
         };
         if event.connection != current.connection
-            || !current.clock_valid(&event, request.max_clock_divergence_ms)
+            || !current.clock_valid(event, request.max_clock_divergence_ms)
         {
-            segment = None;
+            self.segment = None;
             return Ok(());
         }
         current.last_receipt = event.received_ms;
         let Some(message) = event
             .message
-            .take()
+            .as_ref()
             .filter(|message| message.coin.as_deref() == Some(request.coin))
         else {
             return Ok(());
@@ -326,12 +357,12 @@ pub fn replay_order_flow<const N: usize>(
             }
             "trades" if current.trades_ack_ms.is_some() => {
                 if !current.record_trades(
-                    data.clone(),
+                    data,
                     event.received_ms,
-                    start,
+                    self.start,
                     request.max_source_age_ms,
                 )? {
-                    segment = None;
+                    self.segment = None;
                 }
             }
             "bbo" | "l2Book" if (N == 1) == (message.channel == "bbo") => {
@@ -339,15 +370,89 @@ pub fn replay_order_flow<const N: usize>(
                     .source_ms
                     .ok_or(ArchiveError::Invalid("validated book time missing"))?;
                 let book = decode_book(data)?;
-                current.record_book(event.received_ms, source, book, start, request);
+                current.record_book(event.received_ms, source, book, self.start, request);
             }
             _ => {}
         }
         Ok(())
+    }
+
+    fn finish(self) -> Result<ReplayRow<N>, Error> {
+        let features = self
+            .segment
+            .map(|segment| segment.finish(self.window, self.start, self.cutoff, self.request))
+            .transpose()?
+            .flatten();
+        Ok(ReplayRow {
+            decision_ms: self.request.decision_ms,
+            features,
+        })
+    }
+}
+
+/// Replay a single decision using BBO for one rank or fast L2 for five ranks.
+/// Whole-archive integrity is checked before any results are returned.
+pub fn replay_order_flow<const N: usize>(
+    capture: &Path,
+    request: FlowRequest<'_>,
+) -> Result<Replay<N>, Error> {
+    let BatchReplay { archive, mut rows } =
+        replay_order_flow_batch(capture, std::slice::from_ref(&request))?;
+    let row = rows.pop().ok_or(Error::Schedule)?;
+    Ok(Replay {
+        archive,
+        features: row.features,
+    })
+}
+
+/// Replay a bounded schedule for one market and book channel in one verified scan.
+/// Each row is finalized on the first receipt strictly after its cutoff, including
+/// when the clock later moves backward. Every archive record is still verified.
+pub fn replay_order_flow_batch<const N: usize>(
+    capture: &Path,
+    requests: &[FlowRequest<'_>],
+) -> Result<BatchReplay<N>, Error> {
+    if requests.is_empty() || requests.len() > MAX_BATCH_DECISIONS {
+        return Err(Error::Schedule);
+    }
+    let mut pending = requests
+        .iter()
+        .copied()
+        .map(Pending::new)
+        .collect::<Result<VecDeque<_>, _>>()?;
+    let last = pending.back().ok_or(Error::Schedule)?;
+    let coins = [last.request.coin];
+    let scope = (coins.as_slice(), last.cutoff);
+    if pending
+        .iter()
+        .zip(pending.iter().skip(1))
+        .any(|(left, right)| {
+            left.request.coin != right.request.coin
+                || left.request.decision_ms >= right.request.decision_ms
+                || left.cutoff >= right.cutoff
+        })
+    {
+        return Err(Error::Schedule);
+    }
+
+    let mut rows = Vec::with_capacity(requests.len());
+    let archive = scan_archive(capture, Some(scope), &mut |event| {
+        while pending
+            .front()
+            .is_some_and(|row| row.cutoff < event.received_ms)
+        {
+            if let Some(row) = pending.pop_front() {
+                rows.push(row.finish());
+            }
+        }
+        for row in &mut pending {
+            row.observe(&event)?;
+        }
+        Ok(())
     })?;
-    let features = segment
-        .map(|current| current.finish(window, start, cutoff, request))
-        .transpose()?
-        .flatten();
-    Ok(Replay { archive, features })
+    rows.extend(pending.into_iter().map(Pending::finish));
+    Ok(BatchReplay {
+        archive,
+        rows: rows.into_iter().collect::<Result<_, _>>()?,
+    })
 }

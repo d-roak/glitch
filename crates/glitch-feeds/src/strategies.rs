@@ -108,11 +108,22 @@ pub fn route(api: &Api, method: &str, path: &str, query: &str, body: &[u8]) -> R
     if matches!(method, "GET" | "DELETE") && !body.is_empty() {
         return Ok(error(400, "unexpected body"));
     }
+    if path == "/api/backtests/archives" && method == "GET" && query.is_empty() {
+        return backtests::catalog(api);
+    }
     if path == "/api/backtests" || path.starts_with("/api/backtests/") {
         return backtests::route(&api.queue, method, path, query, body);
     }
     if !query.is_empty() {
         return Ok(error(400, "unexpected query"));
+    }
+    if path == "/api/strategies/ideas" {
+        return crate::research_notes::ideas(&api.queue, method, None, body);
+    }
+    if let Some(tail) = path.strip_prefix("/api/strategies/ideas/")
+        && let Some(id) = backtests::positive_id(tail)
+    {
+        return crate::research_notes::ideas(&api.queue, method, Some(id), body);
     }
     if path == "/api/strategies" {
         return match method {
@@ -129,18 +140,31 @@ pub fn route(api: &Api, method: &str, path: &str, query: &str, body: &[u8]) -> R
     };
     if let Some(id) = tail.strip_suffix("/backtests").filter(|id| valid_id(id)) {
         return if method == "POST" {
-            backtests::enqueue(
-                &api.queue,
-                id,
-                body,
-                &backtests::RegistryArchives {
-                    registry: &api.registry,
-                    mock: api.mock,
-                },
-            )
+            backtests::enqueue(&api.queue, id, body, api)
         } else {
             Ok(error(405, "method not allowed"))
         };
+    }
+    if let Some((id, kind @ ("runs" | "evidence"))) = tail.split_once('/')
+        && valid_id(id)
+    {
+        if method != "GET" {
+            return Ok(error(405, "method not allowed"));
+        }
+        let db = api.queue.db()?;
+        let known: bool = db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM strategies WHERE id=?1)",
+            [id],
+            |row| row.get(0),
+        )?;
+        if !known {
+            return Ok(error(404, "unknown strategy"));
+        }
+        let evidence = api.queue.evidence()?;
+        return Ok((
+            200,
+            glitch_lab::evidence::dashboard::strategy_evidence(&evidence, id, kind == "evidence")?,
+        ));
     }
     if !valid_id(tail) {
         return Ok(error(404, "unknown strategy"));

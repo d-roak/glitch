@@ -1,0 +1,22 @@
+services:
+  feeds:
+    environment:
+      GLITCH_FEEDS_HOST: ${GLITCH_FEEDS_HOST:?set GLITCH_FEEDS_HOST to the reverse-proxy DNS name}
+    networks:
+      default: {}
+      reverse-proxy:
+        aliases:
+          - glitch-feeds
+
+  lab:
+    environment:
+      GLITCH_LAB_HOST: ${GLITCH_LAB_HOST:-lab.test}
+    networks:
+      reverse-proxy:
+        aliases:
+          - glitch-lab
+
+networks:
+  reverse-proxy:
+    external: true
+    name: ${GLITCH_PROXY_NETWORK:?set GLITCH_PROXY_NETWORK to the existing trusted proxy network}

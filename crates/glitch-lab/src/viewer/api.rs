@@ -4,7 +4,9 @@ use serde::Serialize;
 pub(super) struct RunSummary {
     pub id: String,
     pub study: Option<String>,
-    pub evidence: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub strategy_id: Option<String>,
+    pub evidence: String,
     pub recorded_trials: Option<usize>,
     pub declared_cells: Option<usize>,
     pub inherited_trials: &'static str,

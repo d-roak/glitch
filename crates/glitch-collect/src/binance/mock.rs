@@ -16,7 +16,8 @@ impl Unit {
         }
         let unpublished = self.kind == UnitKind::Day
             && self.end_ms > now_ms.saturating_sub(DAY_MS)
-            && self.feed.usd_m != Some(UsdM::FundingRate);
+            && self.feed.usd_m != Some(UsdM::FundingRate)
+            && (self.feed.usd_m.is_none() || allow_rest_tail);
         let mut archive = None;
         collect_with(self, directory, allow_rest_tail, true, &mut |url, _| {
             let (status, bytes) = if url.ends_with(".zip") && unpublished {
@@ -48,16 +49,15 @@ impl Unit {
         };
         let mut csv = Vec::new();
         if self.feed.usd_m == Some(UsdM::FundingRate) {
-            writeln!(csv, "calc_time,funding_interval_hours,last_funding_rate")?;
-            for start in (self.start_ms..self.end_ms).step_by((8 * HOUR_MS) as usize) {
-                writeln!(csv, "{start},8,0.0001")?;
-            }
+            csv = self.mock_funding_csv()?;
         } else {
             for start in (self.start_ms..self.end_ms).step_by(self.feed.step_ms as usize) {
                 let end = (start + self.feed.step_ms) * scale - 1;
+                let [open, high, low, close] =
+                    crate::mock_candles::prices(start, self.feed.step_ms);
                 writeln!(
                     csv,
-                    "{},100,103,99,102,12,{end},1200,5,6,600,0",
+                    "{},{open},{high},{low},{close},12,{end},1200,5,6,600,0",
                     start * scale
                 )?;
             }
@@ -94,8 +94,23 @@ impl Unit {
         self.mock_klines(bound("startTime")?, bound("endTime")?)
     }
 
-    /// Parse one simulated kline using the same parser as the REST collector.
+    fn mock_funding_csv(&self) -> Result<Vec<u8>, std::io::Error> {
+        let mut csv = Vec::new();
+        writeln!(csv, "calc_time,funding_interval_hours,last_funding_rate")?;
+        for start in (self.start_ms..self.end_ms).step_by((8 * HOUR_MS) as usize) {
+            writeln!(csv, "{start},8,0.0001")?;
+        }
+        Ok(csv)
+    }
+
+    /// Parse simulated wire data through the production parser.
     pub fn mock_sample(&self) -> Result<Value, Failure> {
+        if self.feed.usd_m == Some(UsdM::FundingRate) {
+            let csv = self.mock_funding_csv().map_err(Error::from)?;
+            let mut rows = parse_funding(csv.as_slice(), self, &sha256_hex(&csv))?;
+            rows.truncate(3);
+            return Ok(serde_json::to_value(rows)?);
+        }
         let bytes = self.mock_klines(self.start_ms, self.start_ms)?;
         Ok(serde_json::to_value(rest_rows(
             self,
@@ -109,15 +124,17 @@ impl Unit {
     fn mock_klines(&self, start: u64, end: u64) -> Result<Vec<u8>, Error> {
         let rows: Vec<_> = (start..=end)
             .step_by(self.feed.step_ms as usize)
-            .map(|open| {
+            .map(|start| {
+                let [open, high, low, close] =
+                    crate::mock_candles::prices(start, self.feed.step_ms);
                 json!([
-                    open,
-                    "100",
-                    "103",
-                    "99",
-                    "102",
+                    start,
+                    open.to_string(),
+                    high.to_string(),
+                    low.to_string(),
+                    close.to_string(),
                     "12",
-                    open + self.feed.step_ms - 1,
+                    start + self.feed.step_ms - 1,
                     "1200",
                     5,
                     "6",

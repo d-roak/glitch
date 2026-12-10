@@ -2,6 +2,7 @@
 
 mod api;
 mod archive;
+mod coverage;
 mod funnel;
 mod http;
 mod maker;
@@ -18,8 +19,9 @@ use serde_json::json;
 use self::api::{LedgerEntry, RunSummary};
 
 use crate::{
+    catalog::{ArchiveMetadata, Catalog},
     compare::{Comparison, ComparisonError},
-    evidence::{Badge, badge},
+    evidence::{archive_unverified, unverified},
     runner::{Outcome, read_declaration, read_outcomes, validate_evaluator_digest},
     series_quality::Report,
 };
@@ -28,7 +30,7 @@ pub use funnel::funnel_html;
 pub use http::parse_bind;
 pub use maker::maker_competition_html;
 
-pub const SERVE_USAGE: &str = "glitch-lab serve REGISTRY_OR_MOCK_DIRECTORY [--bind IP:PORT] [--code-sha256 HASH] [--comparison INPUT] [--series-archive INPUT] [--maker-competition INPUT] [--web-dir DIR]";
+pub const SERVE_USAGE: &str = "glitch-lab serve REGISTRY_OR_MOCK_DIRECTORY [--bind IP:PORT] [--code-sha256 HASH] [--comparison INPUT] [--series-archive INPUT] [--maker-competition INPUT] [--web-dir DIR] [--proxy-host DNS --proxy-token-file FILE]";
 
 pub fn serve_command(
     args: &[String],
@@ -46,6 +48,8 @@ pub fn serve_command(
     let mut archive = None;
     let mut competition = None;
     let mut web_dir = None;
+    let mut proxy_host = None;
+    let mut proxy_token_file = None;
     for option in options.chunks(2) {
         let [key, value] = option else {
             return Err(ViewerError::Usage);
@@ -60,13 +64,27 @@ pub fn serve_command(
             "--series-archive" => &mut archive,
             "--maker-competition" => &mut competition,
             "--web-dir" => &mut web_dir,
+            "--proxy-host" => &mut proxy_host,
+            "--proxy-token-file" => &mut proxy_token_file,
             _ => return Err(ViewerError::Usage),
         };
         if slot.replace(value.as_str()).is_some() {
             return Err(ViewerError::Usage);
         }
     }
-    let bind = parse_bind(bind.unwrap_or("127.0.0.1:8080"))?;
+    let bind = bind.unwrap_or("127.0.0.1:8080");
+    let (bind, proxy) = match (proxy_host, proxy_token_file) {
+        (None, None) => (parse_bind(bind)?, None),
+        (Some(host), Some(file)) if glitch_web::valid_proxy_host(host) => {
+            let addr: SocketAddr = bind.parse().map_err(|_| ViewerError::Usage)?;
+            if addr.ip() != std::net::Ipv4Addr::UNSPECIFIED {
+                return Err(ViewerError::Usage);
+            }
+            let token = glitch_web::read_proxy_token(Path::new(file))?;
+            (addr, Some(http::Proxy { host, token }))
+        }
+        _ => return Err(ViewerError::Usage),
+    };
     let path = Path::new(registry);
     let mut viewer = if path.is_dir() {
         if comparison.is_some() || archive.is_some() || competition.is_some() {
@@ -86,7 +104,7 @@ pub fn serve_command(
     if let Some(web_dir) = web_dir {
         viewer.enable_web(Path::new(web_dir))?;
     }
-    Ok(viewer.serve(bind, keep_running)?)
+    Ok(http::serve(&viewer, bind, proxy.as_ref(), keep_running)?)
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -111,12 +129,15 @@ pub enum ViewerError {
     Evidence(#[from] crate::evidence::EvidenceError),
     #[error(transparent)]
     Catalog(#[from] crate::CatalogError),
+    #[error(transparent)]
+    DatasetRegistry(#[from] crate::catalog::Error),
 }
 
 pub struct Viewer {
     web: Option<WebBundle>,
     api: BTreeMap<String, String>,
     mock: bool,
+    coverage_html: String,
 }
 
 impl Viewer {
@@ -169,12 +190,58 @@ impl Viewer {
         }
         let registry = Registry::open_ro(path)?;
         let events = registry.records(Table::RunEvents)?;
+        let datasets = Catalog::new(&registry).entries()?;
         let mut api = BTreeMap::new();
         let artifacts = ArtifactStore::new(path.with_file_name("artifacts"));
+        let trial_records = registry.records(Table::LedgerEntries)?;
+        let trial_entries = crate::evidence::trials::all_entries(&trial_records)?;
+        let dashboard_outcomes = crate::evidence::dashboard::terminal_outcomes(&trial_entries);
         let mut summaries = Vec::new();
         for row in registry.records(Table::Runs)? {
             let Some(declaration) = read_declaration(&row)? else {
                 let payload: serde_json::Value = serde_json::from_str(&row.payload_json)?;
+                if payload.get("kind").and_then(serde_json::Value::as_str)
+                    == Some(crate::evidence::dashboard::KIND)
+                {
+                    let id = row.id;
+                    let outcome = payload
+                        .get("identity")
+                        .and_then(serde_json::Value::as_str)
+                        .and_then(|id| dashboard_outcomes.get(id));
+                    let evidence = unverified(
+                        false,
+                        payload
+                            .pointer("/provenance/mock")
+                            .and_then(serde_json::Value::as_bool)
+                            .unwrap_or(false),
+                    );
+                    let summary = RunSummary {
+                        id: id.to_string(),
+                        study: Some("Dashboard backtest".into()),
+                        strategy_id: payload
+                            .get("strategy_id")
+                            .and_then(serde_json::Value::as_str)
+                            .map(str::to_owned),
+                        evidence: evidence.label(),
+                        recorded_trials: Some(1),
+                        declared_cells: Some(1),
+                        inherited_trials: "unknown",
+                    };
+                    api.insert(
+                        format!("runs/{id}"),
+                        serde_json::to_string(&json!({
+                            "kind": "dashboard",
+                            "summary": summary,
+                            "live_eligible": false,
+                            "strategy_id": payload.get("strategy_id"),
+                            "trial_number": payload.get("trial_number"),
+                            "inputs_json": serde_json::to_string_pretty(&payload.get("provenance"))?,
+                            "outcome_json": outcome.map(serde_json::to_string_pretty).transpose()?,
+                        }))?,
+                    );
+                    summaries.push(summary);
+                    continue;
+                }
                 if payload
                     .get("provenance")
                     .and_then(serde_json::Value::as_str)
@@ -190,10 +257,12 @@ impl Viewer {
                     && let Some(study) = payload.get("study_id").and_then(serde_json::Value::as_str)
                 {
                     let id = row.id;
+                    let evidence = unverified(true, false);
                     let summary = RunSummary {
                         id: id.to_string(),
                         study: Some(study.to_owned()),
-                        evidence: "STALE",
+                        strategy_id: None,
+                        evidence: evidence.label(),
                         recorded_trials: None,
                         declared_cells: None,
                         inherited_trials: "unknown",
@@ -202,6 +271,7 @@ impl Viewer {
                         format!("runs/{id}"),
                         serde_json::to_string(&json!({
                             "kind": "imported",
+                            "evidence": evidence,
                             "summary": summary,
                             "live_eligible": false,
                             "archive_json": serde_json::to_string_pretty(&payload)?,
@@ -213,24 +283,28 @@ impl Viewer {
                 continue;
             };
             let outcomes = read_outcomes(&row, &declaration, &events)?;
-            let (badge, reason) = badge(
-                &declaration.evaluator_sha256,
-                current_code_hash.unwrap_or_default(),
-                mock,
-                None,
-                0,
-            );
-            let badge = match badge {
-                Badge::Stale => "STALE",
-                Badge::Exploratory => "EXPLORATORY",
-                Badge::Prospective => "PROSPECTIVE",
-                Badge::Synthetic => "SYNTHETIC",
+            let stale = current_code_hash != Some(declaration.evaluator_sha256.as_str());
+            let mut archives = declaration
+                .cells
+                .iter()
+                .filter_map(|cell| {
+                    datasets
+                        .get(cell.dataset.id())
+                        .filter(|entry| entry.record() == &cell.dataset)
+                        .and_then(crate::catalog::Entry::archive)
+                })
+                .peekable();
+            let evidence = if archives.peek().is_some() {
+                archive_unverified(stale, archives.any(ArchiveMetadata::pre_twap))
+            } else {
+                unverified(stale, mock)
             };
             let id = row.id;
             let summary = RunSummary {
                 id: id.to_string(),
                 study: None,
-                evidence: badge,
+                strategy_id: None,
+                evidence: evidence.label(),
                 recorded_trials: Some(outcomes.len()),
                 declared_cells: Some(declaration.cells.len()),
                 inherited_trials: "unknown",
@@ -247,8 +321,13 @@ impl Viewer {
                         }
                         _ => None,
                     };
+                    let coverage_href = datasets
+                        .get(cell.dataset.id())
+                        .filter(|entry| entry.record() == &cell.dataset)
+                        .map(|entry| format!("/api/lab/coverage#{}", entry.record().id()));
                     Ok::<_, serde_json::Error>(json!({
                         "id": cell.id,
+                        "coverage_href": coverage_href,
                         "inputs_json": serde_json::to_string_pretty(cell)?,
                         "outcome_json": outcome.map(serde_json::to_string_pretty).transpose()?,
                         "diagnostics": diagnostics,
@@ -261,7 +340,8 @@ impl Viewer {
                     "kind": "native",
                     "summary": summary,
                     "live_eligible": false,
-                    "evidence_reason": reason,
+                    "evidence_reason": evidence.reason(),
+                    "evidence": evidence,
                     "created_at_ms": row.created_at_ms.to_string(),
                     "declaration_sha256": row.payload_sha256,
                     "evaluator_sha256": declaration.evaluator_sha256,
@@ -270,7 +350,6 @@ impl Viewer {
             );
             summaries.push(summary);
         }
-        let trial_records = registry.records(Table::LedgerEntries)?;
         let funnel = funnel::report(&trial_records)?;
         let inspections = registry.records(Table::Inspections)?;
         let comparison_data = comparison_path
@@ -326,12 +405,13 @@ impl Viewer {
             web: None,
             api,
             mock,
+            coverage_html: coverage::page(datasets.values(), mock)?,
         })
     }
 
     /// Serve the immutable snapshot synchronously until the process is stopped.
     pub fn serve(&self, bind: SocketAddr, keep_running: impl FnMut() -> bool) -> io::Result<()> {
-        http::serve(self, bind, keep_running)
+        http::serve(self, bind, None, keep_running)
     }
 
     fn enable_web(&mut self, path: &Path) -> io::Result<()> {

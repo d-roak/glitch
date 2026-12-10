@@ -10,6 +10,7 @@ use crate::{
     coverage::{DAY, Feed},
     freshness::{FetchedWindow, MINUTE_MS},
     queue::{Capabilities, LiveCapability, Work},
+    user_feeds::PREFIX,
 };
 
 const MARKER: &str = ".glitch-mock";
@@ -37,14 +38,7 @@ pub(crate) fn prepare(root: &Path, database: &Path, enabled: bool) -> Result<Fil
         .filter(|path| !path.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
     if !enabled {
-        if marker.symlink_metadata().is_ok()
-            || database
-                .canonicalize()
-                .ok()
-                .iter()
-                .chain(parent.canonicalize().ok().iter())
-                .any(|path| path.ancestors().any(|parent| parent.join(MARKER).exists()))
-        {
+        if marker.symlink_metadata().is_ok() || is_mock_path(database) {
             return Err("real feed workers cannot open mock evidence".into());
         }
         return Ok(lock);
@@ -72,6 +66,22 @@ pub(crate) fn prepare(root: &Path, database: &Path, enabled: bool) -> Result<Fil
     Ok(lock)
 }
 
+pub(crate) fn is_mock_path(path: &Path) -> bool {
+    let parent = path
+        .parent()
+        .filter(|path| !path.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    path.canonicalize()
+        .ok()
+        .iter()
+        .chain(parent.canonicalize().ok().iter())
+        .any(|path| {
+            path.ancestors().any(|parent| {
+                parent.join(MARKER).exists() || parent.join(".glitch-lab-mock").exists()
+            })
+        })
+}
+
 fn check_tree(path: &Path, root: bool) -> Result<()> {
     for entry in fs::read_dir(path)? {
         let entry = entry?;
@@ -85,6 +95,10 @@ fn check_tree(path: &Path, root: bool) -> Result<()> {
                         | "jobs.sqlite3-shm"
                         | "jobs.sqlite3-wal"
                         | "jobs.sqlite3-journal"
+                        | "jobs.sqlite3.serve-lock"
+                        | "mock-research.sqlite3"
+                        | "mock-research.sqlite3-journal"
+                        | "mock-research.sqlite3.writer-lock"
                         | "feeds"
                 )
             )
@@ -101,15 +115,64 @@ fn check_tree(path: &Path, root: bool) -> Result<()> {
     Ok(())
 }
 
+pub(crate) const POLL_OFFSET_MS: i64 = 5_000;
+
 pub(crate) fn capabilities(feed: &Feed) -> Capabilities {
+    let managed = feed.id.starts_with(PREFIX);
     Capabilities {
-        live: LiveCapability::Poll,
-        poll_offset_ms: feed.keep_fresh.map(|_| 5_000),
+        live: if managed {
+            LiveCapability::None
+        } else {
+            LiveCapability::Poll
+        },
+        poll_offset_ms: feed
+            .keep_fresh
+            .and_then(|schedule| u64::try_from(schedule.poll_offset_ms).ok()),
         history_start: Some(feed.start.clone()),
         page_size: None,
         request_budget: None,
-        empty_windows: true,
+        empty_windows: !managed,
     }
+}
+
+fn hyperliquid_interval(minutes: i64) -> Result<Interval> {
+    let step = u64::try_from(minutes)? * MINUTE_MS as u64;
+    Interval::ALL
+        .into_iter()
+        .find(|interval| interval.step_ms() == step)
+        .ok_or_else(|| "unsupported Hyperliquid interval".into())
+}
+
+pub(crate) fn hyperliquid_sample(
+    market: &str,
+    minutes: i64,
+    start: i64,
+) -> Result<serde_json::Value> {
+    let interval = hyperliquid_interval(minutes)?;
+    let page = mock::candle_sample(market, interval, u64::try_from(start * MINUTE_MS)?)?;
+    let rows: Vec<_> = page
+        .candles()
+        .iter()
+        .map(|row| {
+            serde_json::json!({
+                "start_ms": row.start_ms, "end_ms": row.end_ms,
+                "open": row.open.to_canonical_string(), "high": row.high.to_canonical_string(),
+                "low": row.low.to_canonical_string(), "close": row.close.to_canonical_string(),
+                "volume": row.volume.to_canonical_string(), "trades": row.trades,
+            })
+        })
+        .collect();
+    Ok(serde_json::json!(rows))
+}
+
+pub(crate) fn hyperliquid_funding_sample(market: &str, start: i64) -> Result<serde_json::Value> {
+    let page = mock::funding_sample(market, u64::try_from(start * MINUTE_MS)?)?;
+    let rows: Vec<_> = page
+        .funding()
+        .iter()
+        .map(|row| serde_json::json!({"time_ms": row.time_ms, "rate": row.rate.to_canonical_string()}))
+        .collect();
+    Ok(serde_json::json!(rows))
 }
 
 pub(crate) fn hyperliquid(
@@ -129,15 +192,29 @@ pub(crate) fn hyperliquid(
     } else {
         i64::MAX
     };
-    let interval = Interval::ALL
-        .into_iter()
-        .find(|interval| interval.step_ms() as i64 == step * MINUTE_MS)
-        .ok_or("unsupported Hyperliquid interval")?;
-    let directory = root
-        .join("feeds/hyperliquid")
-        .join(&feed.id)
-        .join(work.job.id.to_string());
+    let interval = if matches!(
+        feed.fetcher,
+        Some(crate::coverage::FetcherName::MockHyperliquidFunding)
+    ) {
+        None
+    } else {
+        Some(hyperliquid_interval(step)?)
+    };
+    let managed = feed.id.starts_with(PREFIX);
+    let feed_directory = root.join("feeds/hyperliquid").join(&feed.id);
+    let directory = feed_directory.join(work.job.id.to_string());
     fs::create_dir_all(&directory)?;
+    let mut remaining_bytes = if managed {
+        let used = archive_size(&feed_directory)?;
+        Some(
+            feed.byte_budget
+                .ok_or("missing Hyperliquid archive budget")?
+                .checked_sub(used)
+                .ok_or("Hyperliquid archive exceeds the feed byte budget")?,
+        )
+    } else {
+        None
+    };
     let buckets = match work.job.scheduled_bucket_end_ms {
         Some(close) => vec![close / MINUTE_MS - step],
         None => feed
@@ -167,21 +244,36 @@ pub(crate) fn hyperliquid(
         // manual sync. Historical scenarios also have whole days without data.
         let (month_start, _) = period.bounds();
         let empty = start >= available_through
-            || (!scheduled && [3, 10, 17].contains(&((start - month_start) / DAY)));
+            || (!managed && !scheduled && [3, 10, 17].contains(&((start - month_start) / DAY)));
+        let staging = if managed {
+            Some(tempfile::tempdir_in(&directory)?)
+        } else {
+            None
+        };
+        let capture_path = staging
+            .as_ref()
+            .map_or_else(|| path.clone(), |temp| temp.path().join("page"));
         let result = mock::capture(
             &feed.instrument,
-            Some(interval),
+            interval,
             Window::new(
                 u64::try_from(start * MINUTE_MS)?,
                 u64::try_from(end * MINUTE_MS)?,
             )?,
             u64::try_from(now)?,
-            &path,
+            &capture_path,
             empty,
         );
         match result {
             Err(CaptureError::History(HistoryError::Coverage)) if empty => {}
             other => other?,
+        }
+        if let Some(budget) = &mut remaining_bytes {
+            *budget = budget
+                .checked_sub(crate::coinbase::archive_bytes(&capture_path)?)
+                .ok_or("Hyperliquid archive exceeds the feed byte budget")?;
+            fs::rename(capture_path, &path)?;
+            File::open(&directory)?.sync_all()?;
         }
         let (retrieved, rtt) = mock::receipt(&path)?;
         (work.record_window)(FetchedWindow {
@@ -189,6 +281,7 @@ pub(crate) fn hyperliquid(
             end,
             retrieved_at_ms: i64::try_from(retrieved)?,
             source_rtt_ms: i64::try_from(rtt)?,
+            // The ledger tracks the end of the validated bucket for either dataset.
             last_candle_end_ms: Some(if empty { 0 } else { end * MINUTE_MS }),
         })?;
         done += i64::try_from(count)?;
@@ -196,6 +289,20 @@ pub(crate) fn hyperliquid(
         remaining = remaining.get(count..).ok_or("invalid mock page length")?;
     }
     Ok(())
+}
+
+fn archive_size(path: &Path) -> Result<u64> {
+    fs::read_dir(path)?.try_fold(0_u64, |total, entry| {
+        let entry = entry?;
+        let size = match entry.file_type()? {
+            kind if kind.is_dir() => archive_size(&entry.path())?,
+            kind if kind.is_file() => entry.metadata()?.len(),
+            _ => return Err("unexpected entry in Hyperliquid archive".into()),
+        };
+        total
+            .checked_add(size)
+            .ok_or_else(|| "archive byte count overflow".into())
+    })
 }
 
 #[cfg(test)]
@@ -225,6 +332,21 @@ mod tests {
     }
 
     #[test]
+    fn restart_accepts_lock_sidecars_and_still_rejects_unknown_files() -> Result<()> {
+        let path = tempfile::tempdir()?;
+        let root = path.path().join("mock");
+        fs::create_dir(&root)?;
+        let db = root.join("jobs.sqlite3");
+        drop(prepare(&root, &db, true)?);
+        fs::write(root.join("jobs.sqlite3.serve-lock"), "")?;
+        fs::write(root.join("mock-research.sqlite3.writer-lock"), "")?;
+        drop(prepare(&root, &db, true)?);
+        fs::write(root.join("notes.txt"), "")?;
+        assert!(prepare(&root, &db, true).is_err());
+        Ok(())
+    }
+
+    #[test]
     fn builtins_sync_and_keep_fresh_through_measured_offline_responses() -> Result<()> {
         let root = tempfile::tempdir()?;
         let mut registry = Registry::parse(include_str!("../../../config/data-feeds.toml"))?;
@@ -235,6 +357,9 @@ mod tests {
             root: root.path().into(),
             queue: Queue::new(Connection::open_in_memory()?)?,
             min_free_bytes: 0,
+            markets: None,
+            live_sources: None,
+            news: None,
             mock: true,
         };
         let period = Period::parse("2026-09")?;

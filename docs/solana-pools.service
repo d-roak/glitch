@@ -1,5 +1,5 @@
 [Unit]
-Description=Glitch read-only Solana pool capture
+Description=glitch read-only Solana pool capture
 Wants=network-online.target
 After=network-online.target
 
@@ -15,5 +15,5 @@ UMask=0077
 NoNewPrivileges=yes
 ProtectSystem=strict
 ReadWritePaths=/var/lib/glitch
-# Keep the pacing file under the same home used by other Glitch collectors.
+# Keep the pacing file under the same home used by other glitch collectors.
 Environment=HOME=/var/lib/glitch

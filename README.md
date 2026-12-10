@@ -1,4 +1,19 @@
-# Glitch quant
+<p align="center">
+  <img src="glitch.gif" alt="glitch">
+</p>
+
+# glitch trading
+
+## Repositories
+
+This repository is the core: the Rust workspace, Python bindings, config, deploy files, docs and recorded evidence. The rest lives next to it under [glitch-trading](https://github.com/glitch-trading):
+
+| Repository | Contents |
+| --- | --- |
+| [glitch-web](https://github.com/glitch-trading/glitch-web) | Dashboard, landing page and guide site builder. Clone it as `../glitch-web`; the feeds container and CI build the dashboard from it. |
+| [glitch-charting](https://github.com/glitch-trading/glitch-charting) | Chart components used by the dashboard and the block builder. |
+| [glitch-strategy](https://github.com/glitch-trading/glitch-strategy) | Demo Python strategies and a loader for the dashboard Strategies section. |
+| [glitch-research](https://github.com/glitch-trading/glitch-research) | Research loop agents and new studies. |
 
 ## Operator commands
 
@@ -8,9 +23,7 @@ Run `uv run glitch-lab --help` for lab commands and
 `uv run glitch-lab research-polymarket --output reports/polymarket-scenarios.json`
 to generate synthetic diagnostics in an existing output directory.
 
-![Glitch](glitch.gif)
-
-Hyperliquid perpetual and international Polymarket research with cost-aware tests and controlled execution libraries.
+glitch is crypto-first. Market data and research include real-world assets (RWAs) on crypto venues, alongside Hyperliquid crypto perpetuals and Polymarket crypto up/down contracts. News and company profiles cover crypto only.
 
 No strategy has demonstrated live profitability. The expanded screen tested 14 candidates across 10 markets; none met the declared consistency gates. Historical results do not authorize trading.
 
@@ -71,10 +84,10 @@ Start the feed dashboard against a fresh or previously marked mock directory.
 The jobs database must be named `jobs.sqlite3` inside that directory.
 
 ```sh
-cargo run --locked -p glitch-feeds -- serve config/data-feeds.toml state/feed-mock state/feed-mock/jobs.sqlite3 --mock --web-dir web/dist
+cargo run --locked -p glitch-feeds -- serve config/data-feeds.toml state/feed-mock state/feed-mock/jobs.sqlite3 --mock --web-dir ../glitch-web/dist
 ```
 
-Build the dashboard with `pnpm --dir web build` first. The mock server uses
+Build the dashboard with `pnpm --dir ../glitch-web build` first. The mock server uses
 local JSON and ZIP/CSV responses, seeds current-month syncs on an empty
 jobs database, and follows three Hyperliquid 5-minute feeds. The BTC feed
 gets closed buckets, the ETH feed withholds its four newest closed buckets,
@@ -83,3 +96,13 @@ Hyperliquid syncs omit the 4th, 11th and 18th UTC days when present. Source
 RTT values model mock transport delays, and the dashboard calculates ingest
 latency and freshness from the recorded timestamps. Binance ZIP generation
 requires Python 3 and uses the same `unzip` reader as live archive collection.
+
+## License
+
+glitch is licensed under the [Business Source License 1.1](LICENSE) (BUSL-1.1). That is the default license. You may copy, modify, redistribute and make non-production use of it, and the Additional Use Grant in [LICENSE](LICENSE) also permits production use for non-commercial purposes (personal use, education, and academic or non-profit research). Any other production use, including by or for a for-profit entity, needs a commercial license.
+
+On **2030-01-01** (or the fourth anniversary of a version's first public distribution, whichever comes first) each version converts to the MIT License.
+
+Commercial licenses may be granted on request. Contact the repository owner through GitHub.
+
+Third-party components keep their own licenses; see [docs/ui.md](docs/ui.md) and the dependency manifests.

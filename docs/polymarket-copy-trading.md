@@ -1,6 +1,6 @@
 # Public-wallet research
 
-Requested on 2026-09-17; tracked in [issue #36](https://github.com/ziku-io/glitch/issues/36). This is a research protocol, not a wallet recommendation or an implemented copy executor. No current wallets were ranked because direct international market access returned HTTP 451.
+Requested on 2026-09-17; tracked in [issue #36](https://github.com/glitch-trading/glitch-core/issues/36). This is a research protocol, not a wallet recommendation or an implemented copy executor. No current wallets were ranked because direct international market access returned HTTP 451.
 
 ## Skill is not insider evidence
 
@@ -128,3 +128,26 @@ edge ranges use exact decimal extrema over calculated ticks. An empty band or
 one with only failed calculations has null ranges. Retain the full ledger for
 individual tick results and failure reasons. `CostStudy::verify_summary()`
 replays the summary against the pinned archive and declaration.
+
+### Register a full cost ledger
+
+To register a cost grid in the shared append-only Lab registry, use the same
+five pinned inputs and supply a local SQLite path and an existing artifact
+directory:
+
+```sh
+glitch-lab polymarket-costs publish payload.json manifest.json "$manifest_sha256" declaration.json "$declaration_sha256" registry.sqlite3 artifacts
+```
+
+The command stores the original declaration bytes and full tick ledger by
+SHA-256, then appends their references to the registry's `artifacts` table.
+The version 1 `polymarket_cost_ledger` record contains the engine, regime, and
+archive manifest hash. The same engine and exact declaration identify a
+publication, so retries return the same record. A conflicting record for
+that identity fails. If the registry write fails after the artifact writes,
+a retry can reuse the already stored blobs.
+
+Keep the original pinned archive manifest and payload for replay. Read both
+published blobs through `ArtifactStore::get` to verify their hashes, then
+replay with `CostStudy::verify_report`. The publication includes all ticks
+and their outcomes. The summary command still provides the decile view.

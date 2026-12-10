@@ -6,7 +6,9 @@ pub mod account;
 pub mod binance;
 mod client;
 pub mod coinbase;
+mod feed_http;
 pub mod hyperliquid_history;
+pub mod mock_candles;
 pub mod observe;
 mod pacing;
 pub mod solana;
@@ -14,11 +16,14 @@ pub mod ticks;
 mod wire;
 
 pub use client::{Network, PublicClient};
+pub use feed_http::{FeedClient, FeedReply, FeedValidators, valid_feed_url};
 pub use pacing::{BudgetScope, RequestBudget};
 pub use wire::{CandleWindow, InfoRequest};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[error("publisher feed URL is not permitted")]
+    InvalidFeedUrl,
     #[error("declare one to three distinct Solana pool addresses")]
     InvalidSolanaPools,
     #[error("invalid DEX Screener discovery response")]

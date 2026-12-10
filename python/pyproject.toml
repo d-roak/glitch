@@ -1,7 +1,7 @@
 [project]
 name = "glitch"
 version = "0.1.0"
-description = "Native Python bindings for Glitch"
+description = "Native Python bindings for glitch"
 requires-python = ">=3.12,<3.15"
 
 [project.optional-dependencies]

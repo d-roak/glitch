@@ -76,7 +76,7 @@ fn transcript_attests_equity_and_keeps_exchange_id_out_of_reconciliation() {
         })
         .unwrap();
     assert!(transport.0.is_empty());
-    assert_eq!(snapshot.daily_pnl.to_canonical_string(), "3");
+    assert_eq!(snapshot.daily_pnl.unwrap().to_canonical_string(), "3");
     assert_eq!(snapshot.equity.to_canonical_string(), "105");
     assert_eq!(snapshot.withdrawable.to_canonical_string(), "90");
     assert_eq!(snapshot.marks["BTC"].to_canonical_string(), "31");
@@ -184,7 +184,7 @@ fn values_a_short_at_the_higher_of_position_mark_and_midpoint() {
             })
         })
         .unwrap();
-    assert_eq!(snapshot.daily_pnl.to_canonical_string(), "22");
+    assert_eq!(snapshot.daily_pnl.unwrap().to_canonical_string(), "22");
     assert_eq!(snapshot.positions["BTC"].to_canonical_string(), "-3");
     assert_eq!(
         snapshot.marks["BTC"].to_canonical_string(),

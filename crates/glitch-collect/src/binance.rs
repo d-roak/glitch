@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 
 use crate::{BudgetScope, Error, PublicClient, client::RawResponse};
 
+pub mod depth;
 mod funding;
 
 use funding::{FundingRow, parse_funding};
@@ -32,7 +33,7 @@ pub fn valid_spot_symbol(symbol: &str) -> bool {
             .bytes()
             .all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit())
 }
-const USD_M_SYMBOLS: &[&str] = &["BTCUSDT", "ETHUSDT", "SOLUSDT"];
+pub const USD_M_SYMBOLS: &[&str] = &["BTCUSDT", "ETHUSDT", "SOLUSDT"];
 const INTERVALS: &[(&str, u64)] = &[
     ("1m", 60_000),
     ("5m", 300_000),
@@ -315,6 +316,14 @@ impl Unit {
     pub fn candle_windows(&self, directory: &Path) -> Result<Vec<CandleWindow>, Failure> {
         if self.feed.usd_m == Some(UsdM::FundingRate) {
             return Err(Failure::Declaration);
+        }
+        self.collected_windows(directory)
+    }
+
+    /// Verified fetch windows for either candle or funding archive units.
+    pub fn collected_windows(&self, directory: &Path) -> Result<Vec<CandleWindow>, Failure> {
+        if self.feed.usd_m == Some(UsdM::FundingRate) {
+            self.load_funding(directory)?;
         }
         let stem = self.stem();
         let (_, metadata) = read_cached(

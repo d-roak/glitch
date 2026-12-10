@@ -64,3 +64,28 @@ missing rule evidence and coarse order books. Earlier payoff definitions that fa
 existing Rust market validator cannot be loaded as contract or token-linked observations.
 No source is selected or fetched. The tests use synthetic files. An archived snapshot,
 trade, or TWAP value does not establish attainable fills or profitability.
+
+## Local catalog and replay
+
+Use `glitch_lab::catalog::Catalog::register_archive` with the local payload and manifest
+paths, expected schema version, and pinned manifest SHA-256. Registration indexes verified
+provenance and counts contracts by asset, interval, and settlement rule. Its
+`pm-sha256-<manifest hash>` identity binds the payload and coverage together, so two manifests
+for identical payload bytes can retain distinct regime evidence. Moving a file does not
+change its identity. The first registration keeps its path hints. `open_archive` verifies
+both files again before replay.
+
+A run bound to a pre-TWAP archive shows EXPLORATORY with the reason
+“archive predates the current settlement/delay regime.” Other v1 local archives also
+lack the observation evidence required for PROSPECTIVE. A mixed-regime feed requires
+an explicit pooling declaration. A decision-time depth request is unavailable for coarse
+books or when no event snapshot has a recorded receipt. This capability check does not
+establish usable depth at every decision. The replay feed orders received book snapshots
+and gap markers by receipt time, then by the stable token, source time and sequence key.
+Unreceived records are counted and omitted. V1 fills and outcomes have source times only.
+They remain available for retrospective analysis through the verified archive records.
+The v1 schema describes outcome sources but does not carry per-field source attestations.
+
+### Approved archive kinds
+
+None. Source approval is tracked in #65.

@@ -1,0 +1,34 @@
+# CI fixture for the production overlay. No listener is published on the host.
+services:
+  smoke-proxy:
+    image: caddy:2.11-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    entrypoint:
+      - /bin/sh
+      - -eu
+      - -c
+      - |
+        export SMOKE_FEEDS_TOKEN=$$(cat /run/secrets/feeds-proxy-token)
+        export SMOKE_LAB_TOKEN=$$(cat /run/secrets/lab-proxy-token)
+        exec caddy run --config /etc/caddy/Caddyfile --adapter caddyfile
+    environment:
+      XDG_CONFIG_HOME: /tmp
+      XDG_DATA_HOME: /tmp
+    networks: [reverse-proxy]
+    secrets: [feeds-proxy-token, lab-proxy-token]
+    volumes:
+      - ./deploy/smoke-proxy.Caddyfile:/etc/caddy/Caddyfile:ro
+    user: "10001:10001"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    cpus: 0.5
+    mem_limit: 128m
+    pids_limit: 64
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=16m,mode=1777
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "--header=Host: glitch.test", "http://127.0.0.1:8080/api/health"]
+      interval: 3s
+      timeout: 2s
+      retries: 20
+      start_period: 30s

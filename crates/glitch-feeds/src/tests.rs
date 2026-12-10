@@ -92,6 +92,9 @@ fn requests_reject_cross_origin_and_unknown_fields() -> Result<()> {
         root: PathBuf::new(),
         queue,
         min_free_bytes: 0,
+        markets: None,
+        live_sources: None,
+        news: None,
         mock: false,
     };
     let request = |origin: &str, body: &str| {
@@ -161,6 +164,9 @@ fn api_reads_archive_and_noop_cannot_create_coverage() -> Result<()> {
         root,
         queue,
         min_free_bytes: 0,
+        markets: None,
+        live_sources: None,
+        news: None,
         mock: false,
     };
     let get = |path| {
@@ -207,6 +213,24 @@ fn api_reads_archive_and_noop_cannot_create_coverage() -> Result<()> {
 #[test]
 fn committed_registry_parses() -> Result<()> {
     let registry = Registry::parse(include_str!("../../../config/data-feeds.toml"))?;
+    for feed in registry.0.values() {
+        let expected = if feed.id.starts_with("hl-xyz-") {
+            "rwa"
+        } else {
+            "crypto"
+        };
+        assert_eq!(
+            serde_json::json!(feed)
+                .get("class")
+                .and_then(serde_json::Value::as_str),
+            Some(expected),
+            "{}",
+            feed.id
+        );
+    }
+    let invalid = include_str!("../../../config/data-feeds.toml")
+        .replace("class = \"rwa\"", "class = \"other\"");
+    assert!(Registry::parse(&invalid).is_err());
     assert!(registry.0.contains_key("hl-btc-1h"));
     Ok(())
 }
@@ -238,6 +262,9 @@ fn fetched_window_metrics_are_durable_and_report_measured_values() -> Result<()>
         root: PathBuf::new(),
         queue,
         min_free_bytes: 0,
+        markets: None,
+        live_sources: None,
+        news: None,
         mock: false,
     };
     let (code, body) = api.respond(
@@ -291,6 +318,9 @@ fn feed_detail_exposes_measured_history_independent_of_coverage_period() -> Resu
         root: PathBuf::new(),
         queue,
         min_free_bytes: 0,
+        markets: None,
+        live_sources: None,
+        news: None,
         mock: false,
     };
     let get = |path| {
@@ -333,7 +363,7 @@ fn feed_detail_exposes_measured_history_independent_of_coverage_period() -> Resu
 }
 
 #[test]
-fn serve_options_require_numeric_loopback_or_tailnet() {
+fn serve_options_require_numeric_loopback_or_tailnet() -> Result<()> {
     use crate::ServeOptions;
     for bind in [
         "127.0.0.1:8080",
@@ -355,18 +385,31 @@ fn serve_options_require_numeric_loopback_or_tailnet() {
     ] {
         assert!(ServeOptions::parse([bind.into()]).is_err(), "{bind}");
     }
-    assert!(
-        ServeOptions::parse([
-            "0.0.0.0:8080".into(),
-            "--allow-wildcard".into(),
-            "--allowed-host".into(),
-            "glitch.droak.sh".into()
-        ])
-        .is_ok()
-    );
+    let wildcard = [
+        "0.0.0.0:8080",
+        "--allow-wildcard",
+        "--allowed-host",
+        "glitch.droak.sh",
+    ];
+    assert!(ServeOptions::parse(wildcard.map(str::to_owned)).is_err());
+
+    let directory = tempfile::tempdir()?;
+    let token_path = directory.path().join("proxy-token");
+    let with_token = || {
+        ServeOptions::parse(wildcard.map(str::to_owned).into_iter().chain([
+            "--proxy-token-file".into(),
+            token_path.display().to_string(),
+        ]))
+    };
+    assert!(with_token().is_err());
+    fs::write(&token_path, "invalid")?;
+    assert!(with_token().is_err());
+    fs::write(&token_path, format!("{}\n", "a".repeat(64)))?;
+    assert!(with_token().is_ok());
     assert!(
         ServeOptions::parse(["--allowed-host".into(), "https://glitch.droak.sh".into()]).is_err()
     );
+    Ok(())
 }
 
 const COINBASE_REGISTRY: &str = r#"
@@ -394,6 +437,9 @@ fn coinbase_runner_resumes_and_counts_empty_windows_without_inventing_candles() 
         root: root.path().into(),
         queue: Queue::new(Connection::open_in_memory()?)?,
         min_free_bytes: 0,
+        markets: None,
+        live_sources: None,
+        news: None,
         mock: false,
     };
     let period = Period::parse("2024-02")?;
@@ -485,6 +531,9 @@ fn coinbase_runner_rejects_bad_rows_and_enforces_storage_limits() -> Result<()> 
             root: root.path().into(),
             queue: Queue::new(Connection::open(&database)?)?,
             min_free_bytes: floor,
+            markets: None,
+            live_sources: None,
+            news: None,
             mock: false,
         };
         let period = Period::parse("2024-02")?;
@@ -613,6 +662,9 @@ fn scheduled_jobs_respect_offset_disk_and_session_and_list_metadata() -> Result<
         root: PathBuf::new(),
         queue: Queue::new(Connection::open_in_memory()?)?,
         min_free_bytes: 0,
+        markets: None,
+        live_sources: None,
+        news: None,
         mock: false,
     };
     let close = (date("2024-02-01")? + 5) * 60_000;
@@ -771,6 +823,9 @@ fn user_feed_lifecycle_preserves_sync_evidence() -> Result<()> {
         root: temp.path().into(),
         queue: Queue::new(Connection::open(&database)?)?,
         min_free_bytes: 0,
+        markets: None,
+        live_sources: None,
+        news: None,
         mock: false,
     };
     let request = |method: &str, path: &str, origin: &str, body: &[u8]| {
@@ -959,6 +1014,9 @@ fn binance_registry_migrates_and_preserves_sync_evidence() -> Result<()> {
         root: temp.path().to_path_buf(),
         queue: Queue::new(db)?,
         min_free_bytes: 0,
+        markets: None,
+        live_sources: None,
+        news: None,
         mock: false,
     };
     let legacy = api.queue.user_feeds()?;
@@ -1069,6 +1127,9 @@ fn cancel_api_stops_queued_jobs_and_requests_running_cancellation() -> Result<()
         root: PathBuf::new(),
         queue: Queue::new(Connection::open_in_memory()?)?,
         min_free_bytes: 0,
+        markets: None,
+        live_sources: None,
+        news: None,
         mock: false,
     };
     let period = Period::parse("2024-02")?;
@@ -1195,6 +1256,105 @@ fn rest_migration_keeps_v2_pool_endpoints_and_lifecycle_flags() -> Result<()> {
 }
 
 #[test]
+fn managed_migration_preserves_v4_through_v8_settings_and_tombstones() -> Result<()> {
+    for version in [4, 5, 6, 7, 8] {
+        assert_managed_migration(version)?;
+    }
+    Ok(())
+}
+
+fn assert_managed_migration(version: i64) -> Result<()> {
+    use serde_json::json;
+
+    let db = Connection::open_in_memory()?;
+    db.pragma_update(None, "user_version", version)?;
+    db.execute_batch(
+        "
+        CREATE TABLE user_feeds (
+            id TEXT PRIMARY KEY NOT NULL, connector TEXT NOT NULL, instrument TEXT NOT NULL,
+            interval_minutes INTEGER NOT NULL, start TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1,
+            deleted INTEGER NOT NULL DEFAULT 0, terms_acceptance TEXT, endpoint TEXT
+        ) STRICT;
+        INSERT INTO user_feeds VALUES
+            ('user-rest','rest_candles','ETH-USD',60,'2024-01-01',0,0,NULL,
+             'https://candles.example/ohlcv'),
+            ('user-removed','binance_usd_m_klines','BTCUSDT',60,'2024-01-01',0,1,
+             'binance-vision-v1',NULL);
+        ",
+    )?;
+    if version >= 5 {
+        db.execute(
+            "INSERT INTO user_feeds VALUES ('user-hl','hyperliquid_candles','BTC',5,'2024-01-01',1,0,NULL,NULL)",
+            [],
+        )?;
+    }
+    let rest_settings = json!({
+        "path_template": "/ohlcv?symbol={symbol}&interval={interval}&start={start_ms}&end={end_ms}",
+        "rows": "/data", "time": "/0", "open": "/1", "high": "/2", "low": "/3",
+        "close": "/4", "volume": "/5", "pagination": "none"
+    });
+    if version >= 6 {
+        db.execute_batch(
+            "CREATE TABLE rest_candle_settings (feed TEXT PRIMARY KEY NOT NULL, settings TEXT NOT NULL) STRICT;",
+        )?;
+        db.execute(
+            "INSERT INTO rest_candle_settings VALUES ('user-rest', ?1)",
+            [rest_settings.to_string()],
+        )?;
+    }
+    if version == 8 {
+        db.execute_batch(
+            "ALTER TABLE user_feeds ADD COLUMN keep_fresh INTEGER NOT NULL DEFAULT 0",
+        )?;
+    }
+    let queue = Queue::new(db)?;
+    let migrated: i64 = queue
+        .db()?
+        .pragma_query_value(None, "user_version", |row| row.get(0))?;
+    assert_eq!(migrated, 9);
+    let existing = if version >= 5 { 2 } else { 1 };
+    let feeds = queue.user_feeds()?;
+    let rest = feeds
+        .iter()
+        .find(|feed| feed.feed.id == "user-rest")
+        .ok_or("missing migrated REST feed")?;
+    assert!(!rest.enabled);
+    assert!(rest.feed.auth_ref.is_none());
+    assert_eq!(
+        rest.feed.endpoint.as_deref(),
+        Some("https://candles.example/ohlcv")
+    );
+    assert_eq!(
+        serde_json::to_value(&rest.feed.rest_settings)?,
+        if version >= 6 {
+            rest_settings
+        } else {
+            serde_json::Value::Null
+        }
+    );
+    assert!(feeds.iter().all(|user| user.feed.keep_fresh.is_none()));
+    assert_eq!(feeds.len(), existing);
+    let futures: user_feeds::Create = serde_json::from_value(json!({
+        "id": "user-futures", "connector": "binance_usd_m_klines",
+        "instrument": "ETHUSDT", "interval_minutes": 60, "start": "2024-01-01",
+        "terms_acceptance": "binance-vision-v1"
+    }))?;
+    assert!(futures.valid(false));
+    assert!(matches!(
+        queue.create_user_feeds(&[futures], false)?,
+        Some(user_feeds::Mutation::Applied)
+    ));
+    let deleted: (bool, String) = queue.db()?.query_row(
+        "SELECT deleted, terms_acceptance FROM user_feeds WHERE id='user-removed'",
+        [],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    assert_eq!(deleted, (true, "binance-vision-v1".into()));
+    assert_eq!(queue.user_feeds()?.len(), existing + 1);
+    Ok(())
+}
+
+#[test]
 fn mock_feeds_use_provider_parsers_and_read_api_over_inclusive_ranges() -> Result<()> {
     use serde_json::json;
 
@@ -1212,6 +1372,9 @@ fn mock_feeds_use_provider_parsers_and_read_api_over_inclusive_ranges() -> Resul
         root: root.into(),
         queue: Queue::new(Connection::open(&database)?)?,
         min_free_bytes: 0,
+        markets: None,
+        live_sources: None,
+        news: None,
         mock: true,
     };
     let request = |method: &str, path: &str, body: &[u8]| {
@@ -1311,6 +1474,9 @@ fn running_cancellation_keeps_completed_page_and_prevents_next_fetch() -> Result
         root: root.path().into(),
         queue: Queue::new(Connection::open_in_memory()?)?,
         min_free_bytes: 0,
+        markets: None,
+        live_sources: None,
+        news: None,
         mock: false,
     };
     let id = api
@@ -1333,6 +1499,7 @@ fn running_cancellation_keeps_completed_page_and_prevents_next_fetch() -> Result
 
 #[test]
 fn mock_connectors_parse_test_and_sync_through_the_dashboard_api() -> Result<()> {
+    use crate::freshness::MINUTE_MS;
     use serde_json::json;
 
     let root = tempfile::tempdir()?;
@@ -1344,6 +1511,9 @@ fn mock_connectors_parse_test_and_sync_through_the_dashboard_api() -> Result<()>
         root: root.path().into(),
         queue: Queue::new(db)?,
         min_free_bytes: 0,
+        markets: None,
+        live_sources: None,
+        news: None,
         mock: true,
     };
     let request = |method: &str, path: &str, body: &[u8]| {
@@ -1365,25 +1535,132 @@ fn mock_connectors_parse_test_and_sync_through_the_dashboard_api() -> Result<()>
             .pointer("/connectors/3/params_schema/properties/endpoint/title"),
         Some(&json!("REST HTTPS endpoint"))
     );
+    assert_eq!(
+        connectors
+            .1
+            .pointer("/connectors/4/params_schema/properties/instrument/enum"),
+        Some(&json!(["BTCUSDT", "ETHUSDT", "SOLUSDT"]))
+    );
+    assert_eq!(
+        connectors
+            .1
+            .pointer("/connectors/5/params_schema/properties/interval_minutes/enum"),
+        Some(&json!([1, 5, 15, 60, 240, 1440]))
+    );
+    assert!(
+        !user_feeds::connectors(false)
+            .to_string()
+            .contains("hyperliquid_candles")
+    );
+    assert_eq!(
+        connectors.1.pointer("/connectors/6/dataset"),
+        Some(&json!("funding"))
+    );
+    assert_eq!(
+        connectors
+            .1
+            .pointer("/connectors/6/params_schema/properties/interval_minutes/enum"),
+        Some(&json!([60]))
+    );
+    assert!(
+        !user_feeds::connectors(false)
+            .to_string()
+            .contains("hyperliquid_funding")
+    );
     let definitions = [
         json!({"id":"user-pool", "connector":"uniswap_v3",
             "instrument":"0x0000000000000000000000000000000000001234",
             "interval_minutes":1440, "start":"2024-02-28",
             "endpoint":"https://subgraph.example/uniswap"}),
         json!({"id":"user-rest", "connector":"rest_candles",
-            "instrument":"ETH-USD", "interval_minutes":60, "start":"2024-02-28",
-            "endpoint":"https://candles.example/ohlcv"}),
+        "instrument":"ETH-USD", "interval_minutes":60, "start":"2024-02-28",
+        "endpoint":"https://candles.example",
+        "auth_ref":"GLITCH_FEED_AUTH",
+        "rest_settings": {
+            "path_template": "/ohlcv/{symbol}?interval={interval}&from={start_ms}&to={end_ms}&offset={offset}&limit={limit}",
+            "rows": "/data/results",
+            "time": "/0", "open": "/1", "high": "/2", "low": "/3", "close": "/4", "volume": "/5",
+            "pagination": "offset"
+        }}),
         json!({"id":"user-eth", "connector":"binance_klines", "instrument":"ETHUSDT",
             "interval_minutes":1440, "start":"2024-02-28", "terms_acceptance":"binance-vision-v1"}),
         json!({"id":"user-btc", "connector":"coinbase_candles", "instrument":"BTC-USD",
             "interval_minutes":60, "start":"2024-02-28"}),
+        json!({"id":"user-usdm", "connector":"binance_usd_m_klines", "instrument":"SOLUSDT",
+            "interval_minutes":60, "start":"2024-02-28", "terms_acceptance":"binance-vision-v1"}),
+        json!({"id":"user-hl", "connector":"hyperliquid_candles",
+            "instrument":"xyz:NVDA", "interval_minutes":60, "start":"2024-02-28"}),
+        json!({"id":"user-funding", "connector":"hyperliquid_funding",
+            "instrument":"BTC", "interval_minutes":60, "start":"2024-02-28"}),
     ];
+    let mut edited_settings = definitions
+        .get(1)
+        .and_then(|definition| definition.get("rest_settings"))
+        .ok_or("missing REST settings")?
+        .clone();
+    *edited_settings.get_mut("rows").ok_or("missing rows path")? = json!("/updated");
+    let edit_mapping = serde_json::to_vec(&json!({
+        "endpoint": "https://new.example/candles",
+        "auth_ref": "GLITCH_NEW_AUTH",
+        "rest_settings": edited_settings,
+    }))?;
+    let mut invalid = definitions.get(1).ok_or("missing REST definition")?.clone();
+    *invalid
+        .pointer_mut("/rest_settings/path_template")
+        .ok_or("missing path template")? = json!(
+        "//other.example/?s={symbol}&i={interval}&from={start_ms}&to={end_ms}&offset={offset}&limit={limit}"
+    );
+    let body = serde_json::to_vec(&invalid)?;
+    assert_eq!(request("POST", "/api/connectors/test", &body).0, 400);
+    assert_eq!(request("POST", "/api/feeds", &body).0, 400);
+    let funding: user_feeds::Create = serde_json::from_value(definitions[6].clone())?;
+    assert!(funding.valid(true));
+    assert!(!funding.valid(false));
+    for (field, invalid) in [
+        ("instrument", json!("DOGE")),
+        ("interval_minutes", json!(5)),
+        ("endpoint", json!("https://example.com/info")),
+    ] {
+        let mut input = definitions[6].clone();
+        drop(
+            input
+                .as_object_mut()
+                .ok_or("invalid test definition")?
+                .insert(field.into(), invalid),
+        );
+        let body = serde_json::to_vec(&input)?;
+        assert_eq!(request("POST", "/api/connectors/test", &body).0, 400);
+        assert_eq!(request("POST", "/api/feeds", &body).0, 400);
+    }
+    let hyperliquid: user_feeds::Create = serde_json::from_value(definitions[5].clone())?;
+    assert!(hyperliquid.valid(true));
+    assert!(!hyperliquid.valid(false));
+    for (field, invalid) in [
+        ("instrument", json!("NVDA")),
+        ("interval_minutes", json!(30)),
+        ("endpoint", json!("https://example.com/info")),
+    ] {
+        let mut input = definitions[5].clone();
+        drop(
+            input
+                .as_object_mut()
+                .ok_or("invalid test definition")?
+                .insert(field.into(), invalid),
+        );
+        let body = serde_json::to_vec(&input)?;
+        assert_eq!(request("POST", "/api/connectors/test", &body).0, 400);
+        assert_eq!(request("POST", "/api/feeds", &body).0, 400);
+    }
     let mut invalid = definitions[0].clone();
     for endpoint in [
         "http://subgraph.example/uniswap",
         "https://127.0.0.1",
         "https://subgraph.example/uniswap?test=1",
         "https://user@subgraph.example/uniswap",
+        "https://subgraph.example:8443",
+        "https://subgraph.example/#fragment",
+        "https://feed.internal",
+        "https://@subgraph.example",
     ] {
         *invalid.get_mut("endpoint").ok_or("missing endpoint")? = json!(endpoint);
         assert_eq!(
@@ -1396,6 +1673,34 @@ fn mock_connectors_parse_test_and_sync_through_the_dashboard_api() -> Result<()>
             400
         );
     }
+    for (definition, reference) in [
+        (&definitions[0], "ABCDEF0123456789"),
+        (&definitions[0], "GLITCH_"),
+        (&definitions[0], "GLITCH_feed"),
+        (&definitions[3], "GLITCH_FEED_AUTH"),
+    ] {
+        let mut input = definition.clone();
+        drop(
+            input
+                .as_object_mut()
+                .ok_or("invalid test definition")?
+                .insert("auth_ref".into(), json!(reference)),
+        );
+        let body = serde_json::to_vec(&input)?;
+        for path in ["/api/connectors/test", "/api/feeds"] {
+            let response = request("POST", path, &body);
+            assert_eq!(response.0, 400);
+            assert!(!response.1.to_string().contains(reference));
+        }
+    }
+    for instrument in ["DOGEUSDT", "solusdt"] {
+        let invalid = json!({"id":"user-usdm", "connector":"binance_usd_m_klines",
+            "instrument":instrument, "interval_minutes":60, "start":"2024-02-28",
+            "terms_acceptance":"binance-vision-v1"});
+        let body = serde_json::to_vec(&invalid)?;
+        assert_eq!(request("POST", "/api/connectors/test", &body).0, 400);
+        assert_eq!(request("POST", "/api/feeds", &body).0, 400);
+    }
     for definition in definitions {
         let id = definition
             .get("id")
@@ -1406,22 +1711,112 @@ fn mock_connectors_parse_test_and_sync_through_the_dashboard_api() -> Result<()>
         let body = serde_json::to_vec(&definition)?;
         let sample = request("POST", "/api/connectors/test", &body);
         assert_eq!(sample.0, 200, "{sample:?}");
+        assert!(!sample.1.to_string().contains("GLITCH_FEED_AUTH"));
         let close = match id {
             "user-pool" => "101",
-            "user-rest" => "201",
+            "user-rest" => "207",
+            "user-btc" | "user-usdm" | "user-hl" => "107",
             _ => "102",
         };
-        assert_eq!(sample.1.pointer("/rows/0/close"), Some(&json!(close)));
+        if id == "user-funding" {
+            assert_eq!(sample.1.pointer("/rows/0/rate"), Some(&json!("0.0001")));
+            assert_eq!(
+                sample.1.pointer("/rows/0/time_ms"),
+                Some(&json!(date("2024-02-28")? * MINUTE_MS))
+            );
+            assert!(sample.1.pointer("/rows/0/close").is_none());
+        } else {
+            assert_eq!(sample.1.pointer("/rows/0/close"), Some(&json!(close)));
+        }
         assert_eq!(request("GET", &detail, b"").0, 404);
         assert!(!root.path().join("feeds").exists() || id != "user-pool");
+        assert!(!root.path().join("feeds/rest").join(id).exists());
+        assert!(!root.path().join("feeds/hyperliquid").join(id).exists());
         assert_eq!(request("POST", "/api/feeds", &body).0, 201);
-        let edit = br#"{"endpoint":"https://new.example/uniswap"}"#;
+        let edit = br#"{"endpoint":"https://new.example/candles","auth_ref":"GLITCH_NEW_AUTH"}"#;
         if matches!(id, "user-pool" | "user-rest") {
+            let detail_before = request("GET", &detail, b"").1;
+            assert_eq!(
+                detail_before.pointer("/feed/auth_ref"),
+                definition.get("auth_ref")
+            );
+            let invalid =
+                br#"{"endpoint":"https://rejected.example","auth_ref":"ABCDEF0123456789"}"#;
+            let response = request("PATCH", &path, invalid);
+            assert_eq!(response.0, 400);
+            assert!(!response.1.to_string().contains("ABCDEF0123456789"));
+            let unchanged = request("GET", &detail, b"").1;
+            assert_eq!(
+                unchanged.pointer("/feed/endpoint"),
+                definition.get("endpoint")
+            );
+            assert_eq!(
+                unchanged.pointer("/feed/auth_ref"),
+                definition.get("auth_ref")
+            );
+
+            assert_eq!(request("PATCH", &path, edit).0, 200);
+            assert_eq!(
+                request("GET", &detail, b"").1.pointer("/feed/auth_ref"),
+                Some(&json!("GLITCH_NEW_AUTH"))
+            );
+            let clear = br#"{"endpoint":"https://new.example/candles","auth_ref":null}"#;
+            assert_eq!(request("PATCH", &path, clear).0, 200);
+            assert!(
+                request("GET", &detail, b"")
+                    .1
+                    .pointer("/feed/auth_ref")
+                    .is_none()
+            );
+            assert_eq!(request("PATCH", &path, edit).0, 200);
+            {
+                let db = api.queue.db()?;
+                db.execute_batch("PRAGMA ignore_check_constraints=ON")?;
+                let update = db.execute(
+                    "UPDATE user_feeds SET auth_ref='ABCDEF0123456789' WHERE id=?1",
+                    [id],
+                );
+                db.execute_batch("PRAGMA ignore_check_constraints=OFF")?;
+                assert_eq!(update?, 1);
+            }
+            assert!(
+                request("GET", &detail, b"")
+                    .1
+                    .pointer("/feed/auth_ref")
+                    .is_none()
+            );
             assert_eq!(request("PATCH", &path, edit).0, 200);
             assert_eq!(
                 request("GET", &detail, b"").1.pointer("/feed/endpoint"),
-                Some(&json!("https://new.example/uniswap"))
+                Some(&json!("https://new.example/candles"))
             );
+        }
+        let live_detail = || request("GET", &path, b"").1;
+        if id == "user-rest" {
+            let before = live_detail();
+            assert_eq!(before.get("rest_settings"), definition.get("rest_settings"));
+            let mut invalid_settings = edited_settings.clone();
+            *invalid_settings
+                .get_mut("rows")
+                .ok_or("missing rows path")? = json!("invalid pointer");
+            let invalid = json!({
+                "endpoint": "https://rejected.example",
+                "auth_ref": "GLITCH_REJECTED_AUTH",
+                "rest_settings": invalid_settings,
+            });
+            assert_eq!(
+                request("PATCH", &path, &serde_json::to_vec(&invalid)?).0,
+                400
+            );
+            let unchanged = live_detail();
+            assert_eq!(unchanged.get("feed"), before.get("feed"));
+            assert_eq!(unchanged.get("rest_settings"), before.get("rest_settings"));
+
+            assert_eq!(request("PATCH", &path, &edit_mapping).0, 200);
+            assert_eq!(live_detail().get("rest_settings"), Some(&edited_settings));
+        } else if id == "user-pool" {
+            assert_eq!(request("PATCH", &path, &edit_mapping).0, 409);
+            assert!(live_detail().get("rest_settings").is_none());
         }
         let sync = format!("{path}/sync");
         let period = br#"{"period":"2024-02-28..2024-03-01"}"#;
@@ -1429,8 +1824,18 @@ fn mock_connectors_parse_test_and_sync_through_the_dashboard_api() -> Result<()>
         if matches!(id, "user-pool" | "user-rest") {
             assert_eq!(request("PATCH", &path, edit).0, 409);
         }
+        if id == "user-rest" {
+            assert_eq!(request("PATCH", &path, &edit_mapping).0, 409);
+        }
         assert!(api.run_next()?);
         let evidence = request("GET", &detail, b"");
+        if matches!(id, "user-pool" | "user-rest") {
+            assert_eq!(request("PATCH", &path, edit).0, 409);
+            assert_eq!(
+                evidence.1.pointer("/feed/auth_ref"),
+                Some(&json!("GLITCH_NEW_AUTH"))
+            );
+        }
         assert_eq!(
             evidence.1.get("status"),
             Some(&json!("complete")),
@@ -1439,12 +1844,72 @@ fn mock_connectors_parse_test_and_sync_through_the_dashboard_api() -> Result<()>
         assert_eq!(evidence.1.get("live_eligible"), Some(&json!(false)));
         assert_eq!(
             evidence.1.get("covered_count"),
-            Some(&json!(if matches!(id, "user-btc" | "user-rest") {
+            Some(&json!(if matches!(
+                id,
+                "user-btc" | "user-rest" | "user-usdm" | "user-hl" | "user-funding"
+            ) {
                 72
             } else {
                 3
             }))
         );
+        if matches!(id, "user-hl" | "user-funding") {
+            let job = api
+                .queue
+                .list()?
+                .into_iter()
+                .find(|job| job.feed == id)
+                .ok_or("missing job")?;
+            let start = date("2024-02-28")?;
+            let archive = root
+                .path()
+                .join("feeds/hyperliquid")
+                .join(id)
+                .join(job.id.to_string())
+                .join(start.to_string());
+            let payload: serde_json::Value =
+                serde_json::from_slice(&fs::read(archive.join("response.json"))?)?;
+            let manifest: serde_json::Value =
+                serde_json::from_slice(&fs::read(archive.join("manifest.json"))?)?;
+            assert_eq!(manifest.get("status"), Some(&json!("validated")));
+            if id == "user-funding" {
+                assert_eq!(evidence.1.pointer("/feed/dataset"), Some(&json!("funding")));
+                assert_eq!(payload.pointer("/0/coin"), Some(&json!("BTC")));
+                assert_eq!(payload.pointer("/0/fundingRate"), Some(&json!("0.0001")));
+                assert_eq!(
+                    manifest.get("latest_funding_time_ms"),
+                    Some(&json!((start + 23 * 60) * MINUTE_MS))
+                );
+                let wire_request: serde_json::Value =
+                    serde_json::from_slice(&fs::read(archive.join("request.json"))?)?;
+                assert_eq!(wire_request.get("type"), Some(&json!("fundingHistory")));
+            } else {
+                assert_eq!(sample.1.pointer("/rows/0/trades"), Some(&json!(5)));
+                assert_eq!(payload.pointer("/0/s"), Some(&json!("xyz:NVDA")));
+                assert_eq!(payload.pointer("/0/i"), Some(&json!("1h")));
+            }
+        }
+        if id == "user-rest" {
+            let start = date("2024-02-28")?;
+            let end = start + 72 * 60;
+            let file = root
+                .path()
+                .join("feeds/rest")
+                .join(id)
+                .join(format!("{start}-{end}.json"));
+            let wire: serde_json::Value = serde_json::from_slice(&fs::read(file)?)?;
+            assert!(wire.pointer("/0/updated/0").is_some());
+        }
+        if id == "user-usdm" {
+            assert_eq!(
+                evidence.1.pointer("/feed/source"),
+                Some(&json!("binance-usd-m"))
+            );
+            let directory = root.path().join("feeds/binance-usd-m").join(id);
+            let provenance = directory.join("usd-m-klines-SOLUSDT-1h-2024-02-28.provenance.json");
+            let metadata: serde_json::Value = serde_json::from_slice(&fs::read(provenance)?)?;
+            assert_eq!(metadata.get("market"), Some(&json!("futures/um")));
+        }
         assert_eq!(request("PATCH", &path, br#"{"enabled":false}"#).0, 200);
         assert_eq!(request("POST", &sync, period).0, 409);
         assert_eq!(request("DELETE", &path, b"").0, 200);
@@ -1461,6 +1926,9 @@ fn live_and_archive_routes_keep_following_and_backfills_independent() -> Result<
         root: PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("fixtures"),
         queue: Queue::new(Connection::open_in_memory()?)?,
         min_free_bytes: 0,
+        markets: None,
+        live_sources: None,
+        news: None,
         mock: true,
     };
     let get = |path| api.respond(&format!("GET {path} HTTP/1.1\r\nHost: local"), b"", "local");
@@ -1526,5 +1994,293 @@ fn live_and_archive_routes_keep_following_and_backfills_independent() -> Result<
         queued.1.get("job_id")
     );
     assert_eq!(get("/api/backfills").1.pointer("/jobs/1"), None);
+    let dataset = "/api/datasets/base";
+    let label = br#"{"label":" February source "}"#;
+    assert_eq!(write("PATCH", dataset, "http://other", label).0, 403);
+    assert_eq!(
+        write("PATCH", dataset, "http://local", br#"{"label":" "}"#).0,
+        400
+    );
+    assert_eq!(write("PATCH", dataset, "http://local", label).0, 200);
+    let labeled = get("/api/datasets/base?period=2024-02");
+    assert_eq!(labeled.1.get("label"), Some(&json!("February source")));
+    assert_eq!(labeled.1.get("dataset_id"), Some(&json!("base")));
+    let jobs = get("/api/jobs");
+    let windows = api.queue.windows("base")?.len();
+    assert_eq!(write("DELETE", dataset, "http://other", b"").0, 403);
+    assert_eq!(write("DELETE", dataset, "http://local", b"").0, 200);
+    assert_eq!(write("PATCH", dataset, "http://local", label).0, 404);
+    assert_eq!(get("/api/datasets/base?period=2024-02").0, 404);
+    assert!(
+        get("/api/datasets?period=2024-02")
+            .1
+            .get("datasets")
+            .and_then(serde_json::Value::as_array)
+            .is_some_and(|rows| rows
+                .iter()
+                .all(|row| row.get("dataset_id") != Some(&json!("base"))))
+    );
+    assert_eq!(get("/api/feeds/base").0, 200);
+    assert_eq!(get("/api/feeds/base?period=2024-02").0, 200);
+    assert_eq!(get("/api/jobs"), jobs);
+    assert_eq!(api.queue.windows("base")?.len(), windows);
+    Ok(())
+}
+
+#[test]
+fn create_feed_batch_rolls_back_invalid_conflicting_and_over_capacity_requests() -> Result<()> {
+    use serde_json::json;
+
+    let temp = tempfile::tempdir()?;
+    let api = Api {
+        registry: Registry::parse(REGISTRY)?,
+        root: temp.path().into(),
+        queue: Queue::new(Connection::open(temp.path().join("jobs.sqlite3"))?)?,
+        min_free_bytes: 0,
+        markets: None,
+        live_sources: None,
+        news: None,
+        mock: false,
+    };
+    let create = |body: serde_json::Value| -> Result<u16> {
+        let bytes = serde_json::to_vec(&body)?;
+        Ok(api.respond(
+            &format!("POST /api/feeds HTTP/1.1\r\nHost: localhost\r\nOrigin: http://localhost\r\nContent-Type: application/json\r\nContent-Length: {}", bytes.len()),
+            &bytes,
+            "localhost",
+        ).0)
+    };
+    let feed = |id: &str, instrument: &str, interval| {
+        json!({
+            "id": id, "connector": "coinbase_candles", "instrument": instrument,
+            "interval_minutes": interval, "start": "2024-01-01"
+        })
+    };
+    let btc = feed("user-btc", "BTC-USD", 1);
+    let eth = feed("user-eth", "ETH-USD", 60);
+    assert_eq!(create(json!({"feeds": []}))?, 400);
+    assert_eq!(
+        create(json!({"feeds": [btc, feed("user-bad", "ETH-USD", 5)]}))?,
+        400
+    );
+    assert_eq!(create(json!({"feeds": [btc, btc]}))?, 409);
+    assert!(api.queue.user_feeds()?.is_empty());
+    assert_eq!(create(json!({"feeds": [btc, eth]}))?, 201);
+    assert_eq!(
+        create(json!({"feeds": [feed("user-new", "BTC-USD", 60), eth]}))?,
+        409
+    );
+
+    let more = (0..15)
+        .map(|i| feed(&format!("user-extra-{i}"), "ETH-USD", 1))
+        .collect::<Vec<_>>();
+    assert_eq!(create(json!({"feeds": more}))?, 409);
+    let saved = api.queue.user_feeds()?;
+    let series = saved
+        .iter()
+        .map(|user| {
+            (
+                user.feed.id.as_str(),
+                user.feed.instrument.as_str(),
+                user.feed.interval_minutes,
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        series,
+        [("user-btc", "BTC-USD", 1), ("user-eth", "ETH-USD", 60)]
+    );
+    // The full-size request is larger than the original 1 KiB request limit.
+    let within_capacity = more.get(..14).ok_or("missing feed definitions")?;
+    assert!(serde_json::to_vec(&json!({"feeds": within_capacity}))?.len() > 1024);
+    assert_eq!(create(json!({"feeds": within_capacity}))?, 201);
+    assert_eq!(api.queue.user_feeds()?.len(), 16);
+    Ok(())
+}
+
+#[test]
+fn evm_quote_fixture_requires_mock_mode_and_authorized_origin() -> Result<()> {
+    let mut api = Api {
+        registry: Registry::parse(REGISTRY)?,
+        root: PathBuf::new(),
+        queue: Queue::new(Connection::open_in_memory()?)?,
+        min_free_bytes: 0,
+        mock: false,
+        markets: None,
+        live_sources: None,
+        news: None,
+    };
+    let get = |api: &Api, origin| {
+        api.respond(
+            &format!(
+                "GET /api/connectors/evm/mock-quotes HTTP/1.1\r\nHost: local\r\nOrigin: {origin}"
+            ),
+            b"",
+            "local",
+        )
+    };
+    assert_eq!(get(&api, "http://local").0, 404);
+    api.mock = true;
+    assert_eq!(get(&api, "https://other.invalid").0, 403);
+    let (code, response) = get(&api, "http://local");
+    assert_eq!(code, 200);
+    assert_eq!(response.get("mock"), Some(&serde_json::json!(true)));
+    assert_eq!(response.get("label"), Some(&serde_json::json!("MOCK DATA")));
+    assert_eq!(
+        response.get("live_eligible"),
+        Some(&serde_json::json!(false))
+    );
+    let statuses: Vec<_> = response
+        .get("swap_logs")
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|row| row.get("status").and_then(serde_json::Value::as_str))
+        .collect();
+    assert_eq!(statuses, ["observed", "not_supported"]);
+    let pool = response.get("concentrated_pool").ok_or("missing pool")?;
+    assert_eq!(pool.get("block"), response.get("block"));
+    assert_eq!(pool.get("source_time_ms"), response.get("source_time_ms"));
+    assert_eq!(pool["gas_status"], "not_supported");
+    let sides = pool["sides"].as_array().ok_or("missing pool sides")?;
+    assert_eq!(sides.len(), 2);
+    for side in sides {
+        let quotes = side["quotes"].as_array().ok_or("missing pool quotes")?;
+        let statuses: Vec<_> = quotes
+            .iter()
+            .filter_map(|row| {
+                row.pointer("/sample/status")
+                    .and_then(serde_json::Value::as_str)
+            })
+            .collect();
+        assert_eq!(statuses, ["quoted", "quoted", "unavailable"]);
+        assert_eq!(side["depth"].as_array().map(Vec::len), Some(2));
+    }
+    Ok(())
+}
+
+#[test]
+fn managed_binance_mark_funding_and_mock_follow_work_through_dashboard() -> Result<()> {
+    use serde_json::json;
+
+    let root = tempfile::tempdir()?;
+    let api = Api {
+        registry: Registry::parse("feeds = []")?,
+        root: root.path().into(),
+        queue: Queue::new(Connection::open_in_memory()?)?,
+        min_free_bytes: 0,
+        markets: None,
+        live_sources: None,
+        news: None,
+        mock: true,
+    };
+    let request = |method: &str, path: &str, data: serde_json::Value| -> Result<_> {
+        let body = if data.is_null() {
+            Vec::new()
+        } else {
+            serde_json::to_vec(&data)?
+        };
+        Ok(api.respond(
+            &format!("{method} {path} HTTP/1.1\r\nHost: localhost\r\nOrigin: http://localhost\r\nContent-Type: application/json\r\nContent-Length: {}", body.len()),
+            &body,
+            "localhost",
+        ))
+    };
+
+    for (id, connector, period, count) in [
+        (
+            "user-mark",
+            "binance_usd_m_mark_price_klines",
+            "2024-02-01..2024-02-01",
+            24,
+        ),
+        ("user-settlements", "binance_usd_m_funding", "2024-02", 696),
+    ] {
+        let mut feed = json!({
+            "id": id, "connector": connector, "instrument": "BTCUSDT",
+            "interval_minutes": 60, "start": "2024-02-01"
+        });
+        assert_eq!(request("POST", "/api/feeds", feed.clone())?.0, 400);
+        drop(
+            feed.as_object_mut()
+                .ok_or("expected feed object")?
+                .insert("terms_acceptance".into(), json!("binance-vision-v1")),
+        );
+        assert_eq!(
+            request("POST", "/api/connectors/test", feed.clone())?.0,
+            200
+        );
+        assert_eq!(request("POST", "/api/feeds", feed)?.0, 201);
+        let sync = format!("/api/feeds/{id}/sync");
+        if connector == "binance_usd_m_funding" {
+            assert_eq!(
+                request("POST", &sync, json!({"period":"2024-02-01..2024-02-02"}))?.0,
+                409
+            );
+        }
+        let queued = request("POST", &sync, json!({"period":period}))?;
+        assert_eq!(queued.0, 202, "{queued:?}");
+        assert!(api.run_next()?);
+        let detail = request(
+            "GET",
+            &format!("/api/datasets/{id}?period={period}"),
+            json!(null),
+        )?;
+        assert_eq!(
+            detail.1.get("status"),
+            Some(&json!("complete")),
+            "{detail:?}"
+        );
+        assert_eq!(detail.1.get("covered_count"), Some(&json!(count)));
+    }
+
+    let feed = json!({
+        "id":"user-follow", "connector":"hyperliquid_candles", "instrument":"BTC",
+        "interval_minutes":5, "start":"2024-02-01", "keep_fresh":true
+    });
+    let definition: user_feeds::Create = serde_json::from_value(feed.clone())?;
+    assert!(!definition.valid(false));
+    assert_eq!(request("POST", "/api/feeds", feed)?.0, 201);
+    let now = now_ms()?;
+    api.run_scheduled(now, || Ok(true))?;
+    let detail = request("GET", "/api/feeds/user-follow", json!(null))?;
+    assert_eq!(detail.1.get("following"), Some(&json!(true)));
+    let windows = api.queue.windows("user-follow")?;
+    assert_eq!(windows.len(), 1);
+    assert_eq!(
+        detail.1.get("source_rtt_ms"),
+        Some(&json!(
+            windows
+                .first()
+                .ok_or("missing scheduled window")?
+                .source_rtt_ms
+        ))
+    );
+    assert_eq!(
+        request(
+            "PATCH",
+            "/api/feeds/user-follow/follow",
+            json!({"following":false})
+        )?
+        .0,
+        200
+    );
+    api.run_scheduled(now + 600_000, || Ok(true))?;
+    assert_eq!(api.queue.windows("user-follow")?.len(), 1);
+    assert_eq!(
+        request(
+            "PATCH",
+            "/api/feeds/user-follow/follow",
+            json!({"following":true})
+        )?
+        .0,
+        200
+    );
+    assert_eq!(
+        request("PATCH", "/api/feeds/user-follow", json!({"enabled":false}))?.0,
+        200
+    );
+    api.run_scheduled(now + 600_000, || Ok(true))?;
+    assert_eq!(api.queue.windows("user-follow")?.len(), 1);
     Ok(())
 }

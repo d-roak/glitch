@@ -1,0 +1,145 @@
+use std::{
+    ffi::OsStr,
+    fs::File,
+    os::unix::fs::MetadataExt,
+    path::Path,
+    sync::{Arc, RwLock},
+    thread,
+    time::Duration,
+};
+
+use super::{Replay, Result};
+
+const RELOAD_INTERVAL: Duration = Duration::from_secs(60);
+
+pub(crate) struct ReplaySource {
+    current: Arc<RwLock<Arc<Replay>>>,
+}
+
+impl ReplaySource {
+    pub(in crate::markets) fn start(
+        root: &Path,
+        name: &OsStr,
+        now: i64,
+        reload: bool,
+    ) -> Result<Self> {
+        let file = Replay::open_capture(root, name)?;
+        let current = Arc::new(RwLock::new(Arc::new(Replay::read_capture(&file, now)?)));
+        if reload {
+            // Keep the accepted file open so its inode cannot be reused.
+            let mut accepted = file;
+            let root = root.to_path_buf();
+            let name = name.to_os_string();
+            let source = Arc::downgrade(&current);
+            thread::Builder::new()
+                .name("market-replay".into())
+                .spawn(move || {
+                    loop {
+                        thread::sleep(RELOAD_INTERVAL);
+                        let Some(current) = source.upgrade() else {
+                            return;
+                        };
+                        if let Err(error) = crate::http::now_ms()
+                            .and_then(|now| refresh(&current, &mut accepted, &root, &name, now))
+                        {
+                            eprintln!("market replay reload rejected: {error}");
+                        }
+                    }
+                })?;
+        }
+        Ok(Self { current })
+    }
+
+    pub(in crate::markets) fn snapshot(&self) -> Result<Arc<Replay>> {
+        self.current
+            .read()
+            .map(|replay| Arc::clone(&replay))
+            .map_err(|_| "market replay lock poisoned".into())
+    }
+}
+
+fn refresh(
+    current: &RwLock<Arc<Replay>>,
+    accepted: &mut File,
+    root: &Path,
+    name: &OsStr,
+    now: i64,
+) -> Result<()> {
+    let candidate = Replay::open_capture(root, name)?;
+    let installed = candidate
+        .metadata()
+        .map_err(|_| "cannot inspect candidate replay")?;
+    let previous = accepted
+        .metadata()
+        .map_err(|_| "cannot inspect accepted replay")?;
+    if (installed.dev(), installed.ino()) == (previous.dev(), previous.ino()) {
+        return Ok(());
+    }
+    let parsed = Arc::new(Replay::read_capture(&candidate, now)?);
+    *current.write().map_err(|_| "market replay lock poisoned")? = parsed;
+    *accepted = candidate;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{fs, os::unix::fs::symlink};
+
+    use serde_json::json;
+
+    use super::*;
+    use crate::markets::replay::{CONTRACT, tests::snapshot};
+
+    #[test]
+    fn refresh_validates_replacements_before_switching_routes() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let path = root.path().join("market-replay.json");
+        let staged = root.path().join("next.json");
+        let name = path.file_name().ok_or("missing filename")?;
+        let now = 1_800_000_000_000;
+        let capture = |block, time| json!({"chain_id": 1, "contract": CONTRACT, "snapshots": [snapshot(block, time, 2_000_000_000)]});
+        let install = |bytes: &[u8]| -> Result<()> {
+            fs::write(&staged, bytes)?;
+            fs::rename(&staged, &path)?;
+            Ok(())
+        };
+
+        install(&serde_json::to_vec(&capture(101, now - 12_000))?)?;
+        let mut accepted = Replay::open_capture(root.path(), name)?;
+        let first = Arc::new(Replay::read_capture(&accepted, now)?);
+        let source = ReplaySource {
+            current: Arc::new(RwLock::new(Arc::clone(&first))),
+        };
+        let route = "/api/markets/ETH-USDC/venues/captured-pool/book";
+
+        refresh(&source.current, &mut accepted, root.path(), name, now)?;
+        assert!(Arc::ptr_eq(&source.snapshot()?, &first));
+
+        install(b"invalid")?;
+        assert!(refresh(&source.current, &mut accepted, root.path(), name, now).is_err());
+        assert!(Arc::ptr_eq(&source.snapshot()?, &first));
+
+        fs::remove_file(&path)?;
+        assert!(refresh(&source.current, &mut accepted, root.path(), name, now).is_err());
+        symlink("next.json", &path)?;
+        fs::write(&staged, serde_json::to_vec(&capture(102, now))?)?;
+        assert!(refresh(&source.current, &mut accepted, root.path(), name, now).is_err());
+        assert!(Arc::ptr_eq(&source.snapshot()?, &first));
+
+        fs::rename(&staged, &path)?;
+        refresh(&source.current, &mut accepted, root.path(), name, now)?;
+        assert_eq!(
+            source
+                .snapshot()?
+                .route(route, "", now)?
+                .1
+                .get("source_time_ms"),
+            Some(&json!(now))
+        );
+        assert_eq!(
+            first.route(route, "", now)?.1.get("source_time_ms"),
+            Some(&json!(now - 12_000))
+        );
+        Ok(())
+    }
+}

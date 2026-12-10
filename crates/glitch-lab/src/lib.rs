@@ -6,21 +6,31 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Path, PathBuf};
 
+pub mod adaptive_study;
+pub mod bar_drift_study;
 pub mod catalog;
 pub mod code_manifest;
 pub mod compare;
+pub mod declaration;
 pub mod evidence;
 pub mod gate;
+pub mod hour_drift_study;
+pub mod lead_lag;
 pub mod legacy;
 pub mod maker_report;
 mod mock_evidence;
 mod mock_reports;
+pub mod proxy_archive;
+pub mod registry_command;
+pub mod relative_drift_study;
 mod runner;
 pub mod seed_mock;
 pub mod series_quality;
+pub mod splitter;
 pub mod study;
 pub use glitch_stats::validation::Interval as LabelInterval;
 pub mod tearsheet;
+pub mod time_series_drift_study;
 pub use runner::{
     Cell, CellInput, DatasetFiles, Outcome, StudyError, declare_study, run_new_study, run_study,
 };

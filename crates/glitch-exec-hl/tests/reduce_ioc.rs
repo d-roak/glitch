@@ -1,0 +1,294 @@
+#![allow(
+    clippy::unwrap_used,
+    clippy::panic,
+    reason = "synthetic fixtures and simulated interruption"
+)]
+
+use std::{
+    fs,
+    path::PathBuf,
+    sync::atomic::{AtomicU64, Ordering},
+};
+
+use glitch_exec_hl::{ReduceIoc, ReduceIocError, Side, reconcile_reduce_ioc, submit_reduce_ioc};
+use glitch_journal::{Binding, Intent, Journal, Market, Observation, State, VenueStatus};
+use glitch_num::{Dec, Price, Qty};
+use glitch_risk::account::{
+    AccountSnapshot, Binding as AccountBinding, ClockEvidence, ClockSample, Network, Venue,
+};
+
+const ACCOUNT: &str = "0x0000000000000000000000000000000000000001";
+const ID: &str = "0x00000000000000000000000000000001";
+const NEXT: &str = "0x00000000000000000000000000000002";
+const FILL: &[u8] = br#"{"status":"ok","response":{"type":"order","data":{"statuses":[{"filled":{"oid":1,"totalSz":"0.02","avgPx":"40000"}}]}}}"#;
+
+struct Fixture {
+    dir: PathBuf,
+    binding: Binding,
+    account: AccountSnapshot,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        static NEXT_DIR: AtomicU64 = AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "glitch-reduce-ioc-{}-{}",
+            std::process::id(),
+            NEXT_DIR.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir(&dir).unwrap();
+        let now = ClockSample {
+            unix_micros: 1_000_000,
+            monotonic_micros: 1_000_000,
+        };
+        Self {
+            dir,
+            binding: Binding::new(Market::Hyperliquid, "testnet", ACCOUNT).unwrap(),
+            account: AccountSnapshot {
+                binding: AccountBinding::new(Network::Testnet, ACCOUNT).unwrap(),
+                venue: Venue::Default,
+                equity: dec("1000"),
+                positions: [("BTC".into(), dec("0.04"))].into(),
+                orders: vec![],
+                marks: [("BTC".into(), dec("40000"))].into(),
+                daily_pnl: Some(dec("0")),
+                started: now,
+                clock: ClockEvidence {
+                    received: now,
+                    exchange_ms: 1000,
+                },
+                withdrawable: dec("1000"),
+                opening_equity: Some(dec("1000")),
+            },
+        }
+    }
+
+    fn journal(&self) -> Journal {
+        Journal::open(&self.dir.join("journal.db"), &self.binding).unwrap()
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        fs::remove_dir_all(&self.dir).unwrap();
+    }
+}
+
+fn dec(value: &str) -> Dec {
+    Dec::parse(value).unwrap()
+}
+
+#[test]
+fn rejects_bad_inputs_before_recording_or_dispatching() {
+    let fixture = Fixture::new();
+    let mut stale = fixture.account.clone();
+    stale.clock.received.monotonic_micros = 0;
+    stale.clock.received.unix_micros = -6_000_000;
+    let mut other = fixture.account.clone();
+    other.binding = AccountBinding::new(Network::Mainnet, ACCOUNT).unwrap();
+    let mut flat = fixture.account.clone();
+    flat.positions.clear();
+    let mut xyz = fixture.account.clone();
+    xyz.venue = Venue::Xyz;
+    let account = &fixture.account;
+    for (snapshot, id, side, qty, price) in [
+        (account, ID, Side::Buy, "0.02", "40000"),
+        (account, ID, Side::Sell, "0.04001", "40000"),
+        (account, ID, Side::Sell, "0.020001", "40000"),
+        (account, ID, Side::Sell, "0.02", "40000.1"),
+        (account, ID, Side::Sell, "0.02", "100.001"),
+        (account, "invalid", Side::Sell, "0.02", "40000"),
+        (&stale, ID, Side::Sell, "0.02", "40000"),
+        (&other, ID, Side::Sell, "0.02", "40000"),
+        (&flat, ID, Side::Sell, "0.02", "40000"),
+        (&xyz, ID, Side::Sell, "0.02", "40000"),
+    ] {
+        let mut journal = fixture.journal();
+        let result = submit_reduce_ioc(
+            &mut journal,
+            snapshot,
+            account.clock.received,
+            ReduceIoc {
+                client_id: id,
+                side,
+                quantity: Qty::new(dec(qty)).unwrap(),
+                limit: Price::new(dec(price)).unwrap(),
+            },
+            |_| panic!("invalid exit reached dispatch"),
+        );
+        assert!(matches!(result, Err(ReduceIocError::Preflight)));
+        assert!(matches!(
+            journal.state(id),
+            Err(glitch_journal::Error::Missing)
+        ));
+    }
+}
+
+#[test]
+fn timeout_survives_restart_and_can_only_be_reconciled_by_client_id() {
+    let fixture = Fixture::new();
+    let mut journal = fixture.journal();
+    let account = &fixture.account;
+    let submit = |journal: &mut Journal, id, send: fn(&serde_json::Value) -> Option<Vec<u8>>| {
+        submit_reduce_ioc(
+            journal,
+            account,
+            account.clock.received,
+            ReduceIoc {
+                client_id: id,
+                side: Side::Sell,
+                quantity: Qty::new(dec("0.02000")).unwrap(),
+                limit: Price::new(dec("40000.0")).unwrap(),
+            },
+            send,
+        )
+    };
+    assert!(matches!(
+        submit(&mut journal, ID, |wire| {
+            assert_eq!(
+                *wire,
+                serde_json::json!({
+                    "a": 0, "b": false, "p": "40000", "s": "0.02", "r": true,
+                    "t": {"limit": {"tif": "Ioc"}}, "c": ID,
+                })
+            );
+            None
+        }),
+        Err(ReduceIocError::Unknown)
+    ));
+    assert_eq!(
+        journal.history(ID).unwrap(),
+        [State::Pending, State::Unknown]
+    );
+    drop(journal);
+
+    let mut journal = fixture.journal();
+    assert!(matches!(
+        submit(&mut journal, NEXT, |_| panic!("unresolved order")),
+        Err(ReduceIocError::Journal(glitch_journal::Error::Unresolved))
+    ));
+    assert!(matches!(
+        reconcile_reduce_ioc(&mut journal, ID, |binding, id| {
+            assert_eq!(binding, &fixture.binding);
+            assert_eq!(id, ID);
+            None
+        }),
+        Err(ReduceIocError::Unknown)
+    ));
+    assert_eq!(journal.state(ID).unwrap(), State::Unknown);
+    let intent = Intent::new(
+        ID,
+        "BTC",
+        glitch_journal::Side::Sell,
+        dec("40000"),
+        dec("0.02"),
+        true,
+    )
+    .unwrap();
+    reconcile_reduce_ioc(&mut journal, ID, |binding, _| {
+        Some(Observation::new(
+            binding.clone(),
+            intent,
+            VenueStatus::Canceled,
+        ))
+    })
+    .unwrap();
+    assert_eq!(
+        journal.state(ID).unwrap(),
+        State::Reconciled(VenueStatus::Canceled)
+    );
+    assert!(matches!(
+        submit(&mut journal, ID, |_| panic!("duplicate order")),
+        Err(ReduceIocError::Journal(glitch_journal::Error::Duplicate))
+    ));
+    submit(&mut journal, NEXT, |_| Some(FILL.to_vec())).unwrap();
+    assert_eq!(
+        journal.history(NEXT).unwrap(),
+        [State::Pending, State::Accepted]
+    );
+}
+
+#[test]
+fn crash_at_dispatch_leaves_a_durable_pending_exit() {
+    let fixture = Fixture::new();
+    let account = &fixture.account;
+    let mut journal = fixture.journal();
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        submit_reduce_ioc(
+            &mut journal,
+            account,
+            account.clock.received,
+            ReduceIoc {
+                client_id: ID,
+                side: Side::Sell,
+                quantity: Qty::new(dec("0.04")).unwrap(),
+                limit: Price::new(dec("40000")).unwrap(),
+            },
+            |_| panic!("simulated interruption after intent commit"),
+        )
+    }));
+    assert!(result.is_err());
+    drop(journal);
+
+    let mut journal = fixture.journal();
+    assert_eq!(journal.history(ID).unwrap(), [State::Pending]);
+    let wrong = Intent::new(
+        ID,
+        "BTC",
+        glitch_journal::Side::Sell,
+        dec("40000"),
+        dec("0.03"),
+        true,
+    )
+    .unwrap();
+    assert!(matches!(
+        reconcile_reduce_ioc(&mut journal, ID, |binding, _| {
+            Some(Observation::new(
+                binding.clone(),
+                wrong,
+                VenueStatus::Filled,
+            ))
+        }),
+        Err(ReduceIocError::Journal(_))
+    ));
+    assert_eq!(journal.history(ID).unwrap(), [State::Pending]);
+    assert!(journal.halt_reason().unwrap().is_some());
+}
+
+#[test]
+fn short_exit_cannot_flip_and_conditional_ack_remains_unknown() {
+    let mut fixture = Fixture::new();
+    fixture.account.positions.insert("BTC".into(), dec("-0.02"));
+    let account = &fixture.account;
+    let mut journal = fixture.journal();
+    let mut order = ReduceIoc {
+        client_id: ID,
+        side: Side::Buy,
+        quantity: Qty::new(dec("0.02001")).unwrap(),
+        limit: Price::new(dec("40000")).unwrap(),
+    };
+    assert!(matches!(
+        submit_reduce_ioc(&mut journal, account, account.clock.received, order, |_| {
+            panic!("oversized short exit reached dispatch")
+        }),
+        Err(ReduceIocError::Preflight)
+    ));
+    order = ReduceIoc {
+        client_id: ID,
+        side: Side::Buy,
+        quantity: Qty::new(dec("0.02")).unwrap(),
+        limit: Price::new(dec("40000")).unwrap(),
+    };
+    let result = submit_reduce_ioc(
+        &mut journal,
+        account,
+        account.clock.received,
+        order,
+        |wire| {
+            assert_eq!(wire["b"], true);
+            Some(br#"{"status":"ok","response":{"type":"order","data":{"statuses":["waitingForTrigger"]}}}"#.to_vec())
+        },
+    );
+    assert!(matches!(result, Err(ReduceIocError::Unknown)));
+    assert_eq!(journal.state(ID).unwrap(), State::Unknown);
+}

@@ -121,3 +121,35 @@ Study integration still needs a sealed chronological declaration and durable
 writes of every attempted trial and failure. Verified contract identity,
 settlement and executable quote provenance, plus exact monetary conversion
 upstream, belong at the caller boundary. Keep Hyperliquid proxy labels visible.
+
+## Engine metric providers
+
+Freeze the provider list with each study and validate it with
+`MetricRegistry::validate` before replay. `MetricRegistry::baseline` registers
+version 1 of net PnL, candle bar-close drawdown, executed turnover and ledger
+coverage counts. A report pairs each metric with its provider name and version.
+Additional providers implement `MetricProvider` and register by name and version.
+
+Use the engine's declared equity denomination when computing the report.
+Amounts are decimal strings. Total return and drawdown use the legacy
+28-significant-digit, half-even division followed by subtraction. Drawdown
+uses candle equity marks, including the final mark after terminal liquidation.
+Period returns are always included as a versioned series over adjacent recorded
+equity marks. They divide the equity change by starting equity in the same
+decimal context, retain the actual timestamps and use null for a zero starting
+balance. A return between marks does not establish regular or gap-free coverage.
+
+Net PnL is the change in marked equity. The report adds back fill fees and
+signed funding to reconstruct PnL before those two costs at the executed
+prices. Funding receipts have negative amounts paid. Slippage remains
+embedded in fill prices. With fills present the ledger cannot quantify it
+independently because it lacks benchmark prices. Executed turnover sums
+price times filled quantity, excluding settlement fills. The coverage counts
+include the opening equity observation and count recorded gap events. They do
+not estimate missing bars.
+
+Lab evaluators can use `Outcome::from_engine_result` to persist the report
+with the existing study runner. Evaluators using other report shapes keep
+their existing registry payload. The current engine ledger has no trusted
+bar-level position marks or reference-price series, and this report does
+not infer exposure, time in market, or slippage from the cost configuration.

@@ -104,3 +104,262 @@ fn rejects_incompatible_payoffs_and_unbound_or_asynchronous_bounds() {
     let b = (&medium, &bounds(&medium, NOW, "0.4", "0.5"));
     assert_eq!(horizon_coherence(a, b, d("1.01")), Err(Error::Buffer));
 }
+
+mod archived_books {
+    use super::*;
+    use glitch_polymarket::{Book, DatedHorizonBooks, Level, QuoteTime, horizon_book_coherence};
+
+    fn ask(market: &Market, up: bool, time: u64, price: &str, size: &str) -> Book {
+        let spec = market.spec();
+        Book::new(
+            spec.condition_id.clone(),
+            if up {
+                spec.up_token.clone()
+            } else {
+                spec.down_token.clone()
+            },
+            time,
+            time + 1,
+            vec![],
+            vec![Level::new(d(price), d(size)).unwrap()],
+        )
+        .unwrap()
+    }
+
+    fn dated<'a>(market: &'a Market, up: &'a Book, down: &'a Book) -> DatedHorizonBooks<'a> {
+        DatedHorizonBooks {
+            market,
+            up,
+            down,
+            fee_evidence_id: "fixture:dated-fees",
+            fee_from_ms: NOW - 10,
+            fee_until_ms: NOW + 10,
+        }
+    }
+
+    #[test]
+    fn uses_depth_fees_and_exact_cost_threshold() {
+        let short = Market::new(spec(300_000, 1, "100")).unwrap();
+        let medium = Market::new(spec(900_000, 2, "101")).unwrap();
+        let a_up = Book::new(
+            short.spec().condition_id.clone(),
+            short.spec().up_token.clone(),
+            NOW,
+            NOW + 1,
+            vec![],
+            vec![
+                Level::new(d("0.3"), d("2")).unwrap(),
+                Level::new(d("0.4"), d("3")).unwrap(),
+            ],
+        )
+        .unwrap();
+        let a_down = ask(&short, false, NOW, "0.65", "5");
+        let b_up = ask(&medium, true, NOW, "0.65", "5");
+        let b_down = ask(&medium, false, NOW, "0.4", "5");
+        let a = dated(&short, &a_up, &a_down);
+        let b = dated(&medium, &b_up, &b_down);
+        let time = QuoteTime {
+            now_ms: NOW + 1,
+            max_age_ms: 1,
+        };
+
+        let result = horizon_book_coherence(a, b, d("5"), time, d("0.20724")).unwrap();
+        assert_eq!(result.left_up.fee, d("0.0798"));
+        assert_eq!(result.left_up.notional, d("1.8"));
+        assert_eq!(result.right_down.fee, d("0.084"));
+        assert_eq!(result.diagnostic.gap, d("0.20724"));
+        assert!(!result.diagnostic.exceeds_cost);
+        assert!(
+            horizon_book_coherence(b, a, d("5"), time, d("0.207239"))
+                .unwrap()
+                .diagnostic
+                .exceeds_cost
+        );
+        assert_eq!(result.label, "same_close_book_diagnostic");
+        assert_eq!(result.source_ms, NOW);
+        assert_eq!(result.decision_ms, NOW + 1);
+        assert_eq!(result.fee_evidence_ids, ["fixture:dated-fees"; 2]);
+    }
+
+    #[test]
+    fn compares_a_synchronized_twap_point_to_the_fee_adjusted_interval() {
+        use glitch_polymarket::{TwapForecast, TwapForecastSource, horizon_model_book_gap};
+
+        let market = Market::new(spec(900_000, 2, "101")).unwrap();
+        let up = ask(&market, true, NOW, "0.65", "5");
+        let down = ask(&market, false, NOW, "0.4", "5");
+        let books = dated(&market, &up, &down);
+        let time = QuoteTime {
+            now_ms: NOW + 1,
+            max_age_ms: 1,
+        };
+        let forecast = TwapForecast {
+            market: &market,
+            source: TwapForecastSource::Synthetic,
+            as_of_ms: NOW,
+            available_ms: NOW + 1,
+            probability: d("0.5"),
+        };
+        for (probability, gap) in [("0.5", "0.0832"), ("0.6", "0"), ("0.7", "0.034074")] {
+            let forecast = TwapForecast {
+                probability: d(probability),
+                ..forecast
+            };
+            let result = horizon_model_book_gap(books, forecast, d("5"), time, d(gap)).unwrap();
+            assert_eq!(result.label, "twap_model_book_diagnostic");
+            assert_eq!(result.forecast.source, TwapForecastSource::Synthetic);
+            assert_eq!(result.fee_evidence_id, "fixture:dated-fees");
+            assert_eq!(result.book_lower, d("0.5832"));
+            assert_eq!(result.book_upper, d("0.665926"));
+            assert_eq!(result.up.fee, d("0.07963"));
+            assert_eq!(result.down.fee, d("0.084"));
+            assert_eq!(result.diagnostic.gap, d(gap));
+            assert!(!result.diagnostic.exceeds_cost);
+        }
+        let result =
+            horizon_model_book_gap(books, forecast, d("5"), time, d("0.083199999999999999"))
+                .unwrap();
+        assert!(result.diagnostic.exceeds_cost);
+    }
+
+    #[test]
+    fn rejects_mismatched_payoffs_and_unavailable_forecasts() {
+        use glitch_polymarket::{TwapForecast, TwapForecastSource, horizon_model_book_gap};
+
+        let original = spec(900_000, 2, "101");
+        let market = Market::new(original.clone()).unwrap();
+        let up = ask(&market, true, NOW, "0.65", "5");
+        let down = ask(&market, false, NOW, "0.4", "5");
+        let books = dated(&market, &up, &down);
+        let time = QuoteTime {
+            now_ms: NOW + 1,
+            max_age_ms: 1,
+        };
+        let forecast = TwapForecast {
+            market: &market,
+            source: TwapForecastSource::CallerVerifiedChainlink,
+            as_of_ms: NOW,
+            available_ms: NOW,
+            probability: d("0.5"),
+        };
+        let mut strike = original.clone();
+        strike.strike = d("102");
+        let mut window = original.clone();
+        window.start_ms += 1;
+        window.end_ms += 1;
+        let mut wrong_condition = original.clone();
+        wrong_condition.condition_id = format!("0x{:064x}", 19);
+        let mut wrong_rule = original;
+        wrong_rule.rule_hash = format!("{:064x}", 19);
+        for (invalid, error) in [
+            (strike, Error::Rules),
+            (window, Error::Rules),
+            (wrong_condition, Error::Identity),
+            (wrong_rule, Error::Identity),
+        ] {
+            let other = Market::new(invalid).unwrap();
+            assert_eq!(
+                horizon_model_book_gap(
+                    books,
+                    TwapForecast {
+                        market: &other,
+                        ..forecast
+                    },
+                    d("5"),
+                    time,
+                    d("0")
+                )
+                .unwrap_err(),
+                error,
+            );
+        }
+        for (invalid, error) in [
+            (
+                TwapForecast {
+                    as_of_ms: NOW - 1,
+                    ..forecast
+                },
+                Error::Timing,
+            ),
+            (
+                TwapForecast {
+                    available_ms: NOW - 1,
+                    ..forecast
+                },
+                Error::Timing,
+            ),
+            (
+                TwapForecast {
+                    available_ms: NOW + 2,
+                    ..forecast
+                },
+                Error::Timing,
+            ),
+            (
+                TwapForecast {
+                    probability: d("1.01"),
+                    ..forecast
+                },
+                Error::Probability,
+            ),
+        ] {
+            assert_eq!(
+                horizon_model_book_gap(books, invalid, d("5"), time, d("0")).unwrap_err(),
+                error,
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_thin_future_misbound_and_out_of_regime_books() {
+        let short = Market::new(spec(300_000, 1, "100")).unwrap();
+        let medium = Market::new(spec(900_000, 2, "101")).unwrap();
+        let a_up = ask(&short, true, NOW, "0.4", "5");
+        let a_down = ask(&short, false, NOW, "0.65", "5");
+        let b_up = ask(&medium, true, NOW, "0.65", "5");
+        let thin = ask(&medium, false, NOW, "0.4", "4");
+        let future = ask(&medium, false, NOW + 1, "0.4", "5");
+        let stale = ask(&medium, false, NOW - 1, "0.4", "5");
+        let b_down = ask(&medium, false, NOW, "0.4", "5");
+        let crossed = ask(&medium, true, NOW, "0.4", "5");
+        let a = dated(&short, &a_up, &a_down);
+        let b = dated(&medium, &b_up, &b_down);
+        let time = QuoteTime {
+            now_ms: NOW + 1,
+            max_age_ms: 2,
+        };
+        for (invalid, error) in [
+            (dated(&medium, &b_up, &thin), Error::Depth),
+            (dated(&medium, &b_up, &future), Error::Timing),
+            (dated(&medium, &b_up, &stale), Error::Timing),
+            (dated(&medium, &b_down, &b_up), Error::Identity),
+            (dated(&medium, &crossed, &b_down), Error::Probability),
+            (
+                DatedHorizonBooks {
+                    fee_until_ms: NOW + 1,
+                    ..b
+                },
+                Error::Timing,
+            ),
+            (
+                DatedHorizonBooks {
+                    fee_from_ms: NOW + 1,
+                    ..b
+                },
+                Error::Timing,
+            ),
+            (
+                DatedHorizonBooks {
+                    fee_evidence_id: "",
+                    ..b
+                },
+                Error::Rules,
+            ),
+        ] {
+            assert_eq!(
+                horizon_book_coherence(a, invalid, d("5"), time, d("0")).unwrap_err(),
+                error
+            );
+        }
+    }
+}

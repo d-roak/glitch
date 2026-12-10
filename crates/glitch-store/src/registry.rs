@@ -1,8 +1,10 @@
-use std::fs;
+use std::fs::{self, File, OpenOptions, TryLockError};
 use std::path::Path;
 
+use rusqlite::backup::{Backup, StepResult};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
 use serde_json::Value;
+use tempfile::NamedTempFile;
 
 use crate::{Error, sha256};
 
@@ -49,6 +51,11 @@ pub struct Record {
     pub payload_sha256: String,
 }
 
+pub struct TrialAppend {
+    pub ledger: Value,
+    pub run: Option<Value>,
+}
+
 pub struct Registry {
     db: Connection,
     writable: bool,
@@ -73,6 +80,80 @@ impl Registry {
         }
         migration.commit()?;
         Ok(Self { db, writable: true })
+    }
+
+    /// Run a study session under a nonblocking advisory lock on a sidecar
+    /// file. SQLite's transaction locks still protect individual operations.
+    /// The lock must not sit on the database inode: on macOS `flock` and
+    /// SQLite's `fcntl` locks share one lock table, so SQLite would report
+    /// "database is locked" to the lock holder's own writes.
+    pub fn with_writer_lock<T, E: From<Error>>(
+        &self,
+        action: impl FnOnce() -> Result<T, E>,
+    ) -> Result<T, E> {
+        if !self.writable {
+            return Err(Error::ReadOnly.into());
+        }
+        let path = Path::new(self.db.path().ok_or(Error::InvalidPath)?);
+        let mut lock_path = path.as_os_str().to_os_string();
+        lock_path.push(".writer-lock");
+        let file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&lock_path)
+            .map_err(Error::from)?;
+        file.try_lock().map_err(|error| match error {
+            TryLockError::WouldBlock => Error::WriterLocked(path.into()),
+            TryLockError::Error(error) => error.into(),
+        })?;
+        let result = action();
+        // Another thread may have forked while the session was active. Release
+        // the lock even if that child's copy of the descriptor has yet to close.
+        file.unlock().map_err(Error::from)?;
+        result
+    }
+
+    /// Publish a verified, point-in-time SQLite backup to a new file.
+    /// The source uses SQLite locking even when it happens to be settled.
+    pub fn export_snapshot(source: &Path, destination: &Path) -> Result<(), Error> {
+        let source = fs::canonicalize(source)?;
+        let name = destination.file_name().ok_or(Error::InvalidPath)?;
+        let parent = destination.parent().ok_or(Error::InvalidPath)?;
+        let parent = fs::canonicalize(if parent.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            parent
+        })?;
+        if source.parent() == Some(parent.as_path()) {
+            return Err(Error::SnapshotDirectory);
+        }
+        let destination = parent.join(name);
+        let source = Connection::open_with_flags(source, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        version(&source, false)?;
+
+        let staged = NamedTempFile::new_in(&parent)?;
+        let mut copy =
+            Connection::open_with_flags(staged.path(), OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        // One step holds a single SQLite read snapshot and avoids an unbounded
+        // retry loop if the writer is busy.
+        if Backup::new(&source, &mut copy)?.step(-1)? != StepResult::Done {
+            return Err(Error::SnapshotBusy);
+        }
+        let journal_mode: String =
+            copy.query_row("PRAGMA journal_mode=DELETE", [], |row| row.get(0))?;
+        if !journal_mode.eq_ignore_ascii_case("delete") {
+            return Err(Error::UnsettledSnapshot);
+        }
+        drop(copy);
+        Self::open_ro(staged.path())?.verify()?;
+        staged.as_file().sync_all()?;
+        staged
+            .persist_noclobber(destination)
+            .map_err(|error| error.error)?;
+        File::open(parent)?.sync_all()?;
+        Ok(())
     }
 
     /// Open a settled snapshot. The caller must keep the file unchanged for
@@ -184,6 +265,58 @@ impl Registry {
         append(&tx, table, created_at_ms, &payload)?;
         tx.commit()?;
         Ok(payload)
+    }
+
+    /// Persist a registry identifier without altering any existing evidence rows.
+    pub fn identity(&mut self, at_ms: i64) -> Result<String, Error> {
+        let nonce: String = self
+            .db
+            .query_row("SELECT lower(hex(randomblob(16)))", [], |row| row.get(0))?;
+        let record = self.get_or_append(
+            Table::Artifacts,
+            at_ms,
+            "glitch.registry.identity.v1",
+            &serde_json::json!({"kind": "registry_identity", "nonce": nonce}),
+        )?;
+        let payload: Value = serde_json::from_str(&record.payload_json)?;
+        payload
+            .get("nonce")
+            .and_then(Value::as_str)
+            .filter(|nonce| nonce.len() == 32)
+            .map(str::to_owned)
+            .ok_or(Error::InvalidIdentity)
+    }
+
+    /// Prepare a batch against one write-locked snapshot and return its ledger checkpoint.
+    pub fn append_trial_runs<T>(
+        &mut self,
+        created_at_ms: i64,
+        prepare: impl FnOnce(Vec<Record>, Vec<Record>) -> Result<(T, Vec<TrialAppend>), Error>,
+    ) -> Result<(T, Record), Error> {
+        if !self.writable {
+            return Err(Error::ReadOnly);
+        }
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let ledger = records(&tx, Table::LedgerEntries)?;
+        let previous = ledger.last().map(|row| row.id);
+        let (result, additions) = prepare(ledger, records(&tx, Table::Runs)?)?;
+        let mut tail = previous;
+        for TrialAppend { ledger, run } in additions {
+            tail = Some(append(&tx, Table::LedgerEntries, created_at_ms, &ledger)?);
+            if let Some(run) = run {
+                append(&tx, Table::Runs, created_at_ms, &run)?;
+            }
+        }
+        let checkpoint = get(
+            &tx,
+            Table::LedgerEntries,
+            tail.ok_or(Error::InvalidIdentity)?,
+        )?
+        .ok_or(Error::InvalidIdentity)?;
+        tx.commit()?;
+        Ok((result, checkpoint))
     }
 
     pub fn records(&self, table: Table) -> Result<Vec<Record>, Error> {
