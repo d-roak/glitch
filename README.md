@@ -10,7 +10,7 @@ This repository is the core: the Rust workspace, Python bindings, config, deploy
 
 | Repository | Contents |
 | --- | --- |
-| [glitch-web](https://github.com/glitch-trading/glitch-web) | Dashboard, landing page and guide site builder. Clone it as `../glitch-web`; the feeds container and CI build the dashboard from it. |
+| [glitch-web](https://github.com/glitch-trading/glitch-web) | Dashboard, landing page and guide site builder. Clone it as `../glitch-web`; the feeds container builds the dashboard from it. |
 | [glitch-charting](https://github.com/glitch-trading/glitch-charting) | Chart components used by the dashboard and the block builder. |
 | [glitch-strategy](https://github.com/glitch-trading/glitch-strategy) | Demo Python strategies and a loader for the dashboard Strategies section. |
 | [glitch-research](https://github.com/glitch-trading/glitch-research) | Research loop agents and new studies. |

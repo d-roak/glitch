@@ -19,7 +19,7 @@ python3 -m tools.golden.export verify --base origin/main
 | Golden fixtures | Compare fixed inputs and exact expected outputs, including rejection cases. The archive check verifies digests and the unchanged manifest prefix. Follow the [fixture procedure](../../golden-fixtures.md) when appending a version. |
 | Property tests | Generate inputs and check an invariant across them. The impact-model tests check that estimated cost is monotone and inferred capacity respects the cost budget. |
 | Mock providers | Substitute offline responses at network edges. Run the normal parsing and archive paths and label the output as mock. See [mock feeds](../../data-feeds/mock.md). |
-| Container CI | The [workflow](../../../.github/workflows/ci.yml) validates the proxy overlay and runs the feeds, Lab, and isolated strategy runner container checks with browser smoke enabled. It also checks the dashboard and container terminal in separate jobs. |
+| Container checks | CI does not build the feeds, Lab or strategy runner images. Run `bash deploy/check-feeds-container.sh` and `bash deploy/check-recordings-container.sh` locally with Docker before changing deploy files, the sandbox or container wiring; set `GLITCH_WEB_DIR` if glitch-web is not at `../glitch-web`. The [workflow](../../../.github/workflows/ci.yml) still checks the container terminal. |
 
 Add rejection and accounting regressions before changing financial behavior.
 For an example, run the [paper-sizing tests](../../../crates/glitch-risk/tests/paper_sizing.rs).
