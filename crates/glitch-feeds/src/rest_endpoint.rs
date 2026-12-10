@@ -1,0 +1,154 @@
+use std::{
+    fs::{self, File},
+    io::Read,
+    path::{Path, PathBuf},
+};
+
+use glitch_collect::{Error as CollectError, FeedClient, FeedReply, FeedValidators, RequestBudget};
+use reqwest::header::HeaderValue;
+use serde_json::{Value, json};
+use url::Url;
+
+use crate::{Result, user_feeds::Create};
+
+pub(crate) enum Mode {
+    Public,
+    Authorized(PathBuf),
+}
+
+const INPUT_LIMIT: u64 = 16 * 1024;
+const AUTH_LIMIT: u64 = 8 * 1024;
+
+pub(crate) fn run(input: impl Read, mode: &Mode) -> Result<Value> {
+    let mut bytes = Vec::new();
+    input.take(INPUT_LIMIT + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > INPUT_LIMIT {
+        return Err("feed definition exceeds 16 KiB".into());
+    }
+    let input: Create =
+        serde_json::from_slice(&bytes).map_err(|_| "invalid connector parameters")?;
+    sample(&input, mode, read_binding, request)
+}
+
+fn sample(
+    input: &Create,
+    mode: &Mode,
+    read: impl FnOnce(&Path) -> Result<String>,
+    fetch: impl FnOnce(&Url, Option<HeaderValue>) -> Result<Vec<u8>>,
+) -> Result<Value> {
+    let mut token = None;
+    let rows = input.rest_sample(|url, reference| {
+        let authorization = match (mode, reference) {
+            (Mode::Public, None) => None,
+            (Mode::Public, Some(_)) => return Err("public mode refuses auth references".into()),
+            (Mode::Authorized(_), None) => {
+                return Err("auth mode requires an auth reference".into());
+            }
+            (Mode::Authorized(path), Some(reference)) => {
+                let binding = read(path)?;
+                let secret = approved_token(&binding, reference, url)?;
+                let mut header = HeaderValue::from_str(&format!("Bearer {secret}"))
+                    .map_err(|_| "invalid REST auth token")?;
+                header.set_sensitive(true);
+                token = Some(secret.trim_end_matches('=').to_owned());
+                Some(header)
+            }
+        };
+        let body = fetch(url, authorization)?;
+        if let Some(token) = &token
+            && body
+                .windows(token.len())
+                .any(|part| part == token.as_bytes())
+        {
+            return Err("REST response contains the auth token".into());
+        }
+        Ok(body)
+    })?;
+    if let Some(token) = token
+        && serde_json::to_string(&rows)?.contains(&token)
+    {
+        return Err("REST sample contains the auth token".into());
+    }
+    Ok(json!({"rows": rows, "mock": false}))
+}
+
+fn read_binding(path: &Path) -> Result<String> {
+    let read = || -> std::io::Result<String> {
+        check_binding_file(&fs::symlink_metadata(path)?)?;
+        let file = File::open(path)?;
+        check_binding_file(&file.metadata()?)?;
+        let mut contents = String::new();
+        file.take(AUTH_LIMIT + 1).read_to_string(&mut contents)?;
+        if contents.len() as u64 > AUTH_LIMIT {
+            return Err(std::io::Error::other("auth file too large"));
+        }
+        Ok(contents)
+    };
+    read().map_err(|_| {
+        "cannot read REST auth file (expected a regular 0600 UTF-8 file up to 8 KiB)".into()
+    })
+}
+
+fn check_binding_file(metadata: &fs::Metadata) -> std::io::Result<()> {
+    #[cfg(unix)]
+    let private = {
+        use std::os::unix::fs::PermissionsExt;
+        metadata.permissions().mode() & 0o7777 == 0o600
+    };
+    #[cfg(not(unix))]
+    let private = false;
+    if private && metadata.is_file() {
+        Ok(())
+    } else {
+        Err(std::io::Error::other("invalid REST auth file permissions"))
+    }
+}
+
+fn approved_token<'a>(binding: &'a str, reference: &str, url: &Url) -> Result<&'a str> {
+    let url_key = format!("{reference}_URL");
+    let mut target = None;
+    let mut token = None;
+    for line in binding.lines().filter(|line| !line.is_empty()) {
+        let (name, value) = line.split_once('=').ok_or("invalid REST auth file")?;
+        match name {
+            name if name == url_key && target.is_none() => target = Some(value),
+            name if name == reference && token.is_none() => token = Some(value),
+            _ => return Err("invalid REST auth file".into()),
+        }
+    }
+    if target != Some(url.as_str()) {
+        return Err("REST request URL is not approved by the auth file".into());
+    }
+    token
+        .filter(|token| {
+            let core = token.trim_end_matches('=');
+            core.len() >= 16
+                && token.len() <= 2048
+                && core.bytes().all(|byte| {
+                    byte.is_ascii_alphanumeric()
+                        || matches!(byte, b'-' | b'.' | b'_' | b'~' | b'+' | b'/')
+                })
+        })
+        .ok_or_else(|| "invalid REST auth token".into())
+}
+
+fn request(url: &Url, authorization: Option<HeaderValue>) -> Result<Vec<u8>> {
+    let mut client = FeedClient::new().map_err(|_| "cannot initialize guarded transport")?;
+    let mut budget = RequestBudget::new(1)?;
+    let mut scope = budget.scope();
+    let result = match authorization {
+        Some(header) => client.get_authorized(url, &mut scope, header),
+        None => client.get(url, &FeedValidators::default(), &mut scope),
+    };
+    match result {
+        Ok(FeedReply::Updated(bytes, _)) => Ok(bytes),
+        Err(CollectError::RateLimited) => Err("REST endpoint rate limited".into()),
+        Err(CollectError::ResponseTooLarge) => Err("REST response exceeds 512 KiB".into()),
+        Err(CollectError::HttpStatus(code)) => Err(format!("REST endpoint HTTP {code}").into()),
+        _ => Err("REST endpoint request failed or was refused".into()),
+    }
+}
+
+#[cfg(test)]
+#[path = "rest_endpoint_test.rs"]
+mod tests;

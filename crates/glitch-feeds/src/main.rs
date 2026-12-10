@@ -12,13 +12,13 @@ mod mock;
 mod news;
 mod queue;
 mod research_notes;
+mod rest_endpoint;
 mod sandbox_runner;
 mod strategies;
 mod user_feeds;
 
 use std::{
-    env, fs,
-    io::{self, Read},
+    env, fs, io,
     net::{Ipv4Addr, SocketAddr, TcpListener},
     path::{Path, PathBuf},
     process::Command,
@@ -40,7 +40,7 @@ use rusqlite::Connection;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
-const USAGE: &str = "usage: glitch-feeds recordings-import LIVE_SOURCES.toml ARCHIVE_ROOT VENUE INSTRUMENT [--hyperliquid-wire] < events.ndjson\n       glitch-feeds recordings-import-binance LIVE_SOURCES.toml ARCHIVE_ROOT INSTRUMENT < capture.ndjson\n       glitch-feeds recordings-import-coinbase LIVE_SOURCES.toml ARCHIVE_ROOT INSTRUMENT < frames.ndjson\n       glitch-feeds recordings-import-bitget LIVE_SOURCES.toml ARCHIVE_ROOT INSTRUMENT < frames.ndjson\n       glitch-feeds recordings-capture-bitget LIVE_SOURCES.toml ARCHIVE_ROOT INSTRUMENT SECONDS\n       glitch-feeds test-rest-endpoint --public < feed.json\n       glitch-feeds evm-rpc-check CONFIG.toml\n       glitch-feeds evm-pamm-sample RPC.toml LADDER.toml\n       glitch-feeds serve REGISTRY ARCHIVE_ROOT JOBS.sqlite3 [BIND] [WORKERS] [MIN_FREE_BYTES] [--allowed-host HOST]... [--web-dir DIR] [--live-sources FILE] [--allow-wildcard --proxy-token-file FILE] [--research-registry FILE | --mock]";
+const USAGE: &str = "usage: glitch-feeds recordings-import LIVE_SOURCES.toml ARCHIVE_ROOT VENUE INSTRUMENT [--hyperliquid-wire] < events.ndjson\n       glitch-feeds recordings-import-binance LIVE_SOURCES.toml ARCHIVE_ROOT INSTRUMENT < capture.ndjson\n       glitch-feeds recordings-import-coinbase LIVE_SOURCES.toml ARCHIVE_ROOT INSTRUMENT < frames.ndjson\n       glitch-feeds recordings-import-bitget LIVE_SOURCES.toml ARCHIVE_ROOT INSTRUMENT < frames.ndjson\n       glitch-feeds recordings-capture-bitget LIVE_SOURCES.toml ARCHIVE_ROOT INSTRUMENT SECONDS\n       glitch-feeds test-rest-endpoint (--public | --auth-env FILE) < feed.json\n       glitch-feeds evm-rpc-check CONFIG.toml\n       glitch-feeds evm-pamm-sample RPC.toml LADDER.toml\n       glitch-feeds serve REGISTRY ARCHIVE_ROOT JOBS.sqlite3 [BIND] [WORKERS] [MIN_FREE_BYTES] [--allowed-host HOST]... [--web-dir DIR] [--live-sources FILE] [--allow-wildcard --proxy-token-file FILE] [--research-registry FILE | --mock]";
 
 struct ServeOptions {
     bind: SocketAddr,
@@ -146,39 +146,19 @@ impl ServeOptions {
     }
 }
 
-fn test_rest_endpoint(input: impl Read) -> Result<serde_json::Value> {
-    use glitch_collect::{FeedClient, FeedReply, FeedValidators};
-
-    const INPUT_LIMIT: u64 = 16 * 1024;
-    let mut bytes = Vec::new();
-    input.take(INPUT_LIMIT + 1).read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > INPUT_LIMIT {
-        return Err("feed definition exceeds 16 KiB".into());
-    }
-    let input: user_feeds::Create =
-        serde_json::from_slice(&bytes).map_err(|_| "invalid connector parameters")?;
-    let rows = input.public_rest_sample(|url| {
-        let mut client = FeedClient::new().map_err(|_| "cannot initialize guarded transport")?;
-        let mut budget = RequestBudget::new(1)?;
-        match client.get(url, &FeedValidators::default(), &mut budget.scope()) {
-            Ok(FeedReply::Updated(bytes, _)) => Ok(bytes),
-            Err(CollectError::RateLimited) => Err("REST endpoint rate limited".into()),
-            Err(CollectError::ResponseTooLarge) => Err("REST response exceeds 512 KiB".into()),
-            Err(CollectError::HttpStatus(code)) => Err(format!("REST endpoint HTTP {code}").into()),
-            _ => Err("REST endpoint request failed or was refused".into()),
-        }
-    })?;
-    Ok(serde_json::json!({"rows": rows, "mock": false}))
-}
-
 fn main() -> Result<()> {
     let mut args = env::args().skip(1);
     use markets::recordings::{self, Sources};
     match args.next().as_deref() {
-        Some("test-rest-endpoint")
-            if args.next().as_deref() == Some("--public") && args.next().is_none() =>
-        {
-            println!("{}", test_rest_endpoint(io::stdin().lock())?);
+        Some("test-rest-endpoint") => {
+            let mode = match (args.next().as_deref(), args.next(), args.next()) {
+                (Some("--public"), None, None) => rest_endpoint::Mode::Public,
+                (Some("--auth-env"), Some(path), None) => {
+                    rest_endpoint::Mode::Authorized(PathBuf::from(path))
+                }
+                _ => return Err(USAGE.into()),
+            };
+            println!("{}", rest_endpoint::run(io::stdin().lock(), &mode)?);
             return Ok(());
         }
         Some("recordings-import") => {

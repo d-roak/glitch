@@ -11,7 +11,10 @@ use reqwest::{
     Url,
     blocking::Client,
     dns::{Addrs, Name, Resolve, Resolving},
-    header::{ETAG, HeaderValue, IF_MODIFIED_SINCE, IF_NONE_MATCH, LAST_MODIFIED, RETRY_AFTER},
+    header::{
+        AUTHORIZATION, ETAG, HeaderValue, IF_MODIFIED_SINCE, IF_NONE_MATCH, LAST_MODIFIED,
+        RETRY_AFTER,
+    },
 };
 
 use crate::{BudgetScope, Error, pacing::Pacer};
@@ -108,6 +111,26 @@ impl FeedClient {
         validators: &FeedValidators,
         scope: &mut BudgetScope<'_>,
     ) -> Result<FeedReply, Error> {
+        self.request(url, validators, scope, None)
+    }
+
+    /// Make a single guarded request with an operator-approved Authorization header.
+    pub fn get_authorized(
+        &mut self,
+        url: &Url,
+        scope: &mut BudgetScope<'_>,
+        authorization: HeaderValue,
+    ) -> Result<FeedReply, Error> {
+        self.request(url, &FeedValidators::default(), scope, Some(authorization))
+    }
+
+    fn request(
+        &mut self,
+        url: &Url,
+        validators: &FeedValidators,
+        scope: &mut BudgetScope<'_>,
+        authorization: Option<HeaderValue>,
+    ) -> Result<FeedReply, Error> {
         if self.halted {
             return Err(Error::RateLimited);
         }
@@ -117,6 +140,10 @@ impl FeedClient {
         self.pacer
             .admit_before(1, scope, Some(Instant::now() + Duration::from_secs(2)))?;
         let mut request = self.http.get(url.clone());
+        if let Some(mut value) = authorization {
+            value.set_sensitive(true);
+            request = request.header(AUTHORIZATION, value);
+        }
         if let Some(value) = &validators.etag {
             request = request.header(IF_NONE_MATCH, value.clone());
         }
