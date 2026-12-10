@@ -11,7 +11,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { formatPeriod } from "@/lib/feed-period"
 import type { DatasetDetail, FeedDetail as Detail } from "@/lib/feeds-api"
 import { formatAge, formatCoverage, formatLatency, formatUtc } from "@/lib/feed-format"
-import { freshnessPlot } from "@/lib/feed-history"
+import { formatHistoryTick, freshnessPlot } from "@/lib/feed-history"
 import { StatusBadge } from "./dashboard-status"
 import { JobTable } from "./jobs-page"
 
@@ -171,7 +171,7 @@ export function FeedDetail({ id, detail, loading, error, close, openArchive, set
           <SheetTitle>{detail ? `${detail.feed.instrument} · ${detail.feed.source}` : id}</SheetTitle>
           <SheetDescription>{detail ? `${detail.feed.dataset.replaceAll("_", " ")} · ${detail.feed.interval_minutes}m${archive ? ` · ${formatPeriod(archive.period)} UTC` : ""}` : "Feed detail"}</SheetDescription>
         </SheetHeader>
-        <div className="grid gap-5 px-4 pb-6">
+        <div className="grid grid-cols-1 gap-5 px-4 pb-6">
           {loading && <Skeleton className="h-52 w-full" />}
           {error && <p role="alert" className="text-danger-text">{error}</p>}
           {detail && (
@@ -209,8 +209,8 @@ export function FeedDetail({ id, detail, loading, error, close, openArchive, set
                           <LineChart accessibilityLayer data={freshnessPlot(detail.history)}>
                             <CartesianGrid vertical={false} />
                             <XAxis dataKey="at_ms" type="number" domain={["dataMin", "dataMax"]} tickFormatter={ms => new Date(ms).toISOString().slice(11, 16)} />
-                            <YAxis yAxisId="latency" width={36} />
-                            <YAxis yAxisId="age" orientation="right" width={36} />
+                            <YAxis yAxisId="latency" width={54} tickMargin={4} tickFormatter={formatHistoryTick} />
+                            <YAxis yAxisId="age" orientation="right" width={54} tickMargin={4} tickFormatter={formatHistoryTick} />
                             <ChartTooltip content={<ChartTooltipContent labelFormatter={(_label, items) => formatUtc(items[0]?.payload?.at_ms)} />} />
                             <Line yAxisId="latency" dataKey="ingest_latency_ms" stroke="var(--color-ingest_latency_ms)" strokeWidth={0} dot={{ r: 3, fill: "var(--color-ingest_latency_ms)" }} isAnimationActive={false} />
                             <Line yAxisId="age" dataKey="data_age_seconds" stroke="var(--color-data_age_seconds)" strokeDasharray="5 4" dot={false} isAnimationActive={false} />

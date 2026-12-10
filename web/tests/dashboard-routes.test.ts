@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { canonicalDashboardLocation, containerRoute } from "../src/lib/dashboard-routes.ts"
+import { canonicalDashboardLocation, containerRoute, jobHref, selectedJobId } from "../src/lib/dashboard-routes.ts"
 
 test("the landing route stays separate from direct dashboard links", () => {
   assert.equal(canonicalDashboardLocation("/", ""), "/")
@@ -38,5 +38,14 @@ test("container routes require a single valid container name and known tab", () 
   assert.deepEqual(containerRoute("/containers/lab.worker-1/terminal"), { name: "lab.worker-1", tab: "terminal" })
   for (const path of ["/containers/..", "/containers/%2f/logs", "/containers/worker/other", "/containers/worker/logs/extra"]) {
     assert.equal(containerRoute(path), undefined)
+  }
+})
+
+test("a job receipt links to exactly one positive safe integer job ID", () => {
+  const url = new URL(jobHref(42), "https://example.net")
+  assert.equal(url.pathname, "/data/jobs")
+  assert.equal(selectedJobId(url.searchParams), 42)
+  for (const search of ["", "job=0", "job=-1", "job=01", "job=1e2", "job=1.5", "job=9007199254740992", "job=1&job=2"]) {
+    assert.equal(selectedJobId(new URLSearchParams(search)), null)
   }
 })

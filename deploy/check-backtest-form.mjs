@@ -145,7 +145,9 @@ try {
     return rows.length > 0 && rows.every(row => row.querySelector("td button")?.textContent.trim() === ${JSON.stringify(instrument)});
   `), 5000, "Live feed rows did not match the selected instrument")
 
-  await json(`${session}/url`, "POST", { url: `${base}/data/feeds/${feeds[0].feed.id}` })
+  const chartFeed = "hl-btc-5m"
+  assert.ok(feeds.some(row => row.feed.id === chartFeed), "Mock registry is missing the five-minute candle feed")
+  await json(`${session}/url`, "POST", { url: `${base}/data/feeds/${chartFeed}` })
   await until(() => execute(`
     const drawer = document.querySelector('[role="dialog"]');
     return drawer?.innerText.includes("MOCK DATA")
@@ -161,24 +163,62 @@ try {
   await json(`${session}/element/${archiveButton[elementId]}/click`, "POST", {})
   await until(() => execute(`
     const drawer = document.querySelector('[role="dialog"]');
-    return location.pathname === ${JSON.stringify(`/data/archive/${feeds[0].feed.id}`)}
+    return location.pathname === ${JSON.stringify(`/data/archive/${chartFeed}`)}
       && drawer?.innerText.includes("Coverage")
-      && drawer.innerText.includes(${JSON.stringify(feeds[0].feed.id)})
+      && drawer.innerText.includes(${JSON.stringify(chartFeed)})
       && [...drawer.querySelectorAll('[role="tab"]')].map(tab => tab.textContent).join("|") === "Gaps|Job history|Quarantine";
   `), 15_000, "Archive action did not open coverage for the same feed")
   await capture("archive-detail")
   await json(`${session}/back`, "POST", {})
   await until(() => execute(`
-    return location.pathname === ${JSON.stringify(`/data/feeds/${feeds[0].feed.id}`)}
+    return location.pathname === ${JSON.stringify(`/data/feeds/${chartFeed}`)}
       && document.querySelector('[role="dialog"]')?.innerText.includes("View archive coverage");
   `), 15_000, "Browser Back did not restore the live feed detail")
-  if (captureDirectory) {
-    await json(`${session}/goog/cdp/execute`, "POST", {
-      cmd: "Emulation.setDeviceMetricsOverride",
-      params: { width: 390, height: 830, deviceScaleFactor: 1, mobile: false },
-    })
-  }
+  await json(`${session}/goog/cdp/execute`, "POST", {
+    cmd: "Emulation.setDeviceMetricsOverride",
+    params: { width: 390, height: 830, deviceScaleFactor: 1, mobile: false },
+  })
+  await until(() => execute(`
+    // Recharts renders tick labels in a separate SVG layer from the axes.
+    const axes = [...document.querySelectorAll('[role="dialog"] .recharts-yAxis-tick-labels')];
+    return axes.length === 2 && axes.every(axis => {
+      const bounds = axis.ownerSVGElement.getBoundingClientRect();
+      const labels = [...axis.querySelectorAll("text")];
+      return labels.length > 0 && labels.every(label => {
+        const tick = label.getBoundingClientRect();
+        return tick.width > 0 && tick.left >= bounds.left && tick.right <= bounds.right;
+      });
+    });
+  `), 15_000, "Freshness axis labels clip in the phone-width drawer")
+  await capture("feed-detail-narrow")
 
+  await json(`${session}/url`, "POST", { url: `${base}/data/archive` })
+  const backfill = await until(() => execute(`
+    const button = document.querySelector('button[aria-label="Backfill hl-btc-1h"]:enabled');
+    button?.scrollIntoView({ block: "center", inline: "center" });
+    return button;
+  `), 15_000, "Archive did not show an available mock Backfill")
+  await json(`${session}/element/${backfill[elementId]}/click`, "POST", {})
+  const receiptLink = await until(() => execute(`
+    return document.querySelector('[role="status"] a[href^="/data/jobs?job="]');
+  `), 15_000, "Backfill receipt did not link to its accepted job")
+  const jobId = await execute(`
+    const link = document.querySelector('[role="status"] a[href^="/data/jobs?job="]');
+    return new URL(link.href).searchParams.get("job");
+  `)
+  assert.match(jobId, /^[1-9]\d*$/)
+  await json(`${session}/element/${receiptLink[elementId]}/click`, "POST", {})
+  await until(() => execute(`
+    const row = document.querySelector("tbody tr");
+    return location.search === ${JSON.stringify(`?job=${jobId}`)}
+      && row?.querySelector("td")?.textContent === ${JSON.stringify(`#${jobId}`)}
+      && document.querySelectorAll("tbody tr").length === 1;
+  `), 15_000, "The receipt did not open the accepted job")
+  await capture("accepted-job")
+  await json(`${session}/url`, "POST", { url: `${base}/data/jobs?job=${jobId}` })
+  await until(() => execute(`
+    return document.querySelector("tbody tr td")?.textContent === ${JSON.stringify(`#${jobId}`)};
+  `), 15_000, "The accepted job link did not survive a fresh navigation")
 
   await json(`${session}/url`, "POST", { url: strategyUrl })
   const editorElement = await until(editor, 30_000, "The strategy editor did not load")
