@@ -318,9 +318,10 @@ The JSON object contains `chain_id` (1), `contract`
 snapshot contains `block_number`, `block_hash`, `block_timestamp_ms`
 (the block's UTC timestamp in milliseconds), and `get_reserves_result`
 (the raw, block-pinned ABI hex result with USDC reserve, WETH reserve,
-and the pool's last-update clock, in that order). Provide at most 1 MiB
-and 1,440 observations in strictly increasing block and time order.
-All observations must be within 24 hours at startup. The fixed filename
+and the pool's last-update clock, in that order). Provide at most 8 MiB
+and 10,000 observations in strictly increasing block and time order.
+The latest observation must be within 24 hours at startup. Up to one
+additional hour of earlier blocks can support the 24-hour volume boundary. The fixed filename
 must resolve to a regular, non-symlink file under the archive root.
 The server validates format and declared pool identity. The operator
 supplies independently verified block and reserve provenance.
@@ -354,8 +355,7 @@ Trade timestamps are block timestamps. Freshness follows the newest
 usable trade, or the latest sampled block if there are no usable trades.
 `latest_sampled_block_time_ms` identifies that block separately.
 `coverage: "sampled_blocks"` indicates that gaps may exist. Reserve-only
-captures still report `not_supported` for trades. Statistics remain
-`not_supported`.
+captures still report `not_supported` for trades.
 
 ### Captured pool candles
 
@@ -378,3 +378,21 @@ OHLC follows block and log order using the decoded swap prices. Volume sums
 the observed base sizes. The row source time is the last swap's block time.
 The response is stale when its latest candle predates the latest completed
 UTC bucket. Capture loading and retention are shared with the reserve routes.
+
+### Captured pool 24-hour volume
+
+The stats route reports WETH volume for the trailing 24 hours ending at
+the latest captured block. It sums the base amount of each validated buy
+and sell exactly once. The lower boundary is exclusive and the ending block
+is included. The server requires a block at or before the lower boundary
+that connects by consecutive block number and parent hash to the ending
+block. Every block inside the window must have complete usable swap logs.
+An empty log array contributes zero. A missing block, broken hash link,
+unsampled block or omitted swap makes the volume `missing`, without a
+value or source time. Captures without swap or parent-hash evidence
+remain `not_supported` for stats.
+
+The volume source time is the ending block time, including when that block
+has no swaps. The value becomes stale after two minutes. The capture is
+validated and the volume is computed once at startup. The other market
+stats remain unsupported.

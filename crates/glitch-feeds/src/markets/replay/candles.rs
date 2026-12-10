@@ -45,11 +45,7 @@ fn bucket(history: &[Observation], start: i64, stop: i64) -> Result<Option<Candl
     };
     // A block on each side proves the UTC boundaries. Every intervening
     // block must belong to the same sequence and have complete usable logs.
-    if linked.windows(2).any(|pair| {
-        matches!(pair, [left, right]
-            if left.number.checked_add(1) != Some(right.number)
-                || right.parent_hash.as_deref() != Some(left.hash.as_str()))
-    }) {
+    if !super::is_linked(linked) {
         return Ok(None);
     }
 
