@@ -145,6 +145,42 @@ try {
     return rows.length > 0 && rows.every(row => row.querySelector("td button")?.textContent.trim() === ${JSON.stringify(instrument)});
   `), 5000, "Live feed rows did not match the selected instrument")
 
+  const restFeed = "user-rest-source-browser"
+  const restPath = `/api/feeds/${restFeed}`
+  const mapping = {
+    path_template: "/candles/{symbol}?i={interval}&from={start_ms}&to={end_ms}",
+    rows: "/candles", time: "/0", open: "/1", high: "/2", low: "/3", close: "/4",
+    volume: "/5", pagination: "none",
+  }
+  await json(`${base}/api/feeds`, "POST", {
+    id: restFeed, connector: "rest_candles", instrument: "ETH/USD",
+    interval_minutes: 60, start: "2025-01-01", endpoint: "https://provider.example.net",
+    rest_settings: mapping,
+  }, 201)
+  const restDetailUrl = `${base}/data/feeds/${restFeed}`
+  await json(`${session}/url`, "POST", { url: restDetailUrl })
+  const rowsField = await until(() => execute(`
+    return document.querySelector('[role="dialog"] input[name="rows"]');
+  `), 15_000, "REST mapping editor did not appear")
+  const rowsElement = `${session}/element/${rowsField[elementId]}`
+  await json(`${rowsElement}/clear`, "POST", {})
+  await json(`${rowsElement}/value`, "POST", { text: "/results" })
+  const saveSource = await execute(`
+    return [...document.querySelectorAll('[role="dialog"] button')]
+      .find(button => button.textContent.trim() === "Save source");
+  `)
+  assert.ok(saveSource, "REST editor did not provide a save button")
+  await json(`${session}/element/${saveSource[elementId]}/click`, "POST", {})
+  await until(async () => {
+    const result = await json(`${base}${restPath}`)
+    return result.rest_settings.rows === "/results"
+  }, 10_000, "Saving the REST source did not persist the mapping")
+  await json(`${session}/url`, "POST", { url: restDetailUrl })
+  await until(() => execute(`
+    return document.querySelector('[role="dialog"] input[name="rows"]')?.value === "/results";
+  `), 15_000, "Saved REST mapping did not prefill after reopening")
+  await capture("rest-source-edit")
+
   const chartFeed = "hl-btc-5m"
   assert.ok(feeds.some(row => row.feed.id === chartFeed), "Mock registry is missing the five-minute candle feed")
   await json(`${session}/url`, "POST", { url: `${base}/data/feeds/${chartFeed}` })

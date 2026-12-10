@@ -394,6 +394,7 @@ pub(crate) struct Edit {
     pub enabled: Option<bool>,
     pub endpoint: Option<String>,
     pub auth_ref: Option<String>,
+    pub rest_settings: Option<RestSettings>,
 }
 
 pub(crate) fn connectors(mock: bool) -> Value {
@@ -417,21 +418,7 @@ pub(crate) fn connectors(mock: bool) -> Value {
             drop(properties.insert("auth_ref".into(), json!({"type": "string", "pattern": AUTH_REF_PATTERN})));
         }
         if connector.kind == REST {
-            drop(properties.insert("rest_settings".into(), json!({
-                "type": "object", "additionalProperties": false,
-                "required": ["path_template", "rows", "time", "open", "high", "low", "close", "volume", "pagination"],
-                "properties": {
-                    "path_template": {"type": "string", "default": "/candles?symbol={symbol}&interval={interval}&start={start_ms}&end={end_ms}"},
-                    "rows": {"type": "string", "default": "/candles"},
-                    "time": {"type": "string", "default": "/start_ms"},
-                    "open": {"type": "string", "default": "/open"},
-                    "high": {"type": "string", "default": "/high"},
-                    "low": {"type": "string", "default": "/low"},
-                    "close": {"type": "string", "default": "/close"},
-                    "volume": {"type": "string", "default": "/volume"},
-                    "pagination": {"type": "string", "enum": ["none", "offset"], "default": "none"}
-                }
-            })));
+            drop(properties.insert("rest_settings".into(), RestSettings::schema()));
         }
         if connector.kind == HYPERLIQUID {
             drop(properties.insert("keep_fresh".into(), json!({"type": "boolean"})));
@@ -674,19 +661,29 @@ impl Queue {
         id: &str,
         endpoint: &str,
         auth_ref: Option<&str>,
+        rest_settings: Option<&RestSettings>,
     ) -> Result<Mutation> {
-        let db = self.db()?;
+        let mut db = self.db()?;
+        let tx = db.transaction()?;
         // Never change a source identity once sync might have produced evidence.
-        let changed = db.execute(
+        let changed = tx.execute(
             "UPDATE user_feeds SET endpoint=?2, auth_ref=?3 WHERE id=?1 AND deleted=0 AND endpoint IS NOT NULL
+             AND (NOT ?4 OR connector=?5)
              AND NOT EXISTS (SELECT 1 FROM feed_jobs WHERE feed=?1)",
-            params![id, endpoint, auth_ref],
+            params![id, endpoint, auth_ref, rest_settings.is_some(), REST],
         )?;
-        Ok(if changed == 1 {
-            Mutation::Applied
-        } else {
-            Mutation::Conflict
-        })
+        if changed != 1 {
+            return Ok(Mutation::Conflict);
+        }
+        if let Some(settings) = rest_settings {
+            tx.execute(
+                "INSERT INTO rest_candle_settings (feed, settings) VALUES (?1, ?2)
+                 ON CONFLICT(feed) DO UPDATE SET settings=excluded.settings",
+                params![id, serde_json::to_string(settings)?],
+            )?;
+        }
+        tx.commit()?;
+        Ok(Mutation::Applied)
     }
 
     pub fn change_user_feed(&self, id: &str, enabled: Option<bool>) -> Result<Mutation> {

@@ -397,20 +397,26 @@ impl Api {
                     let Ok(edit) = serde_json::from_slice::<Edit>(body) else {
                         return error(400, "invalid feed edit");
                     };
-                    match (edit.enabled, edit.endpoint, edit.auth_ref.as_deref()) {
-                        (Some(enabled), None, None) => Some(enabled),
-                        (None, Some(endpoint), auth_ref)
+                    match (
+                        edit.enabled,
+                        edit.endpoint,
+                        edit.auth_ref.as_deref(),
+                        edit.rest_settings.as_ref(),
+                    ) {
+                        (Some(enabled), None, None, None) => Some(enabled),
+                        (None, Some(endpoint), auth_ref, settings)
                             if self.mock
                                 && user_feeds::valid_endpoint(&endpoint)
-                                && auth_ref.is_none_or(user_feeds::valid_auth_ref) =>
+                                && auth_ref.is_none_or(user_feeds::valid_auth_ref)
+                                && settings.is_none_or(|settings| settings.valid(&endpoint)) =>
                         {
                             return internal(
-                                self.queue.edit_mock_source(id, &endpoint, auth_ref).map(
+                                self.queue.edit_mock_source(id, &endpoint, auth_ref, settings).map(
                                     |result| match result {
                                         Mutation::Applied => (200, json!({"updated": true})),
                                         _ => error(
                                             409,
-                                            "source edits require an unsynced mock feed ID",
+                                            "source edits require an unsynced mock feed with matching connector settings",
                                         ),
                                     },
                                 ),
@@ -631,6 +637,10 @@ impl Api {
                 value.insert("archive_visible".into(), json!(archive_visible));
                 value.insert("history".into(), json!(history(now, &windows)));
                 let jobs: Vec<_> = jobs.iter().filter(|job| job.feed == feed.id).collect();
+                if self.mock && matches!(feed.fetcher, Some(FetcherName::RestCandles)) {
+                    let settings = feed.rest_settings.clone().unwrap_or_default();
+                    value.insert("rest_settings".into(), serde_json::to_value(settings)?);
+                }
                 value.insert("jobs".into(), json!(jobs));
                 return Ok((200, Value::Object(value)));
             }

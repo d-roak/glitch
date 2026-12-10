@@ -57,6 +57,13 @@ through the feed service. Each event identifies its time basis. Gap events
 mark where consumers should reset their state. The offline importer works
 with the default disabled live-source configuration.
 
+## Edit a mock REST source
+
+Open a registered REST feed from **Feeds** to edit its HTTPS endpoint, auth
+reference, or response mapping. **Save source** validates the request
+template, pagination and JSON pointers before applying the changes together.
+After a sync is queued, create a new feed ID to change the source.
+
 ## Test a public REST endpoint
 
 The dashboard's **Test endpoint** button runs the connector against offline
@@ -96,9 +103,8 @@ cooldown.
 
 The output contains one normalized candle under `rows` and `"mock": false`.
 An empty, extra or invalid candle fails the dry run. The command does not
-register a feed or write evidence. Auth references and credentials are
-unsupported for this command. Dashboard public testing and collection remain
-disabled.
+register a feed or write evidence. Use the separate operator auth mode below for an endpoint that requires a
+bearer token. Dashboard public testing and collection remain disabled.
 
 ## Import a Bitget v3 public session
 

@@ -200,10 +200,15 @@ test("uses the backend mock flag for feed and job pages", async () => {
 
 test("uses backend mock status and keeps endpoint testing separate from creation", async () => {
   const definition = {
-    id: "user-pool", connector: "uniswap_v3",
-    instrument: "0x0000000000000000000000000000000000001234",
+    id: "user-rest", connector: "rest_candles",
+    instrument: "ETH/USD",
     interval_minutes: 1440, start: "2024-02-28",
-    endpoint: "https://subgraph.example/uniswap",
+    endpoint: "https://provider.example.net",
+    rest_settings: {
+      path_template: "/candles/{symbol}?i={interval}&from={start_ms}&to={end_ms}",
+      rows: "", time: "/0", open: "/1", high: "/2", low: "/3", close: "/4", volume: "/5",
+      pagination: "none" as const,
+    },
   }
   const sample = [{ close: "101", volume_usd: "404" }]
   const calls: string[] = []
@@ -215,15 +220,15 @@ test("uses backend mock status and keeps endpoint testing separate from creation
       assert.equal(request?.body, JSON.stringify(definition))
       return json({ rows: sample, mock: true })
     }
-    assert.equal(path, "/api/feeds/user-pool")
+    assert.equal(path, "/api/feeds/user-rest")
     assert.equal(request?.method, "PATCH")
-    assert.deepEqual(JSON.parse(String(request?.body)), { endpoint: definition.endpoint, auth_ref: "GLITCH_FEED_AUTH" })
+    assert.deepEqual(JSON.parse(String(request?.body)), { endpoint: definition.endpoint, auth_ref: "GLITCH_FEED_AUTH", rest_settings: definition.rest_settings })
     return json({ updated: true, mock: true })
   })
   assert.equal((await client.list("2024-02")).mock, true)
   assert.deepEqual(await client.testEndpoint(definition), sample)
-  await client.setSource(definition.id, definition.endpoint, "GLITCH_FEED_AUTH")
-  assert.deepEqual(calls, ["/api/datasets?period=2024-02", "/api/connectors/test", "/api/feeds/user-pool"])
+  await client.setSource(definition.id, { endpoint: definition.endpoint, auth_ref: "GLITCH_FEED_AUTH", rest_settings: definition.rest_settings })
+  assert.deepEqual(calls, ["/api/datasets?period=2024-02", "/api/connectors/test", "/api/feeds/user-rest"])
   await assert.rejects(createFeedsClient(async () => json({ rows: sample })).testEndpoint(definition), /invalid mock sample/)
 })
 
