@@ -16,7 +16,7 @@ mod coinbase_stats;
 mod live;
 mod pamm;
 pub(crate) mod recordings;
-mod replay;
+pub(crate) mod replay;
 mod wire;
 
 const MINUTE: i64 = 60_000;

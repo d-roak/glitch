@@ -1,6 +1,9 @@
 //! Bounded, exact-input quote sampling through an allowlisted EVM ABI.
 //! The HTTP route uses only the offline transport.
 
+mod capture;
+pub(crate) use capture::capture_amm;
+
 mod operator;
 pub(crate) use operator::sample_rpc;
 

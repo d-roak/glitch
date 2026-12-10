@@ -18,9 +18,9 @@ mod trades;
 
 const PAIR: &str = "ETH-USDC";
 const VENUE: &str = "captured-pool";
-const CONTRACT: &str = "0xb4e16d0168e52d35cacd2c6185b44281ec28c9dc";
+pub(crate) const CONTRACT: &str = "0xb4e16d0168e52d35cacd2c6185b44281ec28c9dc";
 const SECOND_VENUE: &str = "captured-pool-secondary";
-const SECOND_CONTRACT: &str = "0x397ff1542f962076d0bfe58ea045ffa2d347aca0";
+pub(crate) const SECOND_CONTRACT: &str = "0x397ff1542f962076d0bfe58ea045ffa2d347aca0";
 const BASIS: &str = "block";
 const MAX_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_SNAPSHOTS: usize = 10_000;
@@ -112,7 +112,7 @@ impl Replay {
         Self::parse(&bytes, now).map_err(|_| "invalid market replay capture".into())
     }
 
-    fn parse(bytes: &[u8], now: i64) -> Result<Self> {
+    pub(crate) fn parse(bytes: &[u8], now: i64) -> Result<Self> {
         let capture: Capture = serde_json::from_slice(bytes)?;
         if capture.chain_id != 1 || !capture.contract.eq_ignore_ascii_case(CONTRACT) {
             return Err("invalid mainnet constant-product replay capture".into());
