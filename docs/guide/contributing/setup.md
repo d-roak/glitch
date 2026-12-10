@@ -22,11 +22,11 @@ uv sync --locked
 The Python sync builds the Rust-backed research binding. The separate fetch
 covers parity tests outside the main Cargo workspace.
 
-For dashboard work, install and build the bundle from the repository root.
+For dashboard work, clone [glitch-web](../../../web/) next to this repository, then install and build the bundle.
 
 ```sh
-pnpm --dir web install --frozen-lockfile --ignore-scripts
-pnpm --dir web run build
+pnpm --dir ../glitch-web install --frozen-lockfile --ignore-scripts
+pnpm --dir ../glitch-web run build
 ```
 
 See [testing](testing.md) for the pre-push checks and the

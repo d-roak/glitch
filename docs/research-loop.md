@@ -8,12 +8,12 @@ schedules runs after real data is available. Live eligibility stays `false`.
 
 | Role | Handoff |
 | --- | --- |
-| [Alpha Researcher](../agents/alpha-researcher.md) | Journaled hypotheses with rationale, evidence and falsifier. |
-| [Quant Developer](../agents/quant-developer.md) | Frozen declaration, technique, tests and reproducibility manifest. |
-| [Validator](../agents/validator.md) | Independent paper verdict with eight gate results and evidence. |
-| [Operator](../agents/operator.md) | Owner-signed paper promotion, halt, demotion or resumption record. |
+| [Alpha Researcher](https://github.com/glitch-trading/glitch-research/blob/main/agents/alpha-researcher.md) | Journaled hypotheses with rationale, evidence and falsifier. |
+| [Quant Developer](https://github.com/glitch-trading/glitch-research/blob/main/agents/quant-developer.md) | Frozen declaration, technique, tests and reproducibility manifest. |
+| [Validator](https://github.com/glitch-trading/glitch-research/blob/main/agents/validator.md) | Independent paper verdict with eight gate results and evidence. |
+| [Operator](https://github.com/glitch-trading/glitch-research/blob/main/agents/operator.md) | Owner-signed paper promotion, halt, demotion or resumption record. |
 
-Apply the [agent constitution](../agents/constitution.md) at every handoff.
+Apply the [agent constitution](https://github.com/glitch-trading/glitch-research/blob/main/agents/constitution.md) at every handoff.
 
 ## Nightly declaration and budget
 

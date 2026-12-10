@@ -119,7 +119,7 @@ and query keys, and caps headers and body size.
 
 ## Tailnet dashboard
 
-Pass `--web-dir /absolute/path/to/web/dist` after building the dashboard.
+Pass `--web-dir /absolute/path/to/glitch-web/dist` after building the dashboard.
 Point it at the build output only. The process loads a snapshot of the
 bundle at startup. Restart it after replacing a build. Strategies, Data,
 and Containers support direct navigation, including their detail routes. Missing assets and unknown API routes return 404. Use relative
@@ -136,7 +136,7 @@ Description=glitch research data feeds
 [Service]
 Type=simple
 WorkingDirectory=%h/glitch
-ExecStart=%h/glitch/target/release/glitch-feeds serve config/data-feeds.toml . state/feeds.sqlite3 100.64.0.10:8080 2 --allowed-host glitch.droak.sh --web-dir web/dist
+ExecStart=%h/glitch/target/release/glitch-feeds serve config/data-feeds.toml . state/feeds.sqlite3 100.64.0.10:8080 2 --allowed-host glitch.droak.sh --web-dir ../glitch-web/dist
 Nice=10
 Restart=on-failure
 RestartSec=5s

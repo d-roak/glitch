@@ -4,6 +4,17 @@
 
 # glitch Trading
 
+## Repositories
+
+This repository is the core: the Rust workspace, Python bindings, config, deploy files, docs and recorded evidence. The rest lives next to it under [glitch-trading](https://github.com/glitch-trading):
+
+| Repository | Contents |
+| --- | --- |
+| [glitch-web](https://github.com/glitch-trading/glitch-web) | Dashboard, landing page and guide site builder. Clone it as `../glitch-web`; the feeds container and CI build the dashboard from it. |
+| [glitch-charting](https://github.com/glitch-trading/glitch-charting) | Chart components used by the dashboard and the block builder. |
+| [glitch-strategy](https://github.com/glitch-trading/glitch-strategy) | Demo Python strategies and a loader for the dashboard Strategies section. |
+| [glitch-research](https://github.com/glitch-trading/glitch-research) | Research loop agents and new studies. |
+
 ## Operator commands
 
 Run `cargo run --locked -p glitch-cli -- strategies` to print the fixed strategy catalog as JSON.
@@ -73,10 +84,10 @@ Start the feed dashboard against a fresh or previously marked mock directory.
 The jobs database must be named `jobs.sqlite3` inside that directory.
 
 ```sh
-cargo run --locked -p glitch-feeds -- serve config/data-feeds.toml state/feed-mock state/feed-mock/jobs.sqlite3 --mock --web-dir web/dist
+cargo run --locked -p glitch-feeds -- serve config/data-feeds.toml state/feed-mock state/feed-mock/jobs.sqlite3 --mock --web-dir ../glitch-web/dist
 ```
 
-Build the dashboard with `pnpm --dir web build` first. The mock server uses
+Build the dashboard with `pnpm --dir ../glitch-web build` first. The mock server uses
 local JSON and ZIP/CSV responses, seeds current-month syncs on an empty
 jobs database, and follows three Hyperliquid 5-minute feeds. The BTC feed
 gets closed buckets, the ETH feed withholds its four newest closed buckets,

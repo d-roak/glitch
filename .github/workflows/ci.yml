@@ -12,9 +12,16 @@ jobs:
   feeds-container:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    env:
+      GLITCH_WEB_DIR: ${{ github.workspace }}/glitch-web
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: glitch-trading/glitch-web
+          path: glitch-web
           persist-credentials: false
       - name: Validate reverse-proxy overlay
         env:
@@ -42,6 +49,8 @@ jobs:
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    env:
+      GLITCH_WEB_DIR: ${{ github.workspace }}/glitch-web
     steps:
       - name: Require feeds, Lab and strategy runner checks
         env:
@@ -51,6 +60,11 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: glitch-trading/glitch-web
+          path: glitch-web
+          persist-credentials: false
       - name: Verify the append-only golden archive
         env:
           GOLDEN_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
@@ -86,39 +100,6 @@ jobs:
         run: just reference-cli --check
       - name: Audit dependencies
         run: just audit
-
-  web:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    defaults:
-      run:
-        working-directory: web
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: "24.22.3"
-          package-manager-cache: false
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        with:
-          package_json_file: web/package.json
-          run_install: false
-      - name: Install locked dependencies
-        run: pnpm install --frozen-lockfile --ignore-scripts
-      - name: Type check
-        run: pnpm run typecheck
-      - name: Lint
-        run: pnpm run lint
-      - name: Unit tests
-        run: pnpm test
-      - name: Build
-        env:
-          NODE_OPTIONS: --max-old-space-size=1536
-        run: pnpm run build
-      - name: Audit production dependencies
-        run: pnpm audit --prod --audit-level high
 
   container-terminal:
     runs-on: ubuntu-24.04

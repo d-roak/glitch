@@ -1,10 +1,13 @@
 """Keep the dashboard API completion signatures aligned with the sandbox inputs."""
 
 import ast
+import os
 import re
 from pathlib import Path
 
 _ROOT = Path(__file__).resolve().parents[2]
+# The editor lives in the glitch-web repository. CI checks it out and sets GLITCH_WEB_DIR.
+_WEB = Path(os.environ.get("GLITCH_WEB_DIR", _ROOT.parent / "glitch-web"))
 
 
 def _signatures(path: str, class_name: str) -> dict[str, str]:
@@ -23,7 +26,9 @@ def _signatures(path: str, class_name: str) -> dict[str, str]:
 
 
 def test_strategy_editor_api_matches_real_sandbox_inputs() -> None:
-    source = (_ROOT / "web/src/strategy-language.ts").read_text()
+    editor = _WEB / "src/strategy-language.ts"
+    assert editor.is_file(), f"glitch-web checkout not found at {_WEB}; set GLITCH_WEB_DIR"
+    source = editor.read_text()
     for name in ("Batch", "Candle", "Funding"):
         path = "python/src/glitch/techniques/_inputs.py" if name == "Batch" else "python/src/glitch/sandbox/_worker.py"
         expected = _signatures(path, name)

@@ -80,7 +80,7 @@ Research results viewer: the owner allows a local, read-only viewer and static r
 
 ## Nightly research loop
 
-- Follow the [research loop](docs/research-loop.md) and [agent constitution](agents/constitution.md). This loop is paper only and live eligibility stays `false`.
+- Follow the [research loop](docs/research-loop.md) and [agent constitution](https://github.com/glitch-trading/glitch-research/blob/main/agents/constitution.md). This loop is paper only and live eligibility stays `false`.
 - N counts every attempt, including failures and dead ends. Keep the complete append-only record, and retain every survivor with its whole record in the shared registry.
 - A zero-approval night is success. Only the owner can promote a survivor to paper-forward.
 - Never inspect the sealed holdout outside the gate. Only the owner can authorize unsealing.
