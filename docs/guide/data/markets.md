@@ -67,7 +67,9 @@ To collect a batch from a public Ethereum RPC, use
 1–16 consecutive block heights. Add `--secondary` to collect both pools
 at the same blocks. Load a successful capture into the feeds archive and
 restart feeds to see it in Markets. A single batch can populate quotes,
-depth and recent trades. Candles and 24-hour volume require the longer
-complete ranges described above.
+depth and recent trades. For candles and 24-hour volume, gather
+consecutive batches and combine them offline with
+`glitch-feeds evm-amm-assemble` before loading the replay. Conflicting
+block evidence fails assembly and missing blocks stay visible as gaps.
 
 [Collector setup](../../market-data-api.md#collecting-a-bounded-pool-capture) · [Capture configuration](../../market-data-api.md#captured-eth-usdc-pool)

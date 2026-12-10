@@ -4,7 +4,7 @@ use super::{BASIS, Dec, Result, Value, amm, freshness, json, text};
 use crate::markets::ROUND;
 use serde::{Deserialize, Serialize};
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Log {
     log_index: u64,

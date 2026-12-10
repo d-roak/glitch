@@ -4,7 +4,7 @@ use std::{collections::HashSet, ffi::OsStr, fs::File, io::Read, path::Path};
 
 use rustix::fs::{Mode, OFlags, open, openat};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use super::{
     Dec, MINUTE, Quote, RETENTION, Result, Value, amm, candle_interval, error, freshness, json,
@@ -12,6 +12,7 @@ use super::{
 };
 use crate::http::Response;
 
+pub(crate) mod assembly;
 mod candles;
 mod stats;
 mod trades;
@@ -26,30 +27,33 @@ const MAX_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_SNAPSHOTS: usize = 10_000;
 const CAPTURE_AGE: i64 = RETENTION + 60 * MINUTE;
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Capture {
     chain_id: u64,
     contract: String,
     snapshots: Vec<Snapshot>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     secondary: Option<SecondaryCapture>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct SecondaryCapture {
     contract: String,
     snapshots: Vec<Snapshot>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 struct Snapshot {
     block_number: u64,
     block_hash: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
     parent_hash: Option<String>,
     block_timestamp_ms: i64,
     get_reserves_result: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
     swap_logs: Option<Vec<trades::Log>>,
 }
 
@@ -451,7 +455,7 @@ fn fee() -> Value {
 mod tests {
     use super::*;
 
-    const START: i64 = 1_767_225_600_000;
+    pub(super) const START: i64 = 1_767_225_600_000;
 
     fn snapshot(number: u64, time: i64, usdc: u128) -> Value {
         let weth = 1_000_000_000_000_000_000_000_u128;
@@ -462,7 +466,7 @@ mod tests {
         })
     }
 
-    fn capture(rows: Vec<Value>) -> Value {
+    pub(super) fn capture(rows: Vec<Value>) -> Value {
         json!({"chain_id": 1, "contract": CONTRACT, "snapshots": rows})
     }
 
@@ -667,8 +671,16 @@ mod tests {
         }
         let root = tempfile::tempdir()?;
         let name = "market-replay.json";
-        std::fs::write(root.path().join(name), serde_json::to_vec(&capture(rows))?)?;
+        let mut batches = Vec::new();
+        for (index, batch) in rows.chunks(16).enumerate() {
+            let path = root.path().join(format!("batch-{index}.json"));
+            std::fs::write(&path, serde_json::to_vec(&capture(batch.to_vec()))?)?;
+            batches.push(path);
+        }
         let now = START + 3 * MINUTE;
+        let mut bytes = assembly::assemble(batches.into_iter().rev(), now)?;
+        bytes.push(b'\n');
+        std::fs::write(root.path().join(name), bytes)?;
         let data = Replay::load(root.path(), OsStr::new(name), now)?;
         let (_, stats) = data.route(STATS, "", START)?;
         assert_eq!(stats.get("mock"), Some(&json!(false)));
@@ -740,7 +752,7 @@ mod tests {
         Ok(row)
     }
 
-    fn set_field(row: &mut Value, key: &str, value: Value) -> Result<()> {
+    pub(super) fn set_field(row: &mut Value, key: &str, value: Value) -> Result<()> {
         drop(
             row.as_object_mut()
                 .ok_or("missing snapshot object")?
@@ -749,7 +761,7 @@ mod tests {
         Ok(())
     }
 
-    fn candle_capture() -> Result<Vec<Value>> {
+    pub(super) fn candle_capture() -> Result<Vec<Value>> {
         let weth = 10u128.pow(18);
         let mut rows = vec![
             snapshot(20, START - 12_000, 2_500_000_000_000),
