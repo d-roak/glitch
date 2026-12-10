@@ -1272,8 +1272,8 @@ fn assert_managed_migration(version: i64) -> Result<()> {
         "
         CREATE TABLE user_feeds (
             id TEXT PRIMARY KEY NOT NULL, connector TEXT NOT NULL, instrument TEXT NOT NULL,
-            interval_minutes INTEGER NOT NULL, start TEXT NOT NULL, enabled INTEGER NOT NULL,
-            deleted INTEGER NOT NULL, terms_acceptance TEXT, endpoint TEXT
+            interval_minutes INTEGER NOT NULL, start TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1,
+            deleted INTEGER NOT NULL DEFAULT 0, terms_acceptance TEXT, endpoint TEXT
         ) STRICT;
         INSERT INTO user_feeds VALUES
             ('user-rest','rest_candles','ETH-USD',60,'2024-01-01',0,0,NULL,
