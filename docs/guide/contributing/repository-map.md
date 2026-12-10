@@ -20,6 +20,7 @@ order: 2
 - `crates/glitch-store/`: append-only SQLite registry and content-addressed artifacts.
 - `crates/glitch-lab/`: study declarations, runner, evidence ledgers, reports, and read-only viewer.
 - `crates/glitch-collect/`: bounded public market, tick, and account reads.
+- `crates/glitch-host/`: authenticated, read-only container inventory and redacted container log API. See [the admin container service](../../container-dashboard.md).
 - `crates/glitch-journal/`: durable order intents, send permits, and reconciliation.
 - `crates/glitch-exec-hl/`: reserved for the Hyperliquid execution boundary.
 - `crates/glitch-exec-pm/`: reserved for the Polymarket execution boundary.
