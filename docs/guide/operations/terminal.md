@@ -6,7 +6,7 @@ order: 30
 
 | Component | Reach |
 | --- | --- |
-| Dashboard System views | Query the admin gateway for container inventory, logs and terminal configuration under `/api/system/`. The base and proxy Compose files supply no admin gateway. |
+| Dashboard container views | Query the admin gateway for container inventory, logs and terminal configuration under `/api/system/`. The gateway forwards these to the [read-only container service](../../container-dashboard.md) with a shared secret. The base and proxy Compose files supply neither the gateway nor that service. |
 | Terminal | Separate HTTPS origin, loopback listener by default. Serves the UI, checks operator credentials and forwards broker requests on the internal network. Its TLS volume holds CA and leaf keys. |
 | Terminal broker | Internal network and Docker socket. Lists eligible running targets and starts an interactive shell in an explicitly allowlisted container. A read-only socket bind still grants Docker API access. |
 | Target shell | Runs as the configured container user and inherits the target's mounts, environment and network access. |

@@ -634,6 +634,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "glitch-host"
+version = "0.1.0"
+dependencies = [
+ "reqwest",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "glitch-journal"
 version = "0.1.0"
 dependencies = [
