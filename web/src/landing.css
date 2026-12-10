@@ -1,4 +1,6 @@
 .landing-grid {
+    --primary: var(--chart-1);
+    --ring: var(--chart-2);
     background-image:
         linear-gradient(to right, rgb(255 255 255 / 2.5%) 1px, transparent 1px),
         linear-gradient(to bottom, rgb(255 255 255 / 2.5%) 1px, transparent 1px);
