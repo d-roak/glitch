@@ -41,7 +41,7 @@ type Stat = { status: Status; value: number | null; unit: string | null; source_
 export type Stats = { mark: Stat; oracle: Stat; volume_24h: Stat; open_interest: Stat; funding: Stat; funding_countdown: Stat }
 type QuoteSide = { status: QuoteStatus; price: number | null }
 export type Quote = { sample_time_ms: number; source_time_ms: number | null; bid: QuoteSide; ask: QuoteSide }
-type VenueQuotes = { venue: string; fee_label: string; samples: Quote[] }
+type VenueQuotes = { venue: string; fee_label: string; status: Status | null; samples: Quote[] }
 type Ranking = { venue: string; source_time_ms: number; bid_bps: number; ask_bps: number; spread_bps: number }
 type Reference = { price: number; venue: string; source_time_ms: number; status: Status }
 export type Quotes = { captured: boolean; reference: Reference; venues: VenueQuotes[]; ranking: Ranking[] }
@@ -239,7 +239,7 @@ export const readQuotes = reader<Quotes>(value => ({
     const label = text(fee.label)
     const feeLabel = fee.kind === "assumed_quote_currency_taker_fee"
       ? `${label} · ${decimal(fee.bps)} bps taker` : label
-    return { venue: id(row.venue), fee_label: feeLabel,
+    return { venue: id(row.venue), fee_label: feeLabel, status: row.status == null ? null : status(row.status),
       samples: list(row.points, point => ({
         sample_time_ms: timestamp(point.sample_time_ms), source_time_ms: sourceTime(point.source_time_ms),
         bid: quoteSide(point.bid), ask: quoteSide(point.ask),

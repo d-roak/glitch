@@ -1420,6 +1420,17 @@ mod serving_tests {
                         "data": format!("0x{:064x}{:064x}{:064x}{:064x}", 2_500_000_000_u64, 0, 0, 10_u128.pow(18)),
                     }],
                 }],
+                "secondary": {
+                    "contract": "0x397ff1542f962076d0bfe58ea045ffa2d347aca0",
+                    "snapshots": [{
+                        "block_number": 20,
+                        "block_hash": format!("0x{:064x}", 20),
+                        "block_timestamp_ms": now,
+                        "get_reserves_result": format!(
+                            "0x{:064x}{:064x}{:064x}", 2_600_000_000_000_u64, 10_u128.pow(21), 0
+                        ),
+                    }],
+                },
             }))?,
         )?;
         let api = Api {
@@ -1446,6 +1457,7 @@ mod serving_tests {
             dispatch(&api, &header, &[], &access, None, &mut output)?;
             Ok(String::from_utf8(output)?)
         };
+        let secondary_book = "/api/markets/ETH-USDC/venues/captured-pool-secondary/book";
         let book = "/api/markets/ETH-USDC/venues/captured-pool/book";
         let trades = "/api/markets/ETH-USDC/venues/captured-pool/trades";
         let candles = "/api/markets/ETH-USDC/venues/captured-pool/candles?interval=5m";
@@ -1458,12 +1470,15 @@ mod serving_tests {
             ("other.example.net", origin, authorized.as_str()),
             (host, "https://other.example.net", authorized.as_str()),
         ] {
-            for path in [book, trades, candles, stats] {
+            for path in [book, secondary_book, trades, candles, stats] {
                 assert!(send("GET", path, host, origin, suffix)?.starts_with("HTTP/1.1 403"));
             }
         }
         let catalog = send("GET", "/api/markets", host, origin, &authorized)?;
-        assert!(catalog.contains("captured-pool"));
+        assert!(catalog.contains("captured-pool-secondary"));
+        let response = send("GET", secondary_book, host, origin, &authorized)?;
+        assert!(response.starts_with("HTTP/1.1 200"));
+        assert!(response.contains("0x397ff1542f962076d0bfe58ea045ffa2d347aca0"));
         assert!(catalog.contains("xyz-GOLD-USD"));
         let response = send("GET", book, host, origin, &authorized)?;
         assert!(response.starts_with("HTTP/1.1 200"));
@@ -1681,6 +1696,7 @@ mod serving_tests {
             "/markets/ETH-USDC",
             "/markets/ETH-USDC/hyperliquid",
             "/markets/ETH-USDC/captured-pool",
+            "/markets/ETH-USDC/captured-pool-secondary",
             "/markets/companies/mock-exchange",
             "/containers/glitch-feeds/logs",
             "/containers/glitch-feeds/terminal",
