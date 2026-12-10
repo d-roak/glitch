@@ -27,7 +27,22 @@ any execution status.
 The current entry points accept in-memory measurements and explicit base
 transaction and calldata charges. Chain profiles supply access-list rates, fee
 market, ordering and the transaction limit. Further integration needs trace
-provenance checks and extraction, durable evaluation and comparison records,
-and target-chain validation of complete transaction gas, including wrapper
-work and any additional intrinsic floors. Profiles outside the supported call
-envelopes reject explicitly.
+provenance checks and extraction, candidate production, and target-chain
+validation of complete transaction gas, including wrapper work and any
+additional intrinsic floors. Profiles outside the supported call envelopes
+reject explicitly.
+
+## Durable shadow records
+
+Open a `GasLedger` in an existing local artifact directory. Pass every
+`evaluate` result to `record_evaluation` with a stable candidate attempt ID.
+Keep the returned digest with the opportunity. The same row can be written
+again after an interrupted run and yields the same digest. Different content
+creates a separate record even when it shares a candidate ID.
+
+For a landed or simulated transaction, pass that evaluation digest, a stable
+observation ID, and the meter readings to `observe`. It loads the persisted
+quote and records both the inputs and the comparison or metering rejection.
+A rejected evaluation has no quote to compare against. Existing records can
+be read by digest after reopening the directory. Use an exact-integer JSON
+reader when inspecting the versioned artifacts outside Rust.

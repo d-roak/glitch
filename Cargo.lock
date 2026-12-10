@@ -667,9 +667,13 @@ name = "glitch-mev"
 version = "0.1.0"
 dependencies = [
  "glitch-chain",
+ "glitch-store",
  "hex",
  "num-bigint",
  "proptest",
+ "serde",
+ "serde_json",
+ "tempfile",
  "thiserror",
 ]
 

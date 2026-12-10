@@ -269,3 +269,68 @@ fn rejects_wrong_envelope_and_sparse_capture() -> Result<(), Box<dyn std::error:
     );
     Ok(())
 }
+
+#[test]
+fn ledger_retains_rejections_and_links_observations_after_reopen()
+-> Result<(), Box<dyn std::error::Error>> {
+    let directory = tempfile::tempdir()?;
+    let document = PROFILE.replace(
+        "tx_gas = 10000, block_gas = 20000",
+        "tx_gas = 30000, block_gas = 30000",
+    );
+    let catalog = glitch_chain::ChainCatalog::from_toml([document.as_str()])?;
+    let mut candidate = candidate(&catalog)?;
+    candidate.simulated_profit = i128::MAX;
+    let ledger = GasLedger::new(directory.path());
+    let rejection = evaluate(
+        &candidate,
+        &catalog,
+        BLOCK,
+        INTRINSIC,
+        FEES,
+        &GasTable::default(),
+    );
+    let rejected = ledger.record_evaluation([1; 32], rejection)?;
+    let table = table(candidate.key)?;
+    let accepted = ledger.record_evaluation(
+        [2; 32],
+        evaluate(&candidate, &catalog, BLOCK, INTRINSIC, FEES, &table),
+    )?;
+    let retry = ledger.record_evaluation(
+        [2; 32],
+        evaluate(&candidate, &catalog, BLOCK, INTRINSIC, FEES, &table),
+    )?;
+    assert_eq!(accepted, retry);
+    drop(ledger);
+
+    let ledger = GasLedger::new(directory.path());
+    let denied = ledger.read_evaluation(&rejected)?;
+    assert_eq!(denied.candidate_id, [1; 32]);
+    assert_eq!(denied.evaluation.quote, Err(Reject::NoGasModel));
+    assert_eq!(denied.evaluation.simulated_profit, i128::MAX);
+    let quote = ledger.read_evaluation(&accepted)?.evaluation.quote?;
+    let input = GasObservation::Landed {
+        receipt_gas_used: quote.gas_limit,
+        effective_price: quote.pricing.price_per_gas(100)?,
+    };
+    assert!(matches!(
+        ledger.observe([3; 32], &rejected, input, 23_000),
+        Err(LedgerError::RejectedEvaluation(Reject::NoGasModel))
+    ));
+    let digest = ledger.observe([3; 32], &accepted, input, 23_000)?;
+    let entry = ledger.read_observation(&digest)?;
+    assert_eq!(entry.evaluation_digest, accepted);
+    assert_eq!(entry.observation_id, [3; 32]);
+    let shadow = entry.comparison?;
+    assert_eq!(shadow.receipt_gas_used, Some(quote.gas_limit));
+    assert_eq!(shadow.traced_gas, 23_000);
+    assert_eq!(shadow.billed_unused_gas, quote.gas_limit - 23_000);
+
+    let invalid = ledger.observe([4; 32], &accepted, input, quote.gas_limit + 1)?;
+    assert_eq!(
+        ledger.read_observation(&invalid)?.comparison,
+        Err(Reject::InvalidMetering)
+    );
+    assert!(ledger.read_evaluation(&digest).is_err());
+    Ok(())
+}
