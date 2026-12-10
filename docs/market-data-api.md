@@ -331,4 +331,29 @@ each UTC minute, leaving minutes without observations empty. Depth uses
 the same block's reserve ratio and pre-fee marginal prices. Quotes use
 atomic reserve math with a 30 bps input fee and exclude gas. Stale
 observations remain visible and are excluded from the current ranking.
-Candles, trades and stats report `not_supported`.
+### Captured pool swap events
+
+Each snapshot can optionally include `swap_logs`. Supply the pool's Swap
+events from that exact block hash, filtered by contract and event
+signature and excluding removed logs. The operator verifies the source,
+block and pool binding before capture. Each entry contains the
+block-global `log_index` as a JSON integer and the event's raw `data` as
+a `0x`-prefixed ABI hex string. The four words are USDC in, WETH in, USDC
+out and WETH out, in that order. Omit the field for an unsampled block
+or use an empty array for a sampled block with no swap events. Each
+block accepts at most 256 logs. Duplicate indices or invalid data
+reject the capture at startup.
+
+The venue's `trades` endpoint serves the newest 50 usable swaps in block
+and log order. Price is observed USDC per WETH, rounded half-even to
+eight decimal places. Size is WETH in base units. The API leaves out
+events without a single-direction WETH/USDC exchange and reports them
+in `omitted_swaps`, along with prices below display precision that round
+to zero. `truncated` indicates that the row cap removed older trades.
+Trade timestamps are block timestamps. Freshness follows the newest
+usable trade, or the latest sampled block if there are no usable trades.
+`latest_sampled_block_time_ms` identifies that block separately.
+`coverage: "sampled_blocks"` indicates that gaps may exist. Reserve-only
+captures still report `not_supported` for trades. Candles and stats also
+report `not_supported` because sampled blocks do not establish continuous
+trade coverage.

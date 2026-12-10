@@ -1415,6 +1415,10 @@ mod serving_tests {
                     "get_reserves_result": format!(
                         "0x{:064x}{:064x}{:064x}", 2_500_000_000_000_u64, 10_u128.pow(21), 0
                     ),
+                    "swap_logs": [{
+                        "log_index": 0,
+                        "data": format!("0x{:064x}{:064x}{:064x}{:064x}", 2_500_000_000_u64, 0, 0, 10_u128.pow(18)),
+                    }],
                 }],
             }))?,
         )?;
@@ -1443,6 +1447,7 @@ mod serving_tests {
             Ok(String::from_utf8(output)?)
         };
         let book = "/api/markets/ETH-USDC/venues/captured-pool/book";
+        let trades = "/api/markets/ETH-USDC/venues/captured-pool/trades";
         let host = "feeds.example.net";
         let origin = "https://feeds.example.net";
         let authorized = format!("\r\nX-Glitch-Proxy-Token: {token}");
@@ -1451,7 +1456,9 @@ mod serving_tests {
             ("other.example.net", origin, authorized.as_str()),
             (host, "https://other.example.net", authorized.as_str()),
         ] {
-            assert!(send("GET", book, host, origin, suffix)?.starts_with("HTTP/1.1 403"));
+            for path in [book, trades] {
+                assert!(send("GET", path, host, origin, suffix)?.starts_with("HTTP/1.1 403"));
+            }
         }
         let catalog = send("GET", "/api/markets", host, origin, &authorized)?;
         assert!(catalog.contains("captured-pool"));
@@ -1459,7 +1466,20 @@ mod serving_tests {
         let response = send("GET", book, host, origin, &authorized)?;
         assert!(response.starts_with("HTTP/1.1 200"));
         assert!(response.contains("constant_product"));
-        assert!(send("POST", book, host, origin, &authorized)?.starts_with("HTTP/1.1 405"));
+        let response = send("GET", trades, host, origin, &authorized)?;
+        assert!(response.starts_with("HTTP/1.1 200"));
+        let (_, body) = response
+            .split_once("\r\n\r\n")
+            .ok_or("missing response body")?;
+        let body: serde_json::Value = serde_json::from_str(body)?;
+        assert_eq!(body.get("coverage"), Some(&json!("sampled_blocks")));
+        assert_eq!(
+            body.pointer("/trades/0/price"),
+            Some(&json!("2500.00000000"))
+        );
+        for path in [book, trades] {
+            assert!(send("POST", path, host, origin, &authorized)?.starts_with("HTTP/1.1 405"));
+        }
         Ok(())
     }
 

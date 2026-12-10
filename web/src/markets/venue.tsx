@@ -84,7 +84,9 @@ function VenueLiquidity({ pair, venue, endpoint }: { pair: Pair; venue: Venue; e
     <Button size="sm" variant={showTrades ? "secondary" : "ghost"} aria-pressed={showTrades} onClick={() => setShowTrades(true)}>Trades</Button>
   </div>}>
     {showTrades ? <MarketResult result={trades}>{data => <>
-      {venue.kind !== "clob" && <p className="text-xs text-muted-foreground">Swap events from one observed block.</p>}
+      {venue.kind !== "clob" && <p className="text-xs text-muted-foreground">
+        {venue.kind === "pamm" ? "Swap events from one observed block." : "Swap events from sampled blocks. Coverage can have gaps."}
+      </p>}
       {data.length ? <Table aria-label="Recent trades">
         <TableHeader><TableRow><TableHead>Source (UTC)</TableHead><TableHead>Side</TableHead><TableHead>Price ({pair.quote})</TableHead><TableHead>Size ({pair.base})</TableHead></TableRow></TableHeader>
         <TableBody>{data.slice(-40).reverse().map(trade =>
