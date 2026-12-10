@@ -2,9 +2,14 @@ export async function checkMarketBrowser({ base, execute, visit, until, assert }
   await visit(`${base}/data/markets?legacy=1`)
   await until(() => execute('return location.pathname === "/markets" && location.search === "?legacy=1"'),
     5000, "Legacy market link did not preserve the query")
-  await until(() => execute('const trigger = document.querySelector("[data-sidebar=trigger]"); return trigger && (trigger.click(), true)'),
-    5000, "Mobile sidebar trigger did not render")
-  await until(() => execute(`return Boolean(document.querySelector('a[href="/markets"][aria-current="page"]'))`),
+  const openMobileSidebar = () => until(() => execute(`
+    const trigger = document.querySelector("[data-sidebar=trigger]");
+    if (!trigger || document.querySelector('[data-slot="sidebar-container"]')) return false;
+    trigger.click();
+    return true;
+  `), 5000, "Mobile sidebar trigger did not render")
+  await openMobileSidebar()
+  await until(() => execute(`return Boolean(document.querySelector('[data-mobile=true] a[href="/markets"][aria-current="page"]'))`),
     5000, "The Markets link was not active in the phone sidebar")
   const dataGroup = `document.querySelector('button[aria-controls="sidebar-data"]')`
   await execute(`${dataGroup}.click()`)
@@ -15,7 +20,7 @@ export async function checkMarketBrowser({ base, execute, visit, until, assert }
   await visit(`${base}/markets/companies`)
   await until(() => execute('return document.body.innerText.includes("Example Crypto Exchange")'),
     5000, "Companies did not load directly")
-  await execute('document.querySelector("[data-sidebar=trigger]").click()')
+  await openMobileSidebar()
   await until(() => execute(`return ${dataGroup}?.getAttribute("aria-expanded") === "false"`),
     5000, "The collapsed Data group did not persist across loads")
   await visit(`${base}/markets/news?asset=BTC`)
