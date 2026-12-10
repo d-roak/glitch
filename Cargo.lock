@@ -507,6 +507,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "glitch-chain"
+version = "0.1.0"
+dependencies = [
+ "glitch-canon",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "toml",
+]
+
+[[package]]
 name = "glitch-cli"
 version = "0.1.0"
 dependencies = [

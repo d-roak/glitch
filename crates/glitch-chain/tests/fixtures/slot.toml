@@ -1,0 +1,40 @@
+chain_id = 900001
+
+[[profiles]]
+valid_from_block = 100
+valid_through_block = 199
+timing = { block_time_ms = 1000, finality_ms = 2000 }
+reorg = { max_depth = 2, heads = "speculative" }
+gas_billing = { kind = "used", refunds = "enabled" }
+fee_market = { kind = "base_fee", change_denominator = 8, elasticity = 2 }
+tx_types = [0, 1, 2, 4]
+ordering = [{ kind = "priority_fee" }]
+mempool = { kind = "public_gossip" }
+limits = { tx_gas = 10000, block_gas = 20000, runtime_code = 1000, init_code = 2000, memory_cap = 4000 }
+reserve = { kind = "none" }
+state_lookback = { kind = "recent", blocks = 20 }
+
+[profiles.gas_schedule]
+cold_account = 2700
+warm_access = 100
+cold_storage = 2200
+sstore_base = 3000
+sstore_write = 900
+state_growth = 0
+access_list_address = 2400
+access_list_key = 1900
+storage_unit = { kind = "slot" }
+
+[profiles.sources]
+identity = [{ url = "https://example.net/synthetic/identity", retrieved_at = "2024-02-29" }]
+timing = [{ url = "https://example.net/synthetic/timing", retrieved_at = "2024-02-29" }]
+reorg = [{ url = "https://example.net/synthetic/reorg", retrieved_at = "2024-02-29" }]
+gas_billing = [{ url = "https://example.net/synthetic/gas_billing", retrieved_at = "2024-02-29" }]
+fee_market = [{ url = "https://example.net/synthetic/fee_market", retrieved_at = "2024-02-29" }]
+tx_types = [{ url = "https://example.net/synthetic/tx_types", retrieved_at = "2024-02-29" }]
+ordering = [{ url = "https://example.net/synthetic/ordering", retrieved_at = "2024-02-29" }]
+mempool = [{ url = "https://example.net/synthetic/mempool", retrieved_at = "2024-02-29" }]
+gas_schedule = [{ url = "https://example.net/synthetic/gas_schedule", retrieved_at = "2024-02-29" }]
+limits = [{ url = "https://example.net/synthetic/limits", retrieved_at = "2024-02-29" }]
+reserve = [{ url = "https://example.net/synthetic/reserve", retrieved_at = "2024-02-29" }]
+state_lookback = [{ url = "https://example.net/synthetic/state_lookback", retrieved_at = "2024-02-29" }]
