@@ -447,8 +447,8 @@ mod tests {
         assert_eq!(
             trades["trades"],
             json!([
-                {"id": id(2), "source_time_ms": START, "side": "sell", "price": "2400", "size": "0.5"},
-                {"id": id(12), "source_time_ms": START, "side": "buy", "price": "2450", "size": "1"},
+                {"id": id(2), "source_time_ms": START, "side": "sell", "price": "2400.00000000", "size": "0.500000000000000000"},
+                {"id": id(12), "source_time_ms": START, "side": "buy", "price": "2450.00000000", "size": "1.000000000000000000"},
             ])
         );
         assert_eq!(
@@ -477,7 +477,10 @@ mod tests {
         assert_eq!(bounded["truncated"], true);
         let rows = bounded["trades"].as_array().ok_or("missing rows")?;
         assert_eq!(rows.len(), 50);
-        assert_eq!(rows[0]["id"], format!("0x{:064x}:1", 20));
+        assert_eq!(
+            rows.first().and_then(|row| row.get("id")),
+            Some(&json!(format!("0x{:064x}:1", 20)))
+        );
         for invalid in [
             vec![trade(1), trade(1)],
             vec![json!({"log_index": 0, "data": "0x12"})],

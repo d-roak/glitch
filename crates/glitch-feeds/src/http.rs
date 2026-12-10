@@ -1461,7 +1461,10 @@ mod serving_tests {
             .ok_or("missing response body")?;
         let body: serde_json::Value = serde_json::from_str(body)?;
         assert_eq!(body["coverage"], "sampled_blocks");
-        assert_eq!(body["trades"][0]["price"], "2500");
+        assert_eq!(
+            body.pointer("/trades/0/price"),
+            Some(&json!("2500.00000000"))
+        );
         for path in [book, trades] {
             assert!(send("POST", path, host, origin, &authorized)?.starts_with("HTTP/1.1 405"));
         }

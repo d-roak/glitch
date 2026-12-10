@@ -33,7 +33,7 @@ impl BlockTrades {
         logs.sort_unstable_by_key(|log| log.log_index);
         if logs
             .windows(2)
-            .any(|pair| pair[0].log_index == pair[1].log_index)
+            .any(|pair| matches!(pair, [left, right] if left.log_index == right.log_index))
         {
             return Err("duplicate swap log index".into());
         }
@@ -94,11 +94,13 @@ pub(super) fn response(history: &[super::Observation], now: i64) -> Value {
         .last()
         .map(|row| row.source_time_ms)
         .unwrap_or(last.time);
+    let skipped = rows.len().saturating_sub(50);
+    let rows: Vec<_> = rows.into_iter().skip(skipped).collect();
     json!({
         "captured": true, "coverage": "sampled_blocks", "time_basis": BASIS,
         "status": freshness(source, now), "source_time_ms": source,
         "latest_sampled_block_time_ms": last.time,
-        "omitted_swaps": omitted, "truncated": rows.len() > 50,
-        "trades": &rows[rows.len().saturating_sub(50)..],
+        "omitted_swaps": omitted, "truncated": skipped > 0,
+        "trades": rows,
     })
 }
