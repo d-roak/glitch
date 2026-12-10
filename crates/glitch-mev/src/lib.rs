@@ -2,6 +2,7 @@
 //! Callers supply block-scoped rules and target-chain evidence.
 
 pub mod bid;
+pub mod placement;
 
 use std::collections::BTreeMap;
 

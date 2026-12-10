@@ -26,6 +26,8 @@ pub enum BidError {
 pub struct Probability(u32);
 
 impl Probability {
+    pub(crate) const ZERO: Self = Self(0);
+
     pub fn new(ppm: u32) -> Result<Self, BidError> {
         (u128::from(ppm) <= SCALE)
             .then_some(Self(ppm))
@@ -507,6 +509,22 @@ pub struct AuctionTerms {
     pub min_out: u128,
     /// Expected enforced surplus after bid, before gas. The caller verifies the callback.
     pub callback_min_profit: u128,
+}
+
+impl<'a> Request<'a, OnchainAuction> {
+    /// Weight the conditional sorted-placement probability by the leader's recent
+    /// finalized sorting rate. With no observed sorting, use the priority model.
+    pub fn with_observed_leader(
+        mut self,
+        history: &crate::placement::LeaderHistory,
+    ) -> Result<Option<Self>, crate::placement::Error> {
+        let rate = history.rate(self.key)?;
+        if rate.sorted == 0 {
+            return Ok(None);
+        }
+        self.terms.section = rate.weight(self.terms.section);
+        Ok(Some(self))
+    }
 }
 
 impl Mechanism for OnchainAuction {
