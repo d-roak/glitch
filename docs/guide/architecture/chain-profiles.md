@@ -35,9 +35,30 @@ citations are treated as sets. Ordering mechanisms and builder endpoint
 order are retained. The digest includes the citations and both bounds.
 Appending a separate window leaves preceding digests intact.
 
-The gas schedule computes signed access-list savings per account and per
-cold storage unit. The storage unit identifies a slot or page. A positive
-per-unit saving does not establish a saving for an entire transaction.
+## Offline access lists
+
+For an unsigned type-2 call, pass the block-selected profile to
+`glitch_mev::access_list::plan` with the guaranteed cold account accesses
+and cold storage reads for each address. Derive those guarantees across all
+paths, including early exits and reverts. Exclude touches that may already
+be warm without the list and account for warmth rolled back by failed call
+frames. The planner consumes the evidence supplied by the caller. A profile
+without a base-fee market and type-2 transactions returns
+`Reject::UnsupportedEnvelope`, matching the gas evaluator.
+
+The gas schedule supplies the account and per-unit savings. Slot-priced
+profiles consider each distinct slot. Page-priced profiles keep the lowest
+observed key per page, including for keys above 64 bits. Keys with zero or
+negative savings are omitted. Each address entry must pay for its intrinsic
+address charge. For an already-warm address, the selected storage keys must
+cover that full charge and still save gas.
+
+Use the returned keys in the unsigned access list and pass one key count per
+listed address to the gas evaluator, including zero for an address-only
+entry. Use measurements from the matching call and warmth. The planner
+estimates access costs. Target-chain simulation measures the complete
+transaction, including intrinsic gas and the signed gas limit needed for
+forwarded calls.
 
 The fixtures cover two synthetic schedules. Real profiles await the owner's
 chain selection. The EVM ledger, signing journal and unsigned shadow consumer

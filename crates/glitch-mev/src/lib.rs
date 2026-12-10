@@ -1,6 +1,7 @@
 //! Offline gas calibration, unsigned transaction pricing and bid research.
 //! Callers supply block-scoped rules and target-chain evidence.
 
+pub mod access_list;
 pub mod bid;
 pub mod placement;
 
