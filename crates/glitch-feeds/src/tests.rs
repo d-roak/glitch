@@ -1593,8 +1593,12 @@ fn mock_connectors_parse_test_and_sync_through_the_dashboard_api() -> Result<()>
         json!({"id":"user-funding", "connector":"hyperliquid_funding",
             "instrument":"BTC", "interval_minutes":60, "start":"2024-02-28"}),
     ];
-    let mut edited_settings = definitions[1]["rest_settings"].clone();
-    edited_settings["rows"] = json!("/updated");
+    let mut edited_settings = definitions
+        .get(1)
+        .and_then(|definition| definition.get("rest_settings"))
+        .ok_or("missing REST settings")?
+        .clone();
+    *edited_settings.get_mut("rows").ok_or("missing rows path")? = json!("/updated");
     let edit_mapping = serde_json::to_vec(&json!({
         "endpoint": "https://new.example/candles",
         "auth_ref": "GLITCH_NEW_AUTH",
@@ -1791,10 +1795,15 @@ fn mock_connectors_parse_test_and_sync_through_the_dashboard_api() -> Result<()>
         if id == "user-rest" {
             let before = live_detail();
             assert_eq!(before.get("rest_settings"), definition.get("rest_settings"));
-            let mut invalid: serde_json::Value = serde_json::from_slice(&edit_mapping)?;
-            invalid["endpoint"] = json!("https://rejected.example");
-            invalid["auth_ref"] = json!("GLITCH_REJECTED_AUTH");
-            invalid["rest_settings"]["rows"] = json!("invalid pointer");
+            let mut invalid_settings = edited_settings.clone();
+            *invalid_settings
+                .get_mut("rows")
+                .ok_or("missing rows path")? = json!("invalid pointer");
+            let invalid = json!({
+                "endpoint": "https://rejected.example",
+                "auth_ref": "GLITCH_REJECTED_AUTH",
+                "rest_settings": invalid_settings,
+            });
             assert_eq!(
                 request("PATCH", &path, &serde_json::to_vec(&invalid)?).0,
                 400
