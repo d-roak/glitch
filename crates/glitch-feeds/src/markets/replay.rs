@@ -14,6 +14,7 @@ use crate::http::Response;
 
 pub(crate) mod assembly;
 mod candles;
+pub(super) mod source;
 mod stats;
 mod trades;
 
@@ -79,7 +80,7 @@ struct PoolReplay {
 }
 
 impl Replay {
-    pub(super) fn load(root: &Path, name: &OsStr, now: i64) -> Result<Self> {
+    fn open_capture(root: &Path, name: &OsStr) -> Result<File> {
         const FILENAME: &str = "market-replay.json";
         if name != OsStr::new(FILENAME) {
             return Err("GLITCH_MARKET_REPLAY_FILE must be market-replay.json".into());
@@ -106,6 +107,10 @@ impl Replay {
         {
             return Err("market replay requires a regular file".into());
         }
+        Ok(file)
+    }
+
+    fn read_capture(file: &File, now: i64) -> Result<Self> {
         let mut bytes = Vec::new();
         file.take(MAX_BYTES + 1)
             .read_to_end(&mut bytes)
@@ -114,6 +119,11 @@ impl Replay {
             return Err("market replay exceeds 8 MiB".into());
         }
         Self::parse(&bytes, now).map_err(|_| "invalid market replay capture".into())
+    }
+
+    #[cfg(test)]
+    pub(super) fn load(root: &Path, name: &OsStr, now: i64) -> Result<Self> {
+        Self::read_capture(&Self::open_capture(root, name)?, now)
     }
 
     pub(crate) fn parse(bytes: &[u8], now: i64) -> Result<Self> {
@@ -457,7 +467,7 @@ mod tests {
 
     pub(super) const START: i64 = 1_767_225_600_000;
 
-    fn snapshot(number: u64, time: i64, usdc: u128) -> Value {
+    pub(super) fn snapshot(number: u64, time: i64, usdc: u128) -> Value {
         let weth = 1_000_000_000_000_000_000_000_u128;
         json!({
             "block_number": number, "block_hash": format!("0x{number:064x}"),
