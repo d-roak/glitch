@@ -332,6 +332,34 @@ each UTC minute, leaving minutes without observations empty. Depth uses
 the same block's reserve ratio and pre-fee marginal prices. Quotes use
 atomic reserve math with a 30 bps input fee and exclude gas. Stale
 observations remain visible and are excluded from the current ranking.
+### Collecting a bounded pool capture
+
+Run the read-only collector explicitly with an operator-configured public
+Ethereum RPC that supports canonical block-hash calls and block-hash log
+filters. For example, with `FIRST_BLOCK` set to the decimal height of a
+recent block chosen by the operator:
+
+```sh
+glitch-feeds evm-amm-capture rpc.toml "$FIRST_BLOCK" 16 > market-replay.next.json
+```
+
+Use the existing [RPC configuration format](data-feeds.md), with
+`chain_id = 1` and the primary pool contract in `contracts`. Add
+`--secondary` and allowlist both pool addresses to collect both at the same
+blocks. Each run accepts 1–16 consecutive blocks. It validates links,
+requests reserves and Swap logs by hash, and checks the ending block again
+before emitting the replay JSON. RPC failures, including rate limits, fail
+the run. A successful response relies on the configured provider for
+canonicality and log completeness.
+
+After a successful run, install the output as `market-replay.json` in the
+feeds archive and restart feeds to load it. Keep the staging output separate
+from the current capture so a failed run leaves the served file intact.
+A single batch supplies recent quotes, reserve depth and sampled trades.
+Candle and 24-hour volume coverage still depend on the complete block
+ranges described below. The command performs no automatic collection or
+installation.
+
 ### Comparing two captured pools
 
 Optionally add a `secondary` object to the existing capture with
