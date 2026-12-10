@@ -17,3 +17,4 @@ Rust: validate data -> simulate fills and costs -> record evidence
 [The Rust and Python split](core-and-strategies.md) maps the crates and explains where accounting runs. [Research data flow](research-data-flow.md) follows an attempt from archived data to the dashboard. [Storage](storage.md) describes the records that preserve that attempt.
 
 [Compose topology](compose-topology.md) maps the running services. [Proxy request path](proxy-request-path.md) shows how dashboard requests reach them. [Strategy sandbox](strategy-sandbox.md) explains what authored Python can access and which components it must trust.
+[EVM chain profiles](chain-profiles.md) describes the validated, block-specific rules for paper and shadow decisions.
