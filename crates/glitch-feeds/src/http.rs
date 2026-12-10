@@ -20,7 +20,7 @@ use crate::{
 
 const HEADER_LIMIT: usize = 8192;
 const BODY_LIMIT: usize = 1024;
-const FEED_CREATE_BODY_LIMIT: usize = 16 * BODY_LIMIT;
+const FEED_DEFINITION_BODY_LIMIT: usize = 16 * BODY_LIMIT;
 const RESEARCH_BODY_LIMIT: usize = 64 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(2);
 
@@ -111,8 +111,10 @@ impl<'a> Header<'a> {
             None => 0,
         };
         let path = target.split_once('?').map_or(target, |(path, _)| path);
-        let limit = if method == "POST" && target == "/api/feeds" {
-            FEED_CREATE_BODY_LIMIT
+        let limit = if (method == "POST" && matches!(target, "/api/feeds" | "/api/connectors/test"))
+            || (method == "PATCH" && target.strip_prefix("/api/feeds/").is_some_and(valid_id))
+        {
+            FEED_DEFINITION_BODY_LIMIT
         } else if research_path(path) {
             RESEARCH_BODY_LIMIT
         } else {
@@ -1234,6 +1236,25 @@ fn reply(mut output: impl Write, (code, body): Response) -> io::Result<()> {
 mod tests {
     use super::*;
     use crate::freshness::Policy;
+
+    #[test]
+    fn connector_definitions_share_the_bounded_request_size() {
+        let accepts = |route: &str, length| {
+            Header::parse(&format!("{route} HTTP/1.1\r\nContent-Length: {length}")).is_some()
+        };
+        for route in [
+            "POST /api/feeds",
+            "POST /api/connectors/test",
+            "PATCH /api/feeds/user-rest",
+        ] {
+            assert!(accepts(route, FEED_DEFINITION_BODY_LIMIT));
+            assert!(!accepts(route, FEED_DEFINITION_BODY_LIMIT + 1));
+        }
+        assert!(!accepts(
+            "PATCH /api/feeds/user-rest/follow",
+            BODY_LIMIT + 1
+        ));
+    }
 
     #[test]
     fn market_recordings_use_the_read_only_api_and_stay_out_of_mock_mode() -> Result<()> {

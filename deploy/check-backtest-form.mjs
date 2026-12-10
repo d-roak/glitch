@@ -165,6 +165,20 @@ try {
   const rowsElement = `${session}/element/${rowsField[elementId]}`
   await json(`${rowsElement}/clear`, "POST", {})
   await json(`${rowsElement}/value`, "POST", { text: "/results" })
+  const testSource = await execute(`
+    return [...document.querySelectorAll('[role="dialog"] button')]
+      .find(button => button.textContent.trim() === "Test endpoint");
+  `)
+  assert.ok(testSource, "REST editor did not provide a test button")
+  await json(`${session}/element/${testSource[elementId]}/click`, "POST", {})
+  await until(() => execute(`
+    const sample = document.querySelector('[aria-label="Parsed mock sample"] pre');
+    return sample && JSON.parse(sample.textContent).length > 0;
+  `), 10_000, "Testing the draft did not show parsed rows")
+  const testedFeed = await json(`${base}${restPath}`)
+  assert.equal(testedFeed.rest_settings.rows, "/candles")
+  assert.equal(testedFeed.jobs.length, 0)
+  await capture("rest-source-test")
   const saveSource = await execute(`
     return [...document.querySelectorAll('[role="dialog"] button')]
       .find(button => button.textContent.trim() === "Save source");
