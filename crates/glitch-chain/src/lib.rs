@@ -1,5 +1,6 @@
 //! Offline validation and block-specific selection of EVM execution profiles.
 
+pub mod lanes;
 mod model;
 mod validation;
 

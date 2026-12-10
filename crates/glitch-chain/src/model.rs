@@ -25,6 +25,8 @@ pub struct ProfileRules {
     pub gas_schedule: GasSchedule,
     pub limits: Limits,
     pub reserve: Reserve,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replacement: Option<Replacement>,
     pub state_lookback: Lookback,
     pub sources: Sources,
 }
@@ -171,6 +173,12 @@ pub struct Limits {
     pub runtime_code: u64,
     pub init_code: u64,
     pub memory_cap: u64,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Replacement {
+    pub min_bump_bps: u16,
 }
 
 #[derive(Debug, Deserialize, Serialize)]

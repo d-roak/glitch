@@ -94,6 +94,13 @@ fn validate_parameters(rules: &ProfileRules) -> Result<(), String> {
             }
         }
     }
+    if rules
+        .replacement
+        .as_ref()
+        .is_some_and(|policy| !(1..=10_000).contains(&policy.min_bump_bps))
+    {
+        return Err("replacement bump must be between 1 and 10000 bps".into());
+    }
     match rules.reserve {
         Reserve::None {} => {}
         Reserve::MinBalance { wei, .. } => {
