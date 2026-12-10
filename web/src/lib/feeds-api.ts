@@ -73,6 +73,7 @@ interface HistoryPoint {
 }
 
 export interface FeedDetail extends FeedSummary {
+  archive_visible?: boolean
   mock?: boolean
   jobs: Job[]
   history?: HistoryPoint[]
@@ -315,6 +316,9 @@ export function createFeedsClient(fetcher: typeof fetch = (...args) => fetch(...
     async liveDetail(id: string): Promise<FeedDetail> {
       const result = await body(await request(feedPath(id)))
       if (!record(result) || !isFeed(result)) throw new Error("Feed API returned invalid feed detail")
+      if (result.archive_visible !== undefined && typeof result.archive_visible !== "boolean") {
+        throw new Error("Feed API returned invalid archive visibility")
+      }
       const { history } = result
       if (history !== undefined && !isHistory(history)) throw new Error("Feed API returned invalid feed history")
       return { ...result, history, jobs: listOf(result, "jobs", isJob) }

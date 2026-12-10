@@ -626,6 +626,9 @@ impl Api {
                 value.insert("following".into(), json!(self.queue.following(&feed.id)?));
             }
             if id.is_some() {
+                let catalog = self.queue.dataset_catalog()?;
+                let archive_visible = !catalog.get(&feed.id).is_some_and(|entry| entry.hidden);
+                value.insert("archive_visible".into(), json!(archive_visible));
                 value.insert("history".into(), json!(history(now, &windows)));
                 let jobs: Vec<_> = jobs.iter().filter(|job| job.feed == feed.id).collect();
                 value.insert("jobs".into(), json!(jobs));
@@ -1325,6 +1328,7 @@ mod tests {
         };
         let (status, feed) = request("/api/feeds/hl-xyz-gold-1h");
         assert_eq!(status, 200);
+        assert_eq!(feed.get("archive_visible"), Some(&json!(true)));
         assert_eq!(
             feed.pointer("/feed/class").and_then(Value::as_str),
             Some("rwa")
@@ -1351,6 +1355,14 @@ mod tests {
             Some(&json!(["hl-xyz-gold-1h", "hl-xyz-gold-5m"]))
         );
         assert_eq!(request("/api/markets/xyz-GOLD-USD/quotes").0, 404);
+        api.queue.hide_dataset("hl-xyz-gold-1h")?;
+        let (status, feed) = request("/api/feeds/hl-xyz-gold-1h");
+        assert_eq!(status, 200);
+        assert_eq!(feed.get("archive_visible"), Some(&json!(false)));
+        assert_eq!(
+            request("/api/datasets/hl-xyz-gold-1h?period=2026-03").0,
+            404
+        );
         Ok(())
     }
 

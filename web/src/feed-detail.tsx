@@ -134,7 +134,7 @@ function DatasetControls({ label, save, remove }: {
   </div>
 }
 
-export function FeedDetail({ id, detail, loading, error, close, setFollowing, setSource, setEnabled, remove, labelDataset, removeDataset }: {
+export function FeedDetail({ id, detail, loading, error, close, openArchive, setFollowing, setSource, setEnabled, remove, labelDataset, removeDataset }: {
   id: string | null
   detail: Detail | DatasetDetail | null
   loading: boolean
@@ -142,6 +142,7 @@ export function FeedDetail({ id, detail, loading, error, close, setFollowing, se
   labelDataset: (label: string) => Promise<void>
   removeDataset: () => Promise<void>
   close: () => void
+  openArchive: (id: string) => void
   setFollowing: (following: boolean) => Promise<void>
   setSource: (endpoint: string, authRef: string) => Promise<void>
   setEnabled: (enabled: boolean) => Promise<void>
@@ -175,6 +176,9 @@ export function FeedDetail({ id, detail, loading, error, close, setFollowing, se
           {detail && (
             <>
               <div className="flex flex-wrap gap-2">{archive ? <StatusBadge state={archive.status} /> : detail.enabled === false ? "Disabled" : <StatusBadge state={detail.follow_state} />}</div>
+              {!archive && (detail.archive_visible === false
+                ? <p className="text-sm text-muted-foreground">This feed is hidden from the Archive catalog.</p>
+                : <Button className="w-fit" size="sm" variant="outline" onClick={() => openArchive(detail.feed.id)}>View archive coverage</Button>)}
               {!archive && detail.following !== undefined && <>
                 <Button className="w-fit" size="sm" variant="outline" disabled={followingPending}
                   onClick={() => void changeFollowing(!detail.following)}>

@@ -236,6 +236,7 @@ export default function App() {
           </section>
           {id && <Suspense fallback={<p role="status" className="p-4 text-sm">Opening feed detail…</p>}><FeedDetail key={path} id={id} detail={currentDetail?.data ?? null} loading={!currentDetail && !loadError}
             error={currentDetail?.error ?? loadError} close={() => navigate(archive ? "/data/archive" : "/data/feeds")}
+            openArchive={id => navigate(`/data/archive/${encodeURIComponent(id)}`)}
             labelDataset={async label => {
               await api.labelDataset(id, label)
               refresh(value => value + 1)

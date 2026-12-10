@@ -153,6 +153,25 @@ try {
       && (drawer.innerText.includes("No jobs to show.") || drawer.innerText.includes("Submitted"));
   `), 15_000, "Live feed detail did not identify mock data and show job history")
   await capture("feed-detail")
+  const archiveButton = await execute(`
+    return [...document.querySelectorAll('[role="dialog"] button')]
+      .find(button => button.textContent.trim() === "View archive coverage");
+  `)
+  assert.ok(archiveButton, "Live detail is missing the archive action")
+  await json(`${session}/element/${archiveButton[elementId]}/click`, "POST", {})
+  await until(() => execute(`
+    const drawer = document.querySelector('[role="dialog"]');
+    return location.pathname === ${JSON.stringify(`/data/archive/${feeds[0].feed.id}`)}
+      && drawer?.innerText.includes("Coverage")
+      && drawer.innerText.includes(${JSON.stringify(feeds[0].feed.id)})
+      && [...drawer.querySelectorAll('[role="tab"]')].map(tab => tab.textContent).join("|") === "Gaps|Job history|Quarantine";
+  `), 15_000, "Archive action did not open coverage for the same feed")
+  await capture("archive-detail")
+  await json(`${session}/back`, "POST", {})
+  await until(() => execute(`
+    return location.pathname === ${JSON.stringify(`/data/feeds/${feeds[0].feed.id}`)}
+      && document.querySelector('[role="dialog"]')?.innerText.includes("View archive coverage");
+  `), 15_000, "Browser Back did not restore the live feed detail")
   if (captureDirectory) {
     await json(`${session}/goog/cdp/execute`, "POST", {
       cmd: "Emulation.setDeviceMetricsOverride",
