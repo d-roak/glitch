@@ -1,19 +1,19 @@
 # Nightly research loop
 
-The loop uses Glitch's archived data and paper accounting to try to falsify
+The loop uses glitch's archived data and paper accounting to try to falsify
 strategies. It uses `glitch-stats`, `glitch-lab`, `glitch-store`,
 `glitch-engine` and `glitch-py`. Python is for strategy testing under
-[ADR #161](https://github.com/ziku-io/glitch/issues/161). The owner starts and
+[ADR #161](https://github.com/glitch-trading/glitch-core/issues/161). The owner starts and
 schedules runs after real data is available. Live eligibility stays `false`.
 
 | Role | Handoff |
 | --- | --- |
-| [Alpha Researcher](../agents/alpha-researcher.md) | Journaled hypotheses with rationale, evidence and falsifier. |
-| [Quant Developer](../agents/quant-developer.md) | Frozen declaration, technique, tests and reproducibility manifest. |
-| [Validator](../agents/validator.md) | Independent paper verdict with eight gate results and evidence. |
-| [Operator](../agents/operator.md) | Owner-signed paper promotion, halt, demotion or resumption record. |
+| [Alpha Researcher](https://github.com/glitch-trading/glitch-research/blob/main/agents/alpha-researcher.md) | Journaled hypotheses with rationale, evidence and falsifier. |
+| [Quant Developer](https://github.com/glitch-trading/glitch-research/blob/main/agents/quant-developer.md) | Frozen declaration, technique, tests and reproducibility manifest. |
+| [Validator](https://github.com/glitch-trading/glitch-research/blob/main/agents/validator.md) | Independent paper verdict with eight gate results and evidence. |
+| [Operator](https://github.com/glitch-trading/glitch-research/blob/main/agents/operator.md) | Owner-signed paper promotion, halt, demotion or resumption record. |
 
-Apply the [agent constitution](../agents/constitution.md) at every handoff.
+Apply the [agent constitution](https://github.com/glitch-trading/glitch-research/blob/main/agents/constitution.md) at every handoff.
 
 ## Nightly declaration and budget
 
@@ -49,7 +49,7 @@ approval. Dropping required costs invalidates its evidence.
 Check the license before reading source. Record the project, revision, URL,
 license and the idea or failure mode learned. Read source for ideas only.
 Never run, install, copy or depend on an external project. Treat a performance
-claim as a fresh Glitch hypothesis, rerun it through all eight gates and count
+claim as a fresh glitch hypothesis, rerun it through all eight gates and count
 the attempt in N, even if the required inputs turn out to be unavailable.
 
 - Backtesting.py, [AGPL license](https://github.com/kernc/backtesting.py/blob/master/LICENSE.md).

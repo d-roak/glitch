@@ -142,7 +142,7 @@ assert json.loads(request("/api/health", 200, **proxy))["mock"] is True
 assert json.loads(request("/api/lab/studies", 200, host="lab.test", **proxy))["mock"] is True
 for path in ("/docs", "/docs/", "/docs/contributing/docs-style.html"):
     assert "<main" in request(path, 200, **proxy)
-assert "<h1>Glitch guide</h1>" in request("/docs/", 200, host="lab.test", **proxy)
+assert "<h1>glitch guide</h1>" in request("/docs/", 200, host="lab.test", **proxy)
 assert "Documentation style" in request("/docs/search.json", 200, **proxy)
 assert "/docs/contributing/docs-style.html" in request("/docs/llms.txt", 200, **proxy)
 assert "const samples = [2, 4, 6]" in request("/docs/llms-full.txt", 200, **proxy)

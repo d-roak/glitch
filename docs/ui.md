@@ -1,6 +1,6 @@
 # Web UI (shadcn/ui)
 
-The dashboard is a single-page app in `web/`: Vite, React, TypeScript, Tailwind CSS v4 and
+The dashboard is a single-page app in the [glitch-web](https://github.com/glitch-trading/glitch-web) repository: Vite, React, TypeScript, Tailwind CSS v4 and
 [shadcn/ui](https://ui.shadcn.com) (MIT) with the `radix-nova` style and the `neutral` base colour.
 Owner decisions (2026-12-08): real shadcn/ui, dark theme only, black and white with colour only in
 graphs and status accents. The `dark` class is set on `<html>`; there is no light theme and no toggle.
@@ -9,11 +9,11 @@ The sidebar's primary colour is white, not shadcn's default blue.
 ## Rules
 - The app talks only to the same-origin JSON API and makes no external request at runtime; fonts are bundled.
 - The package manager is **pnpm** (pinned in `package.json` as `packageManager`). Exact dependency versions, a committed
-  `pnpm-lock.yaml`, and `pnpm install --frozen-lockfile --ignore-scripts` everywhere (`web/.npmrc` sets
+  `pnpm-lock.yaml`, and `pnpm install --frozen-lockfile --ignore-scripts` everywhere (`.npmrc` sets
   `ignore-scripts=true`); pnpm also blocks dependency build scripts until approved, and none are approved.
   pnpm's `minimumReleaseAge` default stays on, so a freshly published package version cannot be added right away;
   do not add `minimumReleaseAgeExclude` entries without an owner decision.
-- Add components with `pnpm dlx shadcn@latest add <name>` from `web/`; review the generated files like any other code.
+- Add components with `pnpm dlx shadcn@latest add <name>` from glitch-web; review the generated files like any other code.
 - The `cn` helper is the canonical `clsx` + `tailwind-merge` pair (not the `cn` package).
 - Build on the viewer host:
 
@@ -23,7 +23,7 @@ The sidebar's primary colour is white, not shadcn's default blue.
   NODE_OPTIONS=--max-old-space-size=1536 pnpm run build
   ```
 
-  The build writes to the ignored `web/dist` directory. CI uses Node 24 and the pnpm version pinned in
+  The build writes to the ignored `dist` directory. CI uses Node 24 and the pnpm version pinned in
   `package.json`, then runs type checking, lint, Node's built-in unit test runner, the same capped build
   and `pnpm audit --prod --audit-level high`.
 

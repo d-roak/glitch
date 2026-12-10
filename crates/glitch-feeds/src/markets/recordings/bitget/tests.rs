@@ -74,13 +74,6 @@ fn rejects_bad_frames_and_preserves_a_gap_and_the_valid_prefix() {
     let spot = "spot";
     let mut floating_trade = trade(spot);
     floating_trade["data"][0]["p"] = json!(10.1);
-    let mut reverse_trade_batch = trade(spot);
-    let mut older_fill = reverse_trade_batch["data"][0].clone();
-    older_fill["T"] = json!("96");
-    reverse_trade_batch["data"]
-        .as_array_mut()
-        .unwrap()
-        .push(older_fill);
     for (bad, reason) in [
         (
             frame(102, depth(spot, "update", 40, 20, json!([]))),
@@ -91,7 +84,7 @@ fn rejects_bad_frames_and_preserves_a_gap_and_the_valid_prefix() {
             "sequence",
         ),
         (
-            frame(102, depth(spot, "update", 40, 23, json!([["10", "0"]]))),
+            frame(102, depth(spot, "update", 40, 23, json!([["10", "-1"]]))),
             "malformed",
         ),
         (
@@ -100,7 +93,6 @@ fn rejects_bad_frames_and_preserves_a_gap_and_the_valid_prefix() {
         ),
         (frame(102, trade("usdt-futures")), "malformed"),
         (frame(102, floating_trade), "malformed"),
-        (frame(102, reverse_trade_batch), "malformed"),
         (frame(100, trade(spot)), "malformed"),
         ("{\n".into(), "malformed"),
         ("x".repeat(MAX_FRAME as usize + 1), "overflow"),
@@ -163,4 +155,57 @@ fn older_configs_gain_disabled_bitget_replay_streams() {
         .find(|row| row["venue"] == "bitget")
         .unwrap();
     assert_eq!(bitget["state"], "disabled");
+}
+
+#[test]
+fn zero_size_update_deletes_the_level() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut sources = Sources::load(None).unwrap();
+    sources.recording.depth = 1;
+    let input = [
+        frame(
+            100,
+            depth("spot", "snapshot", 20, 0, json!([["10", "1"], ["9", "2"]])),
+        ),
+        frame(101, depth("spot", "update", 23, 20, json!([["10", "0"]]))),
+    ]
+    .concat();
+    assert_eq!(
+        import(dir.path(), &sources, "BTCUSDT", 102, input.as_bytes()).unwrap(),
+        2
+    );
+    let (_, page) = replay(dir.path(), &sources, "bitget/BTCUSDT", "", 102).unwrap();
+    let events = page["events"].as_array().unwrap();
+    let books: Vec<_> = events
+        .iter()
+        .filter(|event| event["bids"].is_array())
+        .collect();
+    assert_eq!(books.last().unwrap()["bids"][0]["price"], "9");
+}
+
+#[test]
+fn orders_fills_within_a_frame_by_venue_time() {
+    let dir = tempfile::tempdir().unwrap();
+    let sources = Sources::load(None).unwrap();
+    let fills = json!({
+        "arg": {"instType": "usdt-futures", "symbol": "BTCUSDT", "topic": "publicTrade"},
+        "action": "update",
+        "data": [
+            {"i": "2", "T": "98", "S": "buy", "p": "10", "v": "1"},
+            {"i": "1", "T": "97", "S": "sell", "p": "10", "v": "1"}
+        ]
+    });
+    let input = frame(100, fills);
+    assert_eq!(
+        import(dir.path(), &sources, "BTCUSDT-PERP", 101, input.as_bytes()).unwrap(),
+        2
+    );
+    let (_, page) = replay(dir.path(), &sources, "bitget/BTCUSDT-PERP", "", 101).unwrap();
+    let sides: Vec<_> = page["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|event| event["side"].as_str())
+        .collect();
+    assert_eq!(sides, ["sell", "buy"]);
 }

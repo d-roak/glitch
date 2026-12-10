@@ -9,7 +9,7 @@ values in the documented response format.
 
 The [Exchange REST public limit](https://docs.cdp.coinbase.com/exchange/rest-api/rate-limits)
 is 10 requests/second per IP with bursts up to 15. The collector shares a separate
-Coinbase allowance of 60 attempts per rolling minute among local Glitch processes,
+Coinbase allowance of 60 attempts per rolling minute among local glitch processes,
 with at least one second between admissions.
 Each run has a caller-declared budget. HTTP 429 or a geographic block ends the run.
 The client uses the public host directly, with redirects and retries disabled.

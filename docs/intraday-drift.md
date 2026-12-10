@@ -43,7 +43,7 @@ to three assets, compute each asset's trailing log return
 Rank the three returns from lowest to highest, averaging tied ranks.
 For a continuous measure with zero cross-sectional mean, use
 `x_i = r_i − (r_BTC + r_ETH + r_SOL) / 3`. The challenger feature is
-`+x_i` or `−x_i`. This is a Glitch adaptation of the ranking idea. The
+`+x_i` or `−x_i`. This is a glitch adaptation of the ranking idea. The
 paper's portfolio evidence concerns a different universe and horizon.
 
 The fixed grid contains both signs at 1, 3, 6 and 12 five-minute bars, for
@@ -67,7 +67,7 @@ The signed predictor contributions are the fitted slope times each earlier
 return. See equations (3)–(5) and Table 1 of the
 [authors' accepted manuscript](https://centaur.reading.ac.uk/100181/3/21Sep2021Bitcoin%20Intraday%20Time-Series%20Momentum.R2.pdf).
 
-Glitch adapts that signed predictor contribution to binary log odds. The
+glitch adapts that signed predictor contribution to binary log odds. The
 rolling return is `r_h = ln(close_end / close_start)`, with the end at the
 latest completed five-minute boundary. Dividing by a positive same-horizon
 log-return standard deviation gives the dimensionless feature `r_h / sigma_h`.
@@ -92,7 +92,7 @@ study. Fixture tests cover the arithmetic and input rejection.
 specifies hourly payments. The [perpetuals API reference](https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/api/info-endpoint/perpetuals#retrieve-predicted-funding-rates-for-different-venues)
 shows the scheduled next funding time for the native perpetual venue.
 [Kim and Hansen](https://arxiv.org/abs/2607.09426) motivate clock-phase
-diagnostics with their Binance perpetual study. Glitch uses a calendar
+diagnostics with their Binance perpetual study. glitch uses a calendar
 hypothesis around the Hyperliquid schedule, with no coefficient or funding
 effect taken from that study.
 
@@ -121,7 +121,7 @@ fit a daily cross-sectional lagged-return slope and then estimate it separately
 by liquidity class. In Eq. (2), the prediction is an intercept plus a slope
 times the trailing return. Fig. 6 lets the slope vary across classes based on
 inverse Amihud illiquidity. This motivates testing a slope that varies with a
-market activity measure. Glitch uses a five-minute volume proxy and a binary
+market activity measure. glitch uses a five-minute volume proxy and a binary
 target, with no coefficient or empirical result carried over from the paper.
 
 The fixed grid crosses 1, 3, 6 and 12 completed five-minute bars with both

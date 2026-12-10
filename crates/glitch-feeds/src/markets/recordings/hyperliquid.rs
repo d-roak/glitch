@@ -146,6 +146,16 @@ impl Frame {
     }
 }
 
+/// Decodes one live frame. Every l2Book frame is a full snapshot.
+pub(super) fn decode(
+    raw: &str,
+    instrument: &str,
+    received_ms: i64,
+    depth: usize,
+) -> Result<Vec<Record>> {
+    serde_json::from_str::<Frame>(raw)?.records(instrument, received_ms, depth)
+}
+
 pub(crate) fn import_frames(
     root: &Path,
     sources: &Sources,

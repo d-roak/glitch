@@ -14,7 +14,7 @@ use crate::{
     backtests::{MAX_RESULT_BYTES, Metrics, Outcome, Runner, Work},
 };
 
-/// The configured interpreter belongs to an operator-installed Glitch environment.
+/// The configured interpreter belongs to an operator-installed glitch environment.
 pub(crate) struct SandboxRunner(pub Option<PathBuf>);
 
 #[derive(Deserialize)]
@@ -171,7 +171,7 @@ fn supervise(
         reason?;
     }
     if !status.success() {
-        return Err("sandbox supervisor exited without a report; verify the installed Glitch wheel and runtime".into());
+        return Err("sandbox supervisor exited without a report; verify the installed glitch wheel and runtime".into());
     }
     output.seek(SeekFrom::Start(0))?;
     let mut bytes = Vec::new();

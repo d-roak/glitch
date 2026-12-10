@@ -1,6 +1,6 @@
 # Python–Rust bindings spike
 
-Issue [#160](https://github.com/ziku-io/glitch/issues/160) · baseline `c707bbf` · evidence for [#161](https://github.com/ziku-io/glitch/issues/161) and the [#179 strategy API](https://github.com/ziku-io/glitch/issues/179).
+Issue [#160](https://github.com/glitch-trading/glitch-core/issues/160) · baseline `c707bbf` · evidence for [#161](https://github.com/glitch-trading/glitch-core/issues/161) and the [#179 strategy API](https://github.com/glitch-trading/glitch-core/issues/179).
 
 ## Recommendation
 

@@ -1,7 +1,7 @@
 # Data feeds backend
 
 `glitch-feeds` serves archive coverage and sync job history for local paper and
-offline research. Glitch is crypto-first and includes RWA market data and research
+offline research. glitch is crypto-first and includes RWA market data and research
 on crypto venues. News and Companies cover crypto only. Registry entries default
 to `class = "crypto"`. Set `class = "rwa"` for tokenized or synthetic real-world
 assets, such as Hyperliquid xyz commodities, equities, and indices. Feed and
@@ -51,7 +51,7 @@ the two UTC days. Omit sessions for 24-hour coverage. DST and holiday calendars
 require a future calendar adapter.
 
 A static base feed needs `archive` (relative to the operator-supplied archive root)
-and `format`. Use `hyperliquid_candles` for Glitch's legacy v1 mainnet candle
+and `format`. Use `hyperliquid_candles` for glitch's legacy v1 mainnet candle
 JSON or `timestamp_rows` for a JSON array with integer Unix millisecond
 `timestamp_ms` values. Tick and snapshot rows mark the interval containing
 their timestamp. Coverage measures timestamp presence. It does not certify price
@@ -119,7 +119,7 @@ and query keys, and caps headers and body size.
 
 ## Tailnet dashboard
 
-Pass `--web-dir /absolute/path/to/web/dist` after building the dashboard.
+Pass `--web-dir /absolute/path/to/glitch-web/dist` after building the dashboard.
 Point it at the build output only. The process loads a snapshot of the
 bundle at startup. Restart it after replacing a build. Strategies, Data,
 and Containers support direct navigation, including their detail routes. Missing assets and unknown API routes return 404. Use relative
@@ -131,12 +131,12 @@ the state directory before starting the unit.
 
 ```ini
 [Unit]
-Description=Glitch research data feeds
+Description=glitch research data feeds
 
 [Service]
 Type=simple
 WorkingDirectory=%h/glitch
-ExecStart=%h/glitch/target/release/glitch-feeds serve config/data-feeds.toml . state/feeds.sqlite3 100.64.0.10:8080 2 --allowed-host glitch.droak.sh --web-dir web/dist
+ExecStart=%h/glitch/target/release/glitch-feeds serve config/data-feeds.toml . state/feeds.sqlite3 100.64.0.10:8080 2 --allowed-host glitch.droak.sh --web-dir ../glitch-web/dist
 Nice=10
 Restart=on-failure
 RestartSec=5s
@@ -274,7 +274,7 @@ assent to the terms.
 
 The [archive documentation](https://github.com/binance/binance-public-data)
 describes the publication cadence and SHA-256 sidecars. It does not publish an
-archive-specific request allowance. Glitch uses its shared Binance pacing
+archive-specific request allowance. glitch uses its shared Binance pacing
 limit of 240 weighted requests per rolling minute and at least 100 ms between
 requests. The ZIP and checksum each reserve one unit against the CLI's
 155-attempt budget. The first HTTP 429 or access denial ends the run.
@@ -315,7 +315,7 @@ USD-M timestamps are in milliseconds. The spot-only January 2025 unit
 change does not apply. Both candle datasets enforce complete coverage,
 OHLC validation and the shared archive jump policy. Binance labels the
 non-price fields in [mark-price bars](https://developers.binance.com/docs/derivatives/usds-margined-futures/market-data/rest-api/Mark-Price-Kline-Candlestick-Data)
-as ignored. Glitch uses a zero placeholder for the research archive's
+as ignored. glitch uses a zero placeholder for the research archive's
 required volume field. A mark-price bar provides no traded volume evidence.
 
 The `usd-m-<dataset>-` filename prefix separates futures from Spot and from

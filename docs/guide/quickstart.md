@@ -10,7 +10,7 @@ Allow about five minutes for a first run once dependencies or containers are
 ready. A cold build takes additional time.
 
 ```sh
-git clone --depth 1 https://github.com/ziku-io/glitch.git
+git clone --depth 1 https://github.com/glitch-trading/glitch-core.git
 cd glitch
 ```
 

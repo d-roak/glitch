@@ -28,8 +28,9 @@ mode. Its USDC/USD conversion is a fixed fixture assumption.
 The offline importer accepts Spot diff depth and individual trade messages
 for BTCUSDC, ETHUSDC and SOLUSDC, and USD-M diff depth and aggregate trade
 messages for BTCUSDT, ETHUSDT and SOLUSDT. Each symbol has a separate replay
-stream, for example `/api/markets/recordings/binance/BTCUSDT`. Binance real
-mode remains disabled pending recorded terms acceptance.
+stream, for example `/api/markets/recordings/binance/BTCUSDT`. `serve` records
+the same streams live once the live-source config records terms acceptance; see
+[Stream live market data](feeds.md#stream-live-market-data).
 
 ```sh
 glitch-feeds recordings-import-binance config/live-sources.toml ARCHIVE_ROOT BTCUSDT < capture.ndjson

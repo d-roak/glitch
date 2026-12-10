@@ -4,7 +4,7 @@ Scope: BTC, ETH and SOL up/down contracts. This is a separate venue from Hyperli
 
 Live integration is blocked. On 2026-09-17, direct requests to market discovery and the official eligibility endpoint returned HTTP 451 in this environment. No proxy, alternate market endpoint or location workaround was attempted. No Polymarket order, approval, bridge transfer or wallet deployment was submitted.
 
-Issues opened before implementation: [execution #34](https://github.com/ziku-io/glitch/issues/34) and [research #35](https://github.com/ziku-io/glitch/issues/35).
+Issues opened before implementation: [execution #34](https://github.com/glitch-trading/glitch-core/issues/34) and [research #35](https://github.com/glitch-trading/glitch-core/issues/35).
 
 The later [public-wallet and copy-trading request](polymarket-copy-trading.md) is tracked separately in #36. It does not identify or accuse any wallet of insider trading.
 
@@ -41,7 +41,7 @@ For verified strikes K_low < K_high, Up(K_low) plus Down(K_high) has a payout fl
 An uncalibrated normal-price scenario converts distance to the opening strike into a probability interval. Volatility is in underlying-price units per square-root second, not annualized percentage returns. Futures/oracle basis uncertainty, TWAP uncertainty and a probability haircut are explicit inputs. The observed basis must fit inside the declared allowance. The point-price scenario excludes the final TWAP window and remains available as a comparison benchmark.
 
 The original #71 benchmark, including its pre-opening and hourly variants,
-is preserved in [PR #244](https://github.com/ziku-io/glitch/pull/244).
+is preserved in [PR #244](https://github.com/glitch-trading/glitch-core/pull/244).
 The current same-close research benchmark is described below.
 
 The entry ladder requires a conservative probability minus all-in acquisition cost edge of 4, 6 and 8 percentage points. Each increment is 5 shares, at least 60 seconds apart, with a maximum of 3 clips. One aggregate cash budget covers BTC/ETH/SOL together. Pending exposure blocks new entries. A falling mark price alone is never a reason to add; there is no size doubling.

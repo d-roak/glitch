@@ -382,7 +382,7 @@ try {
     link?.click();
     return Boolean(link);
   `), 5000, "Docs link did not open the guide")
-  await until(() => execute(`return document.querySelector("h1")?.textContent === "Glitch guide"`),
+  await until(() => execute(`return document.querySelector("h1")?.textContent === "glitch guide"`),
     5000, "The guide did not render")
   assert.equal(await execute(`
     const input = document.querySelector("#search");

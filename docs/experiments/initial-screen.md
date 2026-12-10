@@ -46,4 +46,4 @@ Version-2 reproduction added this sensitivity. Preserve the original reports rat
 
 ## Report version 3
 
-Current reproduction commands write version-3 reports, which close positions at the last covered candle open after boundary funding and suppress entries there. This corrects the uncovered end-boundary settlement in earlier single-asset simulations ([issue 23](https://github.com/ziku-io/glitch/issues/23)). Use a new output directory; `run.command` uses `reports/rwa-v3`. Historical results above remain unchanged and are not corrected results or new holdout evidence.
+Current reproduction commands write version-3 reports, which close positions at the last covered candle open after boundary funding and suppress entries there. This corrects the uncovered end-boundary settlement in earlier single-asset simulations ([issue 23](https://github.com/glitch-trading/glitch-core/issues/23)). Use a new output directory; `run.command` uses `reports/rwa-v3`. Historical results above remain unchanged and are not corrected results or new holdout evidence.
