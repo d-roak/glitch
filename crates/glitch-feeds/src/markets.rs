@@ -72,13 +72,21 @@ pub(crate) enum MarketData {
     Mock(Box<MockMarkets>),
     Real {
         spot: Option<live::LiveMarkets>,
-        replay: Option<replay::Replay>,
+        replay: Option<replay::source::ReplaySource>,
     },
 }
 
 impl MarketData {
     pub(crate) fn from_env(mock: bool, root: &Path) -> Result<Option<Self>> {
         let capture = std::env::var_os("GLITCH_MARKET_REPLAY_FILE").filter(|name| !name.is_empty());
+        let reload = match std::env::var("GLITCH_MARKET_REPLAY_RELOAD").as_deref() {
+            Err(std::env::VarError::NotPresent) | Ok("" | "false") => false,
+            Ok("true") => true,
+            _ => return Err("GLITCH_MARKET_REPLAY_RELOAD must be true or false".into()),
+        };
+        if reload && (mock || capture.is_none()) {
+            return Err("market replay reload requires a capture in real feeds mode".into());
+        }
         if mock {
             if capture.is_some() {
                 return Err("market replay requires real feeds mode".into());
@@ -86,7 +94,9 @@ impl MarketData {
             return MockMarkets::from_env().map(|markets| Some(Self::Mock(Box::new(markets))));
         }
         let replay = capture
-            .map(|name| replay::Replay::load(root, &name, crate::http::now_ms()?))
+            .map(|name| {
+                replay::source::ReplaySource::start(root, &name, crate::http::now_ms()?, reload)
+            })
             .transpose()?;
         let live_fee =
             std::env::var("GLITCH_MARKET_COINBASE_TAKER_BPS").or_else(|failure| match failure {
@@ -114,7 +124,7 @@ impl MarketData {
         if let Some(replay) = replay
             && path.starts_with("/api/markets/ETH-USDC/")
         {
-            return replay.route(path, query, now);
+            return replay.snapshot()?.route(path, query, now);
         }
         if path == "/api/markets" {
             if !query.is_empty() {
@@ -134,7 +144,7 @@ impl MarketData {
                     .get_mut("markets")
                     .and_then(Value::as_array_mut)
                     .ok_or("invalid market catalog")?
-                    .push(replay.metadata());
+                    .push(replay.snapshot()?.metadata());
             }
             return Ok((200, catalog));
         }
@@ -150,10 +160,11 @@ impl MarketData {
     #[cfg(test)]
     pub(crate) fn replay_only(root: &Path, now: i64) -> Result<Self> {
         Ok(Self::Real {
-            replay: Some(replay::Replay::load(
+            replay: Some(replay::source::ReplaySource::start(
                 root,
                 "market-replay.json".as_ref(),
                 now,
+                false,
             )?),
             spot: None,
         })

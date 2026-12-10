@@ -66,7 +66,11 @@ To collect a batch from a public Ethereum RPC, use
 `glitch-feeds evm-amm-capture` with an operator-configured allowlist and
 1–16 consecutive block heights. Add `--secondary` to collect both pools
 at the same blocks. Load a successful capture into the feeds archive and
-restart feeds to see it in Markets. A single batch can populate quotes,
+restart feeds to see it in Markets. If the operator enables
+`GLITCH_MARKET_REPLAY_RELOAD=true`, atomically replacing the capture updates
+Markets within the next polling cycle and dashboard refresh. Invalid or
+missing replacements leave the last accepted capture in place, where it
+continues to age. A single batch can populate quotes,
 depth and recent trades. For candles and 24-hour volume, gather
 consecutive batches and combine them offline with
 `glitch-feeds evm-amm-assemble` before loading the replay. Conflicting

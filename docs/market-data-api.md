@@ -310,8 +310,19 @@ Use a filesystem quota where a physical disk limit is required.
 In real feeds mode, set `GLITCH_MARKET_REPLAY_FILE=market-replay.json` to
 load a capture from the feeds archive root at startup. Compose passes this
 setting through and uses `/var/lib/glitch/real` as the real archive root.
-Leave the setting empty to disable replay. The capture is read once per
-startup and can coexist with configured live spot pairs and registry markets.
+Leave the setting empty to disable replay. By default, feeds reads the capture
+once at startup. Replay can coexist with configured live spot pairs and
+registry markets.
+
+Set `GLITCH_MARKET_REPLAY_RELOAD=true` to check for replacement files every
+60 seconds. This requires a valid capture at startup in real feeds mode.
+Write the complete capture to a separate file in the same archive directory,
+then atomically rename it to `market-replay.json`. In-place edits do not
+trigger a reload. Feeds validates the replacement before switching all
+market endpoints to it. Missing or invalid files leave the last accepted
+capture in service with its original source timestamps and freshness rules.
+The refresh reads local files only. Operators still run the collector and
+choose which capture to install.
 
 The JSON object contains `chain_id` (1), `contract`
 (`0xb4e16d0168e52d35cacd2c6185b44281ec28c9dc`) and `snapshots`. Each
@@ -353,8 +364,9 @@ the run. A successful response relies on the configured provider for
 canonicality and log completeness.
 
 After a successful run, install the output as `market-replay.json` in the
-feeds archive and restart feeds to load it. Keep the staging output separate
-from the current capture so a failed run leaves the served file intact.
+feeds archive using the atomic replacement above. Restart feeds if reload
+is disabled. Keep the staging output separate from the current capture so
+a failed run leaves the served file intact.
 A single batch supplies recent quotes, reserve depth and sampled trades.
 Candle and 24-hour volume coverage still depend on the complete block
 ranges described below. The command performs no automatic collection or
@@ -379,7 +391,7 @@ batches contribute only primary observations.
 
 The resulting file must fit the normal 8 MiB replay limit, including its
 trailing newline, with at most 10,000 observations per pool. After a
-successful assembly, install the staged file and restart feeds as above.
+successful assembly, install the staged file using the same replacement procedure.
 Use consecutive batches with complete swap logs for candles and 24-hour
 volume. For example, at a constant 12-second block cadence, a 24-hour
 volume window needs 7,201 linked blocks including its starting boundary.
