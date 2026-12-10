@@ -12,6 +12,7 @@ use crate::{
 };
 
 mod rest;
+pub(crate) const REST_MAX_PAGES: u16 = rest::MAX_PAGES as u16;
 pub(crate) use rest::RestSettings;
 
 #[derive(Deserialize)]

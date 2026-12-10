@@ -23,8 +23,17 @@ async fn terminal_http_responses_do_not_reconnect() {
         let reply = async {
             let (mut stream, _) = listener.accept().await.unwrap();
             let mut request = [0; 1024];
-            let length = stream.read(&mut request).await.unwrap();
-            assert!(request[..length].starts_with(b"GET /public HTTP/1.1"));
+            let mut length = 0;
+            while !request[..length].ends_with(b"\r\n\r\n") {
+                assert!(
+                    length < request.len(),
+                    "request headers exceed fixture limit"
+                );
+                let received = stream.read(&mut request[length..]).await.unwrap();
+                assert!(received > 0, "connection closed before the request headers");
+                length += received;
+            }
+            assert!(request[..length].starts_with(b"GET /public HTTP/1.1\r\n"));
             stream.write_all(format!(
                 "HTTP/1.1 {status} Blocked\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
             ).as_bytes()).await.unwrap();
