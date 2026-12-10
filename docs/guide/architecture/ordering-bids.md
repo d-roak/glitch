@@ -1,6 +1,7 @@
 ---
 title: Offline ordering bids
 description: Fit and evaluate unsigned EVM bids with separate evidence for each ordering mechanism.
+order: 9
 ---
 
 # Offline ordering bids
