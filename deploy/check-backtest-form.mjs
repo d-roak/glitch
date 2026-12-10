@@ -111,6 +111,16 @@ try {
   await checkMarketBrowser({
     base, execute, visit: url => json(`${session}/url`, "POST", { url }), until, assert,
   })
+  const { feeds } = await json(`${base}/api/feeds`)
+  assert.ok(feeds.length > 0, "Mock feed registry is empty")
+  await json(`${session}/url`, "POST", { url: `${base}/data/feeds/${feeds[0].feed.id}` })
+  await until(() => execute(`
+    const drawer = document.querySelector('[role="dialog"]');
+    return drawer?.innerText.includes("MOCK DATA")
+      && drawer.innerText.includes("Job history")
+      && (drawer.innerText.includes("No jobs to show.") || drawer.innerText.includes("Submitted"));
+  `), 15_000, "Live feed detail did not identify mock data and show job history")
+
   await json(`${session}/url`, "POST", { url: strategyUrl })
   const editorElement = await until(editor, 30_000, "The strategy editor did not load")
   assert.equal(await execute(`

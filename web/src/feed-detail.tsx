@@ -157,6 +157,7 @@ export function FeedDetail({ id, detail, loading, error, close, setFollowing, se
     <Sheet open={id !== null} onOpenChange={open => { if (!open) close() }}>
       <SheetContent className="w-full overflow-y-auto sm:max-w-2xl">
         <SheetHeader>
+          {detail?.mock === true && <p className="text-sm font-semibold">MOCK DATA · Provider responses are generated offline.</p>}
           <SheetTitle>{detail ? `${detail.feed.instrument} · ${detail.feed.source}` : id}</SheetTitle>
           <SheetDescription>{detail ? `${detail.feed.dataset.replaceAll("_", " ")} · ${detail.feed.interval_minutes}m${archive ? ` · ${formatPeriod(archive.period)} UTC` : ""}` : "Feed detail"}</SheetDescription>
         </SheetHeader>
@@ -205,6 +206,10 @@ export function FeedDetail({ id, detail, loading, error, close, setFollowing, se
                       </>
                     ) : <p className="text-sm text-muted-foreground">No time series available for this feed.</p>}
                   </CardContent>
+                </Card>
+                <Card>
+                  <CardHeader><CardTitle>Job history</CardTitle></CardHeader>
+                  <CardContent><JobTable jobs={detail.jobs} /></CardContent>
                 </Card>
               </>}
               {archive && <>
