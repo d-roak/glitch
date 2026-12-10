@@ -49,8 +49,9 @@ impl Block {
             return Err(Failure::InvalidResponse);
         }
         let hash = |field: &str| {
-            header[field]
-                .as_str()
+            header
+                .get(field)
+                .and_then(Value::as_str)
                 .filter(|value| super::swaps::valid_hash(value))
                 .map(str::to_ascii_lowercase)
                 .ok_or(Failure::InvalidResponse)
@@ -94,18 +95,18 @@ impl Block {
             .iter()
             .map(|log| {
                 let matches = |field: &str, expected: &str| {
-                    log[field]
-                        .as_str()
+                    log.get(field)
+                        .and_then(Value::as_str)
                         .is_some_and(|value| value.eq_ignore_ascii_case(expected))
                 };
-                let Some([topic, sender, recipient]) = log["topics"].as_array().map(Vec::as_slice)
+                let Some([topic, sender, recipient]) = log.get("topics").and_then(Value::as_array).map(Vec::as_slice)
                 else {
                     return Err(Failure::InvalidResponse);
                 };
                 if !matches("address", contract)
                     || !matches("blockHash", &self.hash)
                     || quantity(log.get("blockNumber"))? != self.number
-                    || log["removed"].as_bool() != Some(false)
+                    || log.get("removed").and_then(Value::as_bool) != Some(false)
                     || !topic
                         .as_str()
                         .is_some_and(|value| value.eq_ignore_ascii_case(SWAP_TOPIC))
@@ -122,7 +123,7 @@ impl Block {
                 if !indices.insert(index) {
                     return Err(Failure::InvalidResponse);
                 }
-                Ok(json!({"log_index": index, "data": log["data"]}))
+                Ok(json!({"log_index": index, "data": log.get("data").ok_or(Failure::InvalidResponse)?}))
             })
             .collect::<RpcResult<Vec<_>>>()?;
         Ok(json!({
@@ -167,15 +168,18 @@ fn observe(
     if previous.as_ref() != Some(&Block::read(last, rpc)?) {
         return Err(Failure::InvalidResponse);
     }
-    let mut capture = json!({"chain_id": 1, "contract": CONTRACT, "snapshots": primary});
-    if secondary {
-        capture["secondary"] = json!({"contract": SECOND_CONTRACT, "snapshots": other});
-    }
-    Ok(capture)
+    Ok(if secondary {
+        json!({"chain_id": 1, "contract": CONTRACT, "snapshots": primary,
+            "secondary": {"contract": SECOND_CONTRACT, "snapshots": other}})
+    } else {
+        json!({"chain_id": 1, "contract": CONTRACT, "snapshots": primary})
+    })
 }
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::indexing_slicing)]
+
     use super::*;
 
     const START: i64 = 1_767_225_600_000;
