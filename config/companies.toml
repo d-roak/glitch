@@ -305,3 +305,78 @@ tokens = []
 aliases = []
 notes = { value = "Provides prediction markets, including markets about crypto.", source = "https://docs.polymarket.com/", checked = "2026-12-09" }
 related_markets = []
+
+[[companies]]
+id = "bitget"
+class = "crypto"
+name = { value = "Bitget", source = "https://www.bitget.com/asia/promotion/aboutus", checked = "2026-12-11" }
+type = { value = "exchange", source = "https://www.bitget.com/asia/promotion/aboutus", checked = "2026-12-11" }
+jurisdiction = { value = "unknown", source = "https://www.bitget.com/asia/terms/legal/360014944032", checked = "2026-12-11" }
+website = { value = "https://www.bitget.com/", source = "https://www.bitget.com/", checked = "2026-12-11" }
+tokens = [{ value = "BGB", source = "https://www.bitget.com/", checked = "2026-12-11" }]
+aliases = [{ value = "BTG Technology Holdings Limited", source = "https://www.bitget.com/asia/terms/legal/360014944032", checked = "2026-12-11" }]
+notes = { value = "Operates crypto spot and futures markets.", source = "https://www.bitget.com/asia/promotion/aboutus", checked = "2026-12-11" }
+related_markets = []
+
+[[companies]]
+id = "gemini"
+class = "crypto"
+name = { value = "Gemini", source = "https://www.sec.gov/Archives/edgar/data/2055592/000205559226000026/gemi-20251231.htm", checked = "2026-12-11" }
+type = { value = "exchange", source = "https://www.sec.gov/Archives/edgar/data/2055592/000205559226000026/gemi-20251231.htm", checked = "2026-12-11" }
+jurisdiction = { value = "Nevada, United States", source = "https://www.sec.gov/Archives/edgar/data/2055592/000205559226000026/gemi-20251231.htm", checked = "2026-12-11" }
+website = { value = "https://www.gemini.com/", source = "https://www.sec.gov/Archives/edgar/data/2055592/000205559226000026/gemi-20251231.htm", checked = "2026-12-11" }
+tokens = [{ value = "GUSD", source = "https://www.sec.gov/Archives/edgar/data/2055592/000205559226000026/gemi-20251231.htm", checked = "2026-12-11" }]
+aliases = [{ value = "Gemini Space Station, Inc.", source = "https://www.sec.gov/Archives/edgar/data/2055592/000205559226000026/gemi-20251231.htm", checked = "2026-12-11" }]
+equity_identifier = { value = "GEMI", source = "https://www.sec.gov/Archives/edgar/data/2055592/000205559226000026/gemi-20251231.htm", checked = "2026-12-11" }
+notes = { value = "Operates a crypto exchange with spot and derivatives trading and custody.", source = "https://www.sec.gov/Archives/edgar/data/2055592/000205559226000026/gemi-20251231.htm", checked = "2026-12-11" }
+related_markets = []
+
+[[companies]]
+id = "galaxy"
+class = "crypto"
+name = { value = "Galaxy", source = "https://www.sec.gov/Archives/edgar/data/1859392/000185939226000016/glxy-20251231.htm", checked = "2026-12-11" }
+type = { value = "other", source = "https://www.sec.gov/Archives/edgar/data/1859392/000185939226000016/glxy-20251231.htm", checked = "2026-12-11" }
+jurisdiction = { value = "Delaware, United States", source = "https://www.sec.gov/Archives/edgar/data/1859392/000185939226000016/glxy-20251231.htm", checked = "2026-12-11" }
+website = { value = "https://www.galaxy.com/", source = "https://www.galaxy.com/", checked = "2026-12-11" }
+tokens = []
+aliases = [{ value = "Galaxy Digital Inc.", source = "https://www.sec.gov/Archives/edgar/data/1859392/000185939226000016/glxy-20251231.htm", checked = "2026-12-11" }]
+equity_identifier = { value = "GLXY", source = "https://www.sec.gov/Archives/edgar/data/1859392/000185939226000016/glxy-20251231.htm", checked = "2026-12-11" }
+notes = { value = "Provides financial services for digital assets and develops HPC data center infrastructure.", source = "https://www.sec.gov/Archives/edgar/data/1859392/000185939226000016/glxy-20251231.htm", checked = "2026-12-11" }
+related_markets = []
+
+[[companies]]
+id = "bullish"
+class = "crypto"
+name = { value = "Bullish", source = "https://www.sec.gov/Archives/edgar/data/1872195/000143774926007417/blsh20251231_20f.htm", checked = "2026-12-11" }
+type = { value = "exchange", source = "https://www.sec.gov/Archives/edgar/data/1872195/000143774926007417/blsh20251231_20f.htm", checked = "2026-12-11" }
+jurisdiction = { value = "Cayman Islands", source = "https://www.sec.gov/Archives/edgar/data/1872195/000143774926007417/blsh20251231_20f.htm", checked = "2026-12-11" }
+website = { value = "https://www.bullish.com/", source = "https://www.sec.gov/Archives/edgar/data/1872195/000143774926007417/blsh20251231_20f.htm", checked = "2026-12-11" }
+tokens = []
+aliases = []
+equity_identifier = { value = "BLSH", source = "https://www.sec.gov/Archives/edgar/data/1872195/000143774926007417/blsh20251231_20f.htm", checked = "2026-12-11" }
+notes = { value = "Operates the Bullish Exchange for institutional spot and derivatives trading of digital assets.", source = "https://www.sec.gov/Archives/edgar/data/1872195/000143774926007417/blsh20251231_20f.htm", checked = "2026-12-11" }
+related_markets = []
+
+[[companies]]
+id = "paxos"
+class = "crypto"
+name = { value = "Paxos", source = "https://paxos.com/about/", checked = "2026-12-11" }
+type = { value = "stablecoin_issuer", source = "https://paxos.com/about/", checked = "2026-12-11" }
+jurisdiction = { value = "United States", source = "https://paxos.com/terms-and-conditions/", checked = "2026-12-11" }
+website = { value = "https://paxos.com/", source = "https://paxos.com/about/", checked = "2026-12-11" }
+tokens = [{ value = "USDG", source = "https://paxos.com/about/", checked = "2026-12-11" }, { value = "PAXG", source = "https://paxos.com/about/", checked = "2026-12-11" }, { value = "PYUSD", source = "https://paxos.com/about/", checked = "2026-12-11" }, { value = "USDP", source = "https://paxos.com/about/", checked = "2026-12-11" }, { value = "BUSD", source = "https://paxos.com/about/", checked = "2026-12-11" }]
+aliases = [{ value = "Paxos Trust Company, NA", source = "https://paxos.com/terms-and-conditions/", checked = "2026-12-11" }]
+notes = { value = "Issues stablecoins and provides digital asset custody.", source = "https://paxos.com/about/", checked = "2026-12-11" }
+related_markets = []
+
+[[companies]]
+id = "ethena"
+class = "crypto"
+name = { value = "Ethena Labs", source = "https://docs.ethena.fi/resources/terms-of-service", checked = "2026-12-11" }
+type = { value = "protocol_or_foundation", source = "https://docs.ethena.fi/", checked = "2026-12-11" }
+jurisdiction = { value = "British Virgin Islands", source = "https://docs.ethena.fi/resources/terms-of-service", checked = "2026-12-11" }
+website = { value = "https://ethena.fi/", source = "https://ethena.fi/", checked = "2026-12-11" }
+tokens = [{ value = "ENA", source = "https://docs.ethena.fi/ena", checked = "2026-12-11" }, { value = "USDe", source = "https://docs.ethena.fi/", checked = "2026-12-11" }]
+aliases = [{ value = "Ethena (BVI) Limited", source = "https://docs.ethena.fi/resources/terms-of-service", checked = "2026-12-11" }]
+notes = { value = "Issues USDe, a synthetic dollar backed by crypto assets and short futures positions.", source = "https://docs.ethena.fi/", checked = "2026-12-11" }
+related_markets = []

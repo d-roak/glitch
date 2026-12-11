@@ -3,7 +3,7 @@ use super::*;
 #[test]
 fn curated_registry_has_unique_sourced_crypto_profiles() -> crate::Result<()> {
     let registry = Registry::parse(CURATED)?;
-    assert_eq!(registry.companies.len(), 25);
+    assert_eq!(registry.companies.len(), 31);
     for invalid in [
         FIXTURE.replace("2026-12-09", "2026-02-29"),
         FIXTURE.replace("https://example.com/", "javascript:alert(1)"),
