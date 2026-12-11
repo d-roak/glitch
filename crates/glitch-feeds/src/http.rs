@@ -1400,7 +1400,7 @@ mod tests {
             Some(&json!([{
                 "id": "hyperliquid", "name": "Hyperliquid", "kind": "clob",
                 "symbol": "xyz:GOLD", "instrument": "perpetual", "native_quote_currency": "USD",
-                "archives": ["hl-xyz-gold-1h", "hl-xyz-gold-5m"],
+                "archives": ["hl-xyz-gold-1h", "hl-xyz-gold-5m"], "live": true,
             }]))
         );
         // Registry-only RWA pairs are still listed on their own.
