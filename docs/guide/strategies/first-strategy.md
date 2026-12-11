@@ -10,7 +10,7 @@ Start with the **Hourly momentum** draft and completed mock trial from the
 [quickstart](../quickstart.md). The template goes long when the current close
 is higher than the preceding close and stays flat otherwise.
 
-1. Open **Code**. In `signal`, insert `lookback_hours = 2` just before the
+1. Open **Code** and select **Open editor**. In `signal`, insert `lookback_hours = 2` just before the
    `for` loop. Replace the `rising` line with this line at the same indentation.
 
    ```python
