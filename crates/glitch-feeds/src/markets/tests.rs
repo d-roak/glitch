@@ -426,3 +426,24 @@ fn pamm_quote_history_preserves_exact_sizes_and_synthetic_source_times() -> Resu
     assert_eq!(large["ranking"].as_array().map(Vec::len), Some(3));
     Ok(())
 }
+
+#[test]
+fn spot_polling_cannot_shadow_a_recorded_pair() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let config = dir.path().join("live-sources.toml");
+    std::fs::write(
+        &config,
+        include_str!("../../../../config/live-sources.toml").replacen(
+            "real = false",
+            "real = true",
+            1,
+        ),
+    )?;
+    let sources = recordings::Sources::load(Some(&config))?;
+    let recorded = recordings::pairs::RecordedMarkets::new(dir.path(), &sources)?;
+    assert!(recorded.is_some());
+    assert!(reject_overlap(recorded.as_ref(), "SOL-USD,BTC-USD").is_err());
+    assert!(reject_overlap(None, "BTC-USD").is_ok());
+    assert!(reject_overlap(recorded.as_ref(), "XRP-USD").is_ok());
+    Ok(())
+}

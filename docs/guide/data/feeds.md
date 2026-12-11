@@ -8,7 +8,7 @@ order: 20
 
 | Path | Flow | Storage |
 | --- | --- | --- |
-| Markets, real mode | An explicit Coinbase taker fee enables public BTC-USD polling. Markets reads the cache. | Memory. Book history keeps one snapshot per receipt minute for up to 24 hours. Restart clears it. |
+| Markets, real mode | Venues streamed with `--live-sources` appear as recorded pairs. An explicit Coinbase taker fee separately enables public BTC-USD polling, which reads its own cache. | Recorded pairs read the rolling replay archive. Polling keeps one book snapshot per receipt minute in memory for up to 24 hours. Restart clears it. |
 | Markets, mock mode | The service builds synthetic books, trades, candles and pool quotes from fixtures. | Generated in memory. Look for **MOCK DATA**. |
 | Archive | **Backfill** queues a supported backfill for the selected period. The worker validates the fetched inputs. | Local archive files and SQLite job evidence. Keep them together. |
 | Offline Coinbase WebSocket replay | Import an operator-supplied single-product capture. A fresh snapshot is required after a gap. | Bounded local recording archive. |

@@ -377,7 +377,7 @@ fn main() -> Result<()> {
         }
     }
     companies::validate_configuration(options.mock)?;
-    let markets = markets::MarketData::from_env(options.mock, &root)?;
+    let markets = markets::MarketData::from_env(options.mock, &root, &live_sources)?;
     let api = Arc::new(Api {
         registry,
         root,

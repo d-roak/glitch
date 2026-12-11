@@ -1339,6 +1339,85 @@ mod tests {
     }
 
     #[test]
+    fn recorded_markets_merge_rwa_archives_into_the_streamed_venue() -> Result<()> {
+        use crate::markets::recordings::{self, BINANCE_LIVE_TERMS, Sources};
+        let root = tempfile::tempdir()?;
+        let config = root.path().join("live-sources.toml");
+        std::fs::write(
+            &config,
+            include_str!("../../../config/live-sources.toml")
+                .replace("real = false", "real = true")
+                .replace(
+                    "[venues.binance]\nreal = true",
+                    &format!("[venues.binance]\nreal = true\nterms = \"{BINANCE_LIVE_TERMS}\""),
+                ),
+        )?;
+        let sources = Sources::load(Some(&config))?;
+        let now = now_ms()?;
+        let book = json!({"received_ms": now, "event": {"kind": "book",
+            "bids": [{"price": "3600", "size": "1"}], "asks": [{"price": "3601", "size": "1"}]}});
+        recordings::append(
+            root.path(),
+            &sources,
+            "hyperliquid",
+            "xyz:GOLD",
+            now,
+            book.to_string().as_bytes(),
+        )?;
+        let api = Api {
+            registry: Registry::parse(include_str!("../../../config/data-feeds.toml"))?,
+            root: root.path().to_path_buf(),
+            queue: Queue::new(rusqlite::Connection::open_in_memory()?)?,
+            min_free_bytes: 0,
+            markets: Some(crate::markets::MarketData::recorded_only(
+                root.path(),
+                &sources,
+            )?),
+            live_sources: Some(sources),
+            news: None,
+            mock: false,
+        };
+        let request = |target| {
+            api.respond(
+                &format!("GET {target} HTTP/1.1\r\nHost: localhost"),
+                &[],
+                "localhost",
+            )
+        };
+        let (status, catalog) = request("/api/markets");
+        assert_eq!(status, 200);
+        let markets = catalog
+            .get("markets")
+            .and_then(Value::as_array)
+            .ok_or("missing markets")?;
+        let gold = markets
+            .iter()
+            .filter(|row| row.get("pair").and_then(Value::as_str) == Some("xyz-GOLD-USD"))
+            .collect::<Vec<_>>();
+        assert_eq!(gold.len(), 1);
+        assert_eq!(
+            gold.first().and_then(|row| row.get("venues")),
+            Some(&json!([{
+                "id": "hyperliquid", "name": "Hyperliquid", "kind": "clob",
+                "symbol": "xyz:GOLD", "instrument": "perpetual", "native_quote_currency": "USD",
+                "archives": ["hl-xyz-gold-1h", "hl-xyz-gold-5m"],
+            }]))
+        );
+        // Registry-only RWA pairs are still listed on their own.
+        assert!(
+            markets
+                .iter()
+                .any(|row| row.get("pair").and_then(Value::as_str) == Some("xyz-TSLA-USD"))
+        );
+        assert_eq!(catalog.get("mock"), Some(&json!(false)));
+        let (status, view) = request("/api/markets/xyz-GOLD-USD/venues/hyperliquid/book");
+        assert_eq!(status, 200);
+        assert_eq!(view.get("mid"), Some(&json!("3600.500000000")));
+        assert_eq!(request("/api/markets/xyz-TSLA-USD/quotes").0, 404);
+        Ok(())
+    }
+
+    #[test]
     fn rwa_registry_is_visible_without_live_market_sources() -> Result<()> {
         let api = Api {
             registry: Registry::parse(include_str!("../../../config/data-feeds.toml"))?,
