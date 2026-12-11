@@ -22,6 +22,8 @@ const HEADER_LIMIT: usize = 8192;
 const BODY_LIMIT: usize = 1024;
 const FEED_DEFINITION_BODY_LIMIT: usize = 16 * BODY_LIMIT;
 const RESEARCH_BODY_LIMIT: usize = 64 * 1024;
+// A 120-byte name plus a 2048-byte URL exceed BODY_LIMIT once JSON-encoded.
+const NEWS_SOURCE_BODY_LIMIT: usize = 4 * BODY_LIMIT;
 const TIMEOUT: Duration = Duration::from_secs(2);
 
 pub(crate) struct Api {
@@ -115,6 +117,8 @@ impl<'a> Header<'a> {
             || (method == "PATCH" && target.strip_prefix("/api/feeds/").is_some_and(valid_id))
         {
             FEED_DEFINITION_BODY_LIMIT
+        } else if method == "POST" && target == "/api/news/sources" {
+            NEWS_SOURCE_BODY_LIMIT
         } else if research_path(path) {
             RESEARCH_BODY_LIMIT
         } else {
@@ -252,7 +256,17 @@ impl Api {
             return crate::companies::route(self.mock, path, query, |id| self.company_news(id));
         }
         if path == "/api/news" || path.starts_with("/api/news/") {
-            if header.method != "GET" || !body.is_empty() {
+            if header.method != "GET" {
+                return internal(crate::news::change(
+                    self.news.as_ref(),
+                    header.method,
+                    path,
+                    query,
+                    header.header("content-type") == Some("application/json"),
+                    body,
+                ));
+            }
+            if !body.is_empty() {
                 return error(405, "news routes are read-only");
             }
             return internal(

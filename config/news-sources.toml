@@ -17,6 +17,41 @@ enabled = false
 [[sources]]
 id = "kraken-blog"
 name = "Kraken Blog"
-url = "https://blog.kraken.com/feed"
+url = "https://blog.kraken.com/rss.xml"
 terms = "https://www.kraken.com/legal"
+enabled = false
+
+[[sources]]
+id = "cointelegraph"
+name = "Cointelegraph"
+url = "https://cointelegraph.com/rss"
+terms = "https://cointelegraph.com/terms-and-privacy"
+enabled = false
+
+[[sources]]
+id = "the-block"
+name = "The Block"
+url = "https://www.theblock.co/rss.xml"
+terms = "https://www.theblock.co/terms-of-service"
+enabled = false
+
+[[sources]]
+id = "decrypt"
+name = "Decrypt"
+url = "https://decrypt.co/feed"
+terms = "https://decrypt.co/terms-of-service"
+enabled = false
+
+[[sources]]
+id = "blockworks"
+name = "Blockworks"
+url = "https://blockworks.com/feed"
+terms = "https://blockworks.com/terms"
+enabled = false
+
+[[sources]]
+id = "cryptoslate"
+name = "CryptoSlate"
+url = "https://cryptoslate.com/feed/"
+terms = "https://cryptoslate.com/terms-and-conditions/"
 enabled = false
