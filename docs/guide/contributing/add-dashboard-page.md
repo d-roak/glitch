@@ -8,8 +8,8 @@ order: 9
 
 - [ ] Add route parsing and canonical URLs in
   [dashboard routes](../../../web/src/lib/dashboard-routes.ts), render the
-  page in [the dashboard](../../../web/src/App.tsx), and update
-  [navigation](../../../web/src/dashboard-sidebar.tsx) where relevant.
+  page in [the dashboard](../../../web/src/page.tsx), and update
+  [workspace navigation](../../../web/src/workspace.tsx) where relevant.
 - [ ] Use the existing API boundary. Handle loading, empty, stale, and error
   states as applicable. Preserve mock labels and review the
   [viewer scope](../../../AGENTS.md#scope-boundaries).
