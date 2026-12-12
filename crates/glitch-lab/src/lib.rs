@@ -27,6 +27,7 @@ mod test_fixture;
 pub use glitch_stats::validation::Interval as LabelInterval;
 pub mod tearsheet;
 pub mod time_series_drift_study;
+pub use runner::guards;
 pub use runner::{
     Cell, CellInput, DatasetFiles, Outcome, StudyError, declare_study, run_new_study, run_study,
 };

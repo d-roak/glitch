@@ -1,3 +1,5 @@
+pub mod guards;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
@@ -32,6 +34,10 @@ pub enum StudyError {
     UnknownStudy(i64),
     #[error("a study requires at least one cell and unique nonempty cell IDs")]
     InvalidCells,
+    #[error("input supplied for undeclared guard trial {0}")]
+    UnknownGuardInput(String),
+    #[error("guard trial {0} input identity must be a lowercase SHA-256 digest")]
+    InvalidGuardInputDigest(String),
     #[error("evaluator identity must be a lowercase SHA-256 digest")]
     InvalidEvaluatorDigest,
     #[error("evaluator identity differs from the frozen declaration")]

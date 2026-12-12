@@ -10,7 +10,11 @@ use super::{
     EvidenceError, Idea,
     sharpe::{DailyReturns, report},
 };
-use crate::study::{Cell, StudyDeclaration, canonical_json};
+use crate::{
+    StudyError,
+    guards::GuardOutcome,
+    study::{Cell, StudyDeclaration, canonical_json},
+};
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -66,6 +70,22 @@ pub(crate) enum Event {
         strategy_id: String,
         outcome: serde_json::Value,
     },
+    GuardStudyDeclared {
+        declaration_json: String,
+    },
+    GuardAttemptStarted {
+        trial_id: String,
+        attempt: u32,
+    },
+    GuardAttemptAborted {
+        trial_id: String,
+        attempt: u32,
+    },
+    GuardAttemptFinished {
+        trial_id: String,
+        attempt: u32,
+        outcome: GuardOutcome,
+    },
     Complete,
 }
 
@@ -81,7 +101,88 @@ pub struct TrialLedger<'a> {
     registry: Registry,
 }
 
+#[derive(Default)]
+pub(crate) struct GuardCheckpoint {
+    pub attempt: u32,
+    pub running: bool,
+    pub outcome: Option<GuardOutcome>,
+}
+
 impl<'a> TrialLedger<'a> {
+    pub(crate) fn guard_events(
+        registry: &Registry,
+        digest: &str,
+        declaration: &str,
+        ids: &BTreeSet<&String>,
+    ) -> Result<Option<BTreeMap<String, GuardCheckpoint>>, StudyError> {
+        let mut history: Option<BTreeMap<String, GuardCheckpoint>> = None;
+        for row in registry.records(Table::LedgerEntries)? {
+            let entry: Entry = serde_json::from_str(&row.payload_json)?;
+            if entry.declaration_sha256 != digest {
+                continue;
+            }
+            let invalid = || StudyError::InvalidCheckpoint(row.id);
+            let (trial_id, attempt, running, outcome) = match entry.event {
+                Event::GuardStudyDeclared { declaration_json }
+                    if history.is_none() && declaration_json == declaration =>
+                {
+                    history = Some(BTreeMap::new());
+                    continue;
+                }
+                Event::GuardAttemptStarted { trial_id, attempt } => (trial_id, attempt, true, None),
+                Event::GuardAttemptAborted { trial_id, attempt } => {
+                    (trial_id, attempt, false, None)
+                }
+                Event::GuardAttemptFinished {
+                    trial_id,
+                    attempt,
+                    outcome,
+                } => (trial_id, attempt, false, Some(outcome)),
+                _ => return Err(invalid()),
+            };
+            if !ids.contains(&trial_id) {
+                return Err(invalid());
+            }
+            let state = history
+                .as_mut()
+                .ok_or_else(invalid)?
+                .entry(trial_id)
+                .or_default();
+            if state.outcome.is_some()
+                || if running {
+                    state.running || state.attempt.checked_add(1) != Some(attempt)
+                } else {
+                    !state.running || state.attempt != attempt
+                }
+            {
+                return Err(invalid());
+            }
+            *state = GuardCheckpoint {
+                attempt,
+                running,
+                outcome,
+            };
+        }
+        Ok(history)
+    }
+
+    pub(crate) fn append_guard_event(
+        registry: &Registry,
+        digest: &str,
+        at_ms: i64,
+        event: Event,
+    ) -> Result<(), StudyError> {
+        registry.append(
+            Table::LedgerEntries,
+            at_ms,
+            &serde_json::to_value(Entry {
+                declaration_sha256: digest.to_owned(),
+                event,
+            })?,
+        )?;
+        Ok(())
+    }
+
     pub fn open(
         path: &Path,
         artifacts: &ArtifactStore,
@@ -348,7 +449,9 @@ pub(super) fn trial_count(entries: &[Entry]) -> Result<u32, glitch_store::Error>
                     .ok_or(glitch_store::Error::InvalidIdentity)?
             }
             Event::Gated { .. } if !started.contains(&entry.declaration_sha256) => 1,
-            Event::Recorded { .. } | Event::DashboardStarted { .. } => 1,
+            Event::Recorded { .. }
+            | Event::DashboardStarted { .. }
+            | Event::GuardAttemptStarted { .. } => 1,
             _ => 0,
         };
         count = count
