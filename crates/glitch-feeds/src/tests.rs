@@ -29,6 +29,106 @@ session = [{ weekdays = [4], open_minute = 0, close_minute = 20 }]
 parent = "base"
 "#;
 
+const CALENDAR: &str = r#"
+[calendars.venue-hours]
+start = "2024-03-08"
+end_exclusive = "2024-03-13"
+sessions = [
+    { open = "2024-03-08T14:30:00Z", close = "2024-03-08T14:50:00Z" },
+    { open = "2024-03-11T13:30:00Z", close = "2024-03-11T13:45:00Z" },
+]
+"#;
+
+fn calendar_registry() -> String {
+    format!(
+        "{CALENDAR}{}",
+        REGISTRY.replace("2024-01-01", "2024-03-08").replace(
+            "session = [{ weekdays = [4], open_minute = 0, close_minute = 20 }]",
+            r#"calendar = "venue-hours""#
+        )
+    )
+}
+
+#[test]
+fn calendar_coverage_uses_dated_sessions() -> Result<()> {
+    let registry = Registry::parse(&calendar_registry())?;
+    let friday = date("2024-03-08")? + 14 * 60 + 30;
+    let monday = date("2024-03-11")? + 13 * 60 + 30;
+    let root = tempfile::tempdir()?;
+    let api = Api {
+        registry,
+        root: root.path().to_path_buf(),
+        queue: Queue::new(Connection::open_in_memory()?)?,
+        min_free_bytes: 0,
+        markets: None,
+        live_sources: None,
+        news: None,
+    };
+    let get = |id, period| {
+        api.respond(
+            &format!("GET /api/feeds/{id}?period={period} HTTP/1.1\r\nHost: 127.0.0.1:8080"),
+            b"",
+            "127.0.0.1:8080",
+        )
+    };
+    let period = "2024-03-08..2024-03-12";
+    let (status, base) = get("base", period);
+    assert_eq!(status, 200);
+    let expected = serde_json::json!([
+        friday,
+        friday + 5,
+        friday + 10,
+        friday + 15,
+        monday,
+        monday + 5,
+        monday + 10
+    ]);
+    assert_eq!(base.pointer("/buckets/expected"), Some(&expected));
+    assert_eq!(base.pointer("/buckets/gaps"), Some(&expected));
+    let (status, derived) = get("derived", period);
+    assert_eq!(status, 200);
+    assert_eq!(
+        derived.pointer("/buckets/expected"),
+        Some(&serde_json::json!([friday, friday + 10, monday]))
+    );
+    let (status, expired) = get("base", "2024-03-12..2024-03-13");
+    assert_eq!(status, 200);
+    assert_eq!(expired.get("status"), Some(&serde_json::json!("failed")));
+    assert!(expired.get("expected_count").is_none());
+
+    let feed = api.registry.0.get("base").ok_or("missing base feed")?;
+    assert!(feed.scheduled_bucket((monday + 15) * 60_000)?.is_some());
+    assert!(
+        feed.scheduled_bucket(date("2024-03-12")? * 60_000 + 60 * 60_000)?
+            .is_none()
+    );
+    Ok(())
+}
+
+#[test]
+fn calendar_configuration_rejects_ambiguous_or_invalid_sessions() {
+    let registry = calendar_registry();
+    let unknown = registry.replace(r#"calendar = "venue-hours""#, r#"calendar = "missing""#);
+    assert!(
+        Registry::parse(&unknown)
+            .err()
+            .is_some_and(|error| error.to_string().contains("missing"))
+    );
+    assert!(Registry::parse(&registry.replacen(r#"calendar = "venue-hours""#, "", 1)).is_err());
+    let conflicting = registry.replacen(
+        "archive =",
+        "session = [{ weekdays = [1], open_minute = 0, close_minute = 20 }]\narchive =",
+        1,
+    );
+    assert!(Registry::parse(&conflicting).is_err());
+    let overlap = registry.replace("2024-03-11T13:30:00Z", "2024-03-08T14:35:00Z");
+    assert!(Registry::parse(&overlap).is_err());
+    let out_of_bounds = registry.replace("2024-03-08T14:30:00Z", "2024-03-07T14:30:00Z");
+    assert!(Registry::parse(&out_of_bounds).is_err());
+    let off_minute = registry.replace("14:30:00Z", "14:30:01Z");
+    assert!(Registry::parse(&off_minute).is_err());
+}
+
 #[test]
 fn month_edges_sessions_and_derived_gaps() -> Result<()> {
     let registry = Registry::parse(REGISTRY)?;

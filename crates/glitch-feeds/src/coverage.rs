@@ -2,6 +2,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs, io,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 use serde::{Deserialize, Serialize};
@@ -186,6 +187,85 @@ struct Session {
     close_minute: i64,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CalendarDeclaration {
+    start: String,
+    end_exclusive: String,
+    sessions: Vec<CalendarWindow>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CalendarWindow {
+    open: String,
+    close: String,
+}
+
+struct Calendar {
+    start: i64,
+    end: i64,
+    windows: Vec<(i64, i64)>,
+}
+
+impl Calendar {
+    fn parse(declaration: CalendarDeclaration) -> Result<Self> {
+        let start = date(&declaration.start)?;
+        let end = date(&declaration.end_exclusive)?;
+        if start >= end {
+            return Err("calendar date range must be nonempty".into());
+        }
+        let mut windows = declaration
+            .sessions
+            .into_iter()
+            .map(|window| {
+                Ok((
+                    calendar_minute(&window.open)?,
+                    calendar_minute(&window.close)?,
+                ))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        windows.sort_unstable();
+        if windows
+            .iter()
+            .any(|&(open, close)| open < start || close > end || open >= close)
+            || windows
+                .iter()
+                .zip(windows.iter().skip(1))
+                .any(|(left, right)| left.1 > right.0)
+        {
+            return Err(
+                "calendar windows must be nonempty, disjoint and within the calendar dates".into(),
+            );
+        }
+        Ok(Self {
+            start,
+            end,
+            windows,
+        })
+    }
+
+    fn contains(&self, minute: i64, interval: i64) -> bool {
+        let index = self.windows.partition_point(|&(open, _)| open <= minute);
+        self.windows
+            .get(..index)
+            .and_then(|windows| windows.last())
+            .is_some_and(|&(_, close)| minute + interval <= close)
+    }
+}
+
+fn calendar_minute(value: &str) -> Result<i64> {
+    let timestamp =
+        time::OffsetDateTime::parse(value, &time::format_description::well_known::Rfc3339)?;
+    if timestamp.offset() != time::UtcOffset::UTC
+        || timestamp.second() != 0
+        || timestamp.nanosecond() != 0
+    {
+        return Err("calendar timestamps must be whole UTC minutes".into());
+    }
+    Ok(timestamp.unix_timestamp() / 60)
+}
+
 #[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum Format {
@@ -250,6 +330,10 @@ pub(crate) struct Feed {
     pub start: String,
     #[serde(default)]
     session: Vec<Session>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    calendar: Option<String>,
+    #[serde(skip)]
+    resolved_calendar: Option<Arc<Calendar>>,
     archive: Option<PathBuf>,
     format: Option<Format>,
     pub fetcher: Option<FetcherName>,
@@ -297,6 +381,8 @@ impl Feed {
             stall_intervals: default_stall(),
             timezone: "UTC".into(),
             session: Vec::new(),
+            calendar: None,
+            resolved_calendar: None,
             archive: None,
             format: None,
             fetcher: Some(fetcher),
@@ -382,6 +468,16 @@ impl Feed {
         let (start, end) = period.bounds();
         let end = end.min(limit);
         let lower = start.max(date(&self.start)?);
+        if let Some(calendar) = &self.resolved_calendar
+            && lower < end
+            && (lower < calendar.start || end > calendar.end)
+        {
+            return Err(format!(
+                "coverage period {period} exceeds calendar dates for {}",
+                self.id
+            )
+            .into());
+        }
         Ok((lower..end)
             .step_by(usize::try_from(self.interval_minutes)?)
             .filter(|minute| self.in_session(*minute))
@@ -389,6 +485,9 @@ impl Feed {
     }
 
     fn in_session(&self, minute: i64) -> bool {
+        if let Some(calendar) = &self.resolved_calendar {
+            return calendar.contains(minute, self.interval_minutes);
+        }
         let time = minute % DAY;
         let weekday = (minute / DAY + 3) % 7 + 1;
         self.session.is_empty()
@@ -500,6 +599,8 @@ struct CandleBounds {
 #[serde(deny_unknown_fields)]
 struct Declaration {
     feeds: Vec<Feed>,
+    #[serde(default)]
+    calendars: BTreeMap<String, CalendarDeclaration>,
     #[serde(default = "default_disk_floor")]
     disk_floor_bytes: u64,
 }
@@ -527,13 +628,25 @@ impl Registry {
         let mut registry = BTreeMap::new();
         let Declaration {
             feeds,
+            calendars,
             disk_floor_bytes,
         } = toml::from_str(raw)?;
         if disk_floor_bytes == 0 {
             return Err("disk floor must be positive".into());
         }
+        let calendars = calendars
+            .into_iter()
+            .map(|(id, declaration)| {
+                if !valid_id(&id) {
+                    return Err(format!("invalid calendar ID: {id}").into());
+                }
+                let calendar = Calendar::parse(declaration)
+                    .map_err(|error| format!("invalid calendar {id}: {error}"))?;
+                Ok((id, Arc::new(calendar)))
+            })
+            .collect::<Result<BTreeMap<_, _>>>()?;
         let mut schedules = 0;
-        for feed in feeds {
+        for mut feed in feeds {
             date(&feed.start)?;
             if !valid_id(&feed.id)
                 || feed.id.starts_with(crate::user_feeds::PREFIX)
@@ -556,6 +669,17 @@ impl Registry {
                 })
             {
                 return Err(format!("invalid feed: {}", feed.id).into());
+            }
+            if let Some(id) = &feed.calendar {
+                let calendar = calendars
+                    .get(id)
+                    .ok_or_else(|| format!("unknown calendar {id} for {}", feed.id))?;
+                if !feed.session.is_empty() || feed.is_coinbase() {
+                    return Err(
+                        format!("calendar conflicts with feed schedule: {}", feed.id).into(),
+                    );
+                }
+                feed.resolved_calendar = Some(Arc::clone(calendar));
             }
             if feed.fetcher.is_some_and(FetcherName::is_binance) {
                 return Err("Binance requires managed feeds".into());
@@ -614,6 +738,7 @@ impl Registry {
                     || feed.asset_class != parent.asset_class
                     || feed.dataset != parent.dataset
                     || feed.session != parent.session
+                    || feed.calendar != parent.calendar
                     || feed.start < parent.start
                     || feed.interval_minutes <= parent.interval_minutes
                     || feed.interval_minutes % parent.interval_minutes != 0
