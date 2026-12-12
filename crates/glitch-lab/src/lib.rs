@@ -19,6 +19,8 @@ pub mod proxy_archive;
 pub mod registry_command;
 pub mod relative_drift_study;
 mod runner;
+mod worker;
+pub use worker::{WorkerCell, WorkerSplitter};
 pub mod series_quality;
 pub mod splitter;
 pub mod study;
@@ -29,7 +31,8 @@ pub mod tearsheet;
 pub mod time_series_drift_study;
 pub use runner::guards;
 pub use runner::{
-    Cell, CellInput, DatasetFiles, Outcome, StudyError, declare_study, run_new_study, run_study,
+    Cell, CellInput, DatasetFiles, Outcome, StudyError, declare_study, declare_worker_study,
+    run_new_study, run_study, run_worker_study,
 };
 
 #[cfg(test)]

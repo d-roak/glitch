@@ -200,10 +200,11 @@ impl Viewer {
             let mut archives = declaration
                 .cells
                 .iter()
-                .filter_map(|cell| {
+                .flat_map(|cell| cell.datasets())
+                .filter_map(|dataset| {
                     datasets
-                        .get(cell.dataset.id())
-                        .filter(|entry| entry.record() == &cell.dataset)
+                        .get(dataset.id())
+                        .filter(|entry| entry.record() == dataset)
                         .and_then(crate::catalog::Entry::archive)
                 })
                 .peekable();
@@ -234,12 +235,15 @@ impl Viewer {
                         }
                         _ => None,
                     };
-                    let coverage_href = datasets
-                        .get(cell.dataset.id())
-                        .filter(|entry| entry.record() == &cell.dataset)
-                        .map(|entry| format!("/api/lab/coverage#{}", entry.record().id()));
+                    let coverage_href = match cell.datasets() {
+                        [dataset] => datasets
+                            .get(dataset.id())
+                            .filter(|entry| entry.record() == dataset)
+                            .map(|entry| format!("/api/lab/coverage#{}", entry.record().id())),
+                        _ => None,
+                    };
                     Ok::<_, serde_json::Error>(json!({
-                        "id": cell.id,
+                        "id": cell.id(),
                         "coverage_href": coverage_href,
                         "inputs_json": serde_json::to_string_pretty(cell)?,
                         "outcome_json": outcome.map(serde_json::to_string_pretty).transpose()?,

@@ -10,7 +10,7 @@ pub struct SplitWindow {
     pub bars_per_hour: Option<usize>,
 }
 
-#[derive(Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq, serde::Serialize)]
 pub struct Fold {
     pub train: Vec<Range<usize>>,
     pub validate: Vec<Range<usize>>,
