@@ -8,6 +8,7 @@ use glitch_collect::{
     BudgetScope, Error as CollectError, FeedClient, FeedReply, FeedValidators, RequestBudget,
 };
 use reqwest::header::HeaderValue;
+use serde::Deserialize;
 use serde_json::{Value, json};
 use url::Url;
 
@@ -33,6 +34,20 @@ pub(crate) fn run(input: impl Read, mode: &Mode) -> Result<Value> {
 pub(crate) fn run_fixture(input: impl Read, path: &Path) -> Result<Value> {
     let input = parse_definition(input)?;
     fixture(&input, || Ok(File::open(path)?))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FixtureRequest {
+    definition: RestDefinition,
+    wire_json: String,
+}
+
+pub(crate) fn http_fixture(body: &[u8]) -> std::result::Result<Value, &'static str> {
+    let request: FixtureRequest =
+        serde_json::from_slice(body).map_err(|_| "expected definition and wire_json")?;
+    fixture(&request.definition, || Ok(request.wire_json.as_bytes()))
+        .map_err(|_| "invalid REST definition or sample candle")
 }
 
 fn fixture<R: Read>(input: &RestDefinition, response: impl FnOnce() -> Result<R>) -> Result<Value> {
