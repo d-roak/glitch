@@ -36,3 +36,6 @@ lab-bench:
 reference-cli page *flags:
     cargo build --locked -p glitch-cli --bin glitch
     python3 tools/reference_cli.py "$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json, sys; print(json.load(sys.stdin)["target_directory"])')/debug/glitch" {{ page }} {{ flags }}
+
+check-feeds-container *flags:
+    bash deploy/check-feeds-container.sh {{ flags }}
