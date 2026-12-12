@@ -1,13 +1,12 @@
 use glitch_collect::binance::{SPOT_SYMBOL_PATTERN, USD_M_SYMBOLS, valid_spot_symbol};
-use glitch_collect::hyperliquid_history::MARKETS;
 use rusqlite::{OptionalExtension, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::{
     Queue, Result,
-    coverage::{Feed, FetcherName, Schedule, date, valid_id},
-    custom_candles::{Connector as _, RestSettings, WireFormat},
+    coverage::{Feed, FetcherName, date, valid_id},
+    custom_candles::RestSettings,
 };
 
 pub(crate) const PREFIX: &str = "user-";
@@ -16,23 +15,17 @@ pub(crate) const BINANCE: &str = "binance_klines";
 const BINANCE_MARK: &str = "binance_usd_m_mark_price_klines";
 const BINANCE_FUNDING: &str = "binance_usd_m_funding";
 const BINANCE_USD_M: &str = "binance_usd_m_klines";
-pub(crate) const UNISWAP: &str = "uniswap_v3";
-const HYPERLIQUID: &str = "hyperliquid_candles";
-const HL_FUNDING: &str = "hyperliquid_funding";
 const REST: &str = "rest_candles";
-const PAIR_PATTERN: &str = r"^[A-Z0-9]{1,16}[\-\/][A-Z0-9]{1,16}$";
-const POOL_PATTERN: &str = "^0x[0-9a-f]{40}$";
+const REST_INTERVALS: &[i64] = &[60, 1440];
+const REST_EARLIEST: &str = "2009-01-03";
 const BINANCE_TERMS: &str = "binance-vision-v1";
 const BINANCE_INTERVALS: &[i64] = &[1, 5, 15, 60, 240, 1440];
 const CAPACITY: usize = 16;
-const AUTH_REF_PATTERN: &str = r"^GLITCH_[A-Z][A-Z0-9_]{0,56}$";
 
 struct Connector {
     kind: &'static str,
     label: &'static str,
     endpoint: &'static str,
-    mock_only: bool,
-    custom: Option<(&'static str, WireFormat)>,
     fetcher: FetcherName,
     instrument: Instrument,
     intervals: &'static [i64],
@@ -43,8 +36,6 @@ struct Connector {
 enum Instrument {
     Listed(&'static [&'static str]),
     BinanceSpot,
-    Pool,
-    Pair,
 }
 
 impl Instrument {
@@ -52,20 +43,6 @@ impl Instrument {
         match self {
             Self::Listed(symbols) => symbols.contains(&symbol),
             Self::BinanceSpot => valid_spot_symbol(symbol),
-            Self::Pair => symbol.split_once(['-', '/']).is_some_and(|(base, quote)| {
-                [base, quote].into_iter().all(|asset| {
-                    (1..=16).contains(&asset.len())
-                        && asset
-                            .bytes()
-                            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
-                })
-            }),
-            Self::Pool => symbol.strip_prefix("0x").is_some_and(|hex| {
-                hex.len() == 40
-                    && hex
-                        .bytes()
-                        .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
-            }),
         }
     }
 
@@ -74,12 +51,6 @@ impl Instrument {
             Self::Listed(symbols) => json!({"type": "string", "enum": symbols}),
             Self::BinanceSpot => {
                 json!({"type": "string", "pattern": SPOT_SYMBOL_PATTERN, "placeholder": "ETHUSDT"})
-            }
-            Self::Pair => {
-                json!({"type": "string", "pattern": PAIR_PATTERN, "placeholder": "BTC-USD"})
-            }
-            Self::Pool => {
-                json!({"type": "string", "pattern": POOL_PATTERN, "title": "Pool address", "placeholder": "0x…"})
             }
         }
     }
@@ -91,8 +62,6 @@ const CONNECTORS: &[Connector] = &[
         fetcher: FetcherName::CoinbaseCandles,
         label: "Coinbase Exchange",
         endpoint: "https://api.exchange.coinbase.com",
-        mock_only: false,
-        custom: None,
         instrument: Instrument::Listed(&["BTC-USD", "ETH-USD"]),
         intervals: &[1, 60],
         earliest: "2020-01-01",
@@ -103,80 +72,26 @@ const CONNECTORS: &[Connector] = &[
         fetcher: FetcherName::BinanceKlines,
         label: "Binance Spot",
         endpoint: "https://data.binance.vision",
-        mock_only: false,
-        custom: None,
         instrument: Instrument::BinanceSpot,
         intervals: BINANCE_INTERVALS,
         earliest: "2017-08-18",
         terms: Some(BINANCE_TERMS),
     },
     Connector {
-        kind: UNISWAP,
-        fetcher: FetcherName::UniswapV3,
-        label: "Uniswap v3",
-        endpoint: "",
-        mock_only: true,
-        custom: Some(("Subgraph HTTPS endpoint", WireFormat::Uniswap)),
-        instrument: Instrument::Pool,
-        intervals: &[1440],
-        earliest: "2021-05-05",
-        terms: None,
-    },
-    Connector {
-        kind: REST,
-        fetcher: FetcherName::RestCandles,
-        label: "Generic REST candles",
-        endpoint: "",
-        mock_only: true,
-        custom: Some(("REST HTTPS endpoint", WireFormat::Rest)),
-        instrument: Instrument::Pair,
-        intervals: &[60, 1440],
-        earliest: "2009-01-03",
-        terms: None,
-    },
-    Connector {
         kind: BINANCE_USD_M,
         fetcher: FetcherName::BinanceUsdMKlines,
         label: "Binance USD-M trade candles",
         endpoint: "https://data.binance.vision",
-        mock_only: false,
-        custom: None,
         instrument: Instrument::Listed(USD_M_SYMBOLS),
         intervals: BINANCE_INTERVALS,
         earliest: "2019-09-08",
         terms: Some(BINANCE_TERMS),
     },
     Connector {
-        kind: HYPERLIQUID,
-        fetcher: FetcherName::MockHyperliquid,
-        label: "Hyperliquid perpetual candles",
-        endpoint: "https://api.hyperliquid.xyz/info",
-        mock_only: true,
-        custom: None,
-        instrument: Instrument::Listed(MARKETS),
-        intervals: &[1, 5, 15, 60, 240, 1440],
-        earliest: "2023-01-01",
-        terms: None,
-    },
-    Connector {
-        kind: HL_FUNDING,
-        fetcher: FetcherName::MockHyperliquidFunding,
-        label: "Hyperliquid perpetual funding",
-        endpoint: "https://api.hyperliquid.xyz/info",
-        mock_only: true,
-        custom: None,
-        instrument: Instrument::Listed(MARKETS),
-        intervals: &[60],
-        earliest: "2023-01-01",
-        terms: None,
-    },
-    Connector {
         kind: BINANCE_MARK,
         fetcher: FetcherName::BinanceUsdMMarkPriceKlines,
         label: "Binance USD-M mark-price candles",
         endpoint: "https://data.binance.vision",
-        mock_only: false,
-        custom: None,
         instrument: Instrument::Listed(USD_M_SYMBOLS),
         intervals: BINANCE_INTERVALS,
         earliest: "2019-09-08",
@@ -187,8 +102,6 @@ const CONNECTORS: &[Connector] = &[
         fetcher: FetcherName::BinanceUsdMFunding,
         label: "Binance USD-M funding (monthly archive)",
         endpoint: "https://data.binance.vision",
-        mock_only: false,
-        custom: None,
         instrument: Instrument::Listed(USD_M_SYMBOLS),
         intervals: &[60],
         earliest: "2019-10-01",
@@ -208,8 +121,6 @@ pub(crate) struct Create {
     endpoint: Option<String>,
     auth_ref: Option<String>,
     rest_settings: Option<RestSettings>,
-    #[serde(default)]
-    keep_fresh: bool,
 }
 
 #[derive(Deserialize)]
@@ -235,41 +146,50 @@ impl CreateRequest {
 }
 
 impl Create {
-    pub fn valid(&self, mock: bool) -> bool {
-        CONNECTORS.iter().any(|connector| {
-            self.connector == connector.kind
-                && (mock || !connector.mock_only)
-                && if connector.custom.is_some() {
-                    self.endpoint.as_deref().is_some_and(valid_endpoint)
-                        && self.auth_ref.as_deref().is_none_or(valid_auth_ref)
-                } else {
-                    self.endpoint.is_none() && self.auth_ref.is_none()
-                }
-                && self.rest_settings.as_ref().is_none_or(|settings| {
-                    connector.kind == REST
-                        && self
-                            .endpoint
-                            .as_deref()
-                            .is_some_and(|endpoint| settings.valid(endpoint))
-                })
-                && self.id.starts_with(PREFIX)
-                && self.id.len() > PREFIX.len()
-                && valid_id(&self.id)
-                && connector.instrument.accepts(&self.instrument)
-                && connector.intervals.contains(&self.interval_minutes)
-                && self.start.as_str() >= connector.earliest
-                && date(&self.start).is_ok()
-                && self.terms_acceptance.as_deref() == connector.terms
-                && (!self.keep_fresh || (mock && connector.kind == HYPERLIQUID))
-                && (connector.kind != BINANCE_FUNDING || self.start.ends_with("-01"))
-        })
+    pub fn valid(&self) -> bool {
+        self.endpoint.is_none()
+            && self.auth_ref.is_none()
+            && self.rest_settings.is_none()
+            && self.identified()
+            && CONNECTORS.iter().any(|connector| {
+                self.connector == connector.kind
+                    && connector.instrument.accepts(&self.instrument)
+                    && connector.intervals.contains(&self.interval_minutes)
+                    && self.start.as_str() >= connector.earliest
+                    && self.terms_acceptance.as_deref() == connector.terms
+                    && (connector.kind != BINANCE_FUNDING || self.start.ends_with("-01"))
+            })
+    }
+
+    fn valid_rest(&self) -> bool {
+        self.connector == REST
+            && self.identified()
+            && self.endpoint.as_deref().is_some_and(|endpoint| {
+                valid_endpoint(endpoint)
+                    && self
+                        .rest_settings
+                        .as_ref()
+                        .is_none_or(|settings| settings.valid(endpoint))
+            })
+            && self.auth_ref.as_deref().is_none_or(valid_auth_ref)
+            && valid_pair(&self.instrument)
+            && REST_INTERVALS.contains(&self.interval_minutes)
+            && self.start.as_str() >= REST_EARLIEST
+            && self.terms_acceptance.is_none()
+    }
+
+    fn identified(&self) -> bool {
+        self.id.starts_with(PREFIX)
+            && self.id.len() > PREFIX.len()
+            && valid_id(&self.id)
+            && date(&self.start).is_ok()
     }
 
     pub fn rest_sample(
         &self,
         fetch: impl FnOnce(&url::Url, Option<&str>) -> Result<Vec<u8>>,
     ) -> Result<Value> {
-        if self.connector != REST || !self.valid(true) {
+        if !self.valid_rest() {
             return Err("expected valid REST connector parameters".into());
         }
         let endpoint = self.endpoint.as_deref().ok_or("missing REST endpoint")?;
@@ -288,7 +208,7 @@ impl Create {
         candles: usize,
         fetch: impl FnMut(&url::Url) -> Result<Vec<u8>>,
     ) -> Result<Value> {
-        if self.connector != REST || !self.valid(true) {
+        if !self.valid_rest() {
             return Err("expected valid REST connector parameters".into());
         }
         if self.auth_ref.is_some() {
@@ -305,63 +225,20 @@ impl Create {
             fetch,
         )
     }
-
-    pub fn sample(&self) -> Result<Value> {
-        let start = date(&self.start)?;
-        let interval = u64::try_from(self.interval_minutes)? * 60;
-        let connector = CONNECTORS
-            .iter()
-            .find(|connector| connector.kind == self.connector)
-            .ok_or("unknown connector")?;
-        if let Some((_, format)) = connector.custom {
-            return format.sample(
-                self.endpoint.as_deref(),
-                self.rest_settings.as_ref(),
-                &self.instrument,
-                self.interval_minutes,
-                start,
-            );
-        }
-        match self.connector.as_str() {
-            HYPERLIQUID => {
-                crate::mock::hyperliquid_sample(&self.instrument, self.interval_minutes, start)
-            }
-            HL_FUNDING => crate::mock::hyperliquid_funding_sample(&self.instrument, start),
-            COINBASE => {
-                use glitch_collect::coinbase::{Backfill, normalize};
-                let product = self.instrument.parse()?;
-                let start = u64::try_from(start)? * 60;
-                let request = Backfill::new(product, interval, start, start + interval)?;
-                let page = request.mock_response((start + interval) * 1000 + 1000)?;
-                Ok(serde_json::to_value(normalize(
-                    product,
-                    request.window(),
-                    interval,
-                    page.received_ms,
-                    &page.bytes,
-                )?)?)
-            }
-            BINANCE | BINANCE_USD_M | BINANCE_MARK | BINANCE_FUNDING => {
-                let (feed, _) = crate::binance::declaration(
-                    connector.fetcher,
-                    &self.instrument,
-                    self.interval_minutes,
-                )?;
-                let period = if self.connector == BINANCE_FUNDING {
-                    self.start
-                        .strip_suffix("-01")
-                        .ok_or("expected a month start")?
-                } else {
-                    &self.start
-                };
-                Ok(glitch_collect::binance::Unit::new(feed, period)?.mock_sample()?)
-            }
-            _ => Err("unknown connector".into()),
-        }
-    }
 }
 
-pub(crate) fn valid_endpoint(value: &str) -> bool {
+fn valid_pair(symbol: &str) -> bool {
+    symbol.split_once(['-', '/']).is_some_and(|(base, quote)| {
+        [base, quote].into_iter().all(|asset| {
+            (1..=16).contains(&asset.len())
+                && asset
+                    .bytes()
+                    .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
+        })
+    })
+}
+
+fn valid_endpoint(value: &str) -> bool {
     let Some(address) = value.strip_prefix("https://") else {
         return false;
     };
@@ -401,7 +278,7 @@ pub(crate) fn valid_endpoint(value: &str) -> bool {
         })
 }
 
-pub(crate) fn valid_auth_ref(value: &str) -> bool {
+fn valid_auth_ref(value: &str) -> bool {
     let Some(name) = value.strip_prefix("GLITCH_") else {
         return false;
     };
@@ -414,14 +291,11 @@ pub(crate) fn valid_auth_ref(value: &str) -> bool {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Edit {
-    pub enabled: Option<bool>,
-    pub endpoint: Option<String>,
-    pub auth_ref: Option<String>,
-    pub rest_settings: Option<RestSettings>,
+    pub enabled: bool,
 }
 
-pub(crate) fn connectors(mock: bool) -> Value {
-    let connectors: Vec<_> = CONNECTORS.iter().filter(|connector| mock || !connector.mock_only).map(|connector| {
+pub(crate) fn connectors() -> Value {
+    let connectors: Vec<_> = CONNECTORS.iter().map(|connector| {
         let terms_notice = connector.terms.map(|version| json!({
             "version": version,
             "text": "Binance Vision data is for specified noncommercial uses. Review the dataset license and Binance Terms of Use before collecting data.",
@@ -435,17 +309,6 @@ pub(crate) fn connectors(mock: bool) -> Value {
             ("interval_minutes".into(), json!({"type": "integer", "enum": connector.intervals})),
             ("start".into(), json!({"type": "string", "format": "date", "minimum_date": connector.earliest})),
         ]);
-        if let Some((title, _)) = connector.custom {
-            required.push("endpoint");
-            drop(properties.insert("endpoint".into(), json!({"type": "string", "format": "uri", "title": title, "maxLength": 2048})));
-            drop(properties.insert("auth_ref".into(), json!({"type": "string", "pattern": AUTH_REF_PATTERN})));
-        }
-        if connector.kind == REST {
-            drop(properties.insert("rest_settings".into(), RestSettings::schema()));
-        }
-        if connector.kind == HYPERLIQUID {
-            drop(properties.insert("keep_fresh".into(), json!({"type": "boolean"})));
-        }
         if let Some(version) = connector.terms {
             required.push("terms_acceptance");
             drop(properties.insert("terms_acceptance".into(), json!({"const": version})));
@@ -490,6 +353,20 @@ pub(crate) fn migrate(db: &mut rusqlite::Connection) -> Result<()> {
             );",
         )?;
         tx.pragma_update(None, "user_version", 9)?;
+    }
+    let removed = tx
+        .prepare("SELECT DISTINCT connector FROM user_feeds")?
+        .query_map([], |row| row.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?
+        .into_iter()
+        .filter(|kind| !CONNECTORS.iter().any(|connector| connector.kind == kind))
+        .collect::<Vec<_>>();
+    if !removed.is_empty() {
+        return Err(format!(
+            "jobs database holds user feeds for removed connectors ({}); use a fresh database",
+            removed.join(", ")
+        )
+        .into());
     }
     tx.commit()?;
     Ok(())
@@ -580,8 +457,7 @@ impl Queue {
     pub fn user_series(&self, archive: bool) -> Result<Vec<UserFeed>> {
         let db = self.db()?;
         let mut query = db.prepare(
-            "SELECT id, instrument, interval_minutes, start, enabled, connector, endpoint,
-             (SELECT settings FROM rest_candle_settings WHERE feed=user_feeds.id), keep_fresh, auth_ref
+            "SELECT id, instrument, interval_minutes, start, enabled, connector
              FROM user_feeds WHERE deleted=0 OR (?1 AND EXISTS (
                  SELECT 1 FROM feed_jobs WHERE feed=user_feeds.id
              )) ORDER BY id",
@@ -592,35 +468,13 @@ impl Queue {
                 .iter()
                 .find(|connector| connector.kind == kind)
                 .ok_or(rusqlite::Error::InvalidQuery)?;
-            let mut feed = Feed::managed(
+            let feed = Feed::managed(
                 row.get(0)?,
                 row.get(1)?,
                 row.get(2)?,
                 row.get(3)?,
                 connector.fetcher,
-                row.get(6)?,
             );
-            let auth_ref: Option<String> = row.get(9)?;
-            feed.auth_ref =
-                auth_ref.filter(|value| feed.endpoint.is_some() && valid_auth_ref(value));
-            feed.rest_settings = row
-                .get::<_, Option<String>>(7)?
-                .map(|settings| {
-                    serde_json::from_str(&settings).map_err(|error| {
-                        rusqlite::Error::FromSqlConversionFailure(
-                            7,
-                            rusqlite::types::Type::Text,
-                            Box::new(error),
-                        )
-                    })
-                })
-                .transpose()?;
-            if row.get(8)? {
-                feed.keep_fresh = Some(Schedule {
-                    interval_minutes: feed.interval_minutes,
-                    poll_offset_ms: crate::mock::POLL_OFFSET_MS,
-                });
-            }
             Ok(UserFeed {
                 feed,
                 enabled: row.get(4)?,
@@ -629,10 +483,8 @@ impl Queue {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    pub fn create_user_feeds(&self, inputs: &[Create], mock: bool) -> Result<Option<Mutation>> {
-        if inputs.is_empty()
-            || inputs.len() > CAPACITY
-            || inputs.iter().any(|input| !input.valid(mock))
+    pub fn create_user_feeds(&self, inputs: &[Create]) -> Result<Option<Mutation>> {
+        if inputs.is_empty() || inputs.len() > CAPACITY || inputs.iter().any(|input| !input.valid())
         {
             return Ok(None);
         }
@@ -649,8 +501,8 @@ impl Queue {
         }
         {
             let mut insert = tx.prepare(
-                "INSERT INTO user_feeds (id, connector, instrument, interval_minutes, start, terms_acceptance, endpoint, keep_fresh, auth_ref)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) ON CONFLICT(id) DO NOTHING",
+                "INSERT INTO user_feeds (id, connector, instrument, interval_minutes, start, terms_acceptance)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT(id) DO NOTHING",
             )?;
             for input in inputs {
                 let inserted = insert.execute(params![
@@ -660,53 +512,14 @@ impl Queue {
                     input.interval_minutes,
                     input.start,
                     input.terms_acceptance,
-                    input.endpoint,
-                    input.keep_fresh,
-                    input.auth_ref,
                 ])?;
                 if inserted == 0 {
                     return Ok(Some(Mutation::Conflict));
-                }
-                if let Some(settings) = &input.rest_settings {
-                    tx.execute(
-                        "INSERT INTO rest_candle_settings (feed, settings) VALUES (?1, ?2)",
-                        params![input.id, serde_json::to_string(settings)?],
-                    )?;
                 }
             }
         }
         tx.commit()?;
         Ok(Some(Mutation::Applied))
-    }
-
-    pub fn edit_mock_source(
-        &self,
-        id: &str,
-        endpoint: &str,
-        auth_ref: Option<&str>,
-        rest_settings: Option<&RestSettings>,
-    ) -> Result<Mutation> {
-        let mut db = self.db()?;
-        let tx = db.transaction()?;
-        // Never change a source identity once sync might have produced evidence.
-        let changed = tx.execute(
-            "UPDATE user_feeds SET endpoint=?2, auth_ref=?3 WHERE id=?1 AND deleted=0 AND endpoint IS NOT NULL
-             AND (NOT ?4 OR connector=?5)
-             AND NOT EXISTS (SELECT 1 FROM feed_jobs WHERE feed=?1)",
-            params![id, endpoint, auth_ref, rest_settings.is_some(), REST],
-        )?;
-        if changed != 1 {
-            return Ok(Mutation::Conflict);
-        }
-        if let Some(settings) = rest_settings {
-            tx.execute(
-                "INSERT INTO rest_candle_settings (feed, settings) VALUES (?1, ?2)
-                 ON CONFLICT(feed) DO UPDATE SET settings=excluded.settings",
-                params![id, serde_json::to_string(settings)?],
-            )?;
-        }
-        tx.commit()?;
-        Ok(Mutation::Applied)
     }
 
     pub fn change_user_feed(&self, id: &str, enabled: Option<bool>) -> Result<Mutation> {

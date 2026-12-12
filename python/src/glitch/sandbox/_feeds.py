@@ -26,16 +26,10 @@ def _load(root: Path, archive: dict[str, Any], start: int, end: int) -> tuple[li
     if len(raw) > MAX_ARCHIVE_BYTES:
         raise SandboxError("Hourly archive exceeds the input size limit")
     dataset = json.loads(raw)
-    mock = archive["mock"]
-    if (mock and dataset.get("mock") is not True) or (not mock and "mock" in dataset):
-        raise SandboxError("Hourly archive mock marker does not match the selected mode")
-    network, source = (
-        ("mock", "glitch-feeds/mock-backtest-v1") if mock else ("mainnet", "https://api.hyperliquid.xyz/info")
-    )
     if (
         dataset["schema_version"] != 1
-        or dataset["network"] != network
-        or dataset["source"] != source
+        or dataset["network"] != "mainnet"
+        or dataset["source"] != "https://api.hyperliquid.xyz/info"
         or dataset["interval"] != "1h"
         or dataset["coin"] != archive["instrument"]
     ):
@@ -105,14 +99,7 @@ def _main(path: Path) -> None:
     try:
         job = json.loads(path.read_bytes())
         request = job["request"]
-        bars: list[Bar]
-        funding: list[Funding]
-        if job.get("mock_bars") is not None and job["archive"]["mock"] is True:
-            bars = [(t, open_, high, low, close) for t, open_, high, low, close in job["mock_bars"]]
-            # The dashboard's mock candle replay assumes zero funding.
-            funding = [(bar[0], "0") for bar in bars]
-        else:
-            bars, funding = _load(Path(job["root"]), job["archive"], request["start"], request["end"])
+        bars, funding = _load(Path(job["root"]), job["archive"], request["start"], request["end"])
         digest = sha256(json.dumps([bars, funding], separators=(",", ":")).encode("ascii")).hexdigest()
         payload = backtest(
             job["source"],

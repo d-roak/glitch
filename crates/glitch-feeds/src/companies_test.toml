@@ -1,5 +1,5 @@
 [[companies]]
-id = "mock-exchange"
+id = "example-exchange"
 class = "crypto"
 name = { value = "Example Crypto Exchange", source = "https://example.com/", checked = "2026-12-09" }
 type = { value = "exchange", source = "https://example.com/", checked = "2026-12-09" }

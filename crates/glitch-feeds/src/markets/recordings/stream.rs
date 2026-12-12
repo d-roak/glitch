@@ -28,7 +28,7 @@ use tokio_websockets::{
 };
 
 use super::{
-    ARCHIVE, GapReason, MAX_BATCH, Record, Sources, append,
+    GapReason, MAX_BATCH, Record, Sources, append,
     binance::Segment,
     bitget::{self, MAX_FRAME, Receipt, write_gap, write_line},
     coinbase, hyperliquid,
@@ -689,7 +689,7 @@ pub(crate) fn record(
             "Bitget recording requires an enabled instrument and duration of 1–300 seconds".into(),
         );
     }
-    let _archive = crate::mock::prepare(root, &root.join(ARCHIVE), false)?;
+    let _archive = crate::lock_archive_root(root)?;
     let capture = Capture::new(root, sources, "bitget", instrument)?;
     let (endpoint, max_frame) = (capture.endpoint.clone(), capture.max_frame);
     let runtime = tokio::runtime::Builder::new_current_thread()

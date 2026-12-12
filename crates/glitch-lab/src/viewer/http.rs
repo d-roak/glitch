@@ -154,15 +154,10 @@ impl Viewer {
         }
         if let Some(id) = report.strip_prefix("/calibration/") {
             if run_id(id) && self.api.contains_key(&format!("runs/{id}")) {
-                let badge = if self.mock {
-                    "<p><strong>Mock snapshot · synthetic fixtures</strong></p>"
-                } else {
-                    ""
-                };
                 return response.html(&super::standalone_report(
                     "Calibration",
                     &format!(
-                        r#"<p><a href="/strategies/lab/{id}">Run {id}</a></p>{badge}<p>Calibration report: not computed.</p>"#
+                        r#"<p><a href="/strategies/lab/{id}">Run {id}</a></p><p>Calibration report: not computed.</p>"#
                     ),
                 ));
             }
@@ -171,11 +166,6 @@ impl Viewer {
         if let Some(endpoint) = route.strip_prefix("/api/lab/") {
             return match self.api.get(endpoint) {
                 Some(body) => response.json("200 OK", "", body),
-                None if self.mock => response.json(
-                    "404 Not Found",
-                    "",
-                    r#"{"error":"Lab report unavailable","mock":true}"#,
-                ),
                 None => response.error("404 Not Found", "", "Lab report unavailable"),
             };
         }

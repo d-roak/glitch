@@ -6,7 +6,7 @@ pub(crate) use live::LiveNews;
 
 use quick_xml::{Reader, XmlVersion, events::Event};
 use serde::Serialize;
-use serde_json::json;
+use serde_json::{Value, json};
 use time::{
     OffsetDateTime,
     format_description::well_known::{Rfc2822, Rfc3339},
@@ -102,7 +102,7 @@ fn https(value: &str) -> Option<Url> {
 }
 
 impl Entry {
-    fn article(self, source: &str, relative_to: Option<i64>) -> Option<Article> {
+    fn article(self, source: &str) -> Option<Article> {
         let title = plain(&self.title, 240);
         let excerpt = plain(&self.excerpt, 280);
         let mut link = https(&self.link)?;
@@ -143,7 +143,7 @@ impl Entry {
             link: link.into(),
             canonical_link: canonical_link.into(),
             source: source.into(),
-            published: relative_to.map_or(published, |now| now + published),
+            published,
             author: plain(&self.author, 120),
             assets,
             companies: tags(&text, COMPANIES),
@@ -151,11 +151,7 @@ impl Entry {
     }
 }
 
-fn parse(
-    bytes: &[u8],
-    source: &str,
-    relative_to: Option<i64>,
-) -> Result<Vec<Article>, &'static str> {
+fn parse(bytes: &[u8], source: &str) -> Result<Vec<Article>, &'static str> {
     let mut reader = Reader::from_reader(bytes);
     let mut stack = Vec::new();
     let mut entry = None;
@@ -188,9 +184,7 @@ fn parse(
                 if matches!(
                     (stack.pop().as_deref(), stack.len()),
                     (Some(b"item"), 2) | (Some(b"entry"), 1)
-                ) && let Some(item) = entry
-                    .take()
-                    .and_then(|item| item.article(source, relative_to))
+                ) && let Some(item) = entry.take().and_then(|item| item.article(source))
                 {
                     articles.push(item);
                 }
@@ -276,45 +270,21 @@ fn read_link(
     Ok(())
 }
 
-pub(crate) fn route(
-    mock: bool,
-    live: Option<&LiveNews>,
+pub(crate) fn route(live: Option<&LiveNews>, path: &str, query: &str, now: i64) -> Response {
+    let (items, sources) = live.map(|live| live.snapshot(now)).unwrap_or_default();
+    respond(items, &sources, path, query, now)
+}
+
+fn respond(
+    mut items: Vec<Article>,
+    sources: &[Value],
     path: &str,
     query: &str,
     now: i64,
 ) -> Response {
-    let mut items = Vec::new();
-    let mut sources = Vec::new();
-    if mock {
-        // Fixture dates are offsets from today's UTC midnight.
-        let midnight = now.div_euclid(86_400_000) * 86_400_000;
-        for (id, name, bytes) in [
-            (
-                "mock-wire",
-                "Example Crypto Wire",
-                include_bytes!("news/rss.xml").as_slice(),
-            ),
-            (
-                "mock-protocol",
-                "Example Protocol Blog",
-                include_bytes!("news/atom.xml").as_slice(),
-            ),
-        ] {
-            match parse(bytes, id, Some(midnight)) {
-                Ok(parsed) => {
-                    items.extend(parsed);
-                    sources.push(json!({"id": id, "name": name, "status": "ok", "last_fetch": now, "error": null}));
-                }
-                Err(message) => return error(500, message),
-            }
-        }
-    }
-    if let Some(live) = live {
-        (items, sources) = live.snapshot(now);
-    }
     if path == "/api/news/sources" {
         return if query.is_empty() {
-            (200, json!({"sources": sources, "mock": mock}))
+            (200, json!({"sources": sources}))
         } else {
             error(400, "unexpected source query")
         };
@@ -376,7 +346,7 @@ pub(crate) fn route(
     (
         200,
         json!({"items":items, "sources": sources, "assets": ASSETS.iter().map(|(id, _)| id).collect::<Vec<_>>(),
-        "companies": COMPANIES.iter().map(|(id, _)| id).collect::<Vec<_>>(), "next_before": next_before, "as_of": now, "mock": mock}),
+        "companies": COMPANIES.iter().map(|(id, _)| id).collect::<Vec<_>>(), "next_before": next_before, "as_of": now}),
     )
 }
 

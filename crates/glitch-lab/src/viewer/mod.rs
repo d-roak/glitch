@@ -30,7 +30,7 @@ pub use funnel::funnel_html;
 pub use http::parse_bind;
 pub use maker::maker_competition_html;
 
-pub const SERVE_USAGE: &str = "glitch-lab serve REGISTRY_OR_MOCK_DIRECTORY [--bind IP:PORT] [--code-sha256 HASH] [--comparison INPUT] [--series-archive INPUT] [--maker-competition INPUT] [--web-dir DIR] [--proxy-host DNS --proxy-token-file FILE]";
+pub const SERVE_USAGE: &str = "glitch-lab serve REGISTRY [--bind IP:PORT] [--code-sha256 HASH] [--comparison INPUT] [--series-archive INPUT] [--maker-competition INPUT] [--web-dir DIR] [--proxy-host DNS --proxy-token-file FILE]";
 
 pub fn serve_command(
     args: &[String],
@@ -86,21 +86,13 @@ pub fn serve_command(
         _ => return Err(ViewerError::Usage),
     };
     let path = Path::new(registry);
-    let mut viewer = if path.is_dir() {
-        if comparison.is_some() || archive.is_some() || competition.is_some() {
-            return Err(ViewerError::Usage);
-        }
-        Viewer::open_mock(path, code)?
-    } else {
-        Viewer::open_with_archive(
-            path,
-            code,
-            comparison.map(Path::new),
-            archive.map(Path::new),
-            competition.map(Path::new),
-            false,
-        )?
-    };
+    let mut viewer = Viewer::open_with_archive(
+        path,
+        code,
+        comparison.map(Path::new),
+        archive.map(Path::new),
+        competition.map(Path::new),
+    )?;
     if let Some(web_dir) = web_dir {
         viewer.enable_web(Path::new(web_dir))?;
     }
@@ -136,7 +128,6 @@ pub enum ViewerError {
 pub struct Viewer {
     web: Option<WebBundle>,
     api: BTreeMap<String, String>,
-    mock: bool,
     coverage_html: String,
 }
 
@@ -148,28 +139,7 @@ impl Viewer {
         current_code_hash: Option<&str>,
         comparison_path: Option<&Path>,
     ) -> Result<Self, ViewerError> {
-        Self::open_with_archive(path, current_code_hash, comparison_path, None, None, false)
-    }
-
-    fn open_mock(root: &Path, current_code_hash: Option<&str>) -> Result<Self, ViewerError> {
-        use crate::{mock_evidence, mock_reports, seed_mock};
-
-        seed_mock::require_marker(root)?;
-        let mock_hash = mock_evidence::evaluator_hash();
-        let mut viewer = Self::open_with_archive(
-            &root.join(seed_mock::REGISTRY),
-            current_code_hash.or(Some(mock_hash.as_str())),
-            Some(&root.join(mock_reports::COMPARISON)),
-            Some(&root.join(mock_reports::SERIES_ARCHIVE)),
-            Some(&root.join(mock_reports::MAKER_COMPETITION)),
-            true,
-        )?;
-        for body in viewer.api.values_mut() {
-            let mut data: serde_json::Map<String, serde_json::Value> = serde_json::from_str(body)?;
-            data.insert("mock".into(), json!(true));
-            *body = serde_json::to_string(&data)?;
-        }
-        Ok(viewer)
+        Self::open_with_archive(path, current_code_hash, comparison_path, None, None)
     }
 
     fn open_with_archive(
@@ -178,15 +148,9 @@ impl Viewer {
         comparison_path: Option<&Path>,
         archive_path: Option<&Path>,
         competition_path: Option<&Path>,
-        mock: bool,
     ) -> Result<Self, ViewerError> {
         if let Some(hash) = current_code_hash {
             validate_evaluator_digest(hash)?;
-        }
-        if !mock && crate::seed_mock::is_marked_registry(path)? {
-            return Err(
-                io::Error::other("serve the mock directory instead of its registry file").into(),
-            );
         }
         let registry = Registry::open_ro(path)?;
         let events = registry.records(Table::RunEvents)?;
@@ -208,13 +172,7 @@ impl Viewer {
                         .get("identity")
                         .and_then(serde_json::Value::as_str)
                         .and_then(|id| dashboard_outcomes.get(id));
-                    let evidence = unverified(
-                        false,
-                        payload
-                            .pointer("/provenance/mock")
-                            .and_then(serde_json::Value::as_bool)
-                            .unwrap_or(false),
-                    );
+                    let evidence = unverified(false);
                     let summary = RunSummary {
                         id: id.to_string(),
                         study: Some("Dashboard backtest".into()),
@@ -257,7 +215,7 @@ impl Viewer {
                     && let Some(study) = payload.get("study_id").and_then(serde_json::Value::as_str)
                 {
                     let id = row.id;
-                    let evidence = unverified(true, false);
+                    let evidence = unverified(true);
                     let summary = RunSummary {
                         id: id.to_string(),
                         study: Some(study.to_owned()),
@@ -297,7 +255,7 @@ impl Viewer {
             let evidence = if archives.peek().is_some() {
                 archive_unverified(stale, archives.any(ArchiveMetadata::pre_twap))
             } else {
-                unverified(stale, mock)
+                unverified(stale)
             };
             let id = row.id;
             let summary = RunSummary {
@@ -404,8 +362,7 @@ impl Viewer {
         Ok(Self {
             web: None,
             api,
-            mock,
-            coverage_html: coverage::page(datasets.values(), mock)?,
+            coverage_html: coverage::page(datasets.values())?,
         })
     }
 

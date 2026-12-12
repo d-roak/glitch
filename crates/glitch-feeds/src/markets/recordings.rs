@@ -118,12 +118,12 @@ impl Sources {
             .is_some_and(|source| source.instruments.iter().any(|symbol| symbol == instrument))
     }
 
-    pub(crate) fn health(&self, mock: bool) -> Value {
+    pub(crate) fn health(&self) -> Value {
         self.venues
             .iter()
             .map(|(venue, source)| {
                 let streams = self.streams.snapshot(venue);
-                let summary = stream::summarize(source.real && !mock, &streams);
+                let summary = stream::summarize(source.real, &streams);
                 json!({
                     "venue": venue, "real": source.real,
                     "instruments": source.instruments,
@@ -326,7 +326,7 @@ pub(crate) fn append(
         return Err("invalid recording batch size".into());
     }
     let archive = root.join(ARCHIVE);
-    let _archive_guard = crate::mock::prepare(root, &archive, false)?;
+    let _archive_guard = crate::lock_archive_root(root)?;
     let mut connection = Connection::open_with_flags(
         archive,
         OpenFlags::default() | OpenFlags::SQLITE_OPEN_NOFOLLOW,
@@ -604,23 +604,14 @@ mod tests {
         }
         fs::write(&config, defaults.replacen("real = false", "real = true", 1)).unwrap();
         let enabled = Sources::load(Some(&config)).unwrap();
-        let health = enabled.health(false);
+        let health = enabled.health();
         let rows = health.as_array().unwrap();
         let venue = rows
             .iter()
             .find(|row| row["venue"] == "hyperliquid")
             .unwrap();
-        // Enabled outside mock mode but no stream has reported yet.
         assert_eq!(venue["state"], "connecting");
         assert_eq!(venue["blocked_reason"], json!(null));
-        assert!(
-            enabled
-                .health(true)
-                .as_array()
-                .unwrap()
-                .iter()
-                .all(|row| row["state"] == "disabled")
-        );
 
         let sources = Sources::load(None).unwrap();
         let crossed = json!({
@@ -673,7 +664,7 @@ mod tests {
         )
         .unwrap();
         let sources = Sources::load(Some(&config)).unwrap();
-        let health = sources.health(false);
+        let health = sources.health();
         let binance = health
             .as_array()
             .unwrap()

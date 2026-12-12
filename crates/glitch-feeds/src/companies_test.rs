@@ -1,4 +1,12 @@
+#![allow(clippy::unwrap_used)]
+
 use super::*;
+
+const FIXTURE: &str = include_str!("companies_test.toml");
+
+fn fixture() -> Registry {
+    Registry::parse(FIXTURE).unwrap()
+}
 
 #[test]
 fn curated_registry_has_unique_sourced_crypto_profiles() -> crate::Result<()> {
@@ -9,12 +17,12 @@ fn curated_registry_has_unique_sourced_crypto_profiles() -> crate::Result<()> {
         FIXTURE.replace("https://example.com/", "javascript:alert(1)"),
         FIXTURE.replace("source = \"https://example.com/\", ", ""),
         FIXTURE.replace("class = \"crypto\"", "class = \"rwa\""),
-        FIXTURE.replace("Example Venue", "MOCK-EXCHANGE"),
+        FIXTURE.replace("Example Venue", "EXAMPLE-EXCHANGE"),
         FIXTURE.replace("BTC-USD", "GOLD-USD"),
         format!("{FIXTURE}\n{FIXTURE}"),
         format!(
             "{FIXTURE}\n{}",
-            FIXTURE.replace("mock-exchange", "second-company")
+            FIXTURE.replace("example-exchange", "second-company")
         ),
     ] {
         assert!(Registry::parse(&invalid).is_err(), "{invalid}");
@@ -32,8 +40,10 @@ fn queries_filter_and_details_expose_news() {
         ("q=x&q=y", 400, 0),
         ("asset=rwa", 400, 0),
     ];
+    let registry = fixture();
+    let registry = Some(&registry);
     for (query, expected, count) in requests {
-        let (status, payload) = route(true, "/api/companies", query, |_| unreachable!());
+        let (status, payload) = respond(registry, "/api/companies", query, |_| unreachable!());
         assert_eq!(status, expected, "{query}");
         assert_eq!(
             payload
@@ -43,35 +53,34 @@ fn queries_filter_and_details_expose_news() {
             count
         );
     }
-    let (status, details) = route(true, "/api/companies/mock-exchange", "", |id| {
-        assert_eq!(id, "mock-exchange");
-        json!([{"title": "Mock headline"}])
+    let (status, details) = respond(registry, "/api/companies/example-exchange", "", |id| {
+        assert_eq!(id, "example-exchange");
+        json!([{"title": "Example headline"}])
     });
     assert_eq!(status, 200);
-    assert_eq!(details.get("mock"), Some(&json!(true)));
     assert_eq!(
         details.pointer("/company/related_markets/0/value/venue"),
         Some(&json!("coinbase"))
     );
     assert_eq!(
         details.pointer("/recent_news/0/title"),
-        Some(&json!("Mock headline"))
+        Some(&json!("Example headline"))
     );
     assert_eq!(
-        route(true, "/api/companies/unknown", "", |_| unreachable!()).0,
+        respond(registry, "/api/companies/unknown", "", |_| unreachable!()).0,
         404
     );
     assert_eq!(
-        route(
-            true,
-            "/api/companies/mock-exchange",
+        respond(
+            registry,
+            "/api/companies/example-exchange",
             "q=x",
             |_| unreachable!()
         )
         .0,
         400
     );
-    let (status, disabled) = list(None, "", false);
+    let (status, disabled) = list(None, "");
     assert_eq!(status, 200);
     assert_eq!(disabled.get("enabled"), Some(&json!(false)));
 }

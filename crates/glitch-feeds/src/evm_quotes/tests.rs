@@ -1,27 +1,9 @@
 #![allow(clippy::indexing_slicing, clippy::unwrap_used)]
 
-use super::*;
-
-#[test]
-fn mock_ladders_share_block_and_preserve_reverts() {
-    let (code, body) = mock_quotes();
-    assert_eq!(code, 200);
-    assert_eq!(body["label"], "MOCK DATA");
-    let rows = body["samples"].as_array().unwrap();
-    assert_eq!(rows.len(), 12);
-    for row in rows {
-        assert_eq!(row["block"], "0x1500000");
-        assert_eq!(row["source_time_ms"], 1_735_689_600_000_u64);
-    }
-    assert_eq!(rows[0]["amount_in"], "100000000000000000");
-    assert_eq!(rows[0]["sample"]["quote"]["amount_out"], "0xed77040");
-    assert_eq!(rows[3]["token_in"], USDC);
-    assert_eq!(
-        rows[8]["sample"],
-        json!({"status": "unavailable", "reason": "reverted"})
-    );
-    assert_eq!(rows[11]["sample"], rows[8]["sample"]);
-}
+use super::{
+    fixture::{self, ETH, USDC},
+    *,
+};
 
 #[test]
 fn simulations_and_logs_use_the_same_block_hash() {
@@ -33,24 +15,24 @@ fn simulations_and_logs_use_the_same_block_hash() {
                     calls += 1;
                     assert_eq!(
                         request["params"][1],
-                        json!({"blockHash": swaps::MOCK_BLOCK_HASH, "requireCanonical": true})
+                        json!({"blockHash": fixture::BLOCK_HASH, "requireCanonical": true})
                     );
                 }
                 Some("eth_getLogs") => {
-                    assert_eq!(request["params"][0]["blockHash"], swaps::MOCK_BLOCK_HASH);
+                    assert_eq!(request["params"][0]["blockHash"], fixture::BLOCK_HASH);
                 }
                 _ => {}
             }
-            mock_rpc(request)
+            fixture::rpc(request)
         },
         1,
-        &MOCK_VENUES,
-        MOCK_DIRECTIONS,
+        &fixture::VENUES,
+        fixture::DIRECTIONS,
     )
     .unwrap();
     assert_eq!(calls, 12);
     let body = json!(batch);
-    assert_eq!(body["block_hash"], swaps::MOCK_BLOCK_HASH);
+    assert_eq!(body["block_hash"], fixture::BLOCK_HASH);
     assert_eq!(
         body["samples"][0]["sample"]["quote"]["estimated_base_fee_wei"],
         "1640000000000000"
@@ -64,15 +46,15 @@ fn missing_block_hash_stops_before_sampling() {
             &mut |request| {
                 assert_ne!(request["method"], "eth_call");
                 assert_ne!(request["method"], "eth_getLogs");
-                let mut reply = mock_rpc(request.clone())?;
+                let mut reply = fixture::rpc(request.clone())?;
                 if request["method"] == "eth_getBlockByNumber" {
                     reply["result"]["hash"] = Value::Null;
                 }
                 Ok(reply)
             },
             1,
-            &MOCK_VENUES,
-            MOCK_DIRECTIONS,
+            &fixture::VENUES,
+            fixture::DIRECTIONS,
         ),
         Err(Failure::InvalidResponse)
     ));
@@ -87,11 +69,11 @@ fn rate_limit_stops_transport_and_preserves_ladder() {
             if calls == 5 {
                 return Err(Failure::RateLimited);
             }
-            mock_rpc(request)
+            fixture::rpc(request)
         },
         1,
-        &MOCK_VENUES,
-        MOCK_DIRECTIONS,
+        &fixture::VENUES,
+        fixture::DIRECTIONS,
     )
     .unwrap();
     assert_eq!(calls, 5);
@@ -107,7 +89,7 @@ fn rate_limit_stops_transport_and_preserves_ladder() {
 #[test]
 fn rejects_mismatched_chain_and_malformed_wire_responses() {
     assert!(matches!(
-        sample(&mut mock_rpc, 2, &MOCK_VENUES, MOCK_DIRECTIONS),
+        sample(&mut fixture::rpc, 2, &fixture::VENUES, fixture::DIRECTIONS),
         Err(Failure::InvalidConfiguration)
     ));
     assert_eq!(
@@ -154,25 +136,6 @@ fn encodes_exact_input_tuple_in_abi_order() {
 }
 
 #[test]
-fn mock_swaps_are_block_pinned_and_separate_from_simulations() {
-    let (code, body) = mock_quotes();
-    assert_eq!(code, 200);
-    let observations = body["swap_logs"].as_array().unwrap();
-    let first = &observations[0];
-    assert_eq!(first["block"], body["block"]);
-    assert_eq!(first["block_hash"], swaps::MOCK_BLOCK_HASH);
-    assert_eq!(first["source_time_ms"], body["source_time_ms"]);
-    assert_eq!(first["venue"], "mock-pamm-a");
-    assert_eq!(first["status"], "observed");
-    assert_eq!(first["swaps"][0]["token_in"], USDC);
-    assert_eq!(first["swaps"][0]["amount_in"], "249000000");
-    assert_eq!(first["swaps"][0]["token_out"], ETH);
-    assert_eq!(first["swaps"][0]["amount_out"], "100000000000000000");
-    assert_eq!(first["swaps"][1]["token_in"], ETH);
-    assert_eq!(observations[1]["status"], "not_supported");
-}
-
-#[test]
 fn swap_batch_rejects_mismatched_and_duplicate_logs() {
     for field in [
         "address",
@@ -185,15 +148,15 @@ fn swap_batch_rejects_mismatched_and_duplicate_logs() {
     ] {
         let batch = sample(
             &mut |request| {
-                let mut reply = mock_rpc(request.clone())?;
+                let mut reply = fixture::rpc(request.clone())?;
                 if request["method"] == "eth_getLogs" {
                     reply["result"][0][field] = Value::Null;
                 }
                 Ok(reply)
             },
             1,
-            &MOCK_VENUES,
-            MOCK_DIRECTIONS,
+            &fixture::VENUES,
+            fixture::DIRECTIONS,
         )
         .unwrap();
         let body = json!(batch);
@@ -205,15 +168,15 @@ fn swap_batch_rejects_mismatched_and_duplicate_logs() {
     }
     let batch = sample(
         &mut |request| {
-            let mut reply = mock_rpc(request.clone())?;
+            let mut reply = fixture::rpc(request.clone())?;
             if request["method"] == "eth_getLogs" {
                 reply["result"][1] = reply["result"][0].clone();
             }
             Ok(reply)
         },
         1,
-        &MOCK_VENUES,
-        MOCK_DIRECTIONS,
+        &fixture::VENUES,
+        fixture::DIRECTIONS,
     )
     .unwrap();
     let body = json!(batch);
@@ -232,11 +195,11 @@ fn empty_logs_and_rate_limit_are_distinct() {
                         Ok(json!({"jsonrpc": "2.0", "id": 1, "result": []}))
                     };
                 }
-                mock_rpc(request)
+                fixture::rpc(request)
             },
             1,
-            &MOCK_VENUES,
-            MOCK_DIRECTIONS,
+            &fixture::VENUES,
+            fixture::DIRECTIONS,
         )
         .unwrap();
         let body = json!(batch);
@@ -254,7 +217,7 @@ fn swap_batch_handles_full_width_deltas_and_rejects_excess_logs() {
     for oversized in [false, true] {
         let result = sample(
             &mut |request| {
-                let mut reply = mock_rpc(request.clone())?;
+                let mut reply = fixture::rpc(request.clone())?;
                 if request["method"] == "eth_getLogs" {
                     let data = format!(
                         "0x7{}8{}{}",
@@ -270,8 +233,8 @@ fn swap_batch_handles_full_width_deltas_and_rejects_excess_logs() {
                 Ok(reply)
             },
             1,
-            &MOCK_VENUES,
-            MOCK_DIRECTIONS,
+            &fixture::VENUES,
+            fixture::DIRECTIONS,
         )
         .unwrap();
         let body = json!(result);

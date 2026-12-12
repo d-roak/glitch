@@ -1,76 +1,45 @@
-use serde_json::json;
-
 use super::*;
 
-#[test]
-fn rest_parser_checks_identity_order_alignment_and_candle_values() -> Result<()> {
-    let format = WireFormat::Rest;
-    let (start, end) = (0, 120);
-    let valid: Value = serde_json::from_slice(&format.payload("ETH/USD", 60, start, end)?)?;
-    assert_eq!(
-        format
-            .rows(&serde_json::to_vec(&valid)?, "ETH/USD", 60, start, end)?
-            .len(),
-        2
-    );
-    for (pointer, replacement) in [
-        ("/symbol", json!("BTC/USD")),
-        ("/interval_minutes", json!(1440)),
-        ("/candles/0/start_ms", json!(1)),
-        ("/candles/1/start_ms", json!(0)),
-        ("/candles/1/start_ms", json!(end * MINUTE_MS)),
-        ("/candles/0/high", json!("199")),
-        ("/candles/0/volume", json!("-1")),
-        ("/candles/0/close", json!(201)),
-    ] {
-        let mut invalid = valid.clone();
-        *invalid
-            .pointer_mut(pointer)
-            .ok_or("missing fixture field")? = replacement;
-        assert!(
-            format
-                .rows(&serde_json::to_vec(&invalid)?, "ETH/USD", 60, start, end)
-                .is_err(),
-            "accepted invalid {pointer}"
-        );
+const HOUR_MS: i64 = 3_600_000;
+
+fn candle(start_ms: i64, high: &str, close: &str, volume: &str) -> Candle {
+    Candle {
+        start_ms,
+        end_ms: 0,
+        open: "100".into(),
+        high: high.into(),
+        low: "99".into(),
+        close: close.into(),
+        volume: volume.into(),
     }
-    Ok(())
+}
+
+fn check(rows: Vec<Candle>) -> Result<Vec<Candle>> {
+    validate(rows, 0, 2 * HOUR_MS, HOUR_MS)
 }
 
 #[test]
-fn uniswap_pool_days_are_bound_to_the_requested_pool_and_window() -> Result<()> {
-    let pool = "0x0000000000000000000000000000000000001234";
-    let request = pool_request(pool, 1440, 2880);
+fn validation_checks_order_alignment_window_and_candle_values() -> Result<()> {
+    let rows = check(vec![
+        candle(0, "102", "101", "50"),
+        candle(HOUR_MS, "102", "101", "0"),
+    ])?;
     assert_eq!(
-        request.get("variables"),
-        Some(&json!({"pool": pool, "start": 86400, "end": 172800}))
+        rows.iter().map(|row| row.end_ms).collect::<Vec<_>>(),
+        [HOUR_MS, 2 * HOUR_MS]
     );
-    let fixture = br#"{"data":{"poolDayDatas":[{"date":86400,"pool":{"id":"0x0000000000000000000000000000000000001234"},"open":"1.01","high":"1.30","low":"1.00","close":"1.25","volumeUSD":"10.2501"}]}}"#;
-    let rows = WireFormat::Uniswap.rows(fixture, pool, DAY, 1440, 2880)?;
-    assert_eq!(
-        rows.first().and_then(|row| row.volume_usd.as_deref()),
-        Some("10.2501")
-    );
-    assert!(
-        WireFormat::Uniswap
-            .rows(fixture, "other", DAY, 1440, 2880)
-            .is_err()
-    );
-    assert!(
-        WireFormat::Uniswap
-            .rows(fixture, pool, DAY, 0, 1440)
-            .is_err()
-    );
-    assert!(
-        WireFormat::Uniswap
-            .rows(
-                br#"{"data":{"poolDayDatas":[]},"errors":[{"message":"indexing error"}]}"#,
-                pool,
-                DAY,
-                1440,
-                2880
-            )
-            .is_err()
-    );
+    for invalid in [
+        vec![candle(1, "102", "101", "50")],
+        vec![
+            candle(HOUR_MS, "102", "101", "50"),
+            candle(0, "102", "101", "50"),
+        ],
+        vec![candle(2 * HOUR_MS, "102", "101", "50")],
+        vec![candle(0, "99.5", "101", "50")],
+        vec![candle(0, "102", "101", "-1")],
+        vec![candle(0, "102", "103", "50")],
+    ] {
+        assert!(check(invalid).is_err());
+    }
     Ok(())
 }

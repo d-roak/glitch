@@ -8,7 +8,6 @@ mod evm_quotes;
 mod freshness;
 mod http;
 mod markets;
-mod mock;
 mod news;
 mod queue;
 mod research_notes;
@@ -40,7 +39,7 @@ use rusqlite::Connection;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
-const USAGE: &str = "usage: glitch-feeds recordings-import LIVE_SOURCES.toml ARCHIVE_ROOT VENUE INSTRUMENT [--hyperliquid-wire] < events.ndjson\n       glitch-feeds recordings-import-binance LIVE_SOURCES.toml ARCHIVE_ROOT INSTRUMENT < capture.ndjson\n       glitch-feeds recordings-import-coinbase LIVE_SOURCES.toml ARCHIVE_ROOT INSTRUMENT < frames.ndjson\n       glitch-feeds recordings-import-bitget LIVE_SOURCES.toml ARCHIVE_ROOT INSTRUMENT < frames.ndjson\n       glitch-feeds recordings-capture-bitget LIVE_SOURCES.toml ARCHIVE_ROOT INSTRUMENT SECONDS\n       glitch-feeds test-rest-endpoint (--public | --auth-env FILE) < feed.json\n       glitch-feeds collect-rest-window --public CANDLES < feed.json\n       glitch-feeds evm-rpc-check CONFIG.toml\n       glitch-feeds evm-pamm-sample RPC.toml LADDER.toml\n       glitch-feeds evm-amm-capture RPC.toml FIRST_BLOCK BLOCK_COUNT [--secondary]\n       glitch-feeds evm-amm-assemble BATCH.json [BATCH.json ...]\n       glitch-feeds serve REGISTRY ARCHIVE_ROOT JOBS.sqlite3 [BIND] [WORKERS] [MIN_FREE_BYTES] [--allowed-host HOST]... [--web-dir DIR] [--live-sources FILE] [--allow-wildcard --proxy-token-file FILE] [--research-registry FILE | --mock]";
+const USAGE: &str = "usage: glitch-feeds recordings-import LIVE_SOURCES.toml ARCHIVE_ROOT VENUE INSTRUMENT [--hyperliquid-wire] < events.ndjson\n       glitch-feeds recordings-import-binance LIVE_SOURCES.toml ARCHIVE_ROOT INSTRUMENT < capture.ndjson\n       glitch-feeds recordings-import-coinbase LIVE_SOURCES.toml ARCHIVE_ROOT INSTRUMENT < frames.ndjson\n       glitch-feeds recordings-import-bitget LIVE_SOURCES.toml ARCHIVE_ROOT INSTRUMENT < frames.ndjson\n       glitch-feeds recordings-capture-bitget LIVE_SOURCES.toml ARCHIVE_ROOT INSTRUMENT SECONDS\n       glitch-feeds test-rest-endpoint (--public | --auth-env FILE) < feed.json\n       glitch-feeds collect-rest-window --public CANDLES < feed.json\n       glitch-feeds evm-rpc-check CONFIG.toml\n       glitch-feeds evm-pamm-sample RPC.toml LADDER.toml\n       glitch-feeds evm-amm-capture RPC.toml FIRST_BLOCK BLOCK_COUNT [--secondary]\n       glitch-feeds evm-amm-assemble BATCH.json [BATCH.json ...]\n       glitch-feeds serve REGISTRY ARCHIVE_ROOT JOBS.sqlite3 [BIND] [WORKERS] [MIN_FREE_BYTES] [--allowed-host HOST]... [--web-dir DIR] [--live-sources FILE] [--allow-wildcard --proxy-token-file FILE] [--research-registry FILE]";
 
 struct ServeOptions {
     bind: SocketAddr,
@@ -49,7 +48,6 @@ struct ServeOptions {
     allowed_hosts: Vec<String>,
     proxy_token: Option<String>,
     web_dir: Option<PathBuf>,
-    mock: bool,
     research_registry: Option<PathBuf>,
     live_sources: Option<PathBuf>,
 }
@@ -62,7 +60,6 @@ impl ServeOptions {
         let mut web_dir = None;
         let mut wildcard = false;
         let mut proxy_token_file = None;
-        let mut mock = false;
         let mut research_registry = None;
         let mut live_sources = None;
         while let Some(arg) = args.next() {
@@ -99,7 +96,6 @@ impl ServeOptions {
                         path.ok_or("missing --research-registry file")?,
                     ));
                 }
-                "--mock" if !mock => mock = true,
                 "--allow-wildcard" if !wildcard => wildcard = true,
                 _ if arg.starts_with('-') => return Err(USAGE.into()),
                 _ => positional.push(arg),
@@ -126,10 +122,7 @@ impl ServeOptions {
         };
         let workers = positional.next().unwrap_or("2").parse()?;
         let min_free_bytes = positional.next().unwrap_or("1073741824").parse()?;
-        if !(1..=16).contains(&workers)
-            || positional.next().is_some()
-            || (mock && (research_registry.is_some() || live_sources.is_some()))
-        {
+        if !(1..=16).contains(&workers) || positional.next().is_some() {
             return Err(USAGE.into());
         }
         Ok(Self {
@@ -139,7 +132,6 @@ impl ServeOptions {
             allowed_hosts,
             proxy_token,
             web_dir,
-            mock,
             research_registry,
             live_sources,
         })
@@ -300,8 +292,7 @@ fn main() -> Result<()> {
         Some("serve") => {}
         _ => return Err(USAGE.into()),
     }
-    let mut registry =
-        Registry::parse(&fs::read_to_string(args.next().ok_or("missing registry")?)?)?;
+    let registry = Registry::parse(&fs::read_to_string(args.next().ok_or("missing registry")?)?)?;
     let root = PathBuf::from(args.next().ok_or("missing archive root")?);
     let database = args.next().ok_or("missing jobs database")?;
     let options = ServeOptions::parse(args)?;
@@ -311,16 +302,11 @@ fn main() -> Result<()> {
         .as_deref()
         .map(glitch_web::WebBundle::load)
         .transpose()?;
-    if options.mock {
-        registry
-            .0
-            .values_mut()
-            .for_each(coverage::Feed::enable_mock);
-    } else if registry.0.values().any(coverage::Feed::is_coinbase) {
+    if registry.0.values().any(coverage::Feed::is_coinbase) {
         require_worker_priority()?;
     }
     fs::create_dir_all(&root)?;
-    let _archive_guard = mock::prepare(&root, Path::new(&database), options.mock)?;
+    let _archive_guard = lock_archive_root(&root)?;
     let listener = TcpListener::bind(options.bind)?;
     // One serve process per jobs database. The lock sits on a sidecar file because on macOS a
     // `flock` on the database inode blocks SQLite's own `fcntl` locks ("database is locked").
@@ -333,64 +319,25 @@ fn main() -> Result<()> {
         .truncate(false)
         .open(guard_path)?;
     guard.try_lock()?;
-    let evidence_path = options.research_registry.unwrap_or_else(|| {
-        Path::new(&database).with_file_name(if options.mock {
-            "mock-research.sqlite3"
-        } else {
-            "registry.sqlite3"
-        })
-    });
-    if !options.mock && mock::is_mock_path(&evidence_path) {
-        return Err("real feed workers cannot open mock research evidence".into());
-    }
+    let evidence_path = options
+        .research_registry
+        .unwrap_or_else(|| Path::new(&database).with_file_name("registry.sqlite3"));
     let queue = Queue::open(
         Connection::open(&database)?,
         Some(glitch_store::Registry::open_rw(&evidence_path)?),
     )?;
-    if options.mock {
-        let now = now_ms()?;
-        let current = Period::containing(now / freshness::MINUTE_MS)?;
-        let (month_start, _) = current.bounds();
-        let jobs = queue.list()?;
-        let periods = [current, Period::containing(month_start - 1)?];
-        // Early in a month, seed the previous month for a full warm-up window.
-        let count = if now / freshness::MINUTE_MS - month_start < 3 * coverage::DAY {
-            2
-        } else {
-            1
-        };
-        for period in periods.into_iter().take(count) {
-            let label = period.to_string();
-            for feed in registry.0.values().filter(|feed| feed.fetcher.is_some()) {
-                if jobs.iter().any(|job| {
-                    job.feed == feed.id
-                        && job.period == label
-                        && matches!(job.state.as_str(), "queued" | "running" | "done")
-                }) {
-                    continue;
-                }
-                let buckets = feed.expected_at(period, now)?.len();
-                if buckets > 0 {
-                    let _job = queue.enqueue_enabled(&feed.id, period, buckets)?;
-                }
-            }
-        }
-    }
-    companies::validate_configuration(options.mock)?;
-    let markets = markets::MarketData::from_env(options.mock, &root)?;
+    companies::validate_configuration()?;
+    let markets = markets::MarketData::from_env(&root)?;
     let api = Arc::new(Api {
         registry,
         root,
         queue,
         min_free_bytes: options.min_free_bytes,
         markets,
-        news: news::LiveNews::from_env(options.mock)?,
-        mock: options.mock,
+        news: news::LiveNews::from_env()?,
         live_sources: Some(live_sources),
     });
-    if !api.mock
-        && let Some(sources) = &api.live_sources
-    {
+    if let Some(sources) = &api.live_sources {
         recordings::stream::start(&api.root, sources)?;
     }
     for index in 0..options.workers {
@@ -452,6 +399,12 @@ fn main() -> Result<()> {
     )
 }
 
+pub(crate) fn lock_archive_root(root: &Path) -> Result<fs::File> {
+    let lock = fs::File::open(root)?;
+    lock.try_lock_shared()?;
+    Ok(lock)
+}
+
 fn require_worker_priority() -> Result<()> {
     let output = Command::new("ps")
         .args(["-o", "ni=", "-p", &std::process::id().to_string()])
@@ -483,17 +436,7 @@ fn disk_available(path: &Path, floor_bytes: u64) -> Result<bool> {
 
 impl Api {
     fn run_scheduled(&self, now: i64, disk_ok: impl Fn() -> Result<bool>) -> Result<()> {
-        let managed = if self.mock {
-            self.queue.user_feeds()?
-        } else {
-            Vec::new()
-        };
-        for feed in self.registry.0.values().chain(
-            managed
-                .iter()
-                .filter(|user| user.enabled)
-                .map(|user| &user.feed),
-        ) {
+        for feed in self.registry.0.values() {
             let Some(schedule) = feed.keep_fresh else {
                 continue;
             };
@@ -508,7 +451,6 @@ impl Api {
                 break;
             }
             if let Some(job) = self.queue.claim_scheduled(&feed.id, period, close, due)? {
-                // Scheduled workers use noop or the explicit offline transport.
                 self.run_job(
                     &job,
                     |_| Err(CollectError::InvalidCoinbaseRequest),
@@ -520,21 +462,6 @@ impl Api {
     }
 
     fn run_next(&self) -> Result<bool> {
-        if self.mock {
-            return self.run_next_checked(
-                |request| {
-                    request.mock_response(
-                        u64::try_from(now_ms().map_err(std::io::Error::other)?)
-                            .map_err(std::io::Error::other)?,
-                    )
-                },
-                |unit, directory, allow_rest| {
-                    unit.collect_mock(directory, allow_rest, u64::try_from(now_ms()?)?)?;
-                    Ok(unit.collected_windows(directory)?)
-                },
-                || Ok(()),
-            );
-        }
         let mut client = None;
         let mut budget = RequestBudget::new(coinbase::REQUEST_BUDGET)?;
         let mut scope = budget.scope();
@@ -604,9 +531,6 @@ impl Api {
                     || feed.expected_at(period, now).is_ok_and(|buckets| {
                         i64::try_from(buckets.len()).is_ok_and(|total| {
                             job.buckets_total == total
-                                || (self.mock
-                                    && feed.fetcher.is_some_and(FetcherName::is_mock_hyperliquid)
-                                    && job.buckets_total < total)
                                 || (feed.uses_daily_sync()
                                     && job.buckets_total < total
                                     && job.buckets_total % (coverage::DAY / feed.interval_minutes)
@@ -624,30 +548,6 @@ impl Api {
                 },
             };
             let result = match fetcher {
-                FetcherName::MockHyperliquid | FetcherName::MockHyperliquidFunding if self.mock => {
-                    coinbase::disk_guard(&self.root, self.min_free_bytes)
-                        .and_then(|()| mock::hyperliquid(feed, &self.root, period, now, work))
-                }
-                FetcherName::MockHyperliquid | FetcherName::MockHyperliquidFunding => {
-                    Err("mock Hyperliquid requires mock mode".into())
-                }
-                FetcherName::UniswapV3 | FetcherName::RestCandles if self.mock => {
-                    let format = match fetcher {
-                        FetcherName::UniswapV3 => custom_candles::WireFormat::Uniswap,
-                        _ => custom_candles::WireFormat::Rest,
-                    };
-                    custom_candles::CustomCandles {
-                        connector: &format,
-                        feed,
-                        root: &self.root,
-                        period,
-                        min_free_bytes: self.min_free_bytes,
-                    }
-                    .run(work)
-                }
-                FetcherName::UniswapV3 | FetcherName::RestCandles => {
-                    Err("custom candle feeds require mock mode".into())
-                }
                 FetcherName::Noop => Noop.run(work),
                 FetcherName::CoinbaseCandles => Coinbase {
                     feed,
@@ -679,16 +579,12 @@ impl Api {
                 self.queue.stop_rate_limited(job)?;
             } else {
                 let quarantined = error.as_deref().is_some_and(|error| {
-                    use glitch_collect::hyperliquid_history::{CaptureError, HistoryError};
                     matches!(
                         error.downcast_ref(),
                         Some(CollectError::CoinbaseQuarantine(_))
                     ) || matches!(
                         error.downcast_ref(),
                         Some(glitch_collect::binance::Failure::Quarantine(_))
-                    ) || matches!(
-                        error.downcast_ref(),
-                        Some(CaptureError::History(HistoryError::Quarantine(_)))
                     )
                 });
                 let message = error.map(|error| error.to_string());

@@ -2,7 +2,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use url::Url;
 
-use super::{Candle, Connector as _, MINUTE_MS, Result, WireFormat};
+use super::{Candle, Result, validate};
+use crate::freshness::MINUTE_MS;
 
 pub(super) const PAGE_SIZE: usize = 50;
 pub(super) const MAX_PAGES: usize = 16;
@@ -46,25 +47,6 @@ impl Default for RestSettings {
 }
 
 impl RestSettings {
-    pub fn schema() -> Value {
-        let defaults = Self::default();
-        json!({
-            "type": "object", "additionalProperties": false,
-            "required": ["path_template", "rows", "time", "open", "high", "low", "close", "volume", "pagination"],
-            "properties": {
-                "path_template": {"type": "string", "default": defaults.path_template},
-                "rows": {"type": "string", "default": defaults.rows},
-                "time": {"type": "string", "default": defaults.time},
-                "open": {"type": "string", "default": defaults.open},
-                "high": {"type": "string", "default": defaults.high},
-                "low": {"type": "string", "default": defaults.low},
-                "close": {"type": "string", "default": defaults.close},
-                "volume": {"type": "string", "default": defaults.volume},
-                "pagination": {"type": "string", "enum": ["none", "offset"], "default": defaults.pagination}
-            }
-        })
-    }
-
     pub fn valid(&self, endpoint: &str) -> bool {
         let fields = self.fields();
         let pointer = |path: &str| {
@@ -86,10 +68,6 @@ impl RestSettings {
                 })
                 .is_ok()
             && self.request(endpoint, "BASE/QUOTE", 60, 0, 60, 0).is_ok()
-    }
-
-    pub(super) fn offset(&self) -> bool {
-        matches!(self.pagination, Pagination::Offset)
     }
 
     fn fields(&self) -> [&str; 6] {
@@ -170,14 +148,8 @@ impl RestSettings {
         if self.page_rows(&response)?.len() != 1 {
             return Err("REST sample requires exactly one candle".into());
         }
-        let rows = WireFormat::Rest
-            .parse(
-                &serde_json::to_vec(&[response])?,
-                Some(self),
-                instrument,
-                interval,
-                start..end,
-            )
+        let rows = self
+            .candles(&serde_json::to_vec(&[response])?, interval, start..end)
             .map_err(|_| "invalid REST sample candle")?;
         Ok(serde_json::to_value(rows)?)
     }
@@ -211,61 +183,13 @@ impl RestSettings {
                 Ok(response)
             },
         )?;
-        let rows = WireFormat::Rest
-            .parse(
-                &serde_json::to_vec(&pages)?,
-                Some(self),
-                instrument,
-                interval,
-                window,
-            )
+        let rows = self
+            .candles(&serde_json::to_vec(&pages)?, interval, window)
             .map_err(|_| "invalid REST collection candle")?;
         if remaining != 0 {
             return Err("REST response does not cover the requested candle window".into());
         }
         Ok(serde_json::to_value(rows)?)
-    }
-
-    pub(super) fn mock_pages(
-        &self,
-        endpoint: &str,
-        instrument: &str,
-        interval: i64,
-        start: i64,
-        end: i64,
-    ) -> Result<Value> {
-        let rows = super::rest_payload(instrument, interval, start, end)?;
-        let source = rows
-            .get("candles")
-            .and_then(Value::as_array)
-            .ok_or("missing mock rows")?;
-        self.pages(
-            endpoint,
-            instrument,
-            interval,
-            start..end,
-            |_, offset, limit| {
-                let mut rows = Vec::new();
-                for row in source.iter().skip(offset).take(limit) {
-                    let mut mapped = Value::Null;
-                    for (field, key) in self
-                        .fields()
-                        .into_iter()
-                        .zip(["start_ms", "open", "high", "low", "close", "volume"])
-                    {
-                        insert(
-                            &mut mapped,
-                            field,
-                            row.get(key).ok_or("missing mock candle field")?.clone(),
-                        )?;
-                    }
-                    rows.push(mapped);
-                }
-                let mut response = Value::Null;
-                insert(&mut response, &self.rows, json!(rows))?;
-                Ok(response)
-            },
-        )
     }
 
     fn pages(
@@ -311,6 +235,20 @@ impl RestSettings {
             .ok_or_else(|| "REST rows path must select an array".into())
     }
 
+    fn candles(
+        &self,
+        bytes: &[u8],
+        interval: i64,
+        window: std::ops::Range<i64>,
+    ) -> Result<Vec<Candle>> {
+        validate(
+            self.rows(bytes)?,
+            window.start * MINUTE_MS,
+            window.end * MINUTE_MS,
+            interval * MINUTE_MS,
+        )
+    }
+
     pub(super) fn rows(&self, bytes: &[u8]) -> Result<Vec<Candle>> {
         let pages: Vec<Value> = serde_json::from_slice(bytes)?;
         let mut candles = Vec::new();
@@ -335,8 +273,7 @@ impl RestSettings {
                     high: decimal(&self.high)?,
                     low: decimal(&self.low)?,
                     close: decimal(&self.close)?,
-                    volume: Some(decimal(&self.volume)?),
-                    volume_usd: None,
+                    volume: decimal(&self.volume)?,
                 });
             }
         }
@@ -344,11 +281,10 @@ impl RestSettings {
     }
 }
 
-// Build the mock provider envelope from the configured JSON pointers.
 fn insert(target: &mut Value, path: &str, value: Value) -> Result<()> {
     let Some(path) = path.strip_prefix('/') else {
         if !target.is_null() {
-            return Err("conflicting mock REST paths".into());
+            return Err("conflicting REST paths".into());
         }
         *target = value;
         return Ok(());
@@ -365,18 +301,18 @@ fn insert(target: &mut Value, path: &str, value: Value) -> Result<()> {
         if target.is_null() {
             *target = json!([]);
         }
-        let array = target.as_array_mut().ok_or("conflicting mock REST paths")?;
+        let array = target.as_array_mut().ok_or("conflicting REST paths")?;
         if array.len() <= index {
             array.resize(index + 1, Value::Null);
         }
-        array.get_mut(index).ok_or("missing mock array index")?
+        array.get_mut(index).ok_or("missing REST array index")?
     } else {
         if target.is_null() {
             *target = json!({});
         }
         target
             .as_object_mut()
-            .ok_or("conflicting mock REST paths")?
+            .ok_or("conflicting REST paths")?
             .entry(key)
             .or_insert(Value::Null)
     };

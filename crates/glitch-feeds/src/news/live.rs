@@ -49,10 +49,7 @@ pub(crate) struct LiveNews {
 }
 
 impl LiveNews {
-    pub(crate) fn from_env(mock: bool) -> Result<Option<Self>> {
-        if mock {
-            return Ok(None);
-        }
+    pub(crate) fn from_env() -> Result<Option<Self>> {
         let Some(path) = std::env::var_os("GLITCH_NEWS_CONFIG") else {
             return Ok(None);
         };
@@ -166,7 +163,7 @@ fn collect(
             let reply = client.get(url, validators, &mut budget.scope());
             let now = now_ms()?;
             let result = match reply {
-                Ok(FeedReply::Updated(bytes, next)) => parse(&bytes, id, None)
+                Ok(FeedReply::Updated(bytes, next)) => parse(&bytes, id)
                     .map(|items| {
                         *validators = next;
                         Some(items)

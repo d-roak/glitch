@@ -137,7 +137,6 @@ pub(crate) fn sync(
                 "strategy_sha256": row.get::<_, String>(2)?,
                 "request_json": row.get::<_, String>(3)?,
                 "instrument": archive.instrument,
-                "mock": archive.mock,
             }),
             outcome,
             start: claim == Some(id),

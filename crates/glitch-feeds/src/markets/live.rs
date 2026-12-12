@@ -210,7 +210,7 @@ impl LiveMarkets {
             return Ok((
                 200,
                 json!({
-                    "markets": markets, "mock": false,
+                    "markets": markets,
                     "retention_ms": RETENTION, "quote_sample_ms": MINUTE,
                     "comparison": "Spot pairs from one source; up to 100 displayed levels per side",
                 }),
@@ -363,7 +363,7 @@ impl LiveMarket {
 
     fn route(&self, path: &str, query: &str, now: i64) -> Result<Response> {
         let minute = now / MINUTE * MINUTE;
-        let mut value = match path {
+        let value = match path {
             "venues/coinbase/book" if query.is_empty() => match self.latest(now)? {
                 Some(observation) => {
                     let mut view = observation.book.view(now)?;
@@ -434,10 +434,6 @@ impl LiveMarket {
             }
             _ => return Ok(error(404, "unknown market route")),
         };
-        let fields = value
-            .as_object_mut()
-            .ok_or("expected market response object")?;
-        drop(fields.insert("mock".into(), json!(false)));
         Ok((200, value))
     }
 

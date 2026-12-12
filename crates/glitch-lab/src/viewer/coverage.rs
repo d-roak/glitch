@@ -5,17 +5,11 @@ use glitch_data::pm_archive::{BookResolution, RegimeTag, TwapCoverage};
 use super::standalone_report;
 use crate::{catalog::Entry, tearsheet::html_text};
 
-pub(super) fn page<'a>(
-    entries: impl Iterator<Item = &'a Entry>,
-    mock: bool,
-) -> Result<String, fmt::Error> {
+pub(super) fn page<'a>(entries: impl Iterator<Item = &'a Entry>) -> Result<String, fmt::Error> {
     let mut body = String::from(
         "<p><a href=\"/strategies\">Strategies</a></p>\
          <p>Registered windows and documented gaps. A registered window does not establish continuous usable coverage.</p>",
     );
-    if mock {
-        body.push_str("<p><strong>Mock snapshot · synthetic fixtures</strong></p>");
-    }
     let mut entries = entries.peekable();
     if entries.peek().is_none() {
         body.push_str("<p>No datasets registered in this snapshot.</p>");

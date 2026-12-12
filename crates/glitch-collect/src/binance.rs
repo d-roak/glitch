@@ -874,16 +874,6 @@ fn collect(
     allow_rest_tail: bool,
     fetch: &mut Fetch<'_>,
 ) -> Result<Outcome, Failure> {
-    collect_with(unit, directory, allow_rest_tail, false, fetch)
-}
-
-fn collect_with(
-    unit: &Unit,
-    directory: &Path,
-    allow_rest_tail: bool,
-    mock_futures_tail: bool,
-    fetch: &mut Fetch<'_>,
-) -> Result<Outcome, Failure> {
     fs::create_dir_all(directory)?;
     let stem = unit.stem();
     let lock = OpenOptions::new()
@@ -925,7 +915,7 @@ fn collect_with(
             if unit.kind != UnitKind::Day
                 || !allow_rest_tail
                 || unit.feed.usd_m == Some(UsdM::FundingRate)
-                || (unit.feed.usd_m.is_some() && !mock_futures_tail)
+                || unit.feed.usd_m.is_some()
             {
                 return Err(Failure::MissingArchive);
             }
@@ -1053,6 +1043,3 @@ fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), Failure> {
 #[cfg(test)]
 #[path = "binance_test.rs"]
 mod tests;
-
-#[path = "binance/mock.rs"]
-mod mock;

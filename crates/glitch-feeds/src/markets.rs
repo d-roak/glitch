@@ -7,17 +7,14 @@ use serde_json::{Value, json};
 use crate::{
     Result,
     coverage::AssetClass,
-    evm_quotes,
     http::{Api, Response, error},
 };
 
 mod amm;
 mod coinbase_stats;
 mod live;
-mod pamm;
 pub(crate) mod recordings;
 pub(crate) mod replay;
-mod wire;
 
 const MINUTE: i64 = 60_000;
 const RETENTION: i64 = 24 * 60 * MINUTE;
@@ -40,26 +37,6 @@ impl Venue {
             Self::Coinbase => "coinbase",
         }
     }
-
-    fn symbol(self) -> &'static str {
-        match self {
-            Self::Hyperliquid => "BTC",
-            Self::Binance => "BTCUSDC",
-            Self::Coinbase => "BTC-USD",
-        }
-    }
-
-    fn metadata(self) -> Value {
-        let (instrument, quote_currency) = match self {
-            Self::Hyperliquid => ("perpetual", "USD"),
-            Self::Binance => ("spot", "USDC"),
-            Self::Coinbase => ("spot", "USD"),
-        };
-        json!({
-            "id": self.id(), "kind": "clob", "symbol": self.symbol(),
-            "instrument": instrument, "native_quote_currency": quote_currency,
-        })
-    }
 }
 
 /// Company profiles can refer to crypto venue pages in the market catalog.
@@ -68,30 +45,21 @@ pub(crate) fn company_market(pair: &str, venue: &str) -> bool {
 }
 
 /// Market sources are configured before the server starts.
-pub(crate) enum MarketData {
-    Mock(Box<MockMarkets>),
-    Real {
-        spot: Option<live::LiveMarkets>,
-        replay: Option<replay::source::ReplaySource>,
-    },
+pub(crate) struct MarketData {
+    spot: Option<live::LiveMarkets>,
+    replay: Option<replay::source::ReplaySource>,
 }
 
 impl MarketData {
-    pub(crate) fn from_env(mock: bool, root: &Path) -> Result<Option<Self>> {
+    pub(crate) fn from_env(root: &Path) -> Result<Option<Self>> {
         let capture = std::env::var_os("GLITCH_MARKET_REPLAY_FILE").filter(|name| !name.is_empty());
         let reload = match std::env::var("GLITCH_MARKET_REPLAY_RELOAD").as_deref() {
             Err(std::env::VarError::NotPresent) | Ok("" | "false") => false,
             Ok("true") => true,
             _ => return Err("GLITCH_MARKET_REPLAY_RELOAD must be true or false".into()),
         };
-        if reload && (mock || capture.is_none()) {
-            return Err("market replay reload requires a capture in real feeds mode".into());
-        }
-        if mock {
-            if capture.is_some() {
-                return Err("market replay requires real feeds mode".into());
-            }
-            return MockMarkets::from_env().map(|markets| Some(Self::Mock(Box::new(markets))));
+        if reload && capture.is_none() {
+            return Err("market replay reload requires a capture".into());
         }
         let replay = capture
             .map(|name| {
@@ -113,14 +81,11 @@ impl MarketData {
                 })?;
             Some(live::LiveMarkets::start(parse_fee(&live_fee)?, &pairs)?)
         };
-        Ok((spot.is_some() || replay.is_some()).then_some(Self::Real { spot, replay }))
+        Ok((spot.is_some() || replay.is_some()).then_some(Self { spot, replay }))
     }
 
     pub(crate) fn route(&self, path: &str, query: &str, now: i64) -> Result<Response> {
-        let (spot, replay) = match self {
-            Self::Mock(markets) => return markets.route(path, query, now),
-            Self::Real { spot, replay } => (spot, replay),
-        };
+        let Self { spot, replay } = self;
         if let Some(replay) = replay
             && path.starts_with("/api/markets/ETH-USDC/")
         {
@@ -135,8 +100,7 @@ impl MarketData {
             } else {
                 (
                     200,
-                    json!({"markets": [], "mock": false,
-                    "retention_ms": RETENTION, "quote_sample_ms": MINUTE}),
+                    json!({"markets": [], "retention_ms": RETENTION, "quote_sample_ms": MINUTE}),
                 )
             };
             if let Some(replay) = replay {
@@ -159,7 +123,7 @@ impl MarketData {
 
     #[cfg(test)]
     pub(crate) fn replay_only(root: &Path, now: i64) -> Result<Self> {
-        Ok(Self::Real {
+        Ok(Self {
             replay: Some(replay::source::ReplaySource::start(
                 root,
                 "market-replay.json".as_ref(),
@@ -210,202 +174,6 @@ fn parse_fee(raw: &str) -> Result<Dec> {
         .ok_or_else(|| "taker fees must be decimals from 0 to 1000 bps".into())
 }
 
-pub(crate) struct MockMarkets {
-    fees: [Dec; 3],
-}
-
-impl MockMarkets {
-    fn from_env() -> Result<Self> {
-        Self::with_fees(
-            &std::env::var("GLITCH_MARKET_MOCK_TAKER_BPS").or_else(|failure| match failure {
-                std::env::VarError::NotPresent => Ok("4.5,10,60".to_owned()),
-                other => Err(other),
-            })?,
-        )
-    }
-
-    fn with_fees(raw: &str) -> Result<Self> {
-        let fees = raw.split(',').map(parse_fee).collect::<Result<Vec<_>>>()?;
-        Ok(Self {
-            fees: fees
-                .try_into()
-                .map_err(|_| "expected three mock taker fees")?,
-        })
-    }
-
-    pub(crate) fn route(&self, path: &str, query: &str, now: i64) -> Result<Response> {
-        let tail = path
-            .strip_prefix("/api/markets")
-            .ok_or("invalid market prefix")?;
-        if tail.is_empty() {
-            if !query.is_empty() {
-                return Ok(error(400, "markets does not accept query parameters"));
-            }
-            let eth_venues = [
-                evm_quotes::market_venues().as_slice(),
-                &[amm::metadata(amm::ID), amm::metadata(amm::V3_ID)],
-            ]
-            .concat();
-            return Ok(mock_response(json!({
-                "markets": [{"pair": "BTC-USD", "base": "BTC", "quote": "USD", "class": "crypto",
-                    "venues": VENUES.map(Venue::metadata)},
-                    {"pair": evm_quotes::MOCK_PAIR, "base": "ETH", "quote": "USDC", "class": "crypto",
-                    "venues": eth_venues}],
-                "retention_ms": RETENTION, "quote_sample_ms": MINUTE,
-                "comparison": "BTC-USD uses synthetic USD; mock Binance USDC valued at 1 USD; spot and perpetual are distinct instruments",
-            })));
-        }
-
-        let route = tail.strip_prefix('/').unwrap_or(tail);
-        let segments: Vec<_> = route.split('/').collect();
-        let latest = now / MINUTE * MINUTE;
-        let result = match segments.as_slice() {
-            [evm_quotes::MOCK_PAIR, "quotes"] => {
-                let Some((size, window)) = quote_query(query) else {
-                    return Ok(error(
-                        400,
-                        "expected positive base size and window=5m,15m,1h,4h,24h",
-                    ));
-                };
-                amm::quotes(now, latest, size, window)?
-            }
-            [evm_quotes::MOCK_PAIR, "depth"] if query.is_empty() => amm::depth(now, latest)?,
-            [evm_quotes::MOCK_PAIR, "venues", venue, resource]
-                if matches!(*venue, amm::ID | amm::V3_ID)
-                    || evm_quotes::has_market_venue(venue) =>
-            {
-                match *resource {
-                    "book" if query.is_empty() && matches!(*venue, amm::ID | amm::V3_ID) => {
-                        amm::ladder(venue, now, latest)?
-                    }
-                    "book" if query.is_empty() => evm_quotes::market_ladder(venue, now)?,
-                    "trades" if query.is_empty() && !matches!(*venue, amm::ID | amm::V3_ID) => {
-                        evm_quotes::market_trades(venue, now)?
-                    }
-                    "trades" | "stats" if query.is_empty() => unsupported(),
-                    "candles"
-                        if query
-                            .strip_prefix("interval=")
-                            .and_then(candle_interval)
-                            .is_some() =>
-                    {
-                        unsupported()
-                    }
-                    "candles" => return Ok(error(400, "expected interval=5m,15m,1h,4h")),
-                    "book" | "stats" | "trades" => {
-                        return Ok(error(400, "resource does not accept query parameters"));
-                    }
-                    _ => return Ok(error(404, "unknown market resource")),
-                }
-            }
-            ["BTC-USD", "quotes"] => {
-                let Some((size, window)) = quote_query(query) else {
-                    return Ok(error(
-                        400,
-                        "expected positive size in BTC and window=5m,15m,1h,4h,24h",
-                    ));
-                };
-                self.quotes(now, latest, size, window)?
-            }
-            ["BTC-USD", "depth"] if query.is_empty() => self.depth(now, latest)?,
-            ["BTC-USD", "venues", venue, resource] => {
-                let Some(venue) = VENUES.into_iter().find(|item| item.id() == *venue) else {
-                    return Ok(error(404, "unknown market venue"));
-                };
-                match *resource {
-                    "book" if query.is_empty() => wire::book(venue, latest)?.view(now)?,
-                    "stats" if query.is_empty() => wire::stats(venue, latest, now)?,
-                    "trades" if query.is_empty() => trades(venue, latest)?,
-                    "candles" => {
-                        let Some(interval) =
-                            query.strip_prefix("interval=").and_then(candle_interval)
-                        else {
-                            return Ok(error(400, "expected interval=5m,15m,1h,4h"));
-                        };
-                        candles(venue, latest, interval)?
-                    }
-                    "book" | "stats" | "trades" => {
-                        return Ok(error(400, "resource does not accept query parameters"));
-                    }
-                    _ => return Ok(error(404, "unknown market resource")),
-                }
-            }
-            ["BTC-USD" | evm_quotes::MOCK_PAIR, "depth"] => {
-                return Ok(error(400, "depth does not accept query parameters"));
-            }
-            _ => return Ok(error(404, "unknown market route")),
-        };
-        Ok(mock_response(result))
-    }
-
-    fn quotes(&self, now: i64, latest: i64, size: Dec, window: i64) -> Result<Value> {
-        let reference = wire::book(Venue::Coinbase, latest)?;
-        let mid = reference.mid()?;
-        let mut venues = Vec::new();
-        let mut ranking = Vec::new();
-        for (venue, fee) in VENUES.into_iter().zip(self.fees) {
-            let buy = fee_multiplier(fee, true)?;
-            let sell = fee_multiplier(fee, false)?;
-            let mut points = Vec::new();
-            for time in sample_times(latest, window) {
-                let book = wire::book(venue, time)?;
-                let status =
-                    freshness(book.source_time_ms, if time == latest { now } else { time });
-                let (bid, ask) = if status == "ok" {
-                    (
-                        quote(&book.bids, size, sell)?,
-                        quote(&book.asks, size, buy)?,
-                    )
-                } else {
-                    (Quote::Unavailable(status), Quote::Unavailable(status))
-                };
-                if time == latest
-                    && let (Quote::Priced { net: bid, .. }, Quote::Priced { net: ask, .. }) =
-                        (&bid, &ask)
-                    && freshness(reference.source_time_ms, now) == "ok"
-                {
-                    ranking.push(ranking_row(
-                        venue.id(),
-                        book.source_time_ms,
-                        *bid,
-                        *ask,
-                        mid,
-                    )?);
-                }
-                points.push(json!({
-                    "sample_time_ms": time, "source_time_ms": book.source_time_ms,
-                    "time_basis": book.time_basis, "bid": bid.view(), "ask": ask.view(),
-                }));
-            }
-            venues.push(json!({"venue": venue.id(), "fee": fee_label(fee), "points": points}));
-        }
-        ranking.sort_by(|(left, _), (right, _)| left.compare(right));
-        let ranking: Vec<_> = ranking.into_iter().map(|(_, row)| row).collect();
-        Ok(json!({
-            "pair": "BTC-USD", "size": text(size), "window_ms": window,
-            "reference_mid": reference_view(&reference, mid, now), "venues": venues, "ranking": ranking,
-        }))
-    }
-
-    fn depth(&self, now: i64, latest: i64) -> Result<Value> {
-        let reference = wire::book(Venue::Coinbase, latest)?;
-        let mid = reference.mid()?;
-        let mut venues = Vec::new();
-        for (venue, fee) in VENUES.into_iter().zip(self.fees) {
-            let book = wire::book(venue, latest)?;
-            venues.push(json!({
-                "venue": venue.id(), "source_time_ms": book.source_time_ms,
-                "status": freshness(book.source_time_ms, now), "time_basis": book.time_basis,
-                "fee": fee_label(fee),
-                "bids": depth_levels(&book.bids, mid)?, "asks": depth_levels(&book.asks, mid)?,
-            }));
-        }
-        Ok(
-            json!({"pair": "BTC-USD", "reference_mid": reference_view(&reference, mid, now), "venues": venues}),
-        )
-    }
-}
-
 fn ranking_row(venue: &str, source: i64, bid: Dec, ask: Dec, mid: Dec) -> Result<(Dec, Value)> {
     let spread = offset_bps(ask.checked_sub(&bid)?, mid)?;
     Ok((
@@ -429,14 +197,6 @@ fn reference_view(book: &Book, mid: Dec, now: i64) -> Value {
 
 fn unsupported() -> Value {
     json!({"status": "not_supported"})
-}
-
-fn mock_response(mut value: Value) -> Response {
-    if let Some(fields) = value.as_object_mut() {
-        drop(fields.insert("mock".into(), json!(true)));
-        drop(fields.insert("label".into(), json!("MOCK DATA")));
-    }
-    (200, value)
 }
 
 fn candle_interval(raw: &str) -> Option<i64> {
@@ -623,32 +383,19 @@ fn fee_multiplier(fee: Dec, buy: bool) -> Result<Dec> {
     })
 }
 
-fn fee_label(fee: Dec) -> Value {
-    json!({"kind": "assumed_quote_currency_taker_fee", "bps": text(fee), "label": "MOCK assumption"})
-}
-
 #[derive(Clone, Copy)]
 enum Quote {
     Priced { net: Dec, gross: Dec },
-    NetOnly(Dec),
     Insufficient(Dec),
     Unavailable(&'static str),
 }
 
 impl Quote {
-    fn net(&self) -> Option<Dec> {
-        match *self {
-            Self::Priced { net, .. } | Self::NetOnly(net) => Some(net),
-            _ => None,
-        }
-    }
-
     fn view(&self) -> Value {
         match *self {
             Self::Priced { net, gross } => json!({
                 "status": "ok", "price": text(net), "gross_price": text(gross),
             }),
-            Self::NetOnly(net) => json!({"status": "ok", "price": text(net)}),
             Self::Insufficient(size) => json!({
                 "status": "insufficient_depth", "available_size": text(size),
             }),
@@ -712,71 +459,6 @@ impl Trade {
             "price": text(self.level.price), "size": text(self.level.size),
         })
     }
-}
-
-fn trades(venue: Venue, latest: i64) -> Result<Value> {
-    let rows = sample_times(latest, 50 * MINUTE)
-        .map(|time| Ok(wire::trade(venue, time)?.view()))
-        .collect::<Result<Vec<_>>>()?;
-    Ok(json!({"trades": rows}))
-}
-
-struct Candle {
-    start: i64,
-    first: Level,
-    last: Level,
-    high: Dec,
-    low: Dec,
-    volume: Dec,
-    source_time_ms: i64,
-}
-
-impl Candle {
-    fn new(start: i64, trade: &Trade) -> Self {
-        Self {
-            start,
-            first: trade.level,
-            last: trade.level,
-            high: trade.level.price,
-            low: trade.level.price,
-            volume: trade.level.size,
-            source_time_ms: trade.source_time_ms,
-        }
-    }
-
-    fn add(&mut self, trade: &Trade) -> Result<()> {
-        self.last = trade.level;
-        self.high = max(self.high, trade.level.price);
-        self.low = min(self.low, trade.level.price);
-        self.volume = self.volume.checked_add(&trade.level.size)?;
-        self.source_time_ms = trade.source_time_ms;
-        Ok(())
-    }
-
-    fn view(&self, interval: i64) -> Value {
-        json!({
-            "start_ms": self.start, "end_ms": self.start + interval,
-            "source_time_ms": self.source_time_ms, "open": text(self.first.price),
-            "high": text(self.high), "low": text(self.low), "close": text(self.last.price),
-            "volume": text(self.volume), "status": "ok",
-        })
-    }
-}
-
-fn candles(venue: Venue, latest: i64, interval: i64) -> Result<Value> {
-    let first = (latest - RETENTION + MINUTE).max(0);
-    let start = (first + interval - 1) / interval * interval;
-    let end = latest / interval * interval;
-    let mut rows = Vec::new();
-    for index in 0..((end - start) / interval) {
-        let bucket = start + index * interval;
-        let mut candle = Candle::new(bucket, &wire::trade(venue, bucket)?);
-        for minute in 1..(interval / MINUTE) {
-            candle.add(&wire::trade(venue, bucket + minute * MINUTE)?)?;
-        }
-        rows.push(candle.view(interval));
-    }
-    Ok(json!({"interval_ms": interval, "candles": rows}))
 }
 
 #[cfg(test)]

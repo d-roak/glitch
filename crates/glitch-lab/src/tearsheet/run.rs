@@ -114,10 +114,6 @@ impl Run {
         if let Some(hash) = current {
             validate_evaluator_digest(hash)?;
         }
-        let mock = crate::seed_mock::is_marked_registry(path)?;
-        if mock {
-            crate::seed_mock::require_marker(path.canonicalize()?.parent().ok_or(Error::Usage)?)?;
-        }
         let registry = Registry::open_ro(path)?;
         let row = registry
             .get(Table::Runs, id)?
@@ -129,7 +125,7 @@ impl Run {
             row,
             declaration,
             outcomes,
-            evidence: unverified(stale, mock),
+            evidence: unverified(stale),
         })
     }
 

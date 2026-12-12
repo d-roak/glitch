@@ -45,7 +45,7 @@ fn collect(
     fetch: impl FnMut(&Url) -> Result<Vec<u8>>,
 ) -> Result<Value> {
     let rows = input.rest_public_window(candles, fetch)?;
-    Ok(json!({"rows": rows, "mock": false}))
+    Ok(json!({"rows": rows}))
 }
 
 fn parse_definition(input: impl Read) -> Result<Create> {
@@ -96,7 +96,7 @@ fn sample(
     {
         return Err("REST sample contains the auth token".into());
     }
-    Ok(json!({"rows": rows, "mock": false}))
+    Ok(json!({"rows": rows}))
 }
 
 fn read_binding(path: &Path) -> Result<String> {
