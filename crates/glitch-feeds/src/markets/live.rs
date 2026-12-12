@@ -463,7 +463,7 @@ impl LiveMarket {
         };
         let mid = book.mid()?;
         Ok(
-            json!({"pair": self.product.id(), "reference_mid": reference_view(book, mid, now),
+            json!({"pair": self.product.id(), "reference_mid": reference_view(ID, book, mid, now),
             "venues": [{"venue": ID, "status": freshness(book.source_time_ms, now),
                 "source_time_ms": book.source_time_ms, "time_basis": book.time_basis,
                 "fee": self.fee(), "bids": depth_levels(&book.bids, mid)?,
@@ -529,7 +529,7 @@ impl LiveMarket {
         }
         let (status, reference) = reference.zip(mid).map_or_else(
             || ("missing", json!({"venue": ID, "status": "missing"})),
-            |(book, mid)| ("ok", reference_view(book, mid, now)),
+            |(book, mid)| ("ok", reference_view(ID, book, mid, now)),
         );
         Ok(
             json!({"pair": self.product.id(), "size": text(size), "window_ms": window,

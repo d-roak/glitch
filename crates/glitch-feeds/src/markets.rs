@@ -73,11 +73,16 @@ pub(crate) enum MarketData {
     Real {
         spot: Option<live::LiveMarkets>,
         replay: Option<replay::source::ReplaySource>,
+        recorded: Option<recordings::pairs::RecordedMarkets>,
     },
 }
 
 impl MarketData {
-    pub(crate) fn from_env(mock: bool, root: &Path) -> Result<Option<Self>> {
+    pub(crate) fn from_env(
+        mock: bool,
+        root: &Path,
+        sources: &recordings::Sources,
+    ) -> Result<Option<Self>> {
         let capture = std::env::var_os("GLITCH_MARKET_REPLAY_FILE").filter(|name| !name.is_empty());
         let reload = match std::env::var("GLITCH_MARKET_REPLAY_RELOAD").as_deref() {
             Err(std::env::VarError::NotPresent) | Ok("" | "false") => false,
@@ -93,6 +98,7 @@ impl MarketData {
             }
             return MockMarkets::from_env().map(|markets| Some(Self::Mock(Box::new(markets))));
         }
+        let recorded = recordings::pairs::RecordedMarkets::new(root, sources)?;
         let replay = capture
             .map(|name| {
                 replay::source::ReplaySource::start(root, &name, crate::http::now_ms()?, reload)
@@ -111,15 +117,26 @@ impl MarketData {
                     std::env::VarError::NotPresent => Ok("BTC-USD".into()),
                     other => Err(other),
                 })?;
+            reject_overlap(recorded.as_ref(), &pairs)?;
             Some(live::LiveMarkets::start(parse_fee(&live_fee)?, &pairs)?)
         };
-        Ok((spot.is_some() || replay.is_some()).then_some(Self::Real { spot, replay }))
+        Ok(
+            (spot.is_some() || replay.is_some() || recorded.is_some()).then_some(Self::Real {
+                spot,
+                replay,
+                recorded,
+            }),
+        )
     }
 
     pub(crate) fn route(&self, path: &str, query: &str, now: i64) -> Result<Response> {
-        let (spot, replay) = match self {
+        let (spot, replay, recorded) = match self {
             Self::Mock(markets) => return markets.route(path, query, now),
-            Self::Real { spot, replay } => (spot, replay),
+            Self::Real {
+                spot,
+                replay,
+                recorded,
+            } => (spot, replay, recorded),
         };
         if let Some(replay) = replay
             && path.starts_with("/api/markets/ETH-USDC/")
@@ -146,7 +163,25 @@ impl MarketData {
                     .ok_or("invalid market catalog")?
                     .push(replay.snapshot()?.metadata());
             }
+            if let Some(recorded) = recorded {
+                let fields = catalog.as_object_mut().ok_or("invalid market catalog")?;
+                fields
+                    .get_mut("markets")
+                    .and_then(Value::as_array_mut)
+                    .ok_or("invalid market catalog")?
+                    .extend(recorded.catalog());
+                let comparison = match fields.get("comparison").and_then(Value::as_str) {
+                    Some(existing) => format!("{existing}. {}", recordings::pairs::COMPARISON),
+                    None => recordings::pairs::COMPARISON.to_owned(),
+                };
+                drop(fields.insert("comparison".into(), json!(comparison)));
+            }
             return Ok((200, catalog));
+        }
+        if let Some(recorded) = recorded
+            && let Some(response) = recorded.route(path, query, now)?
+        {
+            return Ok(response);
         }
         match spot {
             Some(spot) => spot.route(path, query, now),
@@ -155,6 +190,18 @@ impl MarketData {
                 "market data source is not enabled for this pair",
             )),
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn recorded_only(root: &Path, sources: &recordings::Sources) -> Result<Self> {
+        Ok(Self::Real {
+            spot: None,
+            replay: None,
+            recorded: Some(
+                recordings::pairs::RecordedMarkets::new(root, sources)?
+                    .ok_or("no recorded venues")?,
+            ),
+        })
     }
 
     #[cfg(test)]
@@ -167,6 +214,7 @@ impl MarketData {
                 false,
             )?),
             spot: None,
+            recorded: None,
         })
     }
 }
@@ -191,6 +239,28 @@ pub(crate) fn with_rwa_archives(api: &Api, (code, mut response): Response) -> Re
         }
     }
     for (base, archives) in by_symbol {
+        let pair = format!("xyz-{base}-USD");
+        let symbol = format!("xyz:{base}");
+        // A recorded live stream of the same instrument is the same venue: attach
+        // the archives to it instead of listing the pair twice.
+        if let Some(venue) = markets
+            .iter_mut()
+            .filter(|market| market.get("pair").and_then(Value::as_str) == Some(pair.as_str()))
+            .filter_map(|market| market.get_mut("venues").and_then(Value::as_array_mut))
+            .flatten()
+            .find(|venue| {
+                venue.get("id").and_then(Value::as_str) == Some("hyperliquid")
+                    && venue.get("symbol").and_then(Value::as_str) == Some(symbol.as_str())
+            })
+        {
+            drop(
+                venue
+                    .as_object_mut()
+                    .ok_or("invalid recorded venue")?
+                    .insert("archives".into(), json!(archives)),
+            );
+            continue;
+        }
         markets.push(json!({
             "pair": format!("xyz-{base}-USD"), "base": base, "quote": "USD", "class": "rwa",
             "venues": [{
@@ -201,6 +271,21 @@ pub(crate) fn with_rwa_archives(api: &Api, (code, mut response): Response) -> Re
         }));
     }
     Ok((code, response))
+}
+
+/// Two sources for one pair would need a merged venue list and reference.
+/// Refuse the overlap instead of letting one silently shadow the other.
+fn reject_overlap(
+    recorded: Option<&recordings::pairs::RecordedMarkets>,
+    spot_pairs: &str,
+) -> Result<()> {
+    match recorded.and_then(|recorded| spot_pairs.split(',').find(|pair| recorded.serves(pair))) {
+        Some(overlap) => Err(format!(
+            "GLITCH_MARKET_SPOT_PAIRS lists {overlap}, which live recordings already serve"
+        )
+        .into()),
+        None => Ok(()),
+    }
 }
 
 fn parse_fee(raw: &str) -> Result<Dec> {
@@ -383,7 +468,7 @@ impl MockMarkets {
         let ranking: Vec<_> = ranking.into_iter().map(|(_, row)| row).collect();
         Ok(json!({
             "pair": "BTC-USD", "size": text(size), "window_ms": window,
-            "reference_mid": reference_view(&reference, mid, now), "venues": venues, "ranking": ranking,
+            "reference_mid": reference_view(Venue::Coinbase.id(), &reference, mid, now), "venues": venues, "ranking": ranking,
         }))
     }
 
@@ -401,7 +486,7 @@ impl MockMarkets {
             }));
         }
         Ok(
-            json!({"pair": "BTC-USD", "reference_mid": reference_view(&reference, mid, now), "venues": venues}),
+            json!({"pair": "BTC-USD", "reference_mid": reference_view(Venue::Coinbase.id(), &reference, mid, now), "venues": venues}),
         )
     }
 }
@@ -420,9 +505,9 @@ fn ranking_row(venue: &str, source: i64, bid: Dec, ask: Dec, mid: Dec) -> Result
     ))
 }
 
-fn reference_view(book: &Book, mid: Dec, now: i64) -> Value {
+fn reference_view(venue: &str, book: &Book, mid: Dec, now: i64) -> Value {
     json!({
-        "venue": "coinbase", "price": text(mid), "source_time_ms": book.source_time_ms,
+        "venue": venue, "price": text(mid), "source_time_ms": book.source_time_ms,
         "time_basis": book.time_basis, "status": freshness(book.source_time_ms, now),
     })
 }
@@ -732,24 +817,24 @@ struct Candle {
 }
 
 impl Candle {
-    fn new(start: i64, trade: &Trade) -> Self {
+    fn new(start: i64, source_time_ms: i64, level: Level) -> Self {
         Self {
             start,
-            first: trade.level,
-            last: trade.level,
-            high: trade.level.price,
-            low: trade.level.price,
-            volume: trade.level.size,
-            source_time_ms: trade.source_time_ms,
+            first: level,
+            last: level,
+            high: level.price,
+            low: level.price,
+            volume: level.size,
+            source_time_ms,
         }
     }
 
-    fn add(&mut self, trade: &Trade) -> Result<()> {
-        self.last = trade.level;
-        self.high = max(self.high, trade.level.price);
-        self.low = min(self.low, trade.level.price);
-        self.volume = self.volume.checked_add(&trade.level.size)?;
-        self.source_time_ms = trade.source_time_ms;
+    fn add(&mut self, source_time_ms: i64, level: Level) -> Result<()> {
+        self.last = level;
+        self.high = max(self.high, level.price);
+        self.low = min(self.low, level.price);
+        self.volume = self.volume.checked_add(&level.size)?;
+        self.source_time_ms = source_time_ms;
         Ok(())
     }
 
@@ -770,9 +855,11 @@ fn candles(venue: Venue, latest: i64, interval: i64) -> Result<Value> {
     let mut rows = Vec::new();
     for index in 0..((end - start) / interval) {
         let bucket = start + index * interval;
-        let mut candle = Candle::new(bucket, &wire::trade(venue, bucket)?);
+        let first = wire::trade(venue, bucket)?;
+        let mut candle = Candle::new(bucket, first.source_time_ms, first.level);
         for minute in 1..(interval / MINUTE) {
-            candle.add(&wire::trade(venue, bucket + minute * MINUTE)?)?;
+            let trade = wire::trade(venue, bucket + minute * MINUTE)?;
+            candle.add(trade.source_time_ms, trade.level)?;
         }
         rows.push(candle.view(interval));
     }

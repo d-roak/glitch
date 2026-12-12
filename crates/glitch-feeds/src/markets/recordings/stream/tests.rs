@@ -151,14 +151,16 @@ async fn resubscribes_and_rebuilds_after_sequence_gap() {
     )
     .unwrap();
     let events = page["events"].as_array().unwrap();
-    assert_eq!(events[2]["bids"][0]["size"], "2");
-    assert_eq!(events[3]["reason"], "sequence");
-    assert_eq!(events[4]["bids"][0]["size"], "4");
-    assert_eq!(events[5]["price"], "10.123456789012345678");
-    assert_eq!(events[5]["side"], "sell");
-    assert_eq!(events[6]["reason"], "malformed");
-    assert_eq!(events[7]["reason"], "disconnect");
-    assert_eq!(events[8]["reason"], "capture_boundary");
+    // The update 24 arrives within BOOK_SAMPLE_MS of snapshot 20, so it is applied but not stored.
+    assert_eq!(events[1]["bids"][0]["size"], "1");
+    assert_eq!(events[2]["reason"], "sequence");
+    // A new session stores its first book straight away.
+    assert_eq!(events[3]["bids"][0]["size"], "4");
+    assert_eq!(events[4]["price"], "10.123456789012345678");
+    assert_eq!(events[4]["side"], "sell");
+    assert_eq!(events[5]["reason"], "malformed");
+    assert_eq!(events[6]["reason"], "disconnect");
+    assert_eq!(events[7]["reason"], "capture_boundary");
 }
 
 #[test]
