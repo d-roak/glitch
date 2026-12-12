@@ -427,8 +427,32 @@ fn disk_available(path: &Path, floor_bytes: u64) -> Result<bool> {
     Ok(available_bytes >= u128::from(floor_bytes))
 }
 
+fn coinbase_fetch() -> std::result::Result<
+    impl FnMut(Backfill) -> std::result::Result<PageResponse, CollectError>,
+    CollectError,
+> {
+    let mut client = None;
+    let mut budget = RequestBudget::new(coinbase::REQUEST_BUDGET)?;
+    Ok(move |request| {
+        let client = match &mut client {
+            Some(client) => client,
+            slot @ None => slot.insert(CoinbaseClient::new()?),
+        };
+        client.fetch_page(request, &mut budget.scope())
+    })
+}
+
 impl Api {
     fn run_scheduled(&self, now: i64, disk_ok: impl Fn() -> Result<bool>) -> Result<()> {
+        self.run_scheduled_with(now, disk_ok, |request| coinbase_fetch()?(request))
+    }
+
+    fn run_scheduled_with(
+        &self,
+        now: i64,
+        disk_ok: impl Fn() -> Result<bool>,
+        mut fetch: impl FnMut(Backfill) -> std::result::Result<PageResponse, CollectError>,
+    ) -> Result<()> {
         for feed in self.registry.0.values() {
             let Some(schedule) = feed.keep_fresh else {
                 continue;
@@ -444,28 +468,17 @@ impl Api {
                 break;
             }
             if let Some(job) = self.queue.claim_scheduled(&feed.id, period, close, due)? {
-                self.run_job(
-                    &job,
-                    |_| Err(CollectError::InvalidCoinbaseRequest),
-                    |_, _, _| Err("scheduled Binance sync is unavailable".into()),
-                )?;
+                self.run_job(&job, &mut fetch, |_, _, _| {
+                    Err("scheduled archive sync is unavailable".into())
+                })?;
             }
         }
         Ok(())
     }
 
     fn run_next(&self) -> Result<bool> {
-        let mut client = None;
-        let mut budget = RequestBudget::new(coinbase::REQUEST_BUDGET)?;
-        let mut scope = budget.scope();
         self.run_next_checked(
-            |request| {
-                let client = match &mut client {
-                    Some(client) => client,
-                    slot @ None => slot.insert(CoinbaseClient::new()?),
-                };
-                client.fetch_page(request, &mut scope)
-            },
+            coinbase_fetch()?,
             binance::collector()?,
             require_worker_priority,
         )
@@ -563,13 +576,14 @@ impl Api {
                 .run(work),
             };
             let error = result.err();
-            if user.is_some()
+            if (user.is_some() || feed.keep_fresh.is_some())
                 && matches!(
                     error.as_deref().and_then(|error| error.downcast_ref()),
                     Some(CollectError::RateLimited)
                 )
             {
-                self.queue.stop_rate_limited(job)?;
+                self.queue
+                    .stop_rate_limited(job, feed.keep_fresh.is_some())?;
             } else {
                 let quarantined = error.as_deref().is_some_and(|error| {
                     matches!(

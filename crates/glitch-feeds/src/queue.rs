@@ -387,7 +387,7 @@ impl Queue {
         )?)
     }
 
-    pub fn stop_rate_limited(&self, job: &Job) -> Result<()> {
+    pub fn stop_rate_limited(&self, job: &Job, pause_schedule: bool) -> Result<()> {
         let mut db = self.db()?;
         let tx = db.transaction()?;
         transition(tx.execute(
@@ -402,6 +402,12 @@ impl Queue {
              finished_at=unixepoch() WHERE feed=?1 AND state='queued'",
             [&job.feed],
         )?;
+        if pause_schedule {
+            tx.execute(
+                "INSERT INTO paused_feed_schedules (feed) VALUES (?1) ON CONFLICT DO NOTHING",
+                [&job.feed],
+            )?;
+        }
         tx.commit()?;
         Ok(())
     }

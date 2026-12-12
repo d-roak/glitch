@@ -796,12 +796,62 @@ fn archive_flags_future_tick_within_current_minute() -> Result<()> {
 }
 
 #[test]
-fn venue_feeds_cannot_declare_keep_fresh_yet() {
+fn registered_candle_schedule_fetches_due_bucket_and_pauses_on_rate_limit() -> Result<()> {
+    use crate::freshness::MINUTE_MS;
+
     let scheduled = format!(
         "{COINBASE_REGISTRY}keep_fresh = {{ interval_minutes = 1, poll_offset_ms = 2000 }}\n"
     );
-    assert!(Registry::parse(COINBASE_REGISTRY).is_ok());
-    assert!(Registry::parse(&scheduled).is_err());
+    let root = tempfile::tempdir()?;
+    let database = root.path().join("jobs.sqlite3");
+    let api = Api {
+        registry: Registry::parse(&scheduled)?,
+        root: root.path().into(),
+        queue: Queue::new(Connection::open(&database)?)?,
+        min_free_bytes: 0,
+        markets: None,
+        live_sources: None,
+        news: None,
+    };
+    let close = (date("2024-02-29")? + 20) * MINUTE_MS;
+    let due = close + 2000;
+    let received_ms = u64::try_from(due)?;
+    let mut attempts = 0;
+    let mut fetch = |_| {
+        attempts += 1;
+        if attempts > 1 {
+            return Err(CollectError::RateLimited);
+        }
+        let start = (close - MINUTE_MS) / 1000;
+        Ok(PageResponse {
+            received_ms,
+            round_trip_ms: 17,
+            bytes: format!("[[{start},1,2,1,2,3]]").into_bytes(),
+        })
+    };
+    api.run_scheduled_with(due, || Ok(true), &mut fetch)?;
+    let windows = api.queue.windows("cb-test")?;
+    let [window] = windows.as_slice() else {
+        return Err("expected one fetched window".into());
+    };
+    assert_eq!(window.start, close / MINUTE_MS - 1);
+    assert_eq!(window.end, close / MINUTE_MS);
+    assert_eq!(window.last_candle_end_ms, Some(close));
+    assert_eq!(api.queue.last_scheduled_success("cb-test", due)?, Some(due));
+
+    api.run_scheduled_with(due + MINUTE_MS, || Ok(true), &mut fetch)?;
+    api.run_scheduled_with(due + 2 * MINUTE_MS, || Ok(true), &mut fetch)?;
+    assert_eq!(attempts, 2);
+    let jobs = api.queue.list()?;
+    let [limited, completed] = jobs.as_slice() else {
+        return Err("expected one successful job and one rate-limited job".into());
+    };
+    assert_eq!(limited.state, "failed");
+    assert_eq!(limited.error, Some(CollectError::RateLimited.to_string()));
+    assert_eq!(completed.state, "done");
+    let reopened = Queue::new(Connection::open(&database)?)?;
+    assert!(!reopened.following("cb-test")?);
+    Ok(())
 }
 
 #[test]
