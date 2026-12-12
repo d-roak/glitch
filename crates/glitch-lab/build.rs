@@ -2,10 +2,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::error::Error;
 use std::fs;
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use flate2::{Compression, write::DeflateEncoder};
 use glitch_canon::{manifest::BuildManifest, sha256_hex};
 use serde::Deserialize;
 
@@ -204,7 +205,12 @@ fn main() -> Result<(), Box<dyn Error>> {
         let bytes = read_source(root, path)?;
         hashes.insert(name, sha256_hex(&bytes));
         let snapshot = format!("source-{index}");
-        fs::write(out.join(&snapshot), bytes)?;
+        let mut compressed = DeflateEncoder::new(
+            fs::File::create(out.join(&snapshot))?,
+            Compression::default(),
+        );
+        compressed.write_all(&bytes)?;
+        compressed.finish()?;
         includes.push_str(&format!("include_bytes!({snapshot:?}),\n"));
     }
     includes.push_str("]\n");

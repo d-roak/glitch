@@ -10,6 +10,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+flate2 = "1.1"
 glitch-web = { version = "0.1.0", path = "../glitch-web" }
 glitch-canon = { version = "0.1.0", path = "../glitch-canon" }
 glitch-data = { version = "0.1.0", path = "../glitch-data" }
@@ -25,6 +26,7 @@ thiserror = "2"
 tempfile = "3"
 
 [build-dependencies]
+flate2 = "1.1"
 glitch-canon = { version = "0.1.0", path = "../glitch-canon" }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"

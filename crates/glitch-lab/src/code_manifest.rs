@@ -1,3 +1,4 @@
+use flate2::read::DeflateDecoder;
 use glitch_canon::{manifest::CodeManifest, sha256_hex};
 use glitch_store::ArtifactStore;
 use serde::Deserialize;
@@ -278,8 +279,11 @@ const BUILD_MANIFEST: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/build-ma
 const BUILD_SOURCE: &[&[u8]] = include!(concat!(env!("OUT_DIR"), "/build-source.rs"));
 
 pub(crate) fn freeze_build(artifacts: &ArtifactStore) -> Result<String, glitch_store::Error> {
-    for source in BUILD_SOURCE {
-        artifacts.put(source)?;
+    let mut bytes = Vec::new();
+    for compressed in BUILD_SOURCE {
+        bytes.clear();
+        DeflateDecoder::new(*compressed).read_to_end(&mut bytes)?;
+        artifacts.put(&bytes)?;
     }
     artifacts.put(BUILD_MANIFEST)
 }
