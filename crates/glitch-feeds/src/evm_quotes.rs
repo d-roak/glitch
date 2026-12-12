@@ -1,10 +1,12 @@
 mod capture;
+pub(crate) mod pools;
 pub(crate) use capture::capture_amm;
 
 mod operator;
 pub(crate) use operator::sample_rpc;
 
 mod rpc;
+pub(crate) use rpc::{public_client, public_host, resolve_public};
 mod swaps;
 
 use num_bigint::BigUint;
@@ -16,6 +18,8 @@ const QUOTE_COST_LABEL: &str =
 const SWAP_COST_LABEL: &str =
     "Pool token deltas. Transaction gas and a separate pool fee are unavailable.";
 
+const ETH: &str = "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2";
+const USDC: &str = "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48";
 const SELECTOR: &str = "c6a5026a";
 const MAX_RUNGS: usize = 8;
 #[derive(Clone, Copy)]

@@ -19,7 +19,8 @@ use tokio::{
     time::{Instant, MissedTickBehavior, interval, sleep, timeout},
 };
 use tokio_websockets::{
-    ClientBuilder, Error, Limits, MaybeTlsStream, Message, WebSocketStream, upgrade,
+    ClientBuilder, Error, Limits, MaybeTlsStream, Message, WebSocketStream, resolver::Resolver,
+    upgrade,
 };
 
 use super::{
@@ -28,7 +29,10 @@ use super::{
     bitget::{self, MAX_FRAME, Receipt, write_gap, write_line},
     coinbase, hyperliquid,
 };
-use crate::http::now_ms;
+use crate::{
+    http::now_ms,
+    services::{self, probe::Check},
+};
 
 const ATTEMPTS: u32 = 8;
 const IO_TIMEOUT: Duration = Duration::from_secs(5);
@@ -39,18 +43,19 @@ const STALE: Duration = Duration::from_secs(45);
 const BOOK_SAMPLE_MS: i64 = 1000;
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
-static APPEND: Mutex<()> = Mutex::new(());
+pub(super) static APPEND: Mutex<()> = Mutex::new(());
 
 #[derive(Clone, Default, Serialize)]
 pub(crate) struct Health {
-    state: &'static str,
-    blocked_reason: Option<&'static str>,
-    last_message_ms: Option<i64>,
-    latency_ms: Option<i64>,
-    reconnect_count: u32,
-    gap_count: u32,
-    records: usize,
-    books: usize,
+    pub(super) state: &'static str,
+    pub(super) blocked_reason: Option<&'static str>,
+    pub(super) last_error: Option<&'static str>,
+    pub(super) last_message_ms: Option<i64>,
+    pub(super) latency_ms: Option<i64>,
+    pub(super) reconnect_count: u32,
+    pub(super) gap_count: u32,
+    pub(super) records: usize,
+    pub(super) books: usize,
 }
 
 impl Health {
@@ -66,6 +71,12 @@ pub(super) struct StreamHealth {
     health: Health,
 }
 
+impl StreamHealth {
+    pub(super) fn is(&self, instrument: &str) -> bool {
+        self.instrument == instrument
+    }
+}
+
 #[derive(Clone, Default)]
 pub(crate) struct Registry(Arc<Mutex<BTreeMap<(String, String), Health>>>);
 
@@ -74,7 +85,7 @@ impl Registry {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn set(&self, venue: &str, instrument: &str, health: Health) {
+    pub(super) fn set(&self, venue: &str, instrument: &str, health: Health) {
         let _previous = self
             .lock()
             .insert((venue.into(), instrument.into()), health);
@@ -95,6 +106,7 @@ impl Registry {
 pub(super) struct Summary {
     pub(super) state: &'static str,
     pub(super) blocked_reason: Option<&'static str>,
+    pub(super) last_error: Option<&'static str>,
     pub(super) last_message_ms: Option<i64>,
     pub(super) latency_ms: Option<i64>,
     pub(super) reconnect_count: u32,
@@ -117,6 +129,7 @@ pub(super) fn summarize(active: bool, streams: &[StreamHealth]) -> Summary {
             () => "connecting",
         },
         blocked_reason: blocked.and_then(|health| health.blocked_reason),
+        last_error: health.clone().find_map(|health| health.last_error),
         last_message_ms: health
             .clone()
             .filter_map(|health| health.last_message_ms)
@@ -165,7 +178,6 @@ struct Capture<'a> {
     subscriptions: Vec<String>,
     ping: Option<&'static str>,
     max_frame: usize,
-    snapshot_url: Option<String>,
     http: reqwest::Client,
     batch: Vec<u8>,
     health: Health,
@@ -181,11 +193,8 @@ impl<'a> Capture<'a> {
         if !sources.supports(venue, instrument) {
             return Err("unknown live venue or instrument".into());
         }
-        let lower = instrument.to_ascii_lowercase();
-        let usd_m = USD_M_SYMBOLS.contains(&instrument);
-        let (endpoint, subscriptions, ping, snapshot_url) = match venue {
+        let (subscriptions, ping) = match venue {
             "hyperliquid" => (
-                "wss://api.hyperliquid.xyz/ws".into(),
                 ["l2Book", "trades", "activeAssetCtx"]
                     .map(|kind| {
                         json!({"method": "subscribe", "subscription": {"type": kind, "coin": instrument}})
@@ -193,15 +202,12 @@ impl<'a> Capture<'a> {
                     })
                     .into(),
                 Some(r#"{"method":"ping"}"#),
-                None,
             ),
             "coinbase" => (
-                "wss://ws-feed.exchange.coinbase.com".into(),
                 vec![
                     json!({"type": "subscribe", "product_ids": [instrument], "channels": ["level2_batch", "matches"]})
                         .to_string(),
                 ],
-                None,
                 None,
             ),
             "bitget" => {
@@ -210,26 +216,18 @@ impl<'a> Capture<'a> {
                     json!({"instType": session.product, "topic": topic, "symbol": session.symbol})
                 });
                 (
-                    "wss://ws.bitget.com/v3/ws/public".into(),
                     vec![json!({"op": "subscribe", "args": args}).to_string()],
                     Some("ping"),
-                    None,
                 )
             }
-            "binance" if usd_m => (
-                format!("wss://fstream.binance.com/stream?streams={lower}@depth@100ms/{lower}@aggTrade"),
-                Vec::new(),
-                None,
-                Some(format!("https://fapi.binance.com/fapi/v1/depth?symbol={instrument}&limit=1000")),
-            ),
-            "binance" => (
-                format!("wss://stream.binance.com:9443/stream?streams={lower}@depth@100ms/{lower}@trade"),
-                Vec::new(),
-                None,
-                Some(format!("https://api.binance.com/api/v3/depth?symbol={instrument}&limit=5000")),
-            ),
+            "binance" => (Vec::new(), None),
             _ => return Err("live venue has no stream adapter".into()),
         };
+        let endpoint = ws_url(
+            venue,
+            instrument,
+            &sources.endpoints.active(ws_service(venue, instrument)),
+        );
         Ok(Self {
             root,
             sources,
@@ -243,16 +241,21 @@ impl<'a> Capture<'a> {
             } else {
                 MAX_FRAME as usize
             },
-            snapshot_url,
-            http: reqwest::Client::builder()
-                .no_proxy()
-                .redirect(reqwest::redirect::Policy::none())
-                .retry(reqwest::retry::never())
-                .timeout(SNAPSHOT_TIMEOUT)
-                .build()?,
+            http: crate::evm_quotes::public_client(SNAPSHOT_TIMEOUT)?,
             batch: Vec::new(),
             health: Health::default(),
         })
+    }
+
+    fn current_endpoint(&self) -> String {
+        ws_url(
+            self.venue,
+            self.instrument,
+            &self
+                .sources
+                .endpoints
+                .active(ws_service(self.venue, self.instrument)),
+        )
     }
 
     fn protocol(&self) -> crate::Result<Protocol<'a>> {
@@ -385,7 +388,20 @@ impl<'a> Capture<'a> {
     }
 
     async fn snapshot(&self) -> Result<String, Stop> {
-        let url = self.snapshot_url.as_deref().ok_or(GapReason::Sequence)?;
+        let usd_m = USD_M_SYMBOLS.contains(&self.instrument);
+        if self.venue != "binance" {
+            return Err(GapReason::Sequence.into());
+        }
+        let service = if usd_m {
+            services::REST_BINANCE_USD_M
+        } else {
+            services::REST_BINANCE_SPOT
+        };
+        let url = depth_url(
+            usd_m,
+            self.instrument,
+            &self.sources.endpoints.active(service),
+        );
         let response = self
             .http
             .get(url)
@@ -433,6 +449,9 @@ impl<'a> Capture<'a> {
                     let now = Instant::now();
                     self.flush(now_ms()?)?;
                     self.publish();
+                    if self.current_endpoint() != self.endpoint {
+                        return Ok(GapReason::Disconnect.into());
+                    }
                     if now.duration_since(last_book) >= STALE
                         || pong_due.is_some_and(|deadline| now >= deadline)
                     {
@@ -528,9 +547,9 @@ impl<'a> Capture<'a> {
         }
     }
 
-    async fn run(
+    async fn run<R: Resolver>(
         mut self,
-        client: ClientBuilder<'_>,
+        client: impl Fn(&str, usize) -> crate::Result<ClientBuilder<'static, R>>,
         stop: impl Future<Output = ()>,
         attempts: Option<u32>,
     ) -> crate::Result<Health> {
@@ -540,6 +559,8 @@ impl<'a> Capture<'a> {
         let mut failures = 0_u32;
         let mut connected = false;
         loop {
+            self.endpoint = self.current_endpoint();
+            let client = client(&self.endpoint, self.max_frame)?;
             let connection = tokio::select! {
                 biased;
                 () = &mut stop => break,
@@ -607,14 +628,222 @@ async fn send(socket: &mut Socket, message: Message) -> bool {
     matches!(timeout(IO_TIMEOUT, socket.send(message)).await, Ok(Ok(())))
 }
 
-fn client(endpoint: &str, max_frame: usize) -> crate::Result<ClientBuilder<'_>> {
+#[cfg(test)]
+fn client(endpoint: &str, max_frame: usize) -> crate::Result<ClientBuilder<'static>> {
     Ok(ClientBuilder::new()
         .uri(endpoint)?
         .limits(Limits::default().max_payload_len(Some(max_frame))))
 }
 
+pub(crate) fn public_client(
+    endpoint: &str,
+    max_frame: usize,
+) -> crate::Result<ClientBuilder<'static, PublicResolver>> {
+    Ok(ClientBuilder::new()
+        .uri(endpoint)?
+        .limits(Limits::default().max_payload_len(Some(max_frame)))
+        .resolver(PublicResolver))
+}
+
+pub(crate) struct PublicResolver;
+
+impl Resolver for PublicResolver {
+    async fn resolve(&self, host: &str, port: u16) -> Result<std::net::SocketAddr, Error> {
+        let literal = host.trim_start_matches('[').trim_end_matches(']');
+        if let Ok(ip) = literal.parse::<std::net::IpAddr>() {
+            let host = match ip {
+                std::net::IpAddr::V4(ip) => url::Host::Ipv4(ip),
+                std::net::IpAddr::V6(ip) => url::Host::Ipv6(ip),
+            };
+            return if crate::evm_quotes::public_host(host) {
+                Ok(std::net::SocketAddr::new(ip, port))
+            } else {
+                Err(Error::CannotResolveHost)
+            };
+        }
+        crate::evm_quotes::resolve_public(host, port)
+            .await
+            .ok()
+            .and_then(|addresses| addresses.into_iter().next())
+            .ok_or(Error::CannotResolveHost)
+    }
+}
+
+pub(crate) fn ws_service(venue: &str, instrument: &str) -> &'static str {
+    match venue {
+        "hyperliquid" => services::WS_HYPERLIQUID,
+        "coinbase" => services::WS_COINBASE,
+        "bitget" => services::WS_BITGET,
+        _ if USD_M_SYMBOLS.contains(&instrument) => services::WS_BINANCE_USD_M,
+        _ => services::WS_BINANCE_SPOT,
+    }
+}
+
+pub(crate) fn ws_url(venue: &str, instrument: &str, base: &str) -> String {
+    if venue != "binance" {
+        return base.into();
+    }
+    let lower = instrument.to_ascii_lowercase();
+    let trades = if USD_M_SYMBOLS.contains(&instrument) {
+        "aggTrade"
+    } else {
+        "trade"
+    };
+    format!("{base}?streams={lower}@depth@100ms/{lower}@{trades}")
+}
+
+pub(crate) fn depth_url(usd_m: bool, instrument: &str, base: &str) -> String {
+    let base = base.trim_end_matches('/');
+    if usd_m {
+        format!("{base}/fapi/v1/depth?symbol={instrument}&limit=1000")
+    } else {
+        format!("{base}/api/v3/depth?symbol={instrument}&limit=5000")
+    }
+}
+
+pub(crate) async fn probe<R: Resolver>(
+    sources: &Sources,
+    venue: &str,
+    instrument: &str,
+    client: ClientBuilder<'_, R>,
+    deadline: Duration,
+) -> Vec<Check> {
+    let mut checks = Vec::new();
+    let capture = match Capture::new(Path::new(""), sources, venue, instrument) {
+        Ok(capture) => capture,
+        Err(_) => {
+            checks.push(Check::fail(
+                "connect",
+                "venue has no stream adapter for this instrument",
+            ));
+            return checks;
+        }
+    };
+    let client = client.limits(Limits::default().max_payload_len(Some(capture.max_frame)));
+    let end = Instant::now() + deadline;
+    let mut socket = match tokio::time::timeout_at(end, client.connect()).await {
+        Ok(Ok((socket, _))) => socket,
+        Ok(Err(Error::Upgrade(upgrade::Error::DidNotSwitchProtocols(status)))) => {
+            checks.push(Check::fail(
+                "connect",
+                format!("server answered HTTP {status} instead of upgrading"),
+            ));
+            return checks;
+        }
+        Ok(Err(Error::CannotResolveHost)) => {
+            checks.push(Check::fail(
+                "connect",
+                "host did not resolve to public addresses only",
+            ));
+            return checks;
+        }
+        Ok(Err(_)) => {
+            checks.push(Check::fail("connect", "connection or TLS handshake failed"));
+            return checks;
+        }
+        Err(_) => {
+            checks.push(Check::fail(
+                "connect",
+                "no WebSocket upgrade within the deadline",
+            ));
+            return checks;
+        }
+    };
+    checks.push(Check::pass("connect", "WebSocket upgraded"));
+    for subscription in &capture.subscriptions {
+        if !send(&mut socket, Message::text(subscription.clone())).await {
+            checks.push(Check::fail(
+                "subscribe",
+                "could not send the subscribe frame",
+            ));
+            return checks;
+        }
+    }
+    checks.push(Check::pass(
+        "subscribe",
+        if capture.subscriptions.is_empty() {
+            format!("streams for {instrument} requested in the URL")
+        } else {
+            format!(
+                "{} subscribe frame(s) sent for {instrument}",
+                capture.subscriptions.len()
+            )
+        },
+    ));
+    let market_data = match capture.first_market_data(&mut socket, end).await {
+        Ok(kind) => Check::pass(
+            "market data",
+            format!("valid {kind} for {instrument} received"),
+        ),
+        Err(detail) => Check::fail("market data", detail),
+    };
+    checks.push(market_data);
+    let _close = timeout(IO_TIMEOUT, socket.close()).await;
+    checks
+}
+
+impl Capture<'_> {
+    async fn first_market_data(
+        &self,
+        socket: &mut Socket,
+        end: Instant,
+    ) -> Result<&'static str, String> {
+        let mut protocol = self.protocol().map_err(|error| error.to_string())?;
+        loop {
+            let frame = match tokio::time::timeout_at(end, socket.next()).await {
+                Err(_) => return Err("no valid book or trade within 10 s".into()),
+                Ok(Some(Ok(frame))) if !frame.is_close() => frame,
+                Ok(Some(Err(Error::PayloadTooLong { .. }))) => {
+                    return Err("a message exceeded the frame size limit".into());
+                }
+                Ok(_) => return Err("server closed the connection before sending data".into()),
+            };
+            if frame.is_ping() || frame.is_pong() {
+                continue;
+            }
+            let Some(raw) = frame.as_text() else {
+                return Err("server sent a binary frame; the recorder expects JSON text".into());
+            };
+            if raw == "pong" {
+                continue;
+            }
+            if self.venue == "binance" {
+                let message: Combined<'_> = serde_json::from_str(raw)
+                    .map_err(|_| "message is not a Binance combined-stream envelope".to_owned())?;
+                if !(message.stream.ends_with("@trade") || message.stream.ends_with("@aggTrade")) {
+                    continue;
+                }
+            }
+            let records = self
+                .decode(
+                    &mut protocol,
+                    now_ms().map_err(|error| error.to_string())?,
+                    raw,
+                )
+                .await
+                .map_err(|stop| match stop {
+                    Stop::Gap(reason) => format!("decoder rejected a message ({})", reason.code()),
+                    Stop::Blocked(reason) => format!("venue refused the request ({reason})"),
+                })?;
+            for record in &records {
+                record
+                    .view(self.sources.recording.depth)
+                    .map_err(|_| "decoded record failed validation".to_owned())?;
+                if matches!(record.kind(), "book" | "trade") {
+                    return Ok(record.kind());
+                }
+            }
+        }
+    }
+}
+
 pub(crate) fn start(root: &Path, sources: &Sources) -> crate::Result<()> {
-    for (venue, source) in sources.venues.iter().filter(|(_, source)| source.real) {
+    super::ethereum::start(root, sources)?;
+    for (venue, source) in sources
+        .venues
+        .iter()
+        .filter(|(venue, source)| source.real && *venue != super::ethereum::VENUE)
+    {
         for instrument in &source.instruments {
             let (root, sources) = (root.to_path_buf(), sources.clone());
             let (venue, instrument) = (venue.clone(), instrument.clone());
@@ -624,16 +853,10 @@ pub(crate) fn start(root: &Path, sources: &Sources) -> crate::Result<()> {
                     .spawn(move || {
                         let result = (|| -> crate::Result<Health> {
                             let capture = Capture::new(&root, &sources, &venue, &instrument)?;
-                            let (endpoint, max_frame) =
-                                (capture.endpoint.clone(), capture.max_frame);
                             tokio::runtime::Builder::new_current_thread()
                                 .enable_all()
                                 .build()?
-                                .block_on(capture.run(
-                                    client(&endpoint, max_frame)?,
-                                    std::future::pending(),
-                                    None,
-                                ))
+                                .block_on(capture.run(public_client, std::future::pending(), None))
                         })();
                         if let Err(error) = result {
                             eprintln!("live stream {venue}/{instrument} stopped: {error}");
@@ -673,7 +896,6 @@ pub(crate) fn record(
     }
     let _archive = crate::lock_archive_root(root)?;
     let capture = Capture::new(root, sources, "bitget", instrument)?;
-    let (endpoint, max_frame) = (capture.endpoint.clone(), capture.max_frame);
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
@@ -707,9 +929,7 @@ pub(crate) fn record(
                 _ = terminate => {}
             }
         };
-        capture
-            .run(client(&endpoint, max_frame)?, stop, Some(ATTEMPTS))
-            .await
+        capture.run(public_client, stop, Some(ATTEMPTS)).await
     })
 }
 

@@ -3,6 +3,8 @@ use std::{
     io::{self, Read, Write},
     net::{TcpListener, TcpStream},
     path::PathBuf,
+    sync::atomic::{AtomicUsize, Ordering},
+    thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -23,6 +25,8 @@ const BODY_LIMIT: usize = 1024;
 const FEED_DEFINITION_BODY_LIMIT: usize = 16 * BODY_LIMIT;
 const RESEARCH_BODY_LIMIT: usize = 64 * 1024;
 const NEWS_SOURCE_BODY_LIMIT: usize = 4 * BODY_LIMIT;
+pub(crate) const SERVICE_BODY_LIMIT: usize = 4 * BODY_LIMIT;
+const MAX_PROBES: usize = 2;
 const TIMEOUT: Duration = Duration::from_secs(2);
 
 pub(crate) struct Api {
@@ -117,6 +121,8 @@ impl<'a> Header<'a> {
             FEED_DEFINITION_BODY_LIMIT
         } else if method == "POST" && target == "/api/news/sources" {
             NEWS_SOURCE_BODY_LIMIT
+        } else if path.starts_with("/api/services/") {
+            SERVICE_BODY_LIMIT
         } else if research_path(path) {
             RESEARCH_BODY_LIMIT
         } else {
@@ -261,6 +267,16 @@ impl Api {
             }
             return internal(
                 now_ms().map(|now| crate::news::route(self.news.as_ref(), path, query, now)),
+            );
+        }
+        if path == "/api/services" || path.starts_with("/api/services/") {
+            return crate::services::route(
+                self,
+                header.method,
+                path,
+                query,
+                header.header("content-type") == Some("application/json"),
+                body,
             );
         }
         if path == "/api/live/venues" {
@@ -1013,13 +1029,54 @@ pub(crate) fn serve(
     let addr = listener.local_addr()?;
     let access = Access::new(addr, proxy_hosts, proxy_token);
     eprintln!("glitch Feeds listening on {addr}");
-    for incoming in listener.incoming() {
-        let mut stream = incoming?;
-        if let Err(error) = handle(api, &mut stream, &access, bundle) {
-            eprintln!("feed HTTP request ended: {error}");
+    let probes = AtomicUsize::new(0);
+    thread::scope(|scope| {
+        for incoming in listener.incoming() {
+            let mut stream = incoming?;
+            match handle(api, &mut stream, &access, bundle) {
+                Ok(None) => {}
+                Ok(Some(probe)) => {
+                    if probes.fetch_add(1, Ordering::SeqCst) >= MAX_PROBES {
+                        probes.fetch_sub(1, Ordering::SeqCst);
+                        if let Err(error) =
+                            reply(&mut stream, error(429, "another service check is running"))
+                        {
+                            eprintln!("feed HTTP request ended: {error}");
+                        }
+                        continue;
+                    }
+                    let probes = &probes;
+                    drop(
+                        thread::Builder::new()
+                            .name("service-probe".into())
+                            .spawn_scoped(scope, move || {
+                                let response = probe.respond(api);
+                                if let Err(error) = reply(&mut stream, response) {
+                                    eprintln!("feed HTTP request ended: {error}");
+                                }
+                                probes.fetch_sub(1, Ordering::SeqCst);
+                            })?,
+                    );
+                }
+                Err(error) => eprintln!("feed HTTP request ended: {error}"),
+            }
         }
+        Ok(())
+    })
+}
+
+struct Deferred {
+    header: String,
+    body: Vec<u8>,
+}
+
+impl Deferred {
+    fn respond(&self, api: &Api) -> Response {
+        Header::parse(&self.header).map_or_else(
+            || error(400, "invalid request headers"),
+            |header| api.route(&header, &self.body),
+        )
     }
-    Ok(())
 }
 
 fn read(stream: &mut TcpStream, buffer: &mut [u8], deadline: Instant) -> io::Result<usize> {
@@ -1039,21 +1096,21 @@ fn handle(
     stream: &mut TcpStream,
     access: &Access,
     bundle: Option<&WebBundle>,
-) -> io::Result<()> {
+) -> io::Result<Option<Deferred>> {
     stream.set_write_timeout(Some(TIMEOUT))?;
     let deadline = Instant::now() + TIMEOUT;
     let mut buffer = vec![0; HEADER_LIMIT + RESEARCH_BODY_LIMIT];
     let mut used = 0;
     let header_end = loop {
         if used >= HEADER_LIMIT {
-            return reply(stream, error(431, "headers too large"));
+            return reply(stream, error(431, "headers too large")).map(|()| None);
         }
         let Some(remaining) = buffer.get_mut(used..) else {
-            return Ok(());
+            return Ok(None);
         };
         let count = read(stream, remaining, deadline)?;
         if count == 0 {
-            return Ok(());
+            return Ok(None);
         }
         used += count;
         if let Some(end) = buffer
@@ -1066,33 +1123,40 @@ fn handle(
         }
     };
     if header_end + 4 > HEADER_LIMIT {
-        return reply(stream, error(431, "headers too large"));
+        return reply(stream, error(431, "headers too large")).map(|()| None);
     }
     let (header_bytes, tail) = buffer.split_at_mut(header_end);
-    let Some(header) = std::str::from_utf8(header_bytes)
+    let Some((raw_header, header)) = std::str::from_utf8(header_bytes)
         .ok()
-        .and_then(Header::parse)
+        .and_then(|raw| Some((raw, Header::parse(raw)?)))
     else {
-        return reply(stream, error(400, "invalid request headers"));
+        return reply(stream, error(400, "invalid request headers")).map(|()| None);
     };
     let Some(body) = tail.get_mut(4..4 + header.length) else {
-        return reply(stream, error(400, "invalid body length"));
+        return reply(stream, error(400, "invalid body length")).map(|()| None);
     };
     let mut filled = used - header_end - 4;
     if filled > body.len() {
-        return reply(stream, error(400, "unexpected bytes after request"));
+        return reply(stream, error(400, "unexpected bytes after request")).map(|()| None);
     }
     while filled < body.len() {
         let Some(remaining) = body.get_mut(filled..) else {
-            return Ok(());
+            return Ok(None);
         };
         let count = read(stream, remaining, deadline)?;
         if count == 0 {
-            return reply(stream, error(400, "truncated body"));
+            return reply(stream, error(400, "truncated body")).map(|()| None);
         }
         filled += count;
     }
-    dispatch(api, &header, body, access, bundle, stream)
+    let path = header.target.split('?').next().unwrap_or_default();
+    if crate::services::is_probe(header.method, path) && access.authorizes(&header) {
+        return Ok(Some(Deferred {
+            header: raw_header.to_owned(),
+            body: body.to_vec(),
+        }));
+    }
+    dispatch(api, &header, body, access, bundle, stream).map(|()| None)
 }
 
 fn dispatch(
@@ -1137,6 +1201,7 @@ fn reply(mut output: impl Write, (code, body): Response) -> io::Result<()> {
         405 => "Method Not Allowed",
         409 => "Conflict",
         415 => "Unsupported Media Type",
+        429 => "Too Many Requests",
         431 => "Request Header Fields Too Large",
         _ => "Internal Server Error",
     };

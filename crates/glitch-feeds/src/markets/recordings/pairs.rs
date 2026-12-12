@@ -9,20 +9,22 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction, params};
 use serde_json::{Value, json};
 
 use super::{
-    ARCHIVE, Event, HOUR, Record, SCHEMA, Sources, WireLevel, recording_level, recording_price,
+    ARCHIVE, Event, HOUR, PoolCurve, Record, RungQuote, SCHEMA, Sources, WireLevel, ethereum,
+    recording_level, recording_price,
 };
 use crate::{
     Result,
+    evm_quotes::pools::{self, RungFailure},
     http::{Response, error},
     markets::{
         Book, Candle, Level, MINUTE, Quote, RETENTION, STALE_AFTER, Side, Trade, bounded_decimal,
-        candle_interval, depth_levels, freshness, quote, quote_query, ranking_row, reference_view,
-        sample_times, text,
+        candle_interval, depth_levels, freshness, offset_bps, quote, quote_query, ranking_row,
+        reference_view, sample_times, text,
     },
 };
 
 const TRADE_ROWS: i64 = 50;
-pub(crate) const COMPARISON: &str = "Recorded pairs group USD, USDC and USDT quotes by base asset without currency conversion; spot and perpetual are distinct instruments; quotes use book prices before fees";
+pub(crate) const COMPARISON: &str = "Recorded pairs group USD, USDC and USDT quotes by base asset without currency conversion; spot and perpetual are distinct instruments; exchange quotes use book prices before fees; Ethereum pool quotes include the pool fee and exclude gas";
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Instrument {
@@ -57,6 +59,47 @@ struct Listing {
     instrument: Instrument,
     quote: &'static str,
     context: bool,
+    pool: Option<PoolListing>,
+}
+
+#[derive(Clone)]
+struct PoolListing {
+    name: String,
+    pair: &'static str,
+    address: String,
+    fee_pips: u32,
+}
+
+fn fee_percent(pips: u32) -> String {
+    let fraction = format!("{:04}", pips % 10_000);
+    match fraction.trim_end_matches('0') {
+        "" => format!("{}", pips / 10_000),
+        digits => format!("{}.{digits}", pips / 10_000),
+    }
+}
+
+fn describe_pool(pool: &pools::Pool) -> Result<Listing> {
+    let quote = match pool.quote.asset {
+        "USDC" => "USDC",
+        other => return Err(format!("no Markets pair mapping for pool quote {other}").into()),
+    };
+    Ok(Listing {
+        pair: format!("{}-USD", pool.base.asset),
+        base: pool.base.asset.into(),
+        class: "crypto",
+        source: ethereum::VENUE.into(),
+        display: "Ethereum",
+        symbol: pool.id.clone(),
+        instrument: Instrument::Spot,
+        quote,
+        context: false,
+        pool: Some(PoolListing {
+            name: format!("{} {}%", pool.protocol.name(), fee_percent(pool.fee_pips)),
+            pair: pool.pair,
+            address: pool.address.clone(),
+            fee_pips: pool.fee_pips,
+        }),
+    })
 }
 
 fn usd_quote(symbol: &str) -> Option<(&str, &'static str)> {
@@ -120,6 +163,7 @@ fn describe(source: &str, symbol: &str) -> Result<Listing> {
         instrument,
         quote,
         context: source == "hyperliquid",
+        pool: None,
     })
 }
 
@@ -131,8 +175,12 @@ struct Venue {
 
 impl Venue {
     fn metadata(&self) -> Value {
+        let (kind, symbol) = match &self.listing.pool {
+            Some(pool) => ("amm", pool.pair),
+            None => ("clob", self.listing.symbol.as_str()),
+        };
         json!({
-            "id": self.id, "name": self.name, "kind": "clob", "symbol": self.listing.symbol,
+            "id": self.id, "name": self.name, "kind": kind, "symbol": symbol,
             "instrument": self.listing.instrument.label(),
             "native_quote_currency": self.listing.quote,
             "live": true,
@@ -168,7 +216,9 @@ impl Pair {
         for listing in &listings {
             let siblings = || listings.iter().filter(|item| item.source == listing.source);
             let count = siblings().count();
-            let (venue_id, name) = if count == 1 {
+            let (venue_id, name) = if let Some(pool) = &listing.pool {
+                (listing.symbol.clone(), pool.name.clone())
+            } else if count == 1 {
                 (listing.source.clone(), listing.display.to_owned())
             } else if distinct(siblings().map(|item| item.quote), count) {
                 (
@@ -242,7 +292,14 @@ impl RecordedMarkets {
         let mut grouped = BTreeMap::<String, Vec<Listing>>::new();
         for (source, config) in sources.venues.iter().filter(|(_, config)| config.real) {
             for symbol in &config.instruments {
-                let listing = describe(source, symbol)?;
+                let listing = match (source.as_str(), &sources.ethereum) {
+                    (ethereum::VENUE, Some(chain)) => describe_pool(
+                        chain
+                            .pool(symbol)
+                            .ok_or_else(|| format!("unknown Ethereum pool {symbol}"))?,
+                    )?,
+                    _ => describe(source, symbol)?,
+                };
                 grouped
                     .entry(listing.pair.clone())
                     .or_default()
@@ -303,9 +360,13 @@ impl RecordedMarkets {
                     return Ok(Some(error(404, "unknown market venue")));
                 };
                 match *resource {
-                    "book" if query.is_empty() => {
-                        self.read(now, |archive| archive.stream(venue).book())?
-                    }
+                    "book" if query.is_empty() => self.read(now, |archive| {
+                        let stream = archive.stream(venue);
+                        match &venue.listing.pool {
+                            Some(pool) => stream.ladder(venue, pool),
+                            None => stream.book(),
+                        }
+                    })?,
                     "trades" if query.is_empty() => {
                         self.read(now, |archive| archive.stream(venue).trades())?
                     }
@@ -374,8 +435,13 @@ impl<'a> Archive<'a> {
         }
     }
 
-    fn fee() -> Value {
-        json!({"kind": "excluded", "label": "Book prices before fees: no fee is configured for recorded venues"})
+    fn fee(venue: &Venue) -> Value {
+        match &venue.listing.pool {
+            Some(pool) => pool_fee(venue, pool),
+            None => {
+                json!({"kind": "excluded", "label": "Book prices before fees: no fee is configured for recorded venues"})
+            }
+        }
     }
 
     fn reference(&self, pair: &Pair) -> Result<(Option<Dec>, Value)> {
@@ -464,7 +530,7 @@ impl<'a> Archive<'a> {
                 }));
             }
             venues.push(
-                json!({"venue": venue.id, "fee": Self::fee(), "status": status, "points": points}),
+                json!({"venue": venue.id, "fee": Self::fee(venue), "status": status, "points": points}),
             );
         }
         ranking.sort_by(|(left, _), (right, _)| left.compare(right));
@@ -480,15 +546,19 @@ impl<'a> Archive<'a> {
         let (mid, reference) = self.reference(pair)?;
         let mut venues = Vec::with_capacity(pair.venues.len());
         for venue in &pair.venues {
+            if venue.listing.pool.is_some() {
+                venues.push(self.pool_depth(venue, mid)?);
+                continue;
+            }
             let latest = self.stream(venue).latest_book(self.now)?;
             venues.push(match (latest, mid) {
                 (Some(latest), Some(mid)) => json!({
                     "venue": venue.id, "status": latest.status,
                     "source_time_ms": latest.book.source_time_ms, "time_basis": latest.book.time_basis,
-                    "fee": Self::fee(), "bids": depth_levels(&latest.book.bids, mid)?,
+                    "fee": Self::fee(venue), "bids": depth_levels(&latest.book.bids, mid)?,
                     "asks": depth_levels(&latest.book.asks, mid)?,
                 }),
-                _ => json!({"venue": venue.id, "status": "missing", "fee": Self::fee(),
+                _ => json!({"venue": venue.id, "status": "missing", "fee": Self::fee(venue),
                     "bids": [], "asks": []}),
             });
         }
@@ -497,6 +567,46 @@ impl<'a> Archive<'a> {
             "reference_mid": reference, "venues": venues,
         }))
     }
+
+    fn pool_depth(&self, venue: &Venue, mid: Option<Dec>) -> Result<Value> {
+        let latest = self.stream(venue).latest_pool(self.now)?;
+        let (Some((record, status)), Some(mid)) = (latest, mid) else {
+            return Ok(
+                json!({"venue": venue.id, "status": "missing", "fee": Self::fee(venue),
+                "bids": [], "asks": []}),
+            );
+        };
+        let Event::Pool { ladder, block, .. } = &record.event else {
+            return Err("expected a recorded pool".into());
+        };
+        let side = |bids: bool| -> Result<Vec<Value>> {
+            let mut points = Vec::new();
+            for rung in ladder {
+                let quote = if bids { &rung.bid } else { &rung.ask };
+                let RungQuote::Ok { marginal, .. } = quote else {
+                    break;
+                };
+                let price = recording_price(marginal)?;
+                points.push(json!({
+                    "offset_bps": text(offset_bps(price.checked_sub(&mid)?, mid)?),
+                    "price": text(price), "cumulative_size": text(recording_price(&rung.size)?),
+                }));
+            }
+            Ok(points)
+        };
+        let (time, basis) = record.source();
+        Ok(json!({
+            "venue": venue.id, "status": status, "source_time_ms": time, "time_basis": basis,
+            "block": format!("0x{block:x}"), "fee": Self::fee(venue),
+            "bids": side(true)?, "asks": side(false)?,
+        }))
+    }
+}
+
+fn pool_fee(venue: &Venue, pool: &PoolListing) -> Value {
+    let bps = fee_percent(pool.fee_pips.saturating_mul(100));
+    json!({"kind": "pool_input_fee", "bps": bps,
+        "label": format!("{} · {bps} bps pool fee included in quoted prices · excludes gas", venue.name)})
 }
 
 struct LatestBook {
@@ -649,18 +759,94 @@ impl Stream<'_> {
         })
     }
 
+    fn broken_after(&self, id: i64, as_of: i64) -> Result<bool> {
+        Ok(self.tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM recording WHERE venue=?1 AND instrument=?2
+             AND kind='gap' AND id > ?3 AND received_ms <= ?4)",
+            params![self.source, self.symbol, id, as_of],
+            |row| row.get(0),
+        )?)
+    }
+
+    fn latest_pool(&self, as_of: i64) -> Result<Option<(Record, &'static str)>> {
+        let Some((id, record)) = self.latest("pool", as_of)? else {
+            return Ok(None);
+        };
+        let status = if self.broken_after(id, as_of)? {
+            "stale"
+        } else {
+            freshness(record.source().0, as_of)
+        };
+        Ok(Some((record, status)))
+    }
+
+    fn ladder(&self, venue: &Venue, pool: &PoolListing) -> Result<Value> {
+        let Some((record, status)) = self.latest_pool(self.now)? else {
+            return Ok(json!({"status": "missing"}));
+        };
+        record.view(1)?;
+        let Event::Pool {
+            block,
+            block_hash,
+            price,
+            curve,
+            ladder,
+            unpriced_swaps,
+        } = &record.event
+        else {
+            return Err("expected a recorded pool".into());
+        };
+        let (time, basis) = record.source();
+        let side = |quote: &RungQuote| match quote {
+            RungQuote::Ok { price, .. } => json!({"status": "ok", "price": price}),
+            RungQuote::Failed {
+                reason: RungFailure::InsufficientLiquidity,
+            } => json!({"status": "insufficient_depth"}),
+            RungQuote::Failed { reason } => json!({"status": "missing", "reason": reason}),
+        };
+        let quotes = ladder
+            .iter()
+            .map(|rung| {
+                json!({"size": rung.size, "source_time_ms": time,
+                    "bid": side(&rung.bid), "ask": side(&rung.ask)})
+            })
+            .collect::<Vec<_>>();
+        let mut view = json!({
+            "status": status, "source_time_ms": time, "time_basis": basis,
+            "block": format!("0x{block:x}"), "block_hash": block_hash,
+            "chain_id": pools::CHAIN_ID, "pool": pool.address, "price": price,
+            "fee": pool_fee(venue, pool),
+            "gas": {"label": "Swap gas is not included in pool quotes"},
+            "unpriced_swaps": unpriced_swaps, "quotes": quotes,
+        });
+        let fields = view.as_object_mut().ok_or("expected ladder object")?;
+        match curve {
+            PoolCurve::ConstantProduct {
+                base_reserve,
+                quote_reserve,
+            } => fields.extend([
+                ("curve".into(), json!("constant_product")),
+                ("base_reserve".into(), json!(base_reserve)),
+                ("quote_reserve".into(), json!(quote_reserve)),
+            ]),
+            PoolCurve::ConcentratedLiquidity {
+                liquidity,
+                sqrt_price_x96,
+            } => fields.extend([
+                ("curve".into(), json!("concentrated_liquidity")),
+                ("liquidity".into(), json!(liquidity)),
+                ("sqrt_price_x96".into(), json!(sqrt_price_x96)),
+            ]),
+        }
+        Ok(view)
+    }
+
     fn latest_book(&self, as_of: i64) -> Result<Option<LatestBook>> {
         let Some((id, record)) = self.latest("book", as_of)? else {
             return Ok(None);
         };
         let book = book(&record)?;
-        let broken: bool = self.tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM recording WHERE venue=?1 AND instrument=?2
-             AND kind='gap' AND id > ?3 AND received_ms <= ?4)",
-            params![self.source, self.symbol, id, as_of],
-            |row| row.get(0),
-        )?;
-        let status = if broken {
+        let status = if self.broken_after(id, as_of)? {
             "stale"
         } else {
             freshness(book.source_time_ms, as_of)
@@ -808,7 +994,20 @@ impl Stream<'_> {
     fn stats(&self, venue: &Venue) -> Result<Value> {
         let unsupported = json!({"status": "not_supported"});
         let missing = json!({"status": "missing"});
-        let (mark, funding) = if !venue.listing.context {
+        let (mark, funding) = if venue.listing.pool.is_some() {
+            let mark = match self.latest_pool(self.now)? {
+                Some((record, status)) => {
+                    let Event::Pool { price, .. } = &record.event else {
+                        return Err("expected a recorded pool".into());
+                    };
+                    let (time, basis) = record.source();
+                    json!({"status": status, "value": text(recording_price(price)?),
+                        "unit": venue.listing.quote, "source_time_ms": time, "time_basis": basis})
+                }
+                None => missing.clone(),
+            };
+            (mark, unsupported.clone())
+        } else if !venue.listing.context {
             (unsupported.clone(), unsupported.clone())
         } else if let Some((_, record)) = self.latest("context", self.now)? {
             let Event::Context { mark, funding } = &record.event else {
