@@ -130,7 +130,7 @@ def test_lab_registry_workflow(tmp_path: Path) -> None:
     import sqlite3
 
     home = tmp_path / "lab"
-    source = Path(__file__).resolve().parents[2] / "crates/glitch-lab/mock/study.toml"
+    source = Path(__file__).resolve().parents[2] / "crates/glitch-lab/tests/fixtures/lab/study.toml"
     declaration = tmp_path / "study.toml"
     script = Path(sys.executable).with_name("glitch-lab")
 

@@ -3,7 +3,7 @@
 //! Every `real = true` instrument in the live-sources file becomes one order-book
 //! venue of a pair grouped by base asset. Responses reuse the Markets wire formats,
 //! read the archive through short read-only transactions while `serve` keeps
-//! appending to it, and never fall back to mock data.
+//! appending to it.
 
 use std::{
     collections::{BTreeMap, BTreeSet, btree_map::Entry},
@@ -312,7 +312,7 @@ impl RecordedMarkets {
             return Ok(None);
         };
         let segments = rest.split('/').collect::<Vec<_>>();
-        let mut value = match segments.as_slice() {
+        let value = match segments.as_slice() {
             ["quotes"] => {
                 let Some((size, window)) = quote_query(query) else {
                     return Ok(Some(error(
@@ -357,10 +357,6 @@ impl RecordedMarkets {
             }
             _ => return Ok(Some(error(404, "unknown market route"))),
         };
-        let fields = value
-            .as_object_mut()
-            .ok_or("expected market response object")?;
-        drop(fields.insert("mock".into(), json!(false)));
         Ok(Some((200, value)))
     }
 

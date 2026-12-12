@@ -21,15 +21,7 @@ fn export_snapshot(
     source: &std::path::Path,
     destination: &std::path::Path,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let source = source.canonicalize()?;
-    if source
-        .file_name()
-        .is_some_and(|name| name == "mock-research.sqlite3")
-        || glitch_lab::seed_mock::is_marked_registry(&source)?
-    {
-        return Err("mock registries cannot be exported as real Lab snapshots".into());
-    }
-    glitch_store::Registry::export_snapshot(&source, destination)?;
+    glitch_store::Registry::export_snapshot(source, destination)?;
     Ok(())
 }
 
@@ -121,20 +113,6 @@ fn main() -> ExitCode {
                 }
                 ExitCode::SUCCESS
             }
-            Err(error) => {
-                eprintln!("glitch-lab: {error}");
-                ExitCode::FAILURE
-            }
-        };
-    }
-    if args.peek().is_some_and(|command| command == "seed-mock") {
-        let paths: Vec<_> = args.skip(1).map(PathBuf::from).collect();
-        let [root] = paths.as_slice() else {
-            eprintln!("Usage: {}", glitch_lab::seed_mock::USAGE);
-            return ExitCode::FAILURE;
-        };
-        return match glitch_lab::seed_mock::seed(root) {
-            Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("glitch-lab: {error}");
                 ExitCode::FAILURE
@@ -312,7 +290,6 @@ fn main() -> ExitCode {
     eprintln!("       {SERVE_USAGE}");
     eprintln!("       {SNAPSHOT_USAGE}");
     eprintln!("       {}", glitch_lab::tearsheet::run::USAGE);
-    eprintln!("       {}", glitch_lab::seed_mock::USAGE);
     eprintln!("       {MAKER_USAGE}");
     eprintln!("       {}", gate_command::USAGE);
     eprintln!("       {}", idea_command::USAGE);

@@ -2,10 +2,11 @@ use std::collections::BTreeMap;
 
 use num_bigint::{BigInt, Sign};
 
-use super::{ETH, Failure, Read, RpcResult, Serialize, USDC, Value, address, json, quantity, read};
+use super::{Failure, Read, RpcResult, Serialize, Value, address, json, quantity, read};
 
 // keccak256("Swap(address,address,int256,int256,uint160,uint128,int24)")
-const SWAP_TOPIC: &str = "0xc42079f94a6350d7e6235f29174924f928cc2ac818eb64fed8004e115fbcca67";
+pub(super) const SWAP_TOPIC: &str =
+    "0xc42079f94a6350d7e6235f29174924f928cc2ac818eb64fed8004e115fbcca67";
 const MAX_LOGS: usize = 256;
 
 #[derive(Clone, Copy)]
@@ -43,26 +44,6 @@ pub(super) struct Swap<'a> {
     amount_out: String,
     transaction_hash: String,
     log_index: u64,
-}
-
-impl Swap<'_> {
-    pub(super) fn market_trade(self, source: i64) -> crate::Result<Value> {
-        use glitch_num::{Dec, RoundingMode};
-
-        let (side, base, counter) = match (self.token_in, self.token_out) {
-            (ETH, USDC) => ("sell", self.amount_in, self.amount_out),
-            (USDC, ETH) => ("buy", self.amount_out, self.amount_in),
-            _ => return Err("swap tokens do not match ETH/USDC".into()),
-        };
-        let size = Dec::parse(&format!("{base}e-18"))?;
-        let counter = Dec::parse(&format!("{counter}e-6"))?;
-        let price = counter.div_round(&size, -8, RoundingMode::HalfEven)?;
-        Ok(json!({
-            "id": format!("{}:{}", self.transaction_hash, self.log_index),
-            "source_time_ms": source, "side": side,
-            "size": size.to_canonical_string(), "price": price.to_canonical_string(),
-        }))
-    }
 }
 
 pub(super) fn valid_hash(hash: &str) -> bool {
@@ -186,36 +167,6 @@ fn signed_word(data: &str, offset: usize) -> RpcResult<BigInt> {
     }
 }
 
-fn filter(contract: &str, block_hash: &str) -> Value {
+pub(super) fn filter(contract: &str, block_hash: &str) -> Value {
     json!({"address": contract, "blockHash": block_hash, "topics": [SWAP_TOPIC]})
-}
-
-pub(super) const MOCK_CONTRACT: &str = "0x0000000000000000000000000000000000000003";
-pub(super) const MOCK_BLOCK_HASH: &str =
-    "0x1111111111111111111111111111111111111111111111111111111111111111";
-
-pub(super) fn mock_logs(request: &Value) -> RpcResult<Value> {
-    if *request != filter(MOCK_CONTRACT, MOCK_BLOCK_HASH) {
-        return Err(Failure::InvalidResponse);
-    }
-    let log = |index: u8, amount0: i128, amount1: i128| {
-        let word = |amount: i128| {
-            let pad = if amount < 0 { "f" } else { "0" };
-            format!("{}{amount:032x}", pad.repeat(32))
-        };
-        let price = 1_u128 << 96;
-        let liquidity = 10_u128.pow(18);
-        let tick = 0;
-        json!({
-            "address": MOCK_CONTRACT, "blockHash": MOCK_BLOCK_HASH, "blockNumber": "0x1500000",
-            "transactionHash": format!("0x{index:064x}"),
-            "logIndex": format!("0x{index:x}"), "removed": false,
-            "topics": [SWAP_TOPIC, format!("0x{:064x}", 4), format!("0x{:064x}", 5)],
-            "data": format!("0x{}{}{price:064x}{liquidity:064x}{tick:064x}", word(amount0), word(amount1)),
-        })
-    };
-    Ok(json!([
-        log(2, -248_000_000, 100_000_000_000_000_000),
-        log(1, 249_000_000, -100_000_000_000_000_000),
-    ]))
 }

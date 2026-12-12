@@ -147,7 +147,7 @@ fn older_configs_gain_disabled_bitget_replay_streams() {
     let sources = Sources::load(Some(&path)).unwrap();
     assert!(sources.supports("bitget", "SOLUSDT-PERP"));
     assert!(!sources.supports("bitget", "DOGEUSDT"));
-    let health = sources.health(false);
+    let health = sources.health();
     let bitget = health
         .as_array()
         .unwrap()

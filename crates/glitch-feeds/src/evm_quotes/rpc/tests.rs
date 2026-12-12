@@ -113,7 +113,7 @@ fn read_gate_limits_rpc_methods_contracts_and_parameter_shapes() {
     ));
 }
 
-fn mock_server() -> (TcpListener, Transport) {
+fn test_server() -> (TcpListener, Transport) {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     let mut transport = Transport::parse(&config("https://example.com")).unwrap();
     // Only the test can replace the endpoint and HTTPS client. The normal
@@ -146,11 +146,11 @@ fn receive(stream: &mut TcpStream) -> Value {
 
 #[test]
 fn http_wire_drives_pinned_quote_batch_and_429_stops_the_client() {
-    use super::super::{MOCK_DIRECTIONS, MOCK_VENUES, Sample, calldata, sample};
+    use super::super::{Sample, calldata, fixture, sample};
 
-    let (listener, mut transport) = mock_server();
-    let venue = MOCK_VENUES.first().unwrap();
-    let (input, output, sizes) = MOCK_DIRECTIONS.first().unwrap();
+    let (listener, mut transport) = test_server();
+    let venue = fixture::VENUES.first().unwrap();
+    let (input, output, sizes) = fixture::DIRECTIONS.first().unwrap();
     let data = calldata(venue.abi, input, output, *sizes.first().unwrap()).unwrap();
     let hash = format!("0x{}", "11".repeat(32));
     let call = request(
@@ -189,7 +189,7 @@ fn http_wire_drives_pinned_quote_batch_and_429_stops_the_client() {
         &mut |value| transport.request(value),
         chain_id,
         std::slice::from_ref(venue),
-        MOCK_DIRECTIONS,
+        fixture::DIRECTIONS,
     )
     .unwrap();
     assert_eq!(batch.block, "0x12");
@@ -219,7 +219,7 @@ fn rejects_redirects_and_oversized_http_responses() {
             Failure::InvalidResponse,
         ),
     ] {
-        let (listener, mut transport) = mock_server();
+        let (listener, mut transport) = test_server();
         let server = thread::spawn(move || {
             let (mut stream, _) = listener.accept().unwrap();
             assert_eq!(receive(&mut stream), request("eth_chainId", json!([])));
@@ -244,7 +244,7 @@ fn rejects_mixed_public_and_private_dns_answers() {
 
 #[test]
 fn rejects_chunked_bodies_over_the_cap() {
-    let (listener, mut transport) = mock_server();
+    let (listener, mut transport) = test_server();
     let (release, wait) = std::sync::mpsc::channel();
     let server = thread::spawn(move || {
         let (mut stream, _) = listener.accept().unwrap();
@@ -267,7 +267,7 @@ fn rejects_chunked_bodies_over_the_cap() {
 
 #[test]
 fn times_out_when_response_body_stalls() {
-    let (listener, mut transport) = mock_server();
+    let (listener, mut transport) = test_server();
     transport.client = client_builder()
         .timeout(Duration::from_secs(1))
         .build()

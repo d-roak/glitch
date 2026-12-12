@@ -25,7 +25,6 @@ crates/**/__pycache__/
 !deploy/
 !deploy/recordings-import.sh
 !deploy/feeds-entrypoint.sh
-!deploy/check-feeds-container.sh
 !deploy/terminal/
 !deploy/terminal/README.md
 !deploy/lab-entrypoint.sh

@@ -215,10 +215,7 @@ fn custom_id(name: &str, taken: impl Fn(&str) -> bool) -> Option<String> {
 }
 
 impl LiveNews {
-    pub(crate) fn from_env(mock: bool, root: &Path) -> Result<Option<Self>> {
-        if mock {
-            return Ok(None);
-        }
+    pub(crate) fn from_env(root: &Path) -> Result<Option<Self>> {
         let config = std::env::var_os("GLITCH_NEWS_CONFIG").map(PathBuf::from);
         let news = Self::load(config.as_deref(), root)?;
         news.start()?;
@@ -495,7 +492,7 @@ fn collect(shared: &RwLock<Vec<Entry>>, wake: &Receiver<()>) -> Result<()> {
             let reply = client.get(&url, &validators, &mut budget.scope());
             let now = now_ms()?;
             let result = match reply {
-                Ok(FeedReply::Updated(bytes, next)) => parse(&bytes, &id, None)
+                Ok(FeedReply::Updated(bytes, next)) => parse(&bytes, &id)
                     .map(|items| {
                         validators = next;
                         Some(items)

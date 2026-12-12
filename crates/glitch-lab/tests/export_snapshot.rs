@@ -42,15 +42,6 @@ fn export_is_a_frozen_verified_copy_and_never_replaces_a_file()
             .status
             .success()
     );
-    let mock = dir.path().join("mock-research.sqlite3");
-    Registry::open_rw(&mock)?;
-    let result = export(&mock, &other.join("mock.sqlite3"))?;
-    assert!(!result.status.success());
-    assert!(String::from_utf8_lossy(&result.stderr).contains("mock registries"));
-    fs::write(dir.path().join(".glitch-lab-mock"), "glitch-lab mock v1\n")?;
-    let result = export(&source, &other.join("mock.sqlite3"))?;
-    assert!(!result.status.success());
-    assert!(String::from_utf8_lossy(&result.stderr).contains("mock registries"));
     assert_eq!(fs::read_dir(&other)?.count(), 1);
     Ok(())
 }

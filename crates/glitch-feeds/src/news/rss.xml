@@ -5,12 +5,12 @@
     <link>https://example.com/wire/bitcoin-maintenance</link>
     <pubDate>Wed, 31 Dec 1969 22:30:00 GMT</pubDate>
     <author>Example Crypto Desk</author>
-    <description><![CDATA[<p>A mock update describes a scheduled pause for BTC deposits and withdrawals.</p>]]></description>
+    <description><![CDATA[<p>An example update describes a scheduled pause for BTC deposits and withdrawals.</p>]]></description>
   </item>
   <item>
     <title>Kraken posts a Solana infrastructure update</title>
     <link>https://example.com/wire/solana-update</link>
     <pubDate>Wed, 31 Dec 1969 17:00:00 GMT</pubDate>
-    <description>Mock test coverage for RPC health &amp; transaction status reporting.</description>
+    <description>Example coverage for RPC health &amp; transaction status reporting.</description>
   </item>
 </channel></rss>

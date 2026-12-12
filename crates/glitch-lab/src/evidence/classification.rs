@@ -166,18 +166,11 @@ pub fn classify(run: &RunEvidence<'_>, current_code: &CodeManifest) -> Evidence 
 }
 
 /// Existing digest-only records have no receipt or file-level evidence.
-pub(crate) fn unverified(stale: bool, synthetic: bool) -> Evidence {
-    let mut result = if synthetic {
-        Evidence::new(
-            Badge::Synthetic,
-            "synthetic inputs establish diagnostics only",
-        )
-    } else {
-        Evidence::new(
-            Badge::Exploratory,
-            "verified collection and receipt times are unavailable",
-        )
-    };
+pub(crate) fn unverified(stale: bool) -> Evidence {
+    let mut result = Evidence::new(
+        Badge::Exploratory,
+        "verified collection and receipt times are unavailable",
+    );
     result.stale = stale;
     result
 }
@@ -186,7 +179,7 @@ pub(crate) fn archive_unverified(stale: bool, pre_twap: bool) -> Evidence {
     let mut result = if pre_twap {
         Evidence::new(Badge::Exploratory, PRE_TWAP_REASON)
     } else {
-        unverified(stale, false)
+        unverified(stale)
     };
     result.stale = stale;
     result

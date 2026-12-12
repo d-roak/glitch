@@ -2,7 +2,7 @@ use super::*;
 
 const URL: &str =
     "https://provider.example.net/candles/ETH%2FUSD?i=60&s=1735689600000&e=1735693200000";
-const TOKEN: &str = "mock-placeholder-token";
+const TOKEN: &str = "placeholder-token";
 const REFERENCE: &str = "GLITCH_FEED_AUTH";
 
 fn definition(reference: Option<&str>) -> Result<Create> {
@@ -44,7 +44,6 @@ fn authorized_sample_passes_sensitive_header_and_returns_only_normalized_rows() 
         output.pointer("/rows/0/close").and_then(Value::as_str),
         Some("2")
     );
-    assert_eq!(output.get("mock").and_then(Value::as_bool), Some(false));
     assert!(!output.to_string().contains(TOKEN));
     Ok(())
 }
@@ -97,7 +96,7 @@ fn rejects_reflected_credentials_in_wire_and_decoded_samples() -> Result<()> {
     for (token, body) in [
         (
             TOKEN,
-            r#"[[1735689600000,"1","2","1","2","3","mock-placeholder-token"]]"#,
+            r#"[[1735689600000,"1","2","1","2","3","placeholder-token"]]"#,
         ),
         (
             "1234567890123456",
@@ -190,7 +189,6 @@ fn collects_complete_window_across_offset_pages() -> Result<()> {
         output.pointer("/rows/50/start_ms").and_then(Value::as_i64),
         Some(1735869600000)
     );
-    assert_eq!(output.get("mock").and_then(Value::as_bool), Some(false));
     Ok(())
 }
 

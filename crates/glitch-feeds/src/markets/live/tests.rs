@@ -54,7 +54,6 @@ fn routes_use_retained_books_and_keep_quote_gaps() -> Result<()> {
     let market = markets.0.get("BTC-USD").ok_or("missing test market")?;
     let path = "/api/markets/BTC-USD/venues/coinbase/book";
     assert_eq!(markets.route(path, "", START)?.1["status"], "missing");
-    assert_eq!(markets.route("/api/markets", "", START)?.1["mock"], false);
     market
         .history
         .write()
@@ -186,7 +185,6 @@ fn candle_route_aggregates_contiguous_buckets_and_preserves_gaps() -> Result<()>
         "missing"
     );
     let (_, view) = markets.route(path, "interval=15m", received)?;
-    assert_eq!(view["mock"], false);
     assert_eq!(view["time_basis"], "bucket_end");
     assert_eq!(view["source_time_ms"], START + 15 * MINUTE);
     assert_eq!(view["received_at_ms"], received);
@@ -339,7 +337,6 @@ fn live_trades_expose_aggressor_side_and_source_freshness() -> Result<()> {
     assert_eq!(markets.route(path, "", START + 900)?.1["status"], "missing");
     let (_, page) = markets.route(path, "", START + 1_000)?;
     assert_eq!(page["status"], "ok");
-    assert_eq!(page["mock"], false);
     assert_eq!(page["coverage"], "latest_page");
     assert_eq!(page["source_time_ms"], START + 500);
     assert_eq!(page["trades"][0]["id"], "11");
@@ -402,7 +399,6 @@ fn live_stats_report_venue_volume_with_receipt_time_and_expire() -> Result<()> {
     drop(cache);
 
     let response = view(received)?;
-    assert_eq!(response["mock"], false);
     assert_eq!(
         response["volume_24h"],
         json!({"status": "ok", "value": "53687.76764233", "unit": "BTC",
@@ -506,7 +502,6 @@ fn live_volume_history_preserves_gaps_and_receipt_times() -> Result<()> {
     drop(cache);
 
     let (_, history) = markets.route(path, "window=5m", START + 2 * MINUTE + 3)?;
-    assert_eq!(history.get("mock"), Some(&json!(false)));
     assert_eq!(
         history.pointer("/points/2"),
         Some(&json!({"sample_time_ms": START, "volume_24h": {

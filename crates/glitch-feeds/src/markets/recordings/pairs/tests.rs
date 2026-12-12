@@ -71,7 +71,6 @@ impl Fixture {
     fn ok(&self, path: &str, query: &str, now: i64) -> Value {
         let (code, value) = self.get(path, query, now);
         assert_eq!(code, 200, "{path}?{query}: {value}");
-        assert_eq!(value["mock"], false);
         value
     }
 }
@@ -229,7 +228,7 @@ fn trades_keep_the_newest_prints_and_count_unknown_sides() {
     let path = "BTC-USD/venues/hyperliquid/trades";
     assert_eq!(
         fixture.ok(path, "", NOW),
-        json!({"status": "missing", "coverage": "recorded_stream", "trades": [], "mock": false})
+        json!({"status": "missing", "coverage": "recorded_stream", "trades": []})
     );
     let prints = (0..TRADE_ROWS + 2)
         .map(|index| {

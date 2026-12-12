@@ -31,7 +31,6 @@ pub fn initialize(db: &Connection) -> Result<()> {
             trial_number INTEGER NOT NULL,
             request TEXT NOT NULL,
             archive TEXT NOT NULL,
-            mock INTEGER NOT NULL,
             state TEXT NOT NULL CHECK(state IN ('queued','running','done','failed','cancelled')),
             cancel_requested INTEGER NOT NULL DEFAULT 0,
             error TEXT,
@@ -45,12 +44,37 @@ pub fn initialize(db: &Connection) -> Result<()> {
          CREATE INDEX IF NOT EXISTS backtests_state ON backtests(state, id);
          CREATE INDEX IF NOT EXISTS backtests_strategy ON backtests(strategy_id, id DESC);",
     )?;
+    drop_mock_column(db)?;
     evidence::initialize(db)?;
     db.execute_batch(
         "UPDATE backtests SET evidence_interrupted=1, state=CASE WHEN cancel_requested THEN 'cancelled' ELSE 'failed' END,
             error=CASE WHEN cancel_requested THEN NULL ELSE 'worker interrupted' END
             WHERE state='running';",
     )?;
+    Ok(())
+}
+
+fn drop_mock_column(db: &Connection) -> Result<()> {
+    let present: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('backtests') WHERE name='mock')",
+        [],
+        |row| row.get(0),
+    )?;
+    if !present {
+        return Ok(());
+    }
+    let mock_rows: i64 = db.query_row(
+        "SELECT count(*) FROM backtests WHERE mock != 0",
+        [],
+        |row| row.get(0),
+    )?;
+    if mock_rows != 0 {
+        return Err(format!(
+            "jobs database holds {mock_rows} mock backtests; use a fresh database"
+        )
+        .into());
+    }
+    db.execute_batch("ALTER TABLE backtests DROP COLUMN mock;")?;
     Ok(())
 }
 
@@ -89,7 +113,6 @@ impl Request {
 pub(crate) struct Archive {
     pub path: PathBuf,
     pub instrument: String,
-    pub mock: bool,
 }
 
 /// Resolve a public selection ID to a server-owned, local hourly archive.
@@ -99,23 +122,11 @@ pub(crate) trait ArchiveSelector {
 
 impl ArchiveSelector for crate::http::Api {
     fn select(&self, id: &str) -> Result<Option<Archive>> {
-        if let Some(feed) = self.registry.0.get(id) {
-            return Ok(archives::select(feed, self.mock));
-        }
-        if !self.mock || !id.starts_with(crate::user_feeds::PREFIX) {
-            return Ok(None);
-        }
-        Ok(self
-            .queue
-            .user_feeds()?
-            .into_iter()
-            .find(|user| user.enabled && user.feed.id == id)
-            .and_then(|user| archives::select(&user.feed, true)))
+        Ok(self.registry.0.get(id).and_then(archives::select))
     }
 }
 
 pub(crate) use archives::catalog;
-pub(crate) use archives::mock_bars;
 
 /// The sandbox adapter must load only the selected archive, hash the exact replay
 /// input, run the native hourly replay, and poll cancellation while work is active.
@@ -125,7 +136,6 @@ pub(crate) trait Runner {
 
 pub(crate) struct Work<'a> {
     pub archive_root: &'a Path,
-    pub queue: &'a Queue,
     pub archive: Archive,
     pub source: String,
     pub request: Request,
@@ -206,11 +216,11 @@ pub fn enqueue(
         ));
     }
     let id: i64 = db.query_row(
-        "INSERT INTO backtests (strategy_id, strategy_sha256, trial_number, request, archive, mock, state, attempt_nonce)
+        "INSERT INTO backtests (strategy_id, strategy_sha256, trial_number, request, archive, state, attempt_nonce)
          VALUES (?1, ?2, (SELECT coalesce(max(id),0)+1 FROM backtests),
-                 ?3, ?4, ?5, 'queued', lower(hex(randomblob(16)))) RETURNING id",
+                 ?3, ?4, 'queued', lower(hex(randomblob(16)))) RETURNING id",
         params![strategy_id, request.version, serde_json::to_string(&request)?,
-            serde_json::to_string(&archive)?, archive.mock],
+            serde_json::to_string(&archive)?],
         |row| row.get(0),
     )?;
     if let Err(error) = queue.sync_evidence(&db) {
@@ -261,7 +271,6 @@ pub fn work_one(queue: &Queue, root: &Path, runner: &impl Runner) -> Result<bool
     ) {
         (Ok(request), Ok(archive)) => runner.run(Work {
             archive_root: root,
-            queue,
             request,
             archive,
             source,
@@ -384,7 +393,7 @@ fn cancel_run(queue: &Queue, id: i64) -> Result<Response> {
     })
 }
 
-const METADATA: &str = "id, strategy_id, state, mock, strategy_sha256, data_sha256,
+const METADATA: &str = "id, strategy_id, state, strategy_sha256, data_sha256,
     coalesce((SELECT s.trial_number FROM backtest_evidence_sync s WHERE s.id=backtests.id), id),
     error, cancel_requested, json_extract(request, '$.feed_id')";
 
@@ -392,11 +401,11 @@ fn metadata(row: &Row<'_>) -> rusqlite::Result<Value> {
     let state: String = row.get(2)?;
     Ok(json!({
         "backtest_id": row.get::<_, i64>(0)?, "strategy_id": row.get::<_, String>(1)?,
-        "mock": row.get::<_, bool>(3)?, "live_eligible": false, "state": state,
-        "strategy_sha256": row.get::<_, String>(4)?, "data_sha256": row.get::<_, Option<String>>(5)?,
-        "trial_number": row.get::<_, i64>(6)?, "error": row.get::<_, Option<String>>(7)?,
-        "cancel_requested": state == "running" && row.get::<_, bool>(8)?,
-        "feed_id": row.get::<_, String>(9)?,
+        "live_eligible": false, "state": state,
+        "strategy_sha256": row.get::<_, String>(3)?, "data_sha256": row.get::<_, Option<String>>(4)?,
+        "trial_number": row.get::<_, i64>(5)?, "error": row.get::<_, Option<String>>(6)?,
+        "cancel_requested": state == "running" && row.get::<_, bool>(7)?,
+        "feed_id": row.get::<_, String>(8)?,
     }))
 }
 
@@ -409,9 +418,9 @@ fn detail(queue: &Queue, id: i64) -> Result<Response> {
             |row| {
                 Ok((
                     metadata(row)?,
-                    row.get::<_, String>(10)?,
-                    row.get::<_, Option<String>>(11)?,
-                    row.get::<_, String>(12)?,
+                    row.get::<_, String>(9)?,
+                    row.get::<_, Option<String>>(10)?,
+                    row.get::<_, String>(11)?,
                 ))
             },
         )
@@ -468,7 +477,7 @@ fn list(queue: &Queue, query: &str) -> Result<Response> {
     ))?;
     let mut entries = stmt
         .query_map(params![strategy, before], |row| {
-            Ok((metadata(row)?, row.get::<_, Option<String>>(10)?))
+            Ok((metadata(row)?, row.get::<_, Option<String>>(9)?))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let next_before = if entries.len() > 50 {
@@ -505,26 +514,15 @@ mod tests {
     use super::*;
     use crate::{coverage::Registry, http::Api, sandbox_runner::SandboxRunner, strategies::sha256};
 
-    fn api(queue: Queue, mock: bool) -> Result<Api> {
+    fn api(queue: Queue) -> Result<Api> {
         Ok(Api {
-            registry: {
-                let mut registry =
-                    Registry::parse(include_str!("../../../config/data-feeds.toml"))?;
-                if mock {
-                    registry
-                        .0
-                        .values_mut()
-                        .for_each(crate::coverage::Feed::enable_mock);
-                }
-                registry
-            },
+            registry: Registry::parse(include_str!("../../../config/data-feeds.toml"))?,
             root: PathBuf::from("fixture-archive"),
             queue,
             min_free_bytes: 0,
             markets: None,
             live_sources: None,
             news: None,
-            mock,
         })
     }
 
@@ -550,7 +548,7 @@ mod tests {
 
     #[test]
     fn research_drafts_and_notes_use_the_write_guard_and_preserve_runs() -> Result<()> {
-        let api = api(Queue::new(Connection::open_in_memory()?)?, true)?;
+        let api = api(Queue::new(Connection::open_in_memory()?)?)?;
         let ideas = "/api/strategies/ideas";
         let draft = json!({
             "hypothesis": "Breakouts persist",
@@ -658,8 +656,10 @@ mod tests {
             assert_eq!(work.source, "# original");
             assert_eq!(work.archive_root, Path::new("fixture-archive"));
             assert_eq!(work.request.feed_id, "hl-btc-1h");
-            assert_eq!(work.archive.path, Path::new("feeds/hyperliquid/hl-btc-1h"));
-            assert!(work.archive.mock);
+            assert_eq!(
+                work.archive.path,
+                Path::new("datasets/btc-initial-4800h.json")
+            );
             assert!(matches!((work.check_cancel)(), Ok(false)));
             if let Some(id) = self.cancel {
                 assert!(matches!(cancel_run(self.queue, id), Ok((202, _))));
@@ -689,95 +689,8 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires a running strategy runner and a configured supervisor"]
-    fn breakout_trial_runs_in_sandbox() -> Result<()> {
-        let interpreter = std::env::var_os("GLITCH_BACKTEST_PYTHON")
-            .ok_or("set GLITCH_BACKTEST_PYTHON to the installed glitch Python interpreter")?;
-        let directory = tempfile::tempdir()?;
-        let mut api = api(
-            Queue::new(Connection::open(directory.path().join("jobs.sqlite3"))?)?,
-            true,
-        )?;
-        api.root = directory.path().to_owned();
-        let period = crate::Period::parse("2025-01")?;
-        api.queue.enqueue("cb-btc-1h", period, 31 * 24)?;
-        assert!(api.run_next()?);
-        let (_, template) = send(&api, "GET", "/api/strategies/breakout", None, true);
-        let (code, draft) = send(
-            &api,
-            "POST",
-            "/api/strategies",
-            Some(json!({"name": "Breakout trial", "source": template["source"]})),
-            true,
-        );
-        assert_eq!(code, 201);
-        let id = draft["id"].as_str().ok_or("missing strategy ID")?;
-        let start = crate::coverage::date("2025-01-01")? * 60_000;
-        let (code, trial) = send(
-            &api,
-            "POST",
-            &format!("/api/strategies/{id}/backtests"),
-            Some(json!({
-                "version": draft["version"], "feed_id": "cb-btc-1h", "start": start,
-                "end": start + 48 * HOUR_MS, "fee_bps": 4.5, "params": null,
-            })),
-            true,
-        );
-        assert_eq!(code, 202, "{trial}");
-        let runner = SandboxRunner(Some(interpreter.into()));
-        assert!(work_one(&api.queue, &api.root, &runner)?);
-        let path = format!("/api/backtests/{}", trial["backtest_id"]);
-        let (code, result) = send(&api, "GET", &path, None, true);
-        assert_eq!(code, 200);
-        assert_eq!(result["state"], "done", "{result}");
-        assert_eq!(result["trial_number"], 1);
-        assert_eq!(result["mock"], true);
-        assert_eq!(result["live_eligible"], false);
-        assert!(result["data_sha256"].as_str().is_some_and(valid_sha256));
-        assert!(result["summary"]["trades"].as_u64().is_some());
-        let metrics = result["summary"]["metrics"]
-            .as_array()
-            .ok_or("missing radar metrics")?;
-        assert_eq!(metrics.len(), 8);
-        assert_eq!(result["equity"].as_array().map(Vec::len), Some(49));
-        assert_eq!(result["drawdown"].as_array().map(Vec::len), Some(49));
-        let (_, churn) = send(
-            &api,
-            "POST",
-            "/api/strategies",
-            Some(json!({"name": "Alternating signals", "source":
-                "from array import array\nclass Churn:\n def signal(self, batch, params):\n  return array('b', (1 if i % 2 == 0 else -1 for i, _ in enumerate(batch.candles)))"})),
-            true,
-        );
-        let churn_id = churn["id"].as_str().ok_or("missing churn strategy")?;
-        let path = format!("/api/strategies/{churn_id}/backtests");
-        let mut maximum = json!({
-            "version": churn["version"], "feed_id": "cb-btc-1h", "start": start,
-            "end": start + (MAX_HOURS + 1) * HOUR_MS, "fee_bps": 4.5, "params": null,
-        });
-        assert_eq!(
-            send(&api, "POST", &path, Some(maximum.clone()), true).0,
-            400
-        );
-        maximum["end"] = json!(start + MAX_HOURS * HOUR_MS);
-        let (code, trial) = send(&api, "POST", &path, Some(maximum), true);
-        assert_eq!(code, 202, "{trial}");
-        assert!(work_one(&api.queue, &api.root, &runner)?);
-        let result = detail(
-            &api.queue,
-            trial["backtest_id"].as_i64().ok_or("missing trial")?,
-        )?
-        .1;
-        assert_eq!(result["state"], "done", "{result}");
-        assert_eq!(result["trial_number"], 2);
-        assert_eq!(result["equity"].as_array().map(Vec::len), Some(513));
-        assert_eq!(result["fills"].as_array().map(Vec::len), Some(1020));
-        Ok(())
-    }
-
-    #[test]
     fn strategy_versions_and_backtest_lifecycle() -> Result<()> {
-        let api = api(Queue::new(Connection::open_in_memory()?)?, true)?;
+        let api = api(Queue::new(Connection::open_in_memory()?)?)?;
         let (_, templates) = send(&api, "GET", "/api/strategies", None, true);
         assert_eq!(templates["strategies"].as_array().map(Vec::len), Some(2));
         assert_eq!(
@@ -878,7 +791,6 @@ mod tests {
             assert_eq!(code, 200);
             assert_eq!(entry["state"], state);
             assert_eq!(entry["trial_number"], index + 1);
-            assert_eq!(entry["mock"], true);
             assert_eq!(entry["live_eligible"], false);
             assert_eq!(entry["strategy_sha256"], first["version"]);
             if run == success {
@@ -922,7 +834,7 @@ mod tests {
 
     #[test]
     fn admission_caps_and_version_ownership() -> Result<()> {
-        let api = api(Queue::new(Connection::open_in_memory()?)?, false)?;
+        let api = api(Queue::new(Connection::open_in_memory()?)?)?;
         let (_, template) = send(&api, "GET", "/api/strategies/breakout", None, true);
         let version = &template["version"];
         let (code, _) = send(
@@ -981,7 +893,7 @@ mod tests {
 
     #[test]
     fn trial_number_is_global_across_drafts() -> Result<()> {
-        let api = api(Queue::new(Connection::open_in_memory()?)?, true)?;
+        let api = api(Queue::new(Connection::open_in_memory()?)?)?;
         for (number, name) in [(1, "First"), (2, "Second")] {
             let (code, draft) = send(
                 &api,
@@ -1059,7 +971,7 @@ mod tests {
             Connection::open_in_memory()?,
             Some(EvidenceRegistry::open_rw(&path)?),
         )?;
-        let api = api(queue, true)?;
+        let api = api(queue)?;
         let (status, evidence) = send(&api, "GET", "/api/strategies/breakout/evidence", None, true);
         assert_eq!(status, 200);
         assert_eq!(evidence["n_trials_to_date"], 1);
@@ -1099,7 +1011,7 @@ mod tests {
         let dir = tempfile::tempdir()?;
         let jobs = dir.path().join("jobs.sqlite3");
         let research = dir.path().join("registry.sqlite3");
-        let legacy = api(Queue::new(Connection::open(&jobs)?)?, true)?;
+        let legacy = api(Queue::new(Connection::open(&jobs)?)?)?;
         let (_, draft) = send(
             &legacy,
             "POST",
@@ -1138,7 +1050,7 @@ mod tests {
                 Some(EvidenceRegistry::open_rw(&research)?),
             )
         };
-        let current = api(open()?, true)?;
+        let current = api(open()?)?;
         let id = queue_trial(&current, strategy, &draft["version"])?;
         assert_eq!(detail(&current.queue, id)?.1["trial_number"], 7);
         let fixture = FixtureRunner {
@@ -1159,7 +1071,7 @@ mod tests {
         );
         drop(current);
 
-        let restarted = api(open()?, true)?;
+        let restarted = api(open()?)?;
         let (status, evidence) = send(
             &restarted,
             "GET",
@@ -1205,12 +1117,12 @@ mod tests {
         let dir = tempfile::tempdir()?;
         let jobs = dir.path().join("jobs.sqlite3");
         let research = dir.path().join("registry.sqlite3");
-        let legacy = api(Queue::new(Connection::open(&jobs)?)?, true)?;
+        let legacy = api(Queue::new(Connection::open(&jobs)?)?)?;
         let (_, template) = send(&legacy, "GET", "/api/strategies/breakout", None, true);
         let id = queue_trial(&legacy, "breakout", &template["version"])?;
         legacy.queue.db()?.execute(
-            "INSERT INTO backtests (id, strategy_id, strategy_sha256, trial_number, request, archive, mock, state)
-             SELECT n, strategy_id, strategy_sha256, n, request, archive, mock, 'cancelled'
+            "INSERT INTO backtests (id, strategy_id, strategy_sha256, trial_number, request, archive, state)
+             SELECT n, strategy_id, strategy_sha256, n, request, archive, 'cancelled'
              FROM (WITH RECURSIVE seq(n) AS (VALUES(2) UNION ALL SELECT n+1 FROM seq WHERE n<2048)
                    SELECT n FROM seq), backtests WHERE id=?1", [id],
         )?;
@@ -1263,7 +1175,7 @@ mod tests {
                 Some(EvidenceRegistry::open_rw(&research)?),
             )
         };
-        let original = api(open(&jobs)?, true)?;
+        let original = api(open(&jobs)?)?;
         let (_, template) = send(&original, "GET", "/api/strategies/breakout", None, true);
         original
             .queue
@@ -1277,7 +1189,7 @@ mod tests {
             .execute("VACUUM INTO ?1", [queued_backup.to_string_lossy().as_ref()])?;
         assert_eq!(cancel_run(&original.queue, prior)?.0, 200);
 
-        let queued_clone = api(open(&queued_backup)?, true)?;
+        let queued_clone = api(open(&queued_backup)?)?;
         let unavailable = crate::sandbox_runner::SandboxRunner(None);
         assert!(work_one(
             &queued_clone.queue,
@@ -1293,7 +1205,7 @@ mod tests {
         )?);
         assert_eq!(total_trials(&*queued_clone.queue.evidence()?)?, 1);
 
-        let restored = api(open(&backup)?, true)?;
+        let restored = api(open(&backup)?)?;
         let reused = queue_trial(&restored, "breakout", &template["version"])?;
         assert_eq!(reused, prior);
         assert_eq!(detail(&restored.queue, reused)?.1["trial_number"], 2);
@@ -1337,7 +1249,7 @@ mod tests {
                 Some(EvidenceRegistry::open_rw(&research)?),
             )
         };
-        let original = api(open(&jobs)?, true)?;
+        let original = api(open(&jobs)?)?;
         let (_, template) = send(&original, "GET", "/api/strategies/breakout", None, true);
         let id = queue_trial(&original, "breakout", &template["version"])?;
         let during_claim = dir.path().join("during-claim.sqlite3");
@@ -1394,7 +1306,7 @@ mod tests {
         );
         let original = open(&jobs)?;
         assert_eq!(detail(&original, id)?.1["state"], "done");
-        let restored = api(open(&after_run)?, true)?;
+        let restored = api(open(&after_run)?)?;
         assert_eq!(detail(&restored.queue, id)?.1["state"], "failed");
         assert_eq!(registry.records(Table::LedgerEntries)?, completed);
         assert_eq!(cancel_run(&restored.queue, id)?.0, 409);
@@ -1410,7 +1322,7 @@ mod tests {
         drop(cancel_clone);
         assert_eq!(detail(&open(&cancel_restore)?, id)?.1["state"], "failed");
 
-        let claim_gap = api(open(&during_claim)?, true)?;
+        let claim_gap = api(open(&during_claim)?)?;
         let next = queue_trial(&claim_gap, "breakout", &template["version"])?;
         let unavailable = crate::sandbox_runner::SandboxRunner(None);
         assert!(work_one(&claim_gap.queue, &claim_gap.root, &unavailable)?);
@@ -1436,7 +1348,7 @@ mod tests {
     fn restart_preserves_pending_and_accounts_for_interruption() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("jobs.sqlite3");
-        let first = api(Queue::new(Connection::open(&path)?)?, false)?;
+        let first = api(Queue::new(Connection::open(&path)?)?)?;
         let (_, template) = send(&first, "GET", "/api/strategies/funding", None, true);
         let interrupted = queue_trial(&first, "funding", &template["version"])?;
         let cancelled = queue_trial(&first, "funding", &template["version"])?;
@@ -1447,7 +1359,7 @@ mod tests {
         )?;
         drop(first);
 
-        let recovered = api(Queue::new(Connection::open(&path)?)?, false)?;
+        let recovered = api(Queue::new(Connection::open(&path)?)?)?;
         for (id, state) in [
             (interrupted, "failed"),
             (cancelled, "cancelled"),
@@ -1455,8 +1367,30 @@ mod tests {
         ] {
             let (_, entry) = detail(&recovered.queue, id)?;
             assert_eq!(entry["state"], state);
-            assert_eq!(entry["mock"], false);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn startup_drops_the_mock_column_and_refuses_mock_rows() -> Result<()> {
+        let db = Connection::open_in_memory()?;
+        db.execute_batch(
+            "CREATE TABLE backtests (id INTEGER PRIMARY KEY, mock INTEGER NOT NULL);
+             INSERT INTO backtests VALUES (1, 0);",
+        )?;
+        drop_mock_column(&db)?;
+        let present: bool = db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('backtests') WHERE name='mock')",
+            [],
+            |row| row.get(0),
+        )?;
+        assert!(!present);
+        let db = Connection::open_in_memory()?;
+        db.execute_batch(
+            "CREATE TABLE backtests (id INTEGER PRIMARY KEY, mock INTEGER NOT NULL);
+             INSERT INTO backtests VALUES (1, 1);",
+        )?;
+        assert!(drop_mock_column(&db).is_err());
         Ok(())
     }
 }

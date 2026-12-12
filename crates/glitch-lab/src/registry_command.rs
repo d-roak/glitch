@@ -11,9 +11,10 @@ use crate::{
         TrialLedger,
         dashboard::{self, LinkTarget},
     },
-    seed_mock::REGISTRY,
     study::StudyDeclaration,
 };
+
+const REGISTRY: &str = "registry.sqlite3";
 
 const USAGES: &[(&str, &str)] = &[
     ("init", "glitch-lab init [--home PATH] [--json]"),

@@ -164,7 +164,7 @@ impl Replay {
     }
 
     pub(super) fn route(&self, path: &str, query: &str, now: i64) -> Result<Response> {
-        let mut response = match path {
+        let response = match path {
             "/api/markets/ETH-USDC/quotes" => {
                 let Some((size, window)) = quote_query(query) else {
                     return Ok(error(
@@ -207,10 +207,6 @@ impl Replay {
                 }
             }
         };
-        let fields = response
-            .as_object_mut()
-            .ok_or("invalid market replay response")?;
-        drop(fields.insert("mock".into(), Value::Bool(false)));
         Ok((200, response))
     }
 
@@ -303,7 +299,7 @@ impl PoolReplay {
             {
                 return Err("invalid or unordered replay block".into());
             }
-            let pool = reserves(&snapshot.get_reserves_result, time)?;
+            let pool = reserves(&snapshot.get_reserves_result)?;
             let hash = snapshot.block_hash.to_ascii_lowercase();
             let trades = snapshot
                 .swap_logs
@@ -443,13 +439,9 @@ fn valid_hash(value: &str) -> bool {
     })
 }
 
-fn reserves(result: &str, time: i64) -> Result<amm::Pool> {
+fn reserves(result: &str) -> Result<amm::Pool> {
     let (base, counter) = amm::state::decode_reserves(result)?;
-    let pool = amm::Pool {
-        base,
-        counter,
-        source: time,
-    };
+    let pool = amm::Pool { base, counter };
     if !pool.mid()?.compare(&Dec::parse("0")?).is_gt() {
         return Err("pool reserve ratio below display precision".into());
     }
@@ -518,7 +510,6 @@ mod tests {
             "",
             newest,
         )?;
-        assert_eq!(book.get("mock"), Some(&json!(false)));
         assert_eq!(book.get("block"), Some(&json!("0x15")));
         assert_eq!(book.get("source_time_ms"), Some(&json!(newest)));
         let gross_bid = book
@@ -693,7 +684,6 @@ mod tests {
         std::fs::write(root.path().join(name), bytes)?;
         let data = Replay::load(root.path(), OsStr::new(name), now)?;
         let (_, stats) = data.route(STATS, "", START)?;
-        assert_eq!(stats.get("mock"), Some(&json!(false)));
         assert_eq!(
             stats.get("volume_24h"),
             Some(&json!({
@@ -805,7 +795,6 @@ mod tests {
         let (status, chart) = data.route(CANDLES, "interval=5m", end)?;
         assert_eq!(status, 200);
         assert_eq!(chart.get("status"), Some(&json!("ok")));
-        assert_eq!(chart.get("mock"), Some(&json!(false)));
         assert_eq!(chart.get("source_time_ms"), Some(&json!(START + 12_000)));
         assert_eq!(
             chart
@@ -896,7 +885,6 @@ mod tests {
         )?;
         let (_, trades) = data.route(TRADES, "", now)?;
         assert_eq!(trades.get("status"), Some(&json!("ok")));
-        assert_eq!(trades.get("mock"), Some(&json!(false)));
         assert_eq!(trades.get("coverage"), Some(&json!("sampled_blocks")));
         assert_eq!(
             trades.get("latest_sampled_block_time_ms"),
@@ -964,10 +952,10 @@ mod tests {
     #[test]
     fn small_pool_depth_stops_before_reserve_exhaustion() -> Result<()> {
         let atomic_weth = 10_000_000_000_000_001_u128;
-        let pool = reserves(
-            &format!("0x{:064x}{atomic_weth:064x}{:064x}", 26_000_000, 0),
-            START,
-        )?;
+        let pool = reserves(&format!(
+            "0x{:064x}{atomic_weth:064x}{:064x}",
+            26_000_000, 0
+        ))?;
         let asks = pool.depth_side(pool.mid()?, true)?;
         assert_eq!(asks.len(), 1);
         assert_eq!(

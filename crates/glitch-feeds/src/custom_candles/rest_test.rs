@@ -46,8 +46,6 @@ fn offset_requests_parse_wire_arrays_and_stop_on_short_page() -> Result<()> {
         candles.last().ok_or("missing last candle")?.start_ms,
         180_000_000
     );
-    let mock = settings.mock_pages(ORIGIN, "ETH/USD", 60, 0, end)?;
-    assert_eq!(settings.rows(&serde_json::to_vec(&mock)?)?.len(), 51);
     Ok(())
 }
 

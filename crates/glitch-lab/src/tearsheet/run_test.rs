@@ -83,9 +83,8 @@ fn rejects_a_run_without_a_supported_declaration() {
 #[test]
 fn unavailable_outcomes_are_counted_and_reasons_are_retained() {
     let dir = tempfile::tempdir().unwrap();
-    let fixture = dir.path().join("mock");
-    crate::seed_mock::seed(&fixture).unwrap();
-    let run = Run::open(&fixture.join(crate::seed_mock::REGISTRY), 1, None).unwrap();
+    let registry = crate::test_fixture::seed(&dir.path().join("fixture")).unwrap();
+    let run = Run::open(&registry, 1, None).unwrap();
     let html = run.render(Format::Html).unwrap();
     assert!(html.contains("2 declared / 1 completed"));
     assert!(html.contains("1 unavailable"));
@@ -109,9 +108,8 @@ fn report_enforces_the_output_budget_in_both_formats() {
 #[test]
 fn versioned_costs_preserve_exact_decimals_and_reject_unknown_fields() {
     let dir = tempfile::tempdir().unwrap();
-    let fixture = dir.path().join("mock");
-    crate::seed_mock::seed(&fixture).unwrap();
-    let mut run = Run::open(&fixture.join(crate::seed_mock::REGISTRY), 1, None).unwrap();
+    let registry = crate::test_fixture::seed(&dir.path().join("fixture")).unwrap();
+    let mut run = Run::open(&registry, 1, None).unwrap();
     let amount = "0.123456789012345678901234567890";
     let provider = json!({"name": "fixture", "version": 1});
     let mut metrics = json!({

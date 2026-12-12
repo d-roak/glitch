@@ -18,16 +18,15 @@ pub mod hour_drift_study;
 pub mod lead_lag;
 pub mod legacy;
 pub mod maker_report;
-mod mock_evidence;
-mod mock_reports;
 pub mod proxy_archive;
 pub mod registry_command;
 pub mod relative_drift_study;
 mod runner;
-pub mod seed_mock;
 pub mod series_quality;
 pub mod splitter;
 pub mod study;
+#[cfg(test)]
+mod test_fixture;
 pub use glitch_stats::validation::Interval as LabelInterval;
 pub mod tearsheet;
 pub mod time_series_drift_study;

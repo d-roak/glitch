@@ -147,12 +147,12 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use super::*;
-    use crate::evm_quotes::{ETH, MOCK_DIRECTIONS, MOCK_VENUES, USDC, mock_rpc};
+    use crate::evm_quotes::fixture::{self, ETH, USDC};
 
     fn configs() -> (String, String) {
-        let [first, _] = MOCK_VENUES;
+        let [first, _] = fixture::VENUES;
         let target = first.contract;
-        let pool = swaps::MOCK_CONTRACT;
+        let pool = fixture::CONTRACT;
         let rpc = format!(
             r#"
 chain_id = 1
@@ -160,7 +160,7 @@ endpoint = "https://example.com/fixture"
 contracts = ["{target}", "{pool}"]
 "#
         );
-        let amounts = MOCK_DIRECTIONS
+        let amounts = fixture::DIRECTIONS
             .map(|(_, _, amounts)| amounts.iter().map(u128::to_string).collect::<Vec<_>>());
         let [base, quote] = amounts;
         let ladder = format!(
@@ -190,12 +190,9 @@ token0_is_base = false
         let transport = Transport::parse(&rpc).unwrap();
         let ladder: Ladder = toml::from_str(&ladder).unwrap();
         let venues = ladder.venues(&transport).unwrap();
-        let report = observe(&ladder, &venues, transport.chain_id, &mut mock_rpc).unwrap();
+        let report = observe(&ladder, &venues, transport.chain_id, &mut fixture::rpc).unwrap();
         let batch = report.get("observation").unwrap();
-        assert_eq!(
-            batch.get("block_hash"),
-            Some(&json!(swaps::MOCK_BLOCK_HASH))
-        );
+        assert_eq!(batch.get("block_hash"), Some(&json!(fixture::BLOCK_HASH)));
         let samples = batch.get("samples").and_then(Value::as_array).unwrap();
         assert_eq!(samples.len(), 6);
         assert_eq!(
@@ -225,12 +222,12 @@ token0_is_base = false
 
     #[test]
     fn bad_configuration_fails_before_network() {
-        let [first, second] = MOCK_VENUES;
+        let [first, second] = fixture::VENUES;
         let (rpc, ladder) = configs();
         for invalid in [
             ladder.replace("quoter_v2", "arbitrary_selector"),
             ladder.replace(first.contract, second.contract),
-            ladder.replace(swaps::MOCK_CONTRACT, second.contract),
+            ladder.replace(fixture::CONTRACT, second.contract),
             ladder.replace("fee_pips = 500", "fee_pips = 1000000"),
             ladder.replace("fee_pips = 500", "fee_pips = 500\nextra = true"),
             ladder.replace("100000000000000000", "0"),

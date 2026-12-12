@@ -1,6 +1,9 @@
-//! An offline fixture registry for the Lab dashboard.
-
-use std::{collections::BTreeMap, fs, io::Write, path::Path};
+use std::{
+    collections::BTreeMap,
+    fs::{self, OpenOptions},
+    io::Write,
+    path::{Path, PathBuf},
+};
 
 use glitch_canon::sha256_hex;
 use glitch_store::{ArtifactStore, Registry};
@@ -17,17 +20,50 @@ use crate::{
     viewer::ViewerError,
 };
 
-const METRICS: &[u8] = include_bytes!("../mock/paper-metrics.json");
-const PROVENANCE: &[u8] = b"{\"source\":\"mock-paper\",\"synthetic\":true}\n";
-const STUDY: &str = include_str!("../mock/study.toml");
+pub(crate) const REGISTRY: &str = "registry.sqlite3";
+pub(crate) const COMPARISON: &str = "comparison.json";
+pub(crate) const SERIES_ARCHIVE: &str = "series-archive.json";
+pub(crate) const MAKER_COMPETITION: &str = "maker-competition.json";
 
-const SOURCE: &str = "mock-paper";
-
-pub(crate) fn evaluator_hash() -> String {
-    sha256_hex(include_bytes!("mock_evidence.rs"))
+pub(crate) fn seed(root: &Path) -> Result<PathBuf, ViewerError> {
+    fs::create_dir(root)?;
+    for (name, bytes) in [
+        (
+            COMPARISON,
+            include_str!("../tests/fixtures/lab/comparison.json"),
+        ),
+        (
+            SERIES_ARCHIVE,
+            include_str!("../tests/fixtures/lab/series-archive.json"),
+        ),
+        (
+            MAKER_COMPETITION,
+            include_str!("../tests/fixtures/lab/maker-competition.json"),
+        ),
+    ] {
+        OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(root.join(name))?
+            .write_all(bytes.as_bytes())?;
+    }
+    let db = root.join(REGISTRY);
+    let mut registry = Registry::open_rw(&db)?;
+    populate(root, &db, &mut registry)?;
+    Ok(db)
 }
 
-pub(super) fn populate(dir: &Path, db: &Path, registry: &mut Registry) -> Result<(), ViewerError> {
+const METRICS: &[u8] = include_bytes!("../tests/fixtures/lab/paper-metrics.json");
+const PROVENANCE: &[u8] = b"{\"source\":\"fixture-paper\",\"synthetic\":true}\n";
+const STUDY: &str = include_str!("../tests/fixtures/lab/study.toml");
+
+const SOURCE: &str = "fixture-paper";
+
+pub(crate) fn evaluator_hash() -> String {
+    sha256_hex(include_bytes!("test_fixture.rs"))
+}
+
+fn populate(dir: &Path, db: &Path, registry: &mut Registry) -> Result<(), ViewerError> {
     let study = StudyDeclaration::from_toml(STUDY).map_err(EvidenceError::from)?;
     let metrics: BTreeMap<String, Value> = serde_json::from_slice(METRICS)?;
     let source = dir.join("paper-metrics.json");
@@ -56,7 +92,7 @@ pub(super) fn populate(dir: &Path, db: &Path, registry: &mut Registry) -> Result
     let cells = ["depth_filter", "missing_depth"].map(|id| Cell {
         id: id.into(),
         dataset: dataset.clone(),
-        config: json!({"engine": "mock-paper-v1", "candidate": id}),
+        config: json!({"engine": "fixture-paper-v1", "candidate": id}),
     });
     let evaluator_hash = evaluator_hash();
     let id = declare_study(registry, 900, &evaluator_hash, &cells)?;
@@ -79,11 +115,11 @@ pub(super) fn populate(dir: &Path, db: &Path, registry: &mut Registry) -> Result
         },
     )?;
 
-    let mut inspections = InspectionLedger::open(db, "mock")?;
+    let mut inspections = InspectionLedger::open(db, "fixture")?;
     inspections.read(&Window::new(SOURCE, 1000, 1280)?, 1400)?;
     let holdout = Window::new(SOURCE, 1280, 1400)?;
     inspections.seal(&holdout, 1401)?;
-    inspections.unseal(&holdout, "mock", 1402)?;
+    inspections.unseal(&holdout, "fixture", 1402)?;
 
     let idea = Idea {
         id: "mock-depth-filter".into(),

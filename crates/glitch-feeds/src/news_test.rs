@@ -1,8 +1,26 @@
+#![allow(clippy::unwrap_used)]
+
 use super::*;
 
+fn fixture(now: i64, path: &str, query: &str) -> Response {
+    let mut items = Vec::new();
+    let mut sources = Vec::new();
+    for (id, bytes) in [
+        ("example-wire", include_bytes!("news/rss.xml").as_slice()),
+        (
+            "example-protocol",
+            include_bytes!("news/atom.xml").as_slice(),
+        ),
+    ] {
+        items.extend(parse(bytes, id).unwrap());
+        sources.push(json!({"id": id, "status": "ok", "last_fetch": now, "error": null}));
+    }
+    respond(items, &sources, path, query, now)
+}
+
 #[test]
-fn mock_feeds_use_wire_formats_and_crypto_filters() -> crate::Result<()> {
-    let (status, data) = route(true, None, "/api/news", "", 1_800_000_000_000);
+fn feeds_use_wire_formats_and_crypto_filters() -> crate::Result<()> {
+    let (status, data) = fixture(1_800_000_000_000, "/api/news", "");
     assert_eq!(status, 200);
     let items = data
         .get("items")
@@ -17,20 +35,14 @@ fn mock_feeds_use_wire_formats_and_crypto_filters() -> crate::Result<()> {
     assert_eq!(
         data.pointer("/items/0/excerpt"),
         Some(&json!(
-            "A mock recap of ETH client testing and documentation updates."
+            "An example recap of ETH client testing and documentation updates."
         ))
     );
-    let (_, filtered) = route(
-        true,
-        None,
-        "/api/news",
-        "asset=BTC&company=coinbase&q=scheduled",
-        0,
-    );
+    let (_, filtered) = fixture(0, "/api/news", "asset=BTC&company=coinbase&q=scheduled");
     assert_eq!(filtered.pointer("/items/0/assets"), Some(&json!(["BTC"])));
-    assert_eq!(route(true, None, "/api/news", "asset=GOLD", 0).0, 400);
+    assert_eq!(fixture(0, "/api/news", "asset=GOLD").0, 400);
     assert_eq!(
-        route(false, None, "/api/news", "", 0).1.get("items"),
+        route(None, "/api/news", "", 0).1.get("items"),
         Some(&json!([]))
     );
     Ok(())
@@ -38,7 +50,7 @@ fn mock_feeds_use_wire_formats_and_crypto_filters() -> crate::Result<()> {
 
 #[test]
 fn parser_refuses_dtd_and_unsafe_links_and_caps_text() -> crate::Result<()> {
-    assert!(parse(b"<!DOCTYPE rss><rss/>", "test", None).is_err());
+    assert!(parse(b"<!DOCTYPE rss><rss/>", "test").is_err());
     let xml = |link: &str| {
         format!(
             r#"<rss><channel><item><title>BTC &amp; SOL</title><link>{link}</link><pubDate>Wed, 31 Dec 1969 22:30:00 GMT</pubDate><description><![CDATA[<b>{}</b>]]></description><content>Private full article</content></item></channel></rss>"#,
@@ -48,28 +60,30 @@ fn parser_refuses_dtd_and_unsafe_links_and_caps_text() -> crate::Result<()> {
     let safe = parse(
         xml("https://example.com/?utm_source=somewhere#top").as_bytes(),
         "test",
-        None,
     )?;
     let item = safe.first().ok_or("missing parsed article")?;
     assert_eq!(item.canonical_link, "https://example.com/");
     assert_eq!(item.title, "BTC & SOL");
     assert_eq!(item.excerpt.chars().count(), 280);
-    assert!(parse(xml("javascript:alert(1)").as_bytes(), "test", None)?.is_empty());
+    assert!(parse(xml("javascript:alert(1)").as_bytes(), "test")?.is_empty());
     Ok(())
 }
 
 #[test]
 fn filters_validate_query_and_use_an_exclusive_timestamp() -> crate::Result<()> {
     let now = 1_800_000_000_000;
-    let (_, body) = route(true, None, "/api/news", "", now);
+    let (_, body) = fixture(now, "/api/news", "");
     let first = body
         .pointer("/items/0/published")
         .and_then(serde_json::Value::as_i64)
         .ok_or("missing date")?;
-    let (_, page) = route(true, None, "/api/news", &format!("before={first}"), now);
-    assert_eq!(page.pointer("/items/0/source"), Some(&json!("mock-wire")));
-    assert_eq!(route(true, None, "/api/news", "q=one&q=two", now).0, 400);
-    let (_, health) = route(true, None, "/api/news/sources", "", now);
+    let (_, page) = fixture(now, "/api/news", &format!("before={first}"));
+    assert_eq!(
+        page.pointer("/items/0/source"),
+        Some(&json!("example-wire"))
+    );
+    assert_eq!(fixture(now, "/api/news", "q=one&q=two").0, 400);
+    let (_, health) = fixture(now, "/api/news/sources", "");
     assert_eq!(health.pointer("/sources/0/status"), Some(&json!("ok")));
     assert_eq!(health.pointer("/sources/0/last_fetch"), Some(&json!(now)));
     Ok(())
@@ -93,7 +107,7 @@ terms = "https://configured.example.com/terms"
 enabled = false
 "#;
 
-    fn new_api(root: &Path, mock: bool) -> Result<Api> {
+    fn new_api(root: &Path, live: bool) -> Result<Api> {
         let config = root.join("news.toml");
         fs::write(&config, CONFIG)?;
         Ok(Api {
@@ -104,12 +118,11 @@ enabled = false
             markets: None,
             live_sources: None,
             // `load` never starts the poller, so these tests make no requests.
-            news: if mock {
-                None
-            } else {
+            news: if live {
                 Some(LiveNews::load(Some(&config), root)?)
+            } else {
+                None
             },
-            mock,
         })
     }
 
@@ -159,7 +172,7 @@ enabled = false
     #[test]
     fn custom_feeds_are_added_listed_and_deleted() -> Result<()> {
         let root = tempfile::tempdir()?;
-        let api = new_api(root.path(), false)?;
+        let api = new_api(root.path(), true)?;
         let (status, created) = add(
             &api,
             &json!({"name": "  My Feed!  ", "url": "https://news.example.com/feed.xml"}),
@@ -212,7 +225,7 @@ enabled = false
     #[test]
     fn configured_sources_are_hidden_persisted_and_restored() -> Result<()> {
         let root = tempfile::tempdir()?;
-        let api = new_api(root.path(), false)?;
+        let api = new_api(root.path(), true)?;
         let delete = |api: &Api| send(api, "DELETE", "/api/news/sources/configured", None, "");
         assert_eq!(delete(&api), (200, json!({"deleted": true})));
         assert_eq!(count(&sources(&api)), Some(0));
@@ -221,7 +234,7 @@ enabled = false
             serde_json::from_slice(&fs::read(root.path().join("news-custom.json"))?)?;
         assert_eq!(stored, json!({"sources": [], "removed": ["configured"]}));
 
-        let reloaded = new_api(root.path(), false)?;
+        let reloaded = new_api(root.path(), true)?;
         assert_eq!(count(&sources(&reloaded)), Some(0));
         let url = "https://configured.example.com/feed.xml";
         let (status, restored) = add(&reloaded, &json!({"name": "Ignored", "url": url}));
@@ -236,14 +249,14 @@ enabled = false
         );
         assert_eq!(count(&sources(&reloaded)), Some(1));
         assert_eq!(add(&reloaded, &json!({"name": "Again", "url": url})).0, 409);
-        assert_eq!(count(&sources(&new_api(root.path(), false)?)), Some(1));
+        assert_eq!(count(&sources(&new_api(root.path(), true)?)), Some(1));
         Ok(())
     }
 
     #[test]
     fn custom_feed_writes_reject_invalid_requests() -> Result<()> {
         let root = tempfile::tempdir()?;
-        let api = new_api(root.path(), false)?;
+        let api = new_api(root.path(), true)?;
         let body = feed(1).to_string();
         assert_eq!(send(&api, "POST", "/api/news/sources", None, &body).0, 415);
         assert_eq!(
@@ -343,16 +356,16 @@ enabled = false
     #[test]
     fn custom_feeds_stop_at_capacity_and_need_live_news() -> Result<()> {
         let root = tempfile::tempdir()?;
-        let api = new_api(root.path(), false)?;
+        let api = new_api(root.path(), true)?;
         for n in 0..16 {
             assert_eq!(add(&api, &feed(n)).0, 201);
         }
         assert_eq!(add(&api, &feed(16)).0, 409);
         assert_eq!(add(&api, &feed(0)).0, 409);
-        let mock = new_api(root.path(), true)?;
-        assert_eq!(add(&mock, &feed(1)).0, 409);
+        let off = new_api(root.path(), false)?;
+        assert_eq!(add(&off, &feed(1)).0, 409);
         assert_eq!(
-            send(&mock, "DELETE", "/api/news/sources/custom-feed-1", None, "").0,
+            send(&off, "DELETE", "/api/news/sources/custom-feed-1", None, "").0,
             409
         );
         Ok(())
@@ -369,7 +382,7 @@ enabled = false
     #[test]
     fn custom_feeds_persist_across_restarts() -> Result<()> {
         let root = tempfile::tempdir()?;
-        let first = new_api(root.path(), false)?;
+        let first = new_api(root.path(), true)?;
         assert_eq!(add(&first, &feed(1)).0, 201);
         assert_eq!(add(&first, &feed(2)).0, 201);
         assert_eq!(
@@ -390,7 +403,7 @@ enabled = false
             json!({"sources": [{"id": "custom-feed-2", "name": "Feed 2", "url": "https://feed2.example.com/rss"}], "removed": []})
         );
         assert!(!root.path().join("news-custom.json.tmp").exists());
-        let reloaded = new_api(root.path(), false)?;
+        let reloaded = new_api(root.path(), true)?;
         let listed = sources(&reloaded);
         assert_eq!(count(&listed), Some(2));
         assert_eq!(listed.pointer("/1/id"), Some(&json!("custom-feed-2")));
@@ -423,21 +436,21 @@ enabled = false
         ] {
             let root = tempfile::tempdir()?;
             fs::write(root.path().join("news-custom.json"), &contents)?;
-            assert!(new_api(root.path(), false).is_err(), "accepted {}", &contents[..contents.len().min(80)]);
+            assert!(new_api(root.path(), true).is_err(), "accepted {}", &contents[..contents.len().min(80)]);
         }
         let root = tempfile::tempdir()?;
         fs::write(
             root.path().join("news-custom.json"),
             json!({"sources": [entry("custom-a", "https://a.example.com/rss")]}).to_string(),
         )?;
-        assert_eq!(count(&sources(&new_api(root.path(), false)?)), Some(2));
+        assert_eq!(count(&sources(&new_api(root.path(), true)?)), Some(2));
         // A removed ID that is not a configured source is named in the error.
         fs::write(
             root.path().join("news-custom.json"),
             json!({"sources": [entry("custom-a", "https://a.example.com/rss")], "removed": ["custom-a"]})
                 .to_string(),
         )?;
-        let failure = new_api(root.path(), false)
+        let failure = new_api(root.path(), true)
             .err()
             .ok_or("accepted unknown removed ID")?;
         assert!(failure.to_string().contains("\"custom-a\""));

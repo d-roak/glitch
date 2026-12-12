@@ -15,7 +15,7 @@ use crate::{
     coverage::{ArchiveCoverage, AssetClass, Buckets, Feed, FetcherName, valid_id},
     freshness::{FetchedWindow, Freshness, calculate, history},
     queue::{Cancel, Job, Noop},
-    user_feeds::{self, Create, CreateRequest, Edit, Mutation},
+    user_feeds::{self, CreateRequest, Edit, Mutation},
 };
 
 const HEADER_LIMIT: usize = 8192;
@@ -31,7 +31,6 @@ pub(crate) struct Api {
     pub root: PathBuf,
     pub queue: Queue,
     pub min_free_bytes: u64,
-    pub mock: bool,
     pub news: Option<crate::news::LiveNews>,
     pub markets: Option<crate::markets::MarketData>,
     pub live_sources: Option<crate::markets::recordings::Sources>,
@@ -209,13 +208,7 @@ impl Api {
     }
 
     fn route(&self, header: &Header<'_>, body: &[u8]) -> Response {
-        let (code, mut response) = self.route_inner(header, body);
-        if self.mock
-            && let Some(fields) = response.as_object_mut()
-        {
-            drop(fields.insert("mock".into(), json!(true)));
-        }
-        (code, response)
+        self.route_inner(header, body)
     }
 
     fn company_news(&self, id: &str) -> Value {
@@ -253,7 +246,7 @@ impl Api {
             if header.method != "GET" || !body.is_empty() {
                 return error(405, "company routes are read-only");
             }
-            return crate::companies::route(self.mock, path, query, |id| self.company_news(id));
+            return crate::companies::route(path, query, |id| self.company_news(id));
         }
         if path == "/api/news" || path.starts_with("/api/news/") {
             if header.method != "GET" {
@@ -270,8 +263,7 @@ impl Api {
                 return error(405, "news routes are read-only");
             }
             return internal(
-                now_ms()
-                    .map(|now| crate::news::route(self.mock, self.news.as_ref(), path, query, now)),
+                now_ms().map(|now| crate::news::route(self.news.as_ref(), path, query, now)),
             );
         }
         if path == "/api/live/venues" {
@@ -281,10 +273,7 @@ impl Api {
             if !query.is_empty() {
                 return error(400, "unexpected live venue query");
             }
-            return (
-                200,
-                json!({"venues": self.live_venues(), "mock": self.mock}),
-            );
+            return (200, json!({"venues": self.live_venues()}));
         }
         if path == "/api/markets" || path.starts_with("/api/markets/") {
             if header.method != "GET" || !body.is_empty() {
@@ -292,21 +281,20 @@ impl Api {
             }
             if let Some(stream) = path.strip_prefix("/api/markets/recordings/") {
                 return match &self.live_sources {
-                    Some(sources) if !self.mock => internal(now_ms().and_then(|now| {
+                    Some(sources) => internal(now_ms().and_then(|now| {
                         crate::markets::recordings::replay(&self.root, sources, stream, query, now)
                     })),
-                    _ => error(404, "market replay is unavailable"),
+                    None => error(404, "market replay is unavailable"),
                 };
             }
             let response = match &self.markets {
                 Some(markets) => internal(now_ms().and_then(|now| markets.route(path, query, now))),
-                None if path == "/api/markets" && query.is_empty() => (
-                    200,
-                    json!({"markets": [], "mock": false, "status": "not_supported"}),
-                ),
+                None if path == "/api/markets" && query.is_empty() => {
+                    (200, json!({"markets": [], "status": "not_supported"}))
+                }
                 None => error(404, "market data source is not enabled"),
             };
-            if path == "/api/markets" && query.is_empty() && !self.mock {
+            if path == "/api/markets" && query.is_empty() {
                 return internal(crate::markets::with_rwa_archives(self, response));
             }
             return response;
@@ -326,38 +314,19 @@ impl Api {
                 body,
             ));
         }
-        if header.method == "GET" && header.target == "/api/connectors/evm/mock-quotes" {
-            return if self.mock {
-                crate::evm_quotes::mock_quotes()
-            } else {
-                error(404, "EVM quote fixture requires mock mode")
-            };
-        }
         let feed_path = path.strip_prefix("/api/feeds/");
         let dataset_path = path.strip_prefix("/api/datasets/");
         let result = match header.method {
-            "POST" if matches!(header.target, "/api/feeds" | "/api/connectors/test") => {
+            "POST" if header.target == "/api/feeds" => {
                 if header.header("content-type") != Some("application/json") {
                     return error(415, "expected application/json");
-                }
-                if header.target == "/api/connectors/test" {
-                    let Ok(input) = serde_json::from_slice::<Create>(body) else {
-                        return error(400, "invalid connector parameters");
-                    };
-                    if !input.valid(self.mock) {
-                        return error(400, "invalid connector parameters");
-                    }
-                    if !self.mock {
-                        return error(409, "Test endpoint is available in mock mode");
-                    }
-                    return internal(input.sample().map(|rows| (200, json!({"rows": rows}))));
                 }
                 let Ok(request) = serde_json::from_slice::<CreateRequest>(body) else {
                     return error(400, "invalid connector parameters");
                 };
                 let feeds = request.into_feeds();
                 self.queue
-                    .create_user_feeds(&feeds, self.mock)
+                    .create_user_feeds(&feeds)
                     .map(|result| match result {
                         Some(Mutation::Applied) => (201, json!({"created": true})),
                         Some(_) => error(409, "feed ID already used or registry capacity reached"),
@@ -368,16 +337,7 @@ impl Api {
                 if !header.target.contains('?')
                     && let Some(id) = feed_path.and_then(|tail| tail.strip_suffix("/follow")) =>
             {
-                let managed = match self.queue.user_feeds() {
-                    Ok(feeds) => feeds,
-                    Err(error) => return internal(Err(error)),
-                };
-                let Some(feed) = self.registry.0.get(id).or_else(|| {
-                    managed
-                        .iter()
-                        .find(|user| self.mock && user.enabled && user.feed.id == id)
-                        .map(|user| &user.feed)
-                }) else {
+                let Some(feed) = self.registry.0.get(id) else {
                     return error(404, "unknown scheduled feed");
                 };
                 if feed.keep_fresh.is_none() {
@@ -413,33 +373,7 @@ impl Api {
                     let Ok(edit) = serde_json::from_slice::<Edit>(body) else {
                         return error(400, "invalid feed edit");
                     };
-                    match (
-                        edit.enabled,
-                        edit.endpoint,
-                        edit.auth_ref.as_deref(),
-                        edit.rest_settings.as_ref(),
-                    ) {
-                        (Some(enabled), None, None, None) => Some(enabled),
-                        (None, Some(endpoint), auth_ref, settings)
-                            if self.mock
-                                && user_feeds::valid_endpoint(&endpoint)
-                                && auth_ref.is_none_or(user_feeds::valid_auth_ref)
-                                && settings.is_none_or(|settings| settings.valid(&endpoint)) =>
-                        {
-                            return internal(
-                                self.queue.edit_mock_source(id, &endpoint, auth_ref, settings).map(
-                                    |result| match result {
-                                        Mutation::Applied => (200, json!({"updated": true})),
-                                        _ => error(
-                                            409,
-                                            "source edits require an unsynced mock feed with matching connector settings",
-                                        ),
-                                    },
-                                ),
-                            );
-                        }
-                        _ => return error(400, "expected enabled or valid mock source settings"),
-                    }
+                    Some(edit.enabled)
                 } else {
                     if !body.is_empty() {
                         return error(400, "unexpected body");
@@ -551,7 +485,7 @@ impl Api {
             }
             "GET" if body.is_empty() => {
                 if header.target == "/api/connectors" {
-                    return (200, user_feeds::connectors(self.mock));
+                    return (200, user_feeds::connectors());
                 }
                 if header.target == "/api/health" {
                     return internal(self.health().map(|health| (200, health)));
@@ -563,20 +497,10 @@ impl Api {
                     }));
                 }
                 if header.target == "/api/jobs" {
-                    let managed = match self.queue.user_feeds() {
-                        Ok(feeds) => feeds,
-                        Err(error) => return internal(Err(error)),
-                    };
                     let schedules: Vec<_> = self
                         .registry
                         .0
                         .values()
-                        .chain(
-                            managed
-                                .iter()
-                                .filter(|user| self.mock && user.enabled)
-                                .map(|user| &user.feed),
-                        )
                         .filter_map(|feed| {
                             feed.keep_fresh.map(|schedule| {
                                 json!({
@@ -653,10 +577,6 @@ impl Api {
                 value.insert("archive_visible".into(), json!(archive_visible));
                 value.insert("history".into(), json!(history(now, &windows)));
                 let jobs: Vec<_> = jobs.iter().filter(|job| job.feed == feed.id).collect();
-                if self.mock && matches!(feed.fetcher, Some(FetcherName::RestCandles)) {
-                    let settings = feed.rest_settings.clone().unwrap_or_default();
-                    value.insert("rest_settings".into(), serde_json::to_value(settings)?);
-                }
                 value.insert("jobs".into(), json!(jobs));
                 return Ok((200, Value::Object(value)));
             }
@@ -809,7 +729,7 @@ impl Api {
     fn live_venues(&self) -> Value {
         self.live_sources
             .as_ref()
-            .map_or_else(|| json!([]), |sources| sources.health(self.mock))
+            .map_or_else(|| json!([]), crate::markets::recordings::Sources::health)
     }
 
     fn health(&self) -> Result<Value> {
@@ -833,7 +753,7 @@ impl Api {
             let freshness = self.freshness(feed, now, archive.as_ref(), &windows)?;
             feeds.extend(health_entry(&feed.id, &freshness));
         }
-        Ok(if !self.mock && self.live_sources.is_some() {
+        Ok(if self.live_sources.is_some() {
             json!({"feeds": feeds, "live_venues": self.live_venues()})
         } else {
             json!({"feeds": feeds})
@@ -919,18 +839,12 @@ impl Api {
             value.extend(metrics);
         }
         let capabilities = feed.fetcher.map(|fetcher| match fetcher {
-            FetcherName::MockHyperliquid | FetcherName::MockHyperliquidFunding => {
-                crate::mock::capabilities(feed)
-            }
             FetcherName::Noop => Noop::capabilities(),
             FetcherName::CoinbaseCandles => coinbase::capabilities(feed),
             FetcherName::BinanceKlines
             | FetcherName::BinanceUsdMKlines
             | FetcherName::BinanceUsdMMarkPriceKlines
             | FetcherName::BinanceUsdMFunding => crate::binance::capabilities(feed),
-            FetcherName::UniswapV3 | FetcherName::RestCandles => {
-                crate::custom_candles::capabilities(feed)
-            }
         });
         if enabled == Some(true) && rate_limited(jobs.iter().copied()) {
             drop(value.insert("follow_state".into(), json!("stalled")));
@@ -1024,10 +938,7 @@ fn ledger_coverage(
         .iter()
         .filter(|window| {
             // Funding windows are validated archive spans without candle closes.
-            feed.monthly_sync()
-                || window.last_candle_end_ms.is_some_and(|end| {
-                    end > 0 || !feed.fetcher.is_some_and(FetcherName::is_mock_hyperliquid)
-                })
+            feed.monthly_sync() || window.last_candle_end_ms.is_some()
         })
         .map(|window| (window.start, window.end))
         .collect();
@@ -1271,7 +1182,7 @@ mod tests {
     }
 
     #[test]
-    fn market_recordings_use_the_read_only_api_and_stay_out_of_mock_mode() -> Result<()> {
+    fn market_recordings_use_the_read_only_api() -> Result<()> {
         use crate::markets::recordings::{self, Sources};
         let root = tempfile::tempdir()?;
         let sources = Sources::load(None)?;
@@ -1289,7 +1200,7 @@ mod tests {
             now,
             input.as_bytes(),
         )?;
-        let mut api = Api {
+        let api = Api {
             registry: Registry::parse(include_str!("../../../config/data-feeds.toml"))?,
             root: root.path().to_path_buf(),
             queue: Queue::new(rusqlite::Connection::open_in_memory()?)?,
@@ -1297,7 +1208,6 @@ mod tests {
             markets: None,
             live_sources: Some(sources),
             news: None,
-            mock: false,
         };
         let request = |api: &Api, method, path| {
             api.respond(
@@ -1314,7 +1224,6 @@ mod tests {
         assert_eq!(request(&api, "POST", "/api/live/venues").0, 405);
         let (status, venues) = request(&api, "GET", "/api/live/venues");
         assert_eq!(status, 200);
-        assert_eq!(venues.get("mock"), Some(&json!(false)));
         let binance = venues
             .pointer("/venues/0")
             .ok_or("missing Binance status")?;
@@ -1336,18 +1245,6 @@ mod tests {
         assert_eq!(
             request(&api, "GET", "/api/health").1.get("live_venues"),
             venues.get("venues")
-        );
-        api.mock = true;
-        assert_eq!(
-            request(&api, "GET", "/api/live/venues").1.get("mock"),
-            Some(&json!(true))
-        );
-        assert_eq!(request(&api, "GET", path).0, 404);
-        assert!(
-            request(&api, "GET", "/api/health")
-                .1
-                .get("live_venues")
-                .is_none()
         );
         Ok(())
     }
@@ -1389,7 +1286,6 @@ mod tests {
             )?),
             live_sources: Some(sources),
             news: None,
-            mock: false,
         };
         let request = |target| {
             api.respond(
@@ -1423,7 +1319,6 @@ mod tests {
                 .iter()
                 .any(|row| row.get("pair").and_then(Value::as_str) == Some("xyz-TSLA-USD"))
         );
-        assert_eq!(catalog.get("mock"), Some(&json!(false)));
         let (status, view) = request("/api/markets/xyz-GOLD-USD/venues/hyperliquid/book");
         assert_eq!(status, 200);
         assert_eq!(view.get("mid"), Some(&json!("3600.500000000")));
@@ -1441,7 +1336,6 @@ mod tests {
             markets: None,
             live_sources: None,
             news: None,
-            mock: false,
         };
         let request = |target| {
             api.respond(
@@ -1565,7 +1459,6 @@ mod serving_tests {
             markets: Some(crate::markets::MarketData::replay_only(root.path(), now)?),
             live_sources: None,
             news: None,
-            mock: false,
         };
         let token = "a".repeat(64);
         let access = Access::new(
@@ -1701,7 +1594,6 @@ mod serving_tests {
             markets: None,
             live_sources: None,
             news: None,
-            mock: false,
         };
         let access = Access::new("127.0.0.1:8080".parse()?, &["glitch.droak.sh".into()], None);
         let body = br#"{"period":"2024-02"}"#;
@@ -1723,7 +1615,7 @@ mod serving_tests {
     }
 
     #[test]
-    fn companies_api_is_read_only_and_returns_server_side_fixtures() -> Result<()> {
+    fn companies_api_is_read_only_and_empty_without_a_registry() -> Result<()> {
         let api = Api {
             registry: Registry::parse(crate::tests::REGISTRY)?,
             root: PathBuf::new(),
@@ -1732,7 +1624,6 @@ mod serving_tests {
             markets: None,
             live_sources: None,
             news: None,
-            mock: true,
         };
         let request = |method, path| {
             api.respond(
@@ -1743,16 +1634,9 @@ mod serving_tests {
         };
         let (status, list) = request("GET", "/api/companies?type=exchange&q=Example");
         assert_eq!(status, 200);
-        assert_eq!(
-            list.pointer("/companies/0/id"),
-            Some(&json!("mock-exchange"))
-        );
-        let (status, detail) = request("GET", "/api/companies/mock-exchange");
-        assert_eq!(status, 200);
-        assert_eq!(detail.pointer("/company/class"), Some(&json!("crypto")));
-        assert!(detail.get("recent_news").is_some());
-        assert_eq!(request("GET", "/api/companies/unknown").0, 404);
-        assert_eq!(request("POST", "/api/companies/mock-exchange").0, 405);
+        assert_eq!(list.get("companies"), Some(&json!([])));
+        assert_eq!(request("GET", "/api/companies/example-exchange").0, 404);
+        assert_eq!(request("POST", "/api/companies/example-exchange").0, 405);
         Ok(())
     }
 
@@ -1776,7 +1660,6 @@ mod serving_tests {
             markets: None,
             live_sources: None,
             news: None,
-            mock: false,
         };
         let access = Access::new("127.0.0.1:8080".parse()?, &["glitch.droak.sh".into()], None);
         let request = |target, host| -> Result<String> {
@@ -1821,7 +1704,7 @@ mod serving_tests {
             "/markets/ETH-USDC/hyperliquid",
             "/markets/ETH-USDC/captured-pool",
             "/markets/ETH-USDC/captured-pool-secondary",
-            "/markets/companies/mock-exchange",
+            "/markets/companies/example-exchange",
             "/containers/glitch-feeds/logs",
             "/containers/glitch-feeds/terminal",
         ] {
@@ -1851,7 +1734,7 @@ mod serving_tests {
         for target in [
             "/api/unknown",
             "/markets/companies/%2e%2e",
-            "/markets/companies/mock-exchange/extra",
+            "/markets/companies/example-exchange/extra",
             "/strategies/1/edit",
             "/strategies/%2e%2e",
             "/studies/unknown",

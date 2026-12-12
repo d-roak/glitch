@@ -17,8 +17,7 @@ RUN python3 -m pip install --no-cache-dir maturin==1.16.0 \
     && cd python && maturin build --locked --release --interpreter /usr/local/bin/python3 --out /wheel
 
 FROM rust-source AS lab-build
-RUN cargo build --locked --release -p glitch-lab --bin glitch-lab \
-    && target/release/glitch-lab seed-mock /mock
+RUN cargo build --locked --release -p glitch-lab --bin glitch-lab
 
 FROM docker.io/library/node:24.22.3-bookworm@sha256:49f7adaf9f1574bc45c20ea317139b39a59d7e758d0e93745e112fd85cb42623 AS web-build
 WORKDIR /src/web
@@ -55,7 +54,6 @@ FROM runtime AS lab
 RUN install -d -o 10001 -g 10001 -m 0750 /var/lib/glitch-lab \
     && touch /var/lib/glitch-lab/.volume-init
 COPY --from=lab-build /src/target/release/glitch-lab /usr/local/bin/
-COPY --chown=10001:10001 --from=lab-build /mock /opt/glitch/mock-lab
 COPY --from=web-build /src/web/dist /opt/glitch/web
 COPY --chmod=0555 deploy/lab-entrypoint.sh /usr/local/bin/lab-entrypoint
 USER 10001:10001
@@ -77,13 +75,5 @@ COPY config/data-feeds.toml /opt/glitch/data-feeds.toml
 COPY --chmod=0555 deploy/feeds-entrypoint.sh /usr/local/bin/feeds-entrypoint
 USER 10001:10001
 ENTRYPOINT ["/usr/local/bin/feeds-entrypoint"]
-
-FROM feeds-build AS feeds-test-build
-COPY config/data-feeds.toml ./config/data-feeds.toml
-RUN cargo test --locked --release -p glitch-feeds --bin glitch-feeds --no-run --message-format=json-render-diagnostics > /tmp/feeds-tests.json \
-    && python3 -c 'import json,shutil; artifacts = map(json.loads, open("/tmp/feeds-tests.json")); binary = next(a["executable"] for a in artifacts if a.get("executable") and a["target"]["name"] == "glitch-feeds" and a["profile"]["test"]); shutil.copy2(binary, "/tmp/glitch-feeds-tests")'
-
-FROM feeds AS feeds-test
-COPY --from=feeds-test-build /tmp/glitch-feeds-tests /usr/local/bin/glitch-feeds-tests
 
 FROM feeds AS default

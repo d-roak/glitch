@@ -10,7 +10,6 @@ use crate::{
 };
 
 const CURATED: &str = include_str!("../../../config/companies.toml");
-const FIXTURE: &str = include_str!("companies_mock.toml");
 
 #[derive(Clone, Copy, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -154,7 +153,6 @@ impl Company {
     }
 }
 
-static MOCK: LazyLock<Result<Registry, String>> = LazyLock::new(|| Registry::parse(FIXTURE));
 static LIVE: LazyLock<Result<Option<Registry>, String>> =
     LazyLock::new(
         || match std::env::var("GLITCH_COMPANIES_ENABLED").as_deref() {
@@ -164,31 +162,29 @@ static LIVE: LazyLock<Result<Option<Registry>, String>> =
         },
     );
 
-fn registry(mock: bool) -> Result<Option<&'static Registry>, &'static str> {
-    if mock {
-        MOCK.as_ref().map(Some)
-    } else {
-        LIVE.as_ref().map(Option::as_ref)
+fn registry() -> Result<Option<&'static Registry>, &'static str> {
+    LIVE.as_ref().map(Option::as_ref).map_err(String::as_str)
+}
+
+pub(crate) fn validate_configuration() -> Result<(), &'static str> {
+    registry().map(|_| ())
+}
+
+pub(crate) fn route(path: &str, query: &str, recent_news: impl FnOnce(&str) -> Value) -> Response {
+    match registry() {
+        Ok(registry) => respond(registry, path, query, recent_news),
+        Err(_) => error(500, "invalid Companies registry"),
     }
-    .map_err(String::as_str)
 }
 
-pub(crate) fn validate_configuration(mock: bool) -> Result<(), &'static str> {
-    registry(mock).map(|_| ())
-}
-
-pub(crate) fn route(
-    mock: bool,
+fn respond(
+    registry: Option<&Registry>,
     path: &str,
     query: &str,
     recent_news: impl FnOnce(&str) -> Value,
 ) -> Response {
-    let registry = match registry(mock) {
-        Ok(registry) => registry,
-        Err(_) => return error(500, "invalid Companies registry"),
-    };
     if path == "/api/companies" {
-        return list(registry, query, mock);
+        return list(registry, query);
     }
     let Some(id) = path
         .strip_prefix("/api/companies/")
@@ -203,13 +199,13 @@ pub(crate) fn route(
     match company {
         Some(company) => (
             200,
-            json!({"company": company, "recent_news": recent_news(id), "mock": mock}),
+            json!({"company": company, "recent_news": recent_news(id)}),
         ),
         None => error(404, "company not found"),
     }
 }
 
-fn list(registry: Option<&Registry>, query: &str, mock: bool) -> Response {
+fn list(registry: Option<&Registry>, query: &str) -> Response {
     let mut kind = None;
     let mut search = None;
     for (key, value) in url::form_urlencoded::parse(query.as_bytes()) {
@@ -235,7 +231,7 @@ fn list(registry: Option<&Registry>, query: &str, mock: bool) -> Response {
         .collect();
     (
         200,
-        json!({"companies": companies, "enabled": registry.is_some(), "mock": mock}),
+        json!({"companies": companies, "enabled": registry.is_some()}),
     )
 }
 

@@ -29,7 +29,7 @@ fn dashboard_trial_appears_in_runs_and_ledger() {
         vec![dashboard::Attempt {
             identity: HASH.into(),
             strategy_id: "breakout".into(),
-            provenance: json!({"mock": false}),
+            provenance: json!({}),
             outcome: Some(json!({"state": "cancelled"})),
             start: false,
             claim_owner: None,
@@ -554,7 +554,7 @@ fn series_quality_view_shows_quarantine_without_mutating_the_archive() {
     let bytes = b"invalid archive";
     fs::write(&archive, bytes).unwrap();
 
-    let viewer = Viewer::open_with_archive(&db, None, None, Some(&archive), None, false).unwrap();
+    let viewer = Viewer::open_with_archive(&db, None, None, Some(&archive), None).unwrap();
     let data = api_json(&viewer, "series-quality");
     assert_eq!(data.pointer("/status").unwrap(), "quarantined");
     assert_eq!(
@@ -581,7 +581,7 @@ fn maker_competition_route_renders_the_same_sensitivity_as_static_export() {
     let path = dir.path().join("competition.json");
     let fixture = include_str!("../../../glitch-engine/tests/fixtures/maker-competition-v1.json");
     fs::write(&path, fixture.replace("thin-queue", "<script>")).unwrap();
-    let viewer = Viewer::open_with_archive(&db, None, None, None, Some(&path), false).unwrap();
+    let viewer = Viewer::open_with_archive(&db, None, None, None, Some(&path)).unwrap();
     let data = api_json(&viewer, "maker-competition");
     assert_eq!(
         data.pointer("/live_eligible").unwrap().as_bool(),
@@ -781,16 +781,29 @@ fn funnel_api_keeps_nested_failure_and_trial_counts() {
     );
 }
 
-#[test]
-fn mock_seed_uses_real_report_readers_and_marks_their_responses() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().join("mock");
-    crate::seed_mock::seed(&root).unwrap();
+fn open_fixture(dir: &Path) -> Viewer {
+    use crate::test_fixture::{
+        COMPARISON, MAKER_COMPETITION, SERIES_ARCHIVE, evaluator_hash, seed,
+    };
 
-    let viewer = Viewer::open_mock(&root, None).unwrap();
+    let root = dir.join("fixture");
+    let registry = seed(&root).unwrap();
+    Viewer::open_with_archive(
+        &registry,
+        Some(&evaluator_hash()),
+        Some(&root.join(COMPARISON)),
+        Some(&root.join(SERIES_ARCHIVE)),
+        Some(&root.join(MAKER_COMPETITION)),
+    )
+    .unwrap()
+}
+
+#[test]
+fn fixture_reports_use_real_report_readers() {
+    let dir = tempfile::tempdir().unwrap();
+    let viewer = open_fixture(dir.path());
     for endpoint in ["compare", "series-quality", "maker-competition"] {
         let report = api_json(&viewer, endpoint);
-        assert_eq!(report.get("mock"), Some(&json!(true)));
         assert_eq!(report.get("live_eligible"), Some(&json!(false)));
     }
     let comparison = api_json(&viewer, "compare");
@@ -807,40 +820,18 @@ fn mock_seed_uses_real_report_readers_and_marks_their_responses() {
         maker.pointer("/strategies/0/levels/2/blocked_loss_reserve"),
         Some(&json!("2.50"))
     );
-
-    // The marker is mandatory even if all the expected report files exist.
-    fs::remove_file(root.join(".glitch-lab-mock")).unwrap();
-    assert!(Viewer::open_mock(&root, None).is_err());
 }
 
 #[test]
-fn mock_seed_refuses_existing_evidence_and_reseeding() {
+fn fixture_populates_every_lab_evidence_view() {
     let dir = tempfile::tempdir().unwrap();
-    let registry = dir.path().join(crate::seed_mock::REGISTRY);
-    drop(Registry::open_rw(&registry).unwrap());
-    let before = fs::read(&registry).unwrap();
-    assert!(crate::seed_mock::seed(dir.path()).is_err());
-    assert_eq!(fs::read(&registry).unwrap(), before);
-    assert!(!dir.path().join(".glitch-lab-mock").exists());
+    let viewer = open_fixture(dir.path());
 
-    let root = dir.path().join("mock");
-    crate::seed_mock::seed(&root).unwrap();
-    assert!(crate::seed_mock::seed(&root).is_err());
-}
-
-#[test]
-fn mock_seed_populates_every_lab_evidence_view() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().join("mock");
-    crate::seed_mock::seed(&root).unwrap();
-    let db = root.join("registry.sqlite3");
-    let viewer = Viewer::open_mock(&root, None).unwrap();
-
-    for endpoint in ["studies", "runs", "runs/1", "funnel", "ledger"] {
-        assert_eq!(api_json(&viewer, endpoint).get("mock"), Some(&json!(true)));
-    }
     let runs = api_json(&viewer, "runs");
-    assert_eq!(runs.pointer("/runs/0/evidence"), Some(&json!("SYNTHETIC")));
+    assert_eq!(
+        runs.pointer("/runs/0/evidence"),
+        Some(&json!("EXPLORATORY"))
+    );
     assert_eq!(runs.pointer("/runs/0/recorded_trials"), Some(&json!(2)));
     let detail = api_json(&viewer, "runs/1");
     assert_eq!(detail.get("live_eligible"), Some(&json!(false)));
@@ -870,16 +861,10 @@ fn mock_seed_populates_every_lab_evidence_view() {
         3
     );
     assert_eq!(ledger.get("trials").unwrap().as_array().unwrap().len(), 6);
+    assert!(response(&viewer, "GET", "/api/lab/runs/999", HOST).starts_with("HTTP/1.1 404"));
 
-    let missing = response(&viewer, "GET", "/api/lab/runs/999", HOST);
-    assert!(missing.starts_with("HTTP/1.1 404"));
-    assert!(missing.contains(r#""mock":true"#));
-    assert!(Viewer::open(&db, None, None).is_err());
-
-    let other = dir.path().join("another-mock");
-    crate::seed_mock::seed(&other).unwrap();
-    let second = Viewer::open_mock(&other, None).unwrap();
-    assert_eq!(viewer.api, second.api);
+    let other = tempfile::tempdir().unwrap();
+    assert_eq!(viewer.api, open_fixture(other.path()).api);
 }
 
 #[test]
