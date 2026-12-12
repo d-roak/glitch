@@ -1,3 +1,5 @@
+pub mod guards;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
@@ -6,10 +8,11 @@ use std::path::{Path, PathBuf};
 use glitch_canon::{sha256_hex, sha256_parts};
 use glitch_engine::contract::EngineResult;
 use glitch_stats::metrics::{MetricContext, MetricError, MetricRegistry, ProviderSpec};
-use glitch_store::{Record, Registry, Table};
+use glitch_store::{ArtifactStore, Record, Registry, Table};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::code_manifest::{BUILD_MANIFEST_SHA256, freeze_build};
 use crate::{CatalogError, DatasetCatalog, DatasetRecord, verify_file};
 
 const DECLARATION: &str = "study_declaration_v1";
@@ -32,10 +35,16 @@ pub enum StudyError {
     UnknownStudy(i64),
     #[error("a study requires at least one cell and unique nonempty cell IDs")]
     InvalidCells,
+    #[error("input supplied for undeclared guard trial {0}")]
+    UnknownGuardInput(String),
+    #[error("guard trial {0} input identity must be a lowercase SHA-256 digest")]
+    InvalidGuardInputDigest(String),
     #[error("evaluator identity must be a lowercase SHA-256 digest")]
     InvalidEvaluatorDigest,
     #[error("evaluator identity differs from the frozen declaration")]
     EvaluatorMismatch,
+    #[error("build manifest differs from the frozen declaration")]
+    BuildManifestMismatch,
     #[error("dataset {dataset_id} changed after declaration")]
     DatasetChanged { dataset_id: String },
     #[error("study declaration timestamp does not match the registry row")]
@@ -100,6 +109,15 @@ pub(crate) struct Declaration<C> {
     pub(crate) cells: C,
     declared_at_ms: i64,
     pub(crate) evaluator_sha256: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) code_manifest_sha256: Option<String>,
+}
+
+impl<C> Declaration<C> {
+    pub(crate) fn is_stale(&self, current_evaluator: Option<&str>) -> bool {
+        current_evaluator != Some(self.evaluator_sha256.as_str())
+            || self.code_manifest_sha256.as_deref() != Some(BUILD_MANIFEST_SHA256)
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -155,11 +173,27 @@ fn declare_locked(
 ) -> Result<i64, StudyError> {
     validate_cells(cells)?;
     validate_evaluator_digest(evaluator_sha256)?;
+    let parent = registry
+        .path()?
+        .parent()
+        .ok_or(glitch_store::Error::InvalidPath)?;
+    let parent = if parent.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        parent
+    };
+    let artifact_dir = parent.join("artifacts");
+    fs::create_dir_all(&artifact_dir).map_err(glitch_store::Error::from)?;
+    fs::File::open(parent)
+        .and_then(|dir| dir.sync_all())
+        .map_err(glitch_store::Error::from)?;
+    let code_manifest_sha256 = freeze_build(&ArtifactStore::new(artifact_dir))?;
     let declaration = Declaration {
         kind: DECLARATION.into(),
         cells,
         declared_at_ms,
         evaluator_sha256: evaluator_sha256.into(),
+        code_manifest_sha256: Some(code_manifest_sha256),
     };
     Ok(registry.append(
         Table::Runs,
@@ -238,6 +272,9 @@ fn run_locked(
     if evaluator_sha256 != declaration.evaluator_sha256 {
         return Err(StudyError::EvaluatorMismatch);
     }
+    if declaration.code_manifest_sha256.as_deref() != Some(BUILD_MANIFEST_SHA256) {
+        return Err(StudyError::BuildManifestMismatch);
+    }
     let events = registry.records(Table::RunEvents)?;
     let mut tail = events.last().map(|row| row.id);
     let mut checkpoint = read_checkpoint(&run, &declaration, &events)?;
@@ -311,6 +348,9 @@ pub(crate) fn read_declaration(run: &Record) -> Result<Option<Declaration<Vec<Ce
     let declaration: Declaration<Vec<Cell>> = serde_json::from_value(payload)?;
     validate_cells(&declaration.cells)?;
     validate_evaluator_digest(&declaration.evaluator_sha256)?;
+    if let Some(hash) = &declaration.code_manifest_sha256 {
+        validate_evaluator_digest(hash)?;
+    }
     if declaration.declared_at_ms != run.created_at_ms {
         return Err(StudyError::InvalidDeclarationTimestamp);
     }

@@ -607,7 +607,10 @@ impl Registry {
             if let Some(schedule) = feed.keep_fresh {
                 schedules += 1;
                 if schedules > MAX_SCHEDULES
-                    || !matches!(feed.fetcher, Some(FetcherName::Noop))
+                    || !matches!(
+                        feed.fetcher,
+                        Some(FetcherName::Noop | FetcherName::CoinbaseCandles)
+                    )
                     || !schedule.valid(feed.interval_minutes)
                 {
                     return Err(format!("invalid keep-fresh schedule: {}", feed.id).into());

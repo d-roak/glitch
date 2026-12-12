@@ -51,8 +51,8 @@ struct Market {
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct Company {
-    id: String,
+pub(crate) struct Company {
+    pub(crate) id: String,
     class: AssetClass,
     name: Fact<String>,
     #[serde(rename = "type")]
@@ -108,6 +108,13 @@ impl Registry {
 }
 
 impl Company {
+    pub(crate) fn news_names(&self) -> impl Iterator<Item = &str> {
+        [&self.id, &self.name.value]
+            .into_iter()
+            .chain(self.aliases.iter().map(|alias| &alias.value))
+            .map(String::as_str)
+    }
+
     fn validate(&self, keys: &mut BTreeSet<String>) -> Result<(), &'static str> {
         if !valid_id(&self.id) || !keys.insert(self.id.clone()) {
             return Err("invalid or duplicate company ID");
@@ -153,21 +160,31 @@ impl Company {
     }
 }
 
-static LIVE: LazyLock<Result<Option<Registry>, String>> =
+static CATALOG: LazyLock<Result<Registry, String>> = LazyLock::new(|| Registry::parse(CURATED));
+
+static LIVE: LazyLock<Result<Option<&'static Registry>, &'static str>> =
     LazyLock::new(
         || match std::env::var("GLITCH_COMPANIES_ENABLED").as_deref() {
-            Ok("1") => Registry::parse(CURATED).map(Some),
+            Ok("1") => CATALOG.as_ref().map(Some).map_err(String::as_str),
             Ok("0") | Err(std::env::VarError::NotPresent) => Ok(None),
-            _ => Err("GLITCH_COMPANIES_ENABLED must be 0 or 1".into()),
+            _ => Err("GLITCH_COMPANIES_ENABLED must be 0 or 1"),
         },
     );
 
 fn registry() -> Result<Option<&'static Registry>, &'static str> {
-    LIVE.as_ref().map(Option::as_ref).map_err(String::as_str)
+    *LIVE
+}
+
+pub(crate) fn catalog() -> Result<&'static [Company], &'static str> {
+    CATALOG
+        .as_ref()
+        .map(|registry| registry.companies.as_slice())
+        .map_err(String::as_str)
 }
 
 pub(crate) fn validate_configuration() -> Result<(), &'static str> {
-    registry().map(|_| ())
+    registry()?;
+    catalog().map(|_| ())
 }
 
 pub(crate) fn route(path: &str, query: &str, recent_news: impl FnOnce(&str) -> Value) -> Response {

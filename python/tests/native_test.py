@@ -23,7 +23,8 @@ def test_native_library_contents() -> None:
     library = Path(glitch._native.__file__)
     assert library.name.endswith(".abi3.so")
     symbols = check_output(["strings", str(library)]).lower()
-    for forbidden in (b"reqwest", b"hyper", b"tokio", b"alloy"):
+    assert b"hyper" not in symbols.replace(b"hyperliquid_proxy", b"")
+    for forbidden in (b"reqwest", b"tokio", b"alloy"):
         assert forbidden not in symbols
     assert (library.parent / "py.typed").is_file()
     assert (library.parent / "_native.pyi").is_file()

@@ -372,6 +372,40 @@ pub(crate) struct EndpointEdit {
     pub endpoint: String,
 }
 
+pub(crate) fn rest_schema() -> Value {
+    json!({
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "REST candle feed definition",
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "connector", "instrument", "interval_minutes", "start", "endpoint", "rest_settings"],
+        "properties": {
+            "id": {"type": "string", "pattern": "^user-[a-z0-9-]{1,75}$"},
+            "connector": {"const": REST},
+            "instrument": {"type": "string", "pattern": "^[A-Z0-9]{1,16}[-/][A-Z0-9]{1,16}$"},
+            "interval_minutes": {"type": "integer", "enum": REST_INTERVALS},
+            "start": {
+                "type": "string", "format": "date",
+                "description": format!("First UTC date to request. Earliest supported date is {REST_EARLIEST}.")
+            },
+            "endpoint": {
+                "type": "string", "format": "uri", "pattern": "^https://", "maxLength": 2048,
+                "description": "Use a public DNS name over HTTPS on port 443. User information, query strings and fragments are forbidden."
+            },
+            "auth_ref": {
+                "type": ["string", "null"], "pattern": "^GLITCH_[A-Z][A-Z0-9_]*$", "maxLength": 64,
+                "description": "Optional operator binding name for the authorized preview. Public collection requires this field to be absent or null."
+            },
+            "rest_settings": RestSettings::schema()
+        },
+        "examples": [{
+            "id": "user-example", "connector": REST, "instrument": "BTC-USD",
+            "interval_minutes": 60, "start": "2024-01-01",
+            "endpoint": "https://example.net", "rest_settings": RestSettings::default()
+        }]
+    })
+}
+
 pub(crate) fn connectors() -> Value {
     let connectors: Vec<_> = CONNECTORS.iter().map(|connector| {
         let terms_notice = connector.terms.map(|version| json!({

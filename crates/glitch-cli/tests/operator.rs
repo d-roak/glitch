@@ -152,7 +152,7 @@ fn replay(
 }
 
 #[test]
-fn recorded_crossing_plans_rounded_entry_and_conditional_reduce_only_triggers()
+fn recorded_crossing_reports_signal_but_blocks_unstudied_order_proposals()
 -> Result<(), Box<dyn std::error::Error>> {
     let dir = tempfile::tempdir()?;
     let output = replay(&dir, replay_record("1060", 86_580_050))?;
@@ -168,10 +168,9 @@ fn recorded_crossing_plans_rounded_entry_and_conditional_reduce_only_triggers()
         serde_json::json!({
             "mode": "dry_run", "network": "testnet", "live_eligible": false,
             "ema": "105.2", "utc_vwap": "110", "direction": "sell",
-            "entry": {"side": "sell", "limit_price": "110", "quantity": "0.90909",
-                      "reduce_only": false},
-            "conditional_bracket": {"side": "buy", "reduce_only": true,
-                                    "take_profit": "109.505", "stop_loss": "110.33"}
+            "crossing": "sell",
+            "entry": null, "conditional_bracket": null,
+            "proposal_blocked": "missing_study_evidence"
         })
     );
     Ok(())

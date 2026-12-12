@@ -15,3 +15,11 @@ pub struct CodeManifest {
     pub toolchain: String,
     pub files: BTreeMap<String, String>,
 }
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BuildManifest {
+    pub schema_version: u32,
+    pub toolchain: String,
+    pub files: BTreeMap<String, String>,
+}

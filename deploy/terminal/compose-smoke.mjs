@@ -17,7 +17,7 @@ function request(path, headers = {}) {
     https.get(origin + path, { ca, headers }, res => {
       const chunks = []
       res.on('data', chunk => chunks.push(chunk))
-      res.on('end', () => resolve([res.statusCode, Buffer.concat(chunks).toString()]))
+      res.on('end', () => resolve([res.statusCode, Buffer.concat(chunks).toString(), res.headers]))
       res.on('error', reject)
     }).on('error', reject)
   })
@@ -94,6 +94,21 @@ await until(async () => {
   return true
 }, 'broker did not become ready', 20_000)
 await denied({ headers: { authorization }, origin: 'https://dashboard.example' }, 403)
+
+const wrongAuthorization = 'Basic ' + Buffer.from('operator:wrong-test-password').toString('base64')
+const attempts = await Promise.all(Array.from({ length: 8 }, (_, index) =>
+  request(index % 2 ? '/' : '/api/containers', {
+    authorization: wrongAuthorization,
+    'x-forwarded-for': '192.0.2.' + (index + 1),
+  })))
+assert.deepEqual(attempts.map(([code]) => code).sort(), [401, 401, 401, 401, 401, 429, 429, 429])
+const [blocked, , headers] = await request('/', { authorization })
+assert.equal(blocked, 429)
+assert.match(headers['retry-after'], /^[1-9][0-9]*$/)
+await denied({ headers: { authorization } }, 429)
+await until(async () => (await request('/', { authorization }))[0] === 200,
+  'valid credentials did not work after the cooldown', 35_000)
+console.log('Terminal auth smoke passed (five failures, HTTP 429 on HTTP and WebSocket requests, HTTP 200 after cooldown)')
 
 const { ws, closed, expect } = await session()
 ws.send(JSON.stringify({ cols: 81, rows: 27 }))

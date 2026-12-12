@@ -6,8 +6,10 @@ use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use glitch_canon::{manifest::BuildManifest, sha256_hex};
+use glitch_lab::code_manifest::BUILD_MANIFEST_SHA256;
 use glitch_lab::{Cell, DatasetCatalog, DatasetFiles, Outcome, declare_study, run_study};
-use glitch_store::{Registry, Table};
+use glitch_store::{ArtifactStore, Registry, Table};
 use serde_json::{Value, json};
 
 const HASH: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
@@ -32,6 +34,67 @@ fn fixture(dir: &Path) -> (DatasetCatalog, DatasetFiles, Vec<Cell>) {
         })
         .to_vec();
     (catalog, (source.clone(), source), cells)
+}
+
+#[test]
+fn freezes_the_embedded_manifest_and_every_addressed_source() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, _, cells) = fixture(dir.path());
+    let registry = Registry::open_rw(&dir.path().join("registry")).unwrap();
+    declare_study(&registry, 30, HASH, &cells).unwrap();
+    let row = registry.get(Table::Runs, 1).unwrap().unwrap();
+    let declaration: Value = serde_json::from_str(&row.payload_json).unwrap();
+    let recorded = declaration
+        .get("code_manifest_sha256")
+        .and_then(Value::as_str);
+    assert_eq!(recorded, Some(BUILD_MANIFEST_SHA256));
+    assert_ne!(recorded, Some(HASH));
+    let artifacts = ArtifactStore::new(dir.path().join("artifacts"));
+    let bytes = artifacts.get(BUILD_MANIFEST_SHA256).unwrap();
+    assert_eq!(sha256_hex(&bytes), BUILD_MANIFEST_SHA256);
+    let manifest: BuildManifest = serde_json::from_slice(&bytes).unwrap();
+    for path in [
+        "crates/glitch-lab/src/runner.rs",
+        "crates/glitch-py/src/study.rs",
+        "crates/glitch-engine/src/lib.rs",
+        "python/src/glitch/techniques/__init__.py",
+        "python/src/glitch/techniques/_inputs.py",
+        "python/src/glitch/techniques/breakout.py",
+    ] {
+        assert!(manifest.files.contains_key(path), "{path}");
+    }
+    assert!(
+        !manifest
+            .files
+            .contains_key("crates/glitch-exec-hl/src/lib.rs")
+    );
+    for hash in manifest.files.values() {
+        assert_eq!(sha256_hex(&artifacts.get(hash).unwrap()), *hash);
+    }
+}
+
+#[test]
+fn rejects_a_different_build_before_appending_attempts() {
+    let dir = tempfile::tempdir().unwrap();
+    let (catalog, _, cells) = fixture(dir.path());
+    let registry = Registry::open_rw(&dir.path().join("registry")).unwrap();
+    let id = declare_study(&registry, 30, HASH, &cells).unwrap();
+    let row = registry.get(Table::Runs, id).unwrap().unwrap();
+    let mut declaration: Value = serde_json::from_str(&row.payload_json).unwrap();
+    *declaration.get_mut("code_manifest_sha256").unwrap() = json!("0".repeat(64));
+    let mismatched = registry.append(Table::Runs, 30, &declaration).unwrap();
+    assert!(matches!(
+        run_study(
+            &registry,
+            mismatched,
+            HASH,
+            &catalog,
+            &Default::default(),
+            |_| { unreachable!("mismatched build reached the evaluator") }
+        ),
+        Err(glitch_lab::StudyError::BuildManifestMismatch)
+    ));
+    assert!(registry.records(Table::RunEvents).unwrap().is_empty());
 }
 
 #[test]

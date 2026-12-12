@@ -47,6 +47,28 @@ impl Default for RestSettings {
 }
 
 impl RestSettings {
+    pub(crate) fn schema() -> Value {
+        let pointer = json!({"type": "string", "maxLength": 256, "pattern": "^(/([^~]|~[01])*)$"});
+        json!({
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["path_template", "rows", "time", "open", "high", "low", "close", "volume", "pagination"],
+            "properties": {
+                "path_template": {
+                    "type": "string", "maxLength": 2048, "pattern": "^/[^/]",
+                    "description": "Use {symbol}, {interval}, {start_ms}, and {end_ms}. Offset pagination also requires {offset} and {limit}."
+                },
+                "rows": {
+                    "type": "string", "maxLength": 256, "pattern": "^(/([^~]|~[01])*)?$",
+                    "description": "JSON Pointer to the array of candles. Use an empty string when the response is an array."
+                },
+                "time": pointer, "open": pointer, "high": pointer,
+                "low": pointer, "close": pointer, "volume": pointer,
+                "pagination": {"enum": [Pagination::None, Pagination::Offset]}
+            }
+        })
+    }
+
     pub fn valid(&self, endpoint: &str) -> bool {
         let fields = self.fields();
         let pointer = |path: &str| {

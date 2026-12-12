@@ -84,3 +84,28 @@ pub(crate) fn finish_proxy_archive(run: PathBuf, result: &[u8]) -> PyResult<()> 
     glitch_lab::proxy_archive::finish(&run, result)?;
     Ok(())
 }
+
+#[pyfunction]
+pub(crate) fn run_guard_study(
+    registry_path: &str,
+    declared_at_ms: i64,
+    declaration_json: &[u8],
+    inputs: BTreeMap<String, Vec<u8>>,
+    score_gain: &Bound<'_, PyAny>,
+) -> PyResult<String> {
+    let report = glitch_lab::guards::run_guard_study(
+        Path::new(registry_path),
+        declared_at_ms,
+        declaration_json,
+        &inputs,
+        |id, data, order| {
+            score_gain
+                .call1((id, PyBytes::new(score_gain.py(), data), order.to_vec()))
+                .and_then(|gain| gain.extract::<Option<i64>>())
+                .ok()
+                .flatten()
+        },
+    )
+    .map_err(value_error)?;
+    serde_json::to_string(&report).map_err(value_error)
+}

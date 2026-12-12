@@ -96,28 +96,16 @@ fn evaluate(path: &Path, journal: &mut Journal) -> Result<Value> {
     if record.market != "BTC" {
         return Err("expected native BTC perpetual".into());
     }
-    let (price, available) = record.snapshot.validate(record.decision_ms, journal)?;
+    record.snapshot.validate(record.decision_ms, journal)?;
     let signal = signal(&record.candles, record.decision_ms)?;
-    let mut entry = None;
-    let mut conditional_bracket = None;
-    if let Some(direction) = signal.crossing {
-        let cap = available.mul_round(&Dec::parse("0.1")?, -25, RoundingMode::Down)?;
-        let quantity = cap.div_round(&price, -5, RoundingMode::Down)?;
-        let notional = price.mul_round(&quantity, -6, RoundingMode::Down)?;
-        if notional.compare(&Dec::parse("10")?).is_ge() {
-            entry = Some(json!({
-                "side": direction.side(), "limit_price": price.to_canonical_string(),
-                "quantity": decimal_text(quantity), "reduce_only": false
-            }));
-            conditional_bracket = Some(direction.bracket(price)?);
-        }
-    }
     Ok(json!({
         "mode": "dry_run", "network": "testnet", "live_eligible": false,
         "ema": decimal_text(signal.ema),
         "utc_vwap": decimal_text(signal.vwap),
         "direction": signal.direction.map(Direction::side),
-        "entry": entry, "conditional_bracket": conditional_bracket
+        "crossing": signal.crossing.map(Direction::side),
+        "entry": null, "conditional_bracket": null,
+        "proposal_blocked": "missing_study_evidence"
     }))
 }
 
@@ -130,7 +118,7 @@ fn decimal_text(value: Dec) -> String {
 }
 
 impl Snapshot {
-    fn validate(&self, decision_ms: i64, journal: &mut Journal) -> Result<(Dec, Dec)> {
+    fn validate(&self, decision_ms: i64, journal: &mut Journal) -> Result<()> {
         if self.observed_ms <= 0
             || !(0..=MAX_SNAPSHOT_AGE_MS).contains(&decision_ms.saturating_sub(self.observed_ms))
             || self.observed_ms / DAY_MS != decision_ms / DAY_MS
@@ -189,7 +177,7 @@ impl Snapshot {
         if pnl.compare(&loss_floor).is_le() {
             return Err("UTC-day loss limit reached".into());
         }
-        Ok((price, available))
+        Ok(())
     }
 }
 
@@ -213,23 +201,6 @@ impl Direction {
             Self::Buy => "buy",
             Self::Sell => "sell",
         }
-    }
-
-    fn bracket(self, assumed_fill: Dec) -> Result<Value> {
-        let (side, tp, sl) = match self {
-            Self::Buy => ("sell", "1.0045", "0.997"),
-            Self::Sell => ("buy", "0.9955", "1.003"),
-        };
-        let level = |factor| -> Result<String> {
-            Ok(decimal_text(assumed_fill.mul_round(
-                &Dec::parse(factor)?,
-                -28,
-                RoundingMode::HalfEven,
-            )?))
-        };
-        Ok(json!({
-            "side": side, "reduce_only": true, "take_profit": level(tp)?, "stop_loss": level(sl)?
-        }))
     }
 }
 

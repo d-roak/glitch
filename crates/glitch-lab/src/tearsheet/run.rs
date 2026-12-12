@@ -118,7 +118,7 @@ impl Run {
             .ok_or(Error::MissingDeclaration(id))?;
         let declaration = read_declaration(&row)?.ok_or(Error::MissingDeclaration(id))?;
         let outcomes = read_outcomes(&row, &declaration, &registry.records(Table::RunEvents)?)?;
-        let stale = current != Some(declaration.evaluator_sha256.as_str());
+        let stale = declaration.is_stale(current);
         Ok(Self {
             row,
             declaration,
@@ -183,7 +183,9 @@ impl Run {
             "Evaluator SHA-256: {}",
             self.declaration.evaluator_sha256
         ))?;
-        report.line("Runner v1 records an evaluator digest. File-level changes and runtime environment are unavailable.")?;
+        if let Some(hash) = &self.declaration.code_manifest_sha256 {
+            report.line(&format!("Build manifest SHA-256: {hash}"))?;
+        }
 
         report.heading("Trials and data coverage")?;
         report.line("Coverage intervals are declared, half-open, and in Unix milliseconds. Gaps within these intervals are unknown.")?;

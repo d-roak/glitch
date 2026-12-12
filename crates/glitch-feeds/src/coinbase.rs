@@ -54,11 +54,14 @@ where
         let product: Product = self.feed.instrument.parse()?;
         let interval = self.feed.interval_minutes;
         let granularity = u64::try_from(interval * 60)?;
-        let start = self
-            .period
-            .bounds()
-            .0
-            .max(crate::coverage::date(&self.feed.start)?);
+        let start = match work.job.scheduled_bucket_end_ms {
+            Some(close) => close / MINUTE_MS - interval,
+            None => self
+                .period
+                .bounds()
+                .0
+                .max(crate::coverage::date(&self.feed.start)?),
+        };
         let end = start + work.job.buckets_total * interval;
         let mut cursor = start;
         while cursor < end {

@@ -42,7 +42,7 @@ use rusqlite::Connection;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
-const USAGE: &str = "usage: glitch-feeds recordings-import LIVE_SOURCES.toml ARCHIVE_ROOT VENUE INSTRUMENT [--hyperliquid-wire] < events.ndjson\n       glitch-feeds recordings-import-binance LIVE_SOURCES.toml ARCHIVE_ROOT INSTRUMENT < capture.ndjson\n       glitch-feeds recordings-import-coinbase LIVE_SOURCES.toml ARCHIVE_ROOT INSTRUMENT < frames.ndjson\n       glitch-feeds recordings-import-bitget LIVE_SOURCES.toml ARCHIVE_ROOT INSTRUMENT < frames.ndjson\n       glitch-feeds recordings-capture-bitget LIVE_SOURCES.toml ARCHIVE_ROOT INSTRUMENT SECONDS\n       glitch-feeds test-rest-endpoint (--public | --auth-env FILE) < feed.json\n       glitch-feeds collect-rest-window --public CANDLES < feed.json\n       glitch-feeds evm-rpc-check CONFIG.toml\n       glitch-feeds evm-pamm-sample RPC.toml LADDER.toml\n       glitch-feeds evm-amm-capture RPC.toml FIRST_BLOCK BLOCK_COUNT [--secondary]\n       glitch-feeds evm-amm-assemble BATCH.json [BATCH.json ...]\n       glitch-feeds serve REGISTRY ARCHIVE_ROOT JOBS.sqlite3 [BIND] [WORKERS] [MIN_FREE_BYTES] [--allowed-host HOST]... [--web-dir DIR] [--live-sources FILE] [--allow-wildcard --proxy-token-file FILE] [--research-registry FILE]";
+const USAGE: &str = "usage: glitch-feeds recordings-import LIVE_SOURCES.toml ARCHIVE_ROOT VENUE INSTRUMENT [--hyperliquid-wire] < events.ndjson\n       glitch-feeds recordings-import-binance LIVE_SOURCES.toml ARCHIVE_ROOT INSTRUMENT < capture.ndjson\n       glitch-feeds recordings-import-coinbase LIVE_SOURCES.toml ARCHIVE_ROOT INSTRUMENT < frames.ndjson\n       glitch-feeds recordings-import-bitget LIVE_SOURCES.toml ARCHIVE_ROOT INSTRUMENT < frames.ndjson\n       glitch-feeds recordings-capture-bitget LIVE_SOURCES.toml ARCHIVE_ROOT INSTRUMENT SECONDS\n       glitch-feeds rest-connector-schema\n       glitch-feeds test-rest-endpoint (--public | --auth-env FILE | --fixture FILE) < feed.json\n       glitch-feeds collect-rest-window --public CANDLES < feed.json\n       glitch-feeds evm-rpc-check CONFIG.toml\n       glitch-feeds evm-pamm-sample RPC.toml LADDER.toml\n       glitch-feeds evm-amm-capture RPC.toml FIRST_BLOCK BLOCK_COUNT [--secondary]\n       glitch-feeds evm-amm-assemble BATCH.json [BATCH.json ...]\n       glitch-feeds serve REGISTRY ARCHIVE_ROOT JOBS.sqlite3 [BIND] [WORKERS] [MIN_FREE_BYTES] [--allowed-host HOST]... [--web-dir DIR] [--live-sources FILE] [--allow-wildcard --proxy-token-file FILE] [--research-registry FILE]";
 
 struct ServeOptions {
     bind: SocketAddr,
@@ -145,11 +145,21 @@ fn main() -> Result<()> {
     let mut args = env::args().skip(1);
     use markets::recordings::{self, Sources};
     match args.next().as_deref() {
+        Some("rest-connector-schema") if args.next().is_none() => {
+            println!("{}", user_feeds::rest_schema());
+            return Ok(());
+        }
+        Some("rest-connector-schema") => return Err(USAGE.into()),
         Some("test-rest-endpoint") => {
             let mode = match (args.next().as_deref(), args.next(), args.next()) {
                 (Some("--public"), None, None) => rest_endpoint::Mode::Public,
                 (Some("--auth-env"), Some(path), None) => {
                     rest_endpoint::Mode::Authorized(PathBuf::from(path))
+                }
+                (Some("--fixture"), Some(path), None) => {
+                    let rows = rest_endpoint::run_fixture(io::stdin().lock(), Path::new(&path))?;
+                    println!("{rows}");
+                    return Ok(());
                 }
                 _ => return Err(USAGE.into()),
             };
@@ -444,8 +454,32 @@ impl Remote<'_> {
     }
 }
 
+fn coinbase_fetch() -> std::result::Result<
+    impl FnMut(Backfill) -> std::result::Result<PageResponse, CollectError>,
+    CollectError,
+> {
+    let mut client = None;
+    let mut budget = RequestBudget::new(coinbase::REQUEST_BUDGET)?;
+    Ok(move |request| {
+        let client = match &mut client {
+            Some(client) => client,
+            slot @ None => slot.insert(CoinbaseClient::new()?),
+        };
+        client.fetch_page(request, &mut budget.scope())
+    })
+}
+
 impl Api {
     fn run_scheduled(&self, now: i64, disk_ok: impl Fn() -> Result<bool>) -> Result<()> {
+        self.run_scheduled_with(now, disk_ok, |request| coinbase_fetch()?(request))
+    }
+
+    fn run_scheduled_with(
+        &self,
+        now: i64,
+        disk_ok: impl Fn() -> Result<bool>,
+        mut fetch: impl FnMut(Backfill) -> std::result::Result<PageResponse, CollectError>,
+    ) -> Result<()> {
         for feed in self.registry.0.values() {
             let Some(schedule) = feed.keep_fresh else {
                 continue;
@@ -463,8 +497,8 @@ impl Api {
             if let Some(job) = self.queue.claim_scheduled(&feed.id, period, close, due)? {
                 self.run_job(
                     &job,
-                    |_| Err(CollectError::InvalidCoinbaseRequest),
-                    |_, _, _| Err("scheduled Binance sync is unavailable".into()),
+                    &mut fetch,
+                    |_, _, _| Err("scheduled archive sync is unavailable".into()),
                     Remote::unavailable("scheduled Hyperliquid and Uniswap sync is unavailable"),
                 )?;
             }
@@ -473,9 +507,6 @@ impl Api {
     }
 
     fn run_next(&self) -> Result<bool> {
-        let mut client = None;
-        let mut budget = RequestBudget::new(coinbase::REQUEST_BUDGET)?;
-        let mut scope = budget.scope();
         let mut hyperliquid = None;
         let mut hyperliquid_budget = RequestBudget::new(hyperliquid::REQUEST_BUDGET)?;
         let mut hyperliquid_scope = hyperliquid_budget.scope();
@@ -483,13 +514,7 @@ impl Api {
         let mut subgraph_budget = RequestBudget::new(uniswap::REQUEST_BUDGET)?;
         let mut subgraph_scope = subgraph_budget.scope();
         self.run_next_checked(
-            |request| {
-                let client = match &mut client {
-                    Some(client) => client,
-                    slot @ None => slot.insert(CoinbaseClient::new()?),
-                };
-                client.fetch_page(request, &mut scope)
-            },
+            coinbase_fetch()?,
             binance::collector()?,
             Remote {
                 hyperliquid: Box::new(|request| {
@@ -629,13 +654,14 @@ impl Api {
                 .run(work),
             };
             let error = result.err();
-            if user.is_some()
+            if (user.is_some() || feed.keep_fresh.is_some())
                 && matches!(
                     error.as_deref().and_then(|error| error.downcast_ref()),
                     Some(CollectError::RateLimited)
                 )
             {
-                self.queue.stop_rate_limited(job)?;
+                self.queue
+                    .stop_rate_limited(job, feed.keep_fresh.is_some())?;
             } else {
                 let quarantined = error.as_deref().is_some_and(|error| {
                     matches!(
