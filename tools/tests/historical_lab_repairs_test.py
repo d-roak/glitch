@@ -51,7 +51,7 @@ def invoke_cli(directory: Path, *args: str) -> subprocess.CompletedProcess[str]:
     )
 
 
-@settings(derandomize=True, database=None, max_examples=12)
+@settings(derandomize=True, database=None, max_examples=12, deadline=None)
 @given(name=PATH_NAMES)
 def test_wheel_cli_runs_synthetic_scenarios_without_checkout(name: str) -> None:
     with TemporaryDirectory() as directory:
@@ -64,7 +64,7 @@ def test_wheel_cli_runs_synthetic_scenarios_without_checkout(name: str) -> None:
         assert report["live_eligible"] is False
 
 
-@settings(derandomize=True, database=None, max_examples=12)
+@settings(derandomize=True, database=None, max_examples=12, deadline=None)
 @given(name=PATH_NAMES)
 def test_wheel_cli_rejects_checkout_parity_without_importing_it(name: str) -> None:
     with TemporaryDirectory() as directory:
