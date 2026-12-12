@@ -5,14 +5,13 @@ WORKDIR /src
 COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
 COPY crates ./crates
 COPY config/companies.toml config/live-sources.toml ./config/
-COPY python/src/glitch/techniques/breakout.py python/src/glitch/techniques/funding.py ./python/src/glitch/techniques/
+COPY python ./python
 FROM rust-source AS feeds-binary
 RUN cargo build --locked --release -p glitch-feeds
 
 FROM feeds-binary AS feeds-build
 
 COPY --from=python-runtime /usr/local /usr/local
-COPY python ./python
 RUN python3 -m pip install --no-cache-dir maturin==1.16.0 \
     && cd python && maturin build --locked --release --interpreter /usr/local/bin/python3 --out /wheel
 

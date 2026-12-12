@@ -15,7 +15,6 @@ requires = ["maturin==1.16.0"]
 build-backend = "maturin"
 
 [tool.maturin]
-manifest-path = "../crates/glitch-py/Cargo.toml"
 module-name = "glitch._native"
 python-source = "src"
 features = ["pyo3/extension-module", "pyo3/abi3-py312"]
@@ -28,13 +27,9 @@ cache-keys = [
     { file = "src/glitch/**/*.py" },
     { file = "src/glitch/*.pyi" },
     { file = "src/glitch/py.typed" },
-    { file = "../crates/glitch-py/Cargo.toml" },
     { file = "../Cargo.lock" },
-    { file = "../crates/glitch-py/src/**/*.rs" },
-    { file = "../crates/glitch-engine/Cargo.toml" },
-    { file = "../crates/glitch-engine/src/**/*.rs" },
-    { file = "../crates/glitch-lab/Cargo.toml" },
-    { file = "../crates/glitch-lab/src/**/*.rs" },
-    { file = "../crates/glitch-num/Cargo.toml" },
-    { file = "../crates/glitch-num/src/**/*.rs" },
+    { file = "../crates/*/Cargo.toml" },
+    { file = "../crates/*/build.rs" },
+    { file = "../crates/*/src/**/*.rs" },
+    { file = "../crates/*/src/**/*.json" },
 ]

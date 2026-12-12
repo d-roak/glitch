@@ -1,4 +1,5 @@
 use glitch_canon::{manifest::CodeManifest, sha256_hex};
+use glitch_store::ArtifactStore;
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
@@ -270,4 +271,15 @@ pub fn staleness(stored: &CodeManifest, current: &CodeManifest) -> Staleness {
             .cloned()
             .collect(),
     }
+}
+
+pub const BUILD_MANIFEST_SHA256: &str = env!("GLITCH_BUILD_MANIFEST_SHA256");
+const BUILD_MANIFEST: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/build-manifest.json"));
+const BUILD_SOURCE: &[&[u8]] = include!(concat!(env!("OUT_DIR"), "/build-source.rs"));
+
+pub(crate) fn freeze_build(artifacts: &ArtifactStore) -> Result<String, glitch_store::Error> {
+    for source in BUILD_SOURCE {
+        artifacts.put(source)?;
+    }
+    artifacts.put(BUILD_MANIFEST)
 }
