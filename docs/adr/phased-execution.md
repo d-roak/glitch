@@ -1,7 +1,43 @@
 # Phased execution for glitch
 
 **Status** Proposed for owner decision. Issue #678. This ADR grants no phase
-approval and changes no live eligibility.
+approval and changes no live eligibility. The owner recorded a separate
+manual execution decision on 2026-12-11 in issue #797.
+
+## Manual operator execution
+
+The owner approved building a private mainnet order path for native perpetual
+orders and browser-wallet swaps with hard server limits. This decision replaces
+the strategy promotion sequence below for these manual orders. The execution,
+access, reconciliation and audit requirements still apply. The centralized
+exchange integrations, including credential connection and adapter work, are
+paused. Their planned Trade entries will be disabled and show “Soon”.
+
+| Component | Boundary |
+| --- | --- |
+| Dashboard | One signed-in operator initially. The wallet approves a dedicated agent for perpetual orders and signs its own swap transactions. The dashboard has no executor-held keys or journal access. |
+| `glitch-feeds` | Forwards `/api/exec/*` unchanged over a Unix socket. It holds no execution keys. |
+| `glitch-exec` | Owns the private journal, executor-held keys and order submission routes. It builds wallet swap transactions and submits perpetual orders with the approved agent. |
+| Identity | Password (Argon2id) and WebAuthn passkey, HttpOnly SameSite=Strict sessions and the existing Origin check. Scope accounts, credentials, intents and limits by user ID and authorize each operation in the executor. |
+
+The executor checks per-user and per-account limits before recording an intent.
+Defaults are 100 USD per order, 500 USD per UTC day, BTC/ETH/SOL only,
+2× perpetual leverage, a 100-basis-point limit-price band around the recorded
+mid, and five open orders per account. The UI can tighten limits. Loosening
+requires a configuration change and restart. Either the STOP file or a durable
+operator halt blocks new intents across venues. Portfolio risk will assess
+exposure across accounts and durably halt on applicable loss, drawdown,
+liquidation-distance or freshness breaches.
+
+Persist an intent before submission. Reconcile uncertain perpetual orders by
+client order ID and swaps by transaction hash, receipt and swap log. An
+uncertain order consumes capacity and is never resent. Bind account and
+collateral state to the venue and chain. Withdrawals, transfers, borrowing,
+automated trading, copy trading and customer signup are outside this decision.
+
+This ADR records the target boundary. Live controls require the implementation,
+fixture or testnet evidence and an execution and custody audit. The owner places
+the first minimum-size mainnet order manually after those controls are verified.
 
 ## Context
 
@@ -18,7 +54,7 @@ login. Tailnet access is insufficient for live controls.
 
 ## Phase gates
 
-Require a dated, explicit owner approval before entering **each** phase,
+For strategy execution, require a dated, explicit owner approval before entering **each** phase,
 including after a material strategy, policy, account or venue change. The
 approval binds the release and frozen declaration hashes, scope, numeric limits,
 expiry, evidence, and stop rules. Missing evidence, missing limits, or expired
@@ -40,6 +76,8 @@ declaration and new prospective evidence. Mechanism studies keep their own
 gates and collateral boundaries.
 
 ## Venue order
+
+This sequence applies to strategy execution.
 
 **1. Hyperliquid.** Start with native BTC perpetuals on the default venue.
 Existing replay, response parsing and the documented testnet preflight provide
@@ -70,12 +108,17 @@ paper.
 
 ## Execution and operator boundaries
 
+For strategy execution, use the queue and projection described below. Manual
+execution uses the socket boundary above and retains the operator controls in
+this section.
+
 Run execution in a dedicated container and private network, with a restricted
 identity, venue-specific egress, and a private durable journal per venue,
 network and account. Enforce one active writer and one dedicated API wallet per
-account, including across hosts and restores. The research stack, strategy
-sandbox and dashboard have no signing libraries, keys, journal mount or
-route to a submit endpoint. Public feeds remain independent of execution.
+account, including across hosts and restores. Keep the research stack and
+strategy sandbox isolated from signing libraries, keys, journals and submission
+routes. For strategy execution, the dashboard shares that isolation and public
+feeds remain independent of execution.
 
 The strategy emits declarative intents to a bounded queue. Each intent carries
 a unique identity, strategy and release hash, venue and instrument binding,
@@ -137,8 +180,8 @@ with the dashboard or its identity service down. Test that path periodically.
   authenticated release before rearming.
 - Keep dedicated, least-privilege API wallets with no withdrawal rights.
   Hold keys in an operator-controlled encrypted secret store and inject them
-  at runtime as executor-only environment variables. Use separate testnet
-  and mainnet identities and separate venue keys. Exclude keys and signed
+  for strategy execution at runtime as executor-only environment variables.
+  Use separate testnet and mainnet identities and separate venue keys. Exclude keys and signed
   payloads from source, images, logs, crash reports, API responses and the
   sandbox. Disable secret-bearing diagnostics. Polymarket remains
   environment-only with no implicit wallet deployment, approvals, bridging or

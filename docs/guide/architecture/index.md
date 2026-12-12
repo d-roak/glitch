@@ -6,6 +6,10 @@ order: 1
 
 glitch is a crypto-first research and paper system. Collection includes RWA markets on crypto venues. Live eligibility is false.
 
+The [manual execution decision](../../adr/phased-execution.md#manual-operator-execution)
+records the planned private operator boundary. The research and paper paths
+remain isolated from order submission.
+
 ```text
 Python strategy code                 Native research tools
         |                                     |
