@@ -16,8 +16,8 @@ pub(crate) const BINANCE: &str = "binance_klines";
 const BINANCE_MARK: &str = "binance_usd_m_mark_price_klines";
 const BINANCE_FUNDING: &str = "binance_usd_m_funding";
 const BINANCE_USD_M: &str = "binance_usd_m_klines";
-const HYPERLIQUID: &str = "hyperliquid_candles";
-const HYPERLIQUID_FUNDING: &str = "hyperliquid_funding";
+const HL_CANDLES: &str = "hyperliquid_candles";
+const HL_FUNDING: &str = "hyperliquid_funding";
 const UNISWAP: &str = "uniswap_v3";
 const POOL_PATTERN: &str = "^0x[0-9a-f]{40}$";
 const REST: &str = "rest_candles";
@@ -129,7 +129,7 @@ const CONNECTORS: &[Connector] = &[
         custom_endpoint: None,
     },
     Connector {
-        kind: HYPERLIQUID,
+        kind: HL_CANDLES,
         fetcher: FetcherName::HyperliquidCandles,
         label: "Hyperliquid perpetual candles",
         endpoint: "https://api.hyperliquid.xyz/info",
@@ -140,7 +140,7 @@ const CONNECTORS: &[Connector] = &[
         custom_endpoint: None,
     },
     Connector {
-        kind: HYPERLIQUID_FUNDING,
+        kind: HL_FUNDING,
         fetcher: FetcherName::HyperliquidFunding,
         label: "Hyperliquid perpetual funding",
         endpoint: "https://api.hyperliquid.xyz/info",
