@@ -14,6 +14,15 @@ evaluators. The interval and any instrument restriction are listed for each
 rule. Series rows are labeled with each bar's exclusive end timestamp and have
 `entry: null`. Pair and carry studies retain their existing entry points.
 
+The Rust `glitch strategies` command includes a `verdict` and `study` in each
+JSON row.
+
+| Verdict | Meaning |
+| --- | --- |
+| `rejected` | No comparison for the rule passed the named study's declared gates. |
+| `observing` | The rule failed the named study's gates and was retained for observation on new data. This applies to `breakout_168_48`. |
+| `unvalidated` | The rule awaits a study. The `study` field is `null`. This applies to `ema_vwap_3`. |
+
 `ema_vwap_3` reports the latest completed BTC 3m bar. The public preview requests
 one snapshot, ending just before the current 3m boundary, and requires a
 continuous previous UTC day and the current bar's session through that
