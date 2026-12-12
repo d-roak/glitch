@@ -85,7 +85,30 @@ multiplies the auction section probability by the leader's observed sorted
 rate in that window, whatever its listing says. It returns `None` when the
 leader showed no sorted section; price that block with the priority model.
 
-The library currently keeps rows in memory. Durable recording, finalized block
-ingestion, and the runtime adapters for deadline and settlement evidence remain
-follow-up work. The evaluator and classifier run without RPC, signing or
-submission.
+## Round deadline replay
+
+`glitch_mev::deadline::Forecast` compares a historical send timestamp with a
+forecast made from an externally supplied schedule snapshot and timing estimate.
+Use a common microsecond clock for all inputs. Supply evidence for the exact
+chain, block number and consensus round. A failed round can move a block to
+another leader, so a forecast from that round cannot score the later round.
+
+The timing input supplies a projected seal timestamp based on the scheduled
+leader, the measured RTT, the intake delay for each ordering mechanism, and a
+safety margin. The forecast subtracts half the RTT (rounded up), the applicable
+intake delay and the margin. Auction ordering requires both a valid profile
+with an on-chain auction and a listing in the schedule. At a schedule age of
+1 second or more the forecast returns priority ordering without a cutoff.
+Schedule and timing inputs used in the forecast must be available at the
+decision timestamp.
+
+Keep one comparison per observed send, including misses and reorgs. An
+`AfterAuction` landing retains evidence that the transaction reached inclusion
+after auction intake. It does not reveal the exact cutoff timestamp.
+`sent_by_cutoff` measures agreement with the forecast, independently of the
+actual outcome. A synthetic shadow decision alone supplies no landing evidence.
+
+The deadline replay and placement classifier run without RPC, signing or
+submission. Their callers supply round and outcome attestations. Durable
+recording, timing calibration, schedule and finalized block ingestion, and
+runtime adapters remain follow-up work.

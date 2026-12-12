@@ -3,6 +3,7 @@
 
 pub mod access_list;
 pub mod bid;
+pub mod deadline;
 pub mod placement;
 
 use std::collections::BTreeMap;
