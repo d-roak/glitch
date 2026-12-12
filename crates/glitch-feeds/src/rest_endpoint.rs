@@ -1,5 +1,4 @@
 use std::{
-    fs::{self, File},
     io::Read,
     path::{Path, PathBuf},
 };
@@ -19,6 +18,7 @@ pub(crate) enum Mode {
 }
 
 const INPUT_LIMIT: u64 = 16 * 1024;
+#[cfg(unix)]
 const AUTH_LIMIT: u64 = 8 * 1024;
 
 pub(crate) fn run(input: impl Read, mode: &Mode) -> Result<Value> {
@@ -100,35 +100,37 @@ fn sample(
 }
 
 fn read_binding(path: &Path) -> Result<String> {
-    let read = || -> std::io::Result<String> {
-        check_binding_file(&fs::symlink_metadata(path)?)?;
-        let file = File::open(path)?;
-        check_binding_file(&file.metadata()?)?;
-        let mut contents = String::new();
-        file.take(AUTH_LIMIT + 1).read_to_string(&mut contents)?;
-        if contents.len() as u64 > AUTH_LIMIT {
-            return Err(std::io::Error::other("auth file too large"));
-        }
-        Ok(contents)
-    };
-    read().map_err(|_| {
+    read_private_file(path).map_err(|_| {
         "cannot read REST auth file (expected a regular 0600 UTF-8 file up to 8 KiB)".into()
     })
 }
 
-fn check_binding_file(metadata: &fs::Metadata) -> std::io::Result<()> {
-    #[cfg(unix)]
-    let private = {
-        use std::os::unix::fs::PermissionsExt;
-        metadata.permissions().mode() & 0o7777 == 0o600
-    };
-    #[cfg(not(unix))]
-    let private = false;
-    if private && metadata.is_file() {
-        Ok(())
-    } else {
-        Err(std::io::Error::other("invalid REST auth file permissions"))
+#[cfg(unix)]
+fn read_private_file(path: &Path) -> std::io::Result<String> {
+    use std::{fs::File, io, os::unix::fs::PermissionsExt};
+
+    use rustix::fs::{Mode, OFlags, open};
+
+    let file = File::from(open(
+        path,
+        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK,
+        Mode::empty(),
+    )?);
+    let metadata = file.metadata()?;
+    if !metadata.is_file() || metadata.permissions().mode() & 0o7777 != 0o600 {
+        return Err(io::Error::other("invalid REST auth file permissions"));
     }
+    let mut contents = String::new();
+    file.take(AUTH_LIMIT + 1).read_to_string(&mut contents)?;
+    if contents.len() as u64 > AUTH_LIMIT {
+        return Err(io::Error::other("auth file too large"));
+    }
+    Ok(contents)
+}
+
+#[cfg(not(unix))]
+fn read_private_file(_: &Path) -> std::io::Result<String> {
+    Err(std::io::Error::other("REST auth files require Unix"))
 }
 
 fn approved_token<'a>(binding: &'a str, reference: &str, url: &Url) -> Result<&'a str> {

@@ -1,4 +1,6 @@
 use super::*;
+#[cfg(unix)]
+use std::fs;
 
 const URL: &str =
     "https://provider.example.net/candles/ETH%2FUSD?i=60&s=1735689600000&e=1735693200000";
@@ -133,6 +135,33 @@ fn auth_file_requires_regular_private_bounded_file() -> Result<()> {
     fs::set_permissions(file.path(), fs::Permissions::from_mode(0o644))?;
     assert!(read_binding(file.path()).is_err());
     assert!(read_binding(tempfile::tempdir()?.path()).is_err());
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn auth_file_rejects_symlink() -> Result<()> {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    let directory = tempfile::tempdir()?;
+    let file = directory.path().join("auth.env");
+    let link = directory.path().join("link.env");
+    fs::write(&file, binding(URL, TOKEN))?;
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o600))?;
+    symlink(&file, &link)?;
+    assert!(read_binding(&link).is_err());
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn auth_file_rejects_fifo_without_writer() -> Result<()> {
+    use rustix::fs::{CWD, Mode, mkfifoat};
+
+    let directory = tempfile::tempdir()?;
+    let fifo = directory.path().join("pipe.env");
+    mkfifoat(CWD, &fifo, Mode::RUSR | Mode::WUSR)?;
+    assert!(read_binding(&fifo).is_err());
     Ok(())
 }
 
