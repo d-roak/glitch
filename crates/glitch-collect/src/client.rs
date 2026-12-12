@@ -13,11 +13,11 @@ pub(crate) mod solana_safety;
 const MAX_BYTES: usize = 16 * 1024 * 1024;
 const LEADERBOARD: &str = "https://stats-data.hyperliquid.xyz/Mainnet/leaderboard";
 
-pub(crate) struct RawResponse {
-    pub(crate) status: u16,
-    pub(crate) bytes: Vec<u8>,
-    pub(crate) received_ms: u64,
-    pub(crate) round_trip_ms: u64,
+pub struct RawResponse {
+    pub status: u16,
+    pub bytes: Vec<u8>,
+    pub received_ms: u64,
+    pub round_trip_ms: u64,
 }
 
 impl RawResponse {
@@ -99,7 +99,7 @@ impl PublicClient {
         self.send(builder, request.weight(), scope)
     }
 
-    pub(crate) fn post_history(
+    pub fn post_history(
         &mut self,
         request: &InfoRequest<'_>,
         scope: &mut BudgetScope<'_>,

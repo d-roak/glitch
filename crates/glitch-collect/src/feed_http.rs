@@ -10,8 +10,8 @@ use reqwest::{
     blocking::Client,
     dns::{Addrs, Name, Resolve, Resolving},
     header::{
-        AUTHORIZATION, ETAG, HeaderValue, IF_MODIFIED_SINCE, IF_NONE_MATCH, LAST_MODIFIED,
-        RETRY_AFTER,
+        AUTHORIZATION, CONTENT_TYPE, ETAG, HeaderValue, IF_MODIFIED_SINCE, IF_NONE_MATCH,
+        LAST_MODIFIED, RETRY_AFTER,
     },
 };
 
@@ -113,7 +113,19 @@ impl FeedClient {
         validators: &FeedValidators,
         scope: &mut BudgetScope<'_>,
     ) -> Result<FeedReply, Error> {
-        self.request(url, validators, scope, None)
+        self.request(url, validators, scope, None, None)
+    }
+
+    pub fn post_json(
+        &mut self,
+        url: &Url,
+        body: Vec<u8>,
+        scope: &mut BudgetScope<'_>,
+    ) -> Result<Vec<u8>, Error> {
+        match self.request(url, &FeedValidators::default(), scope, None, Some(body))? {
+            FeedReply::Updated(bytes, _) => Ok(bytes),
+            FeedReply::NotModified => Err(Error::HttpStatus(304)),
+        }
     }
 
     pub fn get_authorized(
@@ -122,7 +134,13 @@ impl FeedClient {
         scope: &mut BudgetScope<'_>,
         authorization: HeaderValue,
     ) -> Result<FeedReply, Error> {
-        self.request(url, &FeedValidators::default(), scope, Some(authorization))
+        self.request(
+            url,
+            &FeedValidators::default(),
+            scope,
+            Some(authorization),
+            None,
+        )
     }
 
     fn request(
@@ -131,6 +149,7 @@ impl FeedClient {
         validators: &FeedValidators,
         scope: &mut BudgetScope<'_>,
         authorization: Option<HeaderValue>,
+        body: Option<Vec<u8>>,
     ) -> Result<FeedReply, Error> {
         match self.halt {
             Some(Halt::RateLimited) => return Err(Error::RateLimited),
@@ -142,7 +161,14 @@ impl FeedClient {
         }
         self.pacer
             .admit_before(1, scope, Some(Instant::now() + Duration::from_secs(2)))?;
-        let mut request = self.http.get(url.clone());
+        let mut request = match body {
+            Some(body) => self
+                .http
+                .post(url.clone())
+                .header(CONTENT_TYPE, "application/json")
+                .body(body),
+            None => self.http.get(url.clone()),
+        };
         if let Some(mut value) = authorization {
             value.set_sensitive(true);
             request = request.header(AUTHORIZATION, value);
@@ -242,6 +268,30 @@ mod tests {
             Err(Error::GeoBlocked)
         ));
         assert!(!cache.exists());
+        Ok(())
+    }
+
+    #[test]
+    fn json_posts_use_the_same_url_guard() -> Result<(), Error> {
+        let directory = tempfile::tempdir()?;
+        let mut client = FeedClient {
+            http: Client::builder().no_proxy().build()?,
+            pacer: Pacer::at(directory.path().join("pacing.json")),
+            halt: None,
+        };
+        let mut budget = crate::RequestBudget::new(1)?;
+        for url in [
+            "http://example.com/v3",
+            "https://127.0.0.1/v3",
+            "https://user@example.com/v3",
+        ] {
+            let url = Url::parse(url).map_err(|_| Error::InvalidFeedUrl)?;
+            assert!(matches!(
+                client.post_json(&url, b"{}".to_vec(), &mut budget.scope()),
+                Err(Error::InvalidFeedUrl)
+            ));
+        }
+        assert!(!directory.path().join("pacing.json").exists());
         Ok(())
     }
 

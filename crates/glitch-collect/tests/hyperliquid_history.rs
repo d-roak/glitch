@@ -145,3 +145,81 @@ fn keep_fresh_waits_for_the_declared_poll_offset() {
         boundary
     );
 }
+
+#[test]
+fn pages_split_at_the_provider_row_cap() {
+    let hour = 3_600_000;
+    let funding = Feed::funding("BTC").unwrap();
+    let month = Window::new(0, 744 * hour).unwrap();
+    let pages = funding.pages(month);
+    assert_eq!(
+        pages,
+        [
+            Window::new(0, 499 * hour).unwrap(),
+            Window::new(499 * hour, 744 * hour).unwrap()
+        ]
+    );
+    let candles = Feed::candles("BTC", Interval::Minute).unwrap();
+    assert_eq!(
+        candles.pages(Window::new(0, 7_000 * 60_000).unwrap()).len(),
+        2
+    );
+    assert_eq!(Interval::from_minutes(240), Some(Interval::FourHours));
+    assert_eq!(Interval::from_minutes(3), None);
+    assert_eq!(Interval::from_minutes(u64::MAX), None);
+}
+
+#[test]
+fn archive_page_refuses_a_window_above_the_row_cap_before_any_request() {
+    let directory = tempfile::tempdir().unwrap();
+    let funding = Feed::funding("BTC").unwrap();
+    let window = Window::new(0, 500 * 3_600_000).unwrap();
+    let mut calls = 0;
+    let result = funding.archive_page(window, &directory.path().join("page"), |_| {
+        calls += 1;
+        Err(glitch_collect::Error::InvalidFeedUrl)
+    });
+    assert!(matches!(
+        result,
+        Err(glitch_collect::hyperliquid_history::CaptureError::History(
+            HistoryError::Window
+        ))
+    ));
+    assert!(!directory.path().join("page").exists());
+    assert_eq!(calls, 0);
+}
+
+#[test]
+fn archive_page_records_the_request_response_and_validated_manifest() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("page");
+    let archived = candle_feed()
+        .archive_page(Window::new(3_600_000, 3_720_000).unwrap(), &path, |request| {
+            assert_eq!(
+                serde_json::to_value(request).unwrap(),
+                serde_json::json!({"type": "candleSnapshot", "req": {
+                    "coin": "BTC", "interval": "1m", "startTime": 3_600_000, "endTime": 3_719_999,
+                }})
+            );
+            Ok(glitch_collect::RawResponse {
+                status: 200,
+                bytes: CANDLES.to_vec(),
+                received_ms: 3_720_010,
+                round_trip_ms: 9,
+            })
+        })
+        .unwrap();
+    assert_eq!(archived.page.candles().len(), 2);
+    assert_eq!(
+        (archived.retrieved_at_ms, archived.round_trip_ms),
+        (3_720_010, 9)
+    );
+    for file in [
+        "request.json",
+        "response.json",
+        "manifest.json",
+        "series.json",
+    ] {
+        assert!(path.join(file).exists(), "{file}");
+    }
+}

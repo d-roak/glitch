@@ -202,22 +202,32 @@ pub(crate) enum FetcherName {
     BinanceUsdMKlines,
     BinanceUsdMMarkPriceKlines,
     BinanceUsdMFunding,
+    HyperliquidCandles,
+    HyperliquidFunding,
+    UniswapV3,
 }
 
 impl FetcherName {
-    pub fn is_binance(self) -> bool {
+    pub fn managed_only(self) -> bool {
         matches!(
             self,
             Self::BinanceKlines
                 | Self::BinanceUsdMKlines
                 | Self::BinanceUsdMMarkPriceKlines
                 | Self::BinanceUsdMFunding
+                | Self::HyperliquidCandles
+                | Self::HyperliquidFunding
+                | Self::UniswapV3
         )
+    }
+
+    pub fn is_hyperliquid(self) -> bool {
+        matches!(self, Self::HyperliquidCandles | Self::HyperliquidFunding)
     }
 
     pub fn managed_dataset(self) -> Dataset {
         match self {
-            Self::BinanceUsdMFunding => Dataset::Funding,
+            Self::BinanceUsdMFunding | Self::HyperliquidFunding => Dataset::Funding,
             _ => Dataset::Candles,
         }
     }
@@ -256,6 +266,8 @@ pub(crate) struct Feed {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub byte_budget: Option<u64>,
     pub keep_fresh: Option<Schedule>,
+    #[serde(default, skip_deserializing, skip_serializing_if = "Option::is_none")]
+    pub endpoint: Option<String>,
     parent: Option<String>,
 }
 
@@ -280,6 +292,10 @@ impl Feed {
             FetcherName::BinanceUsdMMarkPriceKlines => ("binance-usd-m-mark-price", "binance"),
             FetcherName::BinanceUsdMFunding => ("binance-usd-m-funding", "binance"),
             FetcherName::CoinbaseCandles => ("coinbase-exchange", "coinbase"),
+            FetcherName::HyperliquidCandles | FetcherName::HyperliquidFunding => {
+                ("hyperliquid-info", "hyperliquid")
+            }
+            FetcherName::UniswapV3 => ("uniswap-v3-subgraph", "uniswap"),
             FetcherName::Noop => {
                 unreachable!("not a managed connector")
             }
@@ -302,6 +318,7 @@ impl Feed {
             fetcher: Some(fetcher),
             byte_budget: Some(2 * 1024 * 1024 * 1024),
             keep_fresh: None,
+            endpoint: None,
             parent: None,
         }
     }
@@ -340,6 +357,8 @@ impl Feed {
     pub fn expected_at(&self, period: Period, now_ms: i64) -> Result<Vec<i64>> {
         let limit = if self.uses_daily_sync() {
             now_ms / MINUTE_MS / DAY * DAY
+        } else if self.closes_each_interval() {
+            now_ms / MINUTE_MS / self.interval_minutes * self.interval_minutes
         } else {
             i64::MAX
         };
@@ -354,12 +373,17 @@ impl Feed {
                     | FetcherName::BinanceKlines
                     | FetcherName::BinanceUsdMKlines
                     | FetcherName::BinanceUsdMMarkPriceKlines
+                    | FetcherName::UniswapV3
             )
         )
     }
 
+    pub fn closes_each_interval(&self) -> bool {
+        self.fetcher.is_some_and(FetcherName::is_hyperliquid)
+    }
+
     pub fn uses_ledger_coverage(&self) -> bool {
-        self.monthly_sync() || self.uses_daily_sync()
+        self.monthly_sync() || self.uses_daily_sync() || self.closes_each_interval()
     }
 
     pub fn is_coinbase(&self) -> bool {
@@ -557,8 +581,10 @@ impl Registry {
             {
                 return Err(format!("invalid feed: {}", feed.id).into());
             }
-            if feed.fetcher.is_some_and(FetcherName::is_binance) {
-                return Err("Binance requires managed feeds".into());
+            if feed.fetcher.is_some_and(FetcherName::managed_only) {
+                return Err(
+                    "Binance, Hyperliquid and Uniswap connectors require managed feeds".into(),
+                );
             }
             if feed.is_coinbase() {
                 let product = feed
