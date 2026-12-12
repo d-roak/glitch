@@ -13,6 +13,7 @@ use time::{
 };
 use url::Url;
 
+use crate::companies::{Company, catalog};
 use crate::http::{Response, error};
 
 const ASSETS: &[(&str, &[&str])] = &[
@@ -21,7 +22,6 @@ const ASSETS: &[(&str, &[&str])] = &[
     ("SOL", &["solana", "sol"]),
     ("HYPE", &["hyperliquid", "hype"]),
 ];
-const COMPANIES: &[(&str, &[&str])] = &[("coinbase", &["coinbase"]), ("kraken", &["kraken"])];
 
 #[derive(Clone, Serialize)]
 struct Article {
@@ -89,6 +89,22 @@ fn tags(text: &str, aliases: &'static [(&'static str, &[&str])]) -> Vec<&'static
         .collect()
 }
 
+fn company_tags(text: &str, companies: &'static [Company]) -> Vec<&'static str> {
+    let text = text.to_lowercase();
+    let tokens: Vec<_> = words(&text).collect();
+    companies
+        .iter()
+        .filter(|company| {
+            company.news_names().any(|name| {
+                let name = name.to_lowercase();
+                let phrase: Vec<_> = words(&name).collect();
+                !phrase.is_empty() && tokens.windows(phrase.len()).any(|window| window == phrase)
+            })
+        })
+        .map(|company| company.id.as_str())
+        .collect()
+}
+
 fn https(value: &str) -> Option<Url> {
     let url = Url::parse(value.trim()).ok()?;
     (url.scheme() == "https"
@@ -99,7 +115,7 @@ fn https(value: &str) -> Option<Url> {
 }
 
 impl Entry {
-    fn article(self, source: &str) -> Option<Article> {
+    fn article(self, source: &str, companies: &'static [Company]) -> Option<Article> {
         let title = plain(&self.title, 240);
         let excerpt = plain(&self.excerpt, 280);
         let mut link = https(&self.link)?;
@@ -143,12 +159,13 @@ impl Entry {
             published,
             author: plain(&self.author, 120),
             assets,
-            companies: tags(&text, COMPANIES),
+            companies: company_tags(&text, companies),
         })
     }
 }
 
 fn parse(bytes: &[u8], source: &str) -> Result<Vec<Article>, &'static str> {
+    let companies = catalog()?;
     let mut reader = Reader::from_reader(bytes);
     let mut stack = Vec::new();
     let mut entry = None;
@@ -181,7 +198,9 @@ fn parse(bytes: &[u8], source: &str) -> Result<Vec<Article>, &'static str> {
                 if matches!(
                     (stack.pop().as_deref(), stack.len()),
                     (Some(b"item"), 2) | (Some(b"entry"), 1)
-                ) && let Some(item) = entry.take().and_then(|item| item.article(source))
+                ) && let Some(item) = entry
+                    .take()
+                    .and_then(|item| item.article(source, companies))
                 {
                     articles.push(item);
                 }
@@ -289,6 +308,9 @@ fn respond(
     if path != "/api/news" {
         return error(404, "unknown news route");
     }
+    let Ok(companies) = catalog() else {
+        return error(500, "invalid Companies registry");
+    };
     let mut filters = BTreeMap::new();
     for (key, value) in url::form_urlencoded::parse(query.as_bytes()) {
         if !matches!(
@@ -343,7 +365,7 @@ fn respond(
     (
         200,
         json!({"items":items, "sources": sources, "assets": ASSETS.iter().map(|(id, _)| id).collect::<Vec<_>>(),
-        "companies": COMPANIES.iter().map(|(id, _)| id).collect::<Vec<_>>(), "next_before": next_before, "as_of": now}),
+        "companies": companies.iter().map(|company| company.id.as_str()).collect::<Vec<_>>(), "next_before": next_before, "as_of": now}),
     )
 }
 
