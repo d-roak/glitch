@@ -154,7 +154,7 @@ fn fetch<'a>(
     Ok(swaps.into_values().collect())
 }
 
-fn signed_word(data: &str, offset: usize) -> RpcResult<BigInt> {
+pub(super) fn signed_word(data: &str, offset: usize) -> RpcResult<BigInt> {
     let word = data
         .get(offset..offset + 64)
         .ok_or(Failure::InvalidResponse)?;

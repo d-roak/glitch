@@ -43,15 +43,27 @@ pub(super) struct Transport {
 impl Transport {
     pub(super) fn parse(text: &str) -> RpcResult<Self> {
         let config: Settings = toml::from_str(text).map_err(|_| Failure::InvalidConfiguration)?;
-        let endpoint = endpoint(&config.endpoint)?;
-        if config.chain_id == 0 || config.contracts.is_empty() || config.contracts.len() > 64 {
-            return Err(Failure::InvalidConfiguration);
-        }
+        Self::new(
+            config.chain_id,
+            &config.endpoint,
+            config.contracts.iter().map(String::as_str),
+        )
+    }
+
+    pub(super) fn new<'a>(
+        chain_id: u64,
+        endpoint_url: &str,
+        allowed: impl IntoIterator<Item = &'a str>,
+    ) -> RpcResult<Self> {
+        let endpoint = endpoint(endpoint_url)?;
         let mut contracts = HashSet::new();
-        for contract in config.contracts {
-            if address(&contract).is_none() || !contracts.insert(contract.to_ascii_lowercase()) {
+        for contract in allowed {
+            if address(contract).is_none() || !contracts.insert(contract.to_ascii_lowercase()) {
                 return Err(Failure::InvalidConfiguration);
             }
+        }
+        if chain_id == 0 || contracts.is_empty() || contracts.len() > 64 {
+            return Err(Failure::InvalidConfiguration);
         }
         let client = client_builder()
             .https_only(true)
@@ -59,7 +71,7 @@ impl Transport {
             .build()
             .map_err(|_| Failure::Transport)?;
         Ok(Self {
-            chain_id: config.chain_id,
+            chain_id,
             endpoint,
             contracts,
             client,
@@ -200,6 +212,33 @@ fn allowed_request(request: &Value, contracts: &HashSet<String>) -> bool {
         }
         _ => false,
     }
+}
+
+pub(super) fn valid_endpoint(raw: &str) -> bool {
+    endpoint(raw).is_ok()
+}
+
+pub(crate) fn public_client(timeout: Duration) -> reqwest::Result<Client> {
+    client_builder()
+        .timeout(timeout)
+        .https_only(true)
+        .dns_resolver(Arc::new(PublicDns))
+        .build()
+}
+
+pub(crate) fn public_host(host: Host<&str>) -> bool {
+    match host {
+        Host::Ipv4(ip) => public_ip(ip.into()),
+        Host::Ipv6(ip) => public_ip(ip.into()),
+        Host::Domain(host) => public_hostname(host),
+    }
+}
+
+pub(crate) async fn resolve_public(host: &str, port: u16) -> std::io::Result<Vec<SocketAddr>> {
+    if !public_hostname(host) {
+        return Err(std::io::Error::other("DNS name denied"));
+    }
+    public_dns_addresses(lookup_host((host, port)).await?.collect())
 }
 
 fn endpoint(raw: &str) -> RpcResult<Url> {

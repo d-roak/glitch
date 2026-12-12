@@ -11,6 +11,7 @@ use crate::{Result, http::Response};
 mod binance;
 pub(crate) mod bitget;
 mod coinbase;
+pub(crate) mod ethereum;
 mod hyperliquid;
 pub(crate) mod pairs;
 pub(crate) mod stream;
@@ -34,6 +35,10 @@ pub(crate) struct Sources {
     venues: std::collections::BTreeMap<String, Source>,
     #[serde(skip)]
     pub(crate) streams: stream::Registry,
+    #[serde(skip)]
+    ethereum: Option<ethereum::Chain>,
+    #[serde(skip)]
+    pub(crate) endpoints: crate::services::Endpoints,
 }
 
 #[derive(Clone, Deserialize)]
@@ -48,22 +53,36 @@ struct Limits {
 #[serde(deny_unknown_fields)]
 struct Source {
     real: bool,
+    #[serde(default)]
     instruments: Vec<String>,
     #[serde(default)]
     terms: Option<String>,
+    #[serde(default)]
+    chain_id: Option<u64>,
+    #[serde(default)]
+    rpc: Option<String>,
+    #[serde(default)]
+    pools: Vec<ethereum::PoolConfig>,
 }
 
 impl Sources {
     pub(crate) fn load(path: Option<&Path>) -> Result<Self> {
         let defaults = include_str!("../../../../config/live-sources.toml");
         let text = path.map(std::fs::read_to_string).transpose()?;
-        let mut config: Self = toml::from_str(text.as_deref().unwrap_or(defaults))?;
-        let allowed: Self = toml::from_str(defaults)?;
-        if let Some(default) = allowed.venues.get("bitget") {
-            config
-                .venues
-                .entry("bitget".into())
-                .or_insert_with(|| default.clone());
+        let parse = |text: &str| -> Result<Self> {
+            toml::from_str(text).map_err(|error: toml::de::Error| {
+                format!("invalid live sources: {}", error.message()).into()
+            })
+        };
+        let mut config = parse(text.as_deref().unwrap_or(defaults))?;
+        let allowed = parse(defaults)?;
+        for venue in ["bitget", ethereum::VENUE] {
+            if let Some(default) = allowed.venues.get(venue) {
+                config
+                    .venues
+                    .entry(venue.into())
+                    .or_insert_with(|| default.clone());
+            }
         }
         if !(1..=100).contains(&config.recording.depth)
             || !(1..=168).contains(&config.recording.retention_hours)
@@ -89,6 +108,17 @@ impl Sources {
                     );
                 }
             }
+            if venue == ethereum::VENUE {
+                config.ethereum = Some(ethereum::Chain::parse(source)?);
+                continue;
+            }
+            if source.chain_id.is_some() || source.rpc.is_some() || !source.pools.is_empty() {
+                return Err(format!(
+                    "chain_id, rpc and pools apply only to [venues.{}], not {venue}",
+                    ethereum::VENUE
+                )
+                .into());
+            }
             let instruments = &allowed
                 .venues
                 .get(venue)
@@ -104,6 +134,11 @@ impl Sources {
                 return Err("invalid live source instrument list".into());
             }
         }
+        if let (Some(chain), Some(source)) =
+            (&config.ethereum, config.venues.get_mut(ethereum::VENUE))
+        {
+            source.instruments = chain.pools.iter().map(|pool| pool.id.clone()).collect();
+        }
         Ok(config)
     }
 
@@ -111,6 +146,41 @@ impl Sources {
         self.venues
             .get(venue)
             .is_some_and(|source| source.instruments.iter().any(|symbol| symbol == instrument))
+    }
+
+    pub(crate) fn ethereum_rpc(&self) -> Option<&str> {
+        self.ethereum.as_ref().map(ethereum::Chain::endpoint)
+    }
+
+    fn venue_streams(&self, venue: &str, usd_m: Option<bool>) -> Vec<&String> {
+        let keep = |symbol: &&String| {
+            usd_m.is_none_or(|usd_m| {
+                glitch_collect::binance::USD_M_SYMBOLS.contains(&symbol.as_str()) == usd_m
+            })
+        };
+        self.venues
+            .get(venue)
+            .map(|source| source.instruments.iter().filter(keep).collect())
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn stream_state(&self, venue: &str, usd_m: Option<bool>) -> &'static str {
+        let instruments = self.venue_streams(venue, usd_m);
+        let active =
+            !instruments.is_empty() && self.venues.get(venue).is_some_and(|source| source.real);
+        let streams: Vec<_> = self
+            .streams
+            .snapshot(venue)
+            .into_iter()
+            .filter(|stream| instruments.iter().any(|symbol| stream.is(symbol)))
+            .collect();
+        stream::summarize(active, &streams).state
+    }
+
+    pub(crate) fn probe_instrument(&self, venue: &str, usd_m: Option<bool>) -> Option<String> {
+        self.venue_streams(venue, usd_m)
+            .first()
+            .map(|symbol| (*symbol).clone())
     }
 
     pub(crate) fn health(&self) -> Value {
@@ -128,6 +198,7 @@ impl Sources {
                     "payload_bytes_per_stream": self.recording.payload_bytes_per_stream,
                     "state": summary.state,
                     "blocked_reason": summary.blocked_reason,
+                    "last_error": summary.last_error,
                     "last_message_ms": summary.last_message_ms,
                     "latency_ms": summary.latency_ms,
                     "reconnect_count": summary.reconnect_count,
@@ -171,9 +242,107 @@ enum Event {
         mark: String,
         funding: Option<String>,
     },
+    Pool {
+        block: u64,
+        block_hash: String,
+        price: String,
+        curve: PoolCurve,
+        ladder: Vec<PoolRung>,
+        unpriced_swaps: u32,
+    },
     Gap {
         reason: GapReason,
     },
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+enum PoolCurve {
+    ConstantProduct {
+        base_reserve: String,
+        quote_reserve: String,
+    },
+    ConcentratedLiquidity {
+        liquidity: String,
+        sqrt_price_x96: String,
+    },
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct PoolRung {
+    size: String,
+    bid: RungQuote,
+    ask: RungQuote,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(tag = "status", rename_all = "snake_case", deny_unknown_fields)]
+enum RungQuote {
+    Ok {
+        price: String,
+        marginal: String,
+    },
+    Failed {
+        reason: crate::evm_quotes::pools::RungFailure,
+    },
+}
+
+fn uint_text(raw: &str) -> bool {
+    !raw.is_empty()
+        && raw.len() <= 78
+        && raw.bytes().all(|byte| byte.is_ascii_digit())
+        && (raw == "0" || !raw.starts_with('0'))
+}
+
+impl Event {
+    fn check_pool(&self) -> Result<()> {
+        let Self::Pool {
+            block_hash,
+            price,
+            curve,
+            ladder,
+            ..
+        } = self
+        else {
+            return Ok(());
+        };
+        let hash = block_hash.strip_prefix("0x").unwrap_or_default();
+        if hash.len() != 64 || !hash.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Err("invalid pool block hash".into());
+        }
+        recording_price(price)?;
+        match curve {
+            PoolCurve::ConstantProduct {
+                base_reserve,
+                quote_reserve,
+            } => {
+                recording_price(base_reserve)?;
+                recording_price(quote_reserve)?;
+            }
+            PoolCurve::ConcentratedLiquidity {
+                liquidity,
+                sqrt_price_x96,
+            } => {
+                if !uint_text(liquidity) || !uint_text(sqrt_price_x96) {
+                    return Err("invalid concentrated pool state".into());
+                }
+            }
+        }
+        if ladder.is_empty() || ladder.len() > 16 {
+            return Err("invalid pool ladder length".into());
+        }
+        for rung in ladder {
+            recording_price(&rung.size)?;
+            for quote in [&rung.bid, &rung.ask] {
+                if let RungQuote::Ok { price, marginal } = quote {
+                    recording_price(price)?;
+                    recording_price(marginal)?;
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -183,7 +352,7 @@ struct WireLevel {
     size: String,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum GapReason {
     CaptureBoundary,
@@ -193,6 +362,20 @@ enum GapReason {
     Stale,
     Overflow,
     Malformed,
+}
+
+impl GapReason {
+    const fn code(self) -> &'static str {
+        match self {
+            Self::CaptureBoundary => "capture_boundary",
+            Self::Disconnect => "disconnect",
+            Self::Sequence => "sequence",
+            Self::Checksum => "checksum",
+            Self::Stale => "stale",
+            Self::Overflow => "overflow",
+            Self::Malformed => "malformed",
+        }
+    }
 }
 
 fn recording_price(raw: &str) -> Result<Dec> {
@@ -216,6 +399,7 @@ impl Record {
             Event::Trade { .. } => "trade",
             Event::Ticker { .. } => "ticker",
             Event::Context { .. } => "context",
+            Event::Pool { .. } => "pool",
             Event::Gap { .. } => "gap",
         }
     }
@@ -276,6 +460,20 @@ impl Record {
                     .map(|raw| super::bounded_decimal(raw, 18, 18).ok_or("invalid funding rate"))
                     .transpose()?;
                 json!({"mark": super::text(mark), "funding": funding.map(super::text)})
+            }
+            Event::Pool {
+                block,
+                block_hash,
+                price,
+                curve,
+                ladder,
+                unpriced_swaps,
+            } => {
+                self.event.check_pool()?;
+                json!({
+                    "block": block, "block_hash": block_hash, "price": price, "curve": curve,
+                    "ladder": ladder, "unpriced_swaps": unpriced_swaps,
+                })
             }
             Event::Gap { reason } => json!({"reason": reason}),
         };
@@ -407,6 +605,43 @@ pub(crate) fn append(
     )?;
     tx.commit()?;
     Ok(count)
+}
+
+fn last_pool_block(root: &Path, venue: &str, instrument: &str) -> Result<Option<u64>> {
+    let archive = root.join(ARCHIVE);
+    match archive.symlink_metadata() {
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+    }
+    let connection = Connection::open_with_flags(
+        archive,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+    )?;
+    let table: bool = connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='recording')",
+        [],
+        |row| row.get(0),
+    )?;
+    if !table {
+        return Ok(None);
+    }
+    let payload: Option<Vec<u8>> = connection
+        .query_row(
+            "SELECT payload FROM recording WHERE venue=?1 AND instrument=?2 AND kind='pool'
+             ORDER BY id DESC LIMIT 1",
+            params![venue, instrument],
+            |row| row.get(0),
+        )
+        .optional()?;
+    payload
+        .map(
+            |payload| match serde_json::from_slice::<Record>(&payload)?.event {
+                Event::Pool { block, .. } => Ok(block),
+                _ => Err("expected a recorded pool".into()),
+            },
+        )
+        .transpose()
 }
 
 pub(crate) fn replay(

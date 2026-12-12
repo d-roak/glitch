@@ -1,6 +1,7 @@
 #![allow(clippy::indexing_slicing, clippy::unwrap_used)]
 
 use super::*;
+use serde_json::Value;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpListener,
@@ -44,7 +45,7 @@ async fn terminal_http_responses_do_not_reconnect() {
             );
         };
         let collect = capture(dir.path(), &sources, "BTCUSDT").run(
-            client(&endpoint, MAX_FRAME as usize).unwrap(),
+            |_: &str, max_frame| client(&endpoint, max_frame),
             sleep(Duration::from_secs(2)),
             Some(ATTEMPTS),
         );
@@ -129,7 +130,7 @@ async fn resubscribes_and_rebuilds_after_sequence_gap() {
         assert!(fourth.next().await.unwrap().unwrap().is_close());
     };
     let collect = capture(dir.path(), &sources, "BTCUSDT-PERP").run(
-        client(&endpoint, MAX_FRAME as usize).unwrap(),
+        |_: &str, max_frame| client(&endpoint, max_frame),
         async { stopped.await.unwrap() },
         Some(ATTEMPTS),
     );
@@ -260,8 +261,12 @@ async fn binance_snapshot_refusal_blocks_the_stream() {
         .await
         .unwrap();
     let endpoint = format!("ws://{}/stream", listener.local_addr().unwrap());
+    sources.endpoints.force(
+        services::REST_BINANCE_USD_M,
+        &format!("http://{}/", rest.local_addr().unwrap()),
+    );
     let mut capture = Capture::new(dir.path(), &sources, "binance", "BTCUSDT").unwrap();
-    capture.snapshot_url = Some(format!("http://{}/depth", rest.local_addr().unwrap()));
+    capture.http = reqwest::Client::new();
     let collect = async {
         let (mut socket, _) = client(&endpoint, MAX_FRAME as usize)
             .unwrap()
@@ -274,7 +279,9 @@ async fn binance_snapshot_refusal_blocks_the_stream() {
         let (mut stream, _) = rest.accept().await.unwrap();
         let mut request = [0; 1024];
         let length = stream.read(&mut request).await.unwrap();
-        assert!(request[..length].starts_with(b"GET /depth HTTP/1.1"));
+        assert!(
+            request[..length].starts_with(b"GET /fapi/v1/depth?symbol=BTCUSDT&limit=1000 HTTP/1.1")
+        );
         stream
             .write_all(
                 b"HTTP/1.1 451 Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
@@ -322,4 +329,212 @@ fn venue_state_rolls_up_stream_states() {
         (blocked.state, blocked.blocked_reason),
         ("blocked", Some("http_429"))
     );
+}
+
+#[tokio::test]
+async fn replacing_the_endpoint_ends_the_session() {
+    let dir = tempfile::tempdir().unwrap();
+    let sources = Sources::load(None).unwrap();
+    let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+        .await
+        .unwrap();
+    let endpoint = format!("ws://{}/ws", listener.local_addr().unwrap());
+    let mut capture = Capture::new(dir.path(), &sources, "hyperliquid", "BTC").unwrap();
+    let collect = async {
+        let (mut socket, _) = client(&endpoint, MAX_FRAME as usize)
+            .unwrap()
+            .connect()
+            .await
+            .unwrap();
+        sources
+            .endpoints
+            .force(services::WS_HYPERLIQUID, "wss://replacement.example.com/ws");
+        capture.session(&mut socket).await.unwrap()
+    };
+    let serve = async {
+        let (stream, _) = listener.accept().await.unwrap();
+        let (_, mut socket) = ServerBuilder::new().accept(stream).await.unwrap();
+        while let Some(Ok(_)) = socket.next().await {}
+    };
+    let (stop, ()) = timeout(Duration::from_secs(5), async {
+        tokio::join!(collect, serve)
+    })
+    .await
+    .unwrap();
+    assert!(matches!(stop, Stop::Gap(GapReason::Disconnect)));
+    assert_eq!(
+        capture.current_endpoint(),
+        "wss://replacement.example.com/ws"
+    );
+}
+
+async fn probe_server(listener: TcpListener, subscriptions: usize, frames: Vec<Value>) {
+    let (stream, _) = listener.accept().await.unwrap();
+    let (_, mut socket) = ServerBuilder::new().accept(stream).await.unwrap();
+    for _ in 0..subscriptions {
+        let frame = socket.next().await.unwrap().unwrap();
+        assert!(frame.as_text().unwrap().contains("subscribe"));
+    }
+    for frame in frames {
+        socket.send(Message::text(frame.to_string())).await.unwrap();
+    }
+    while let Some(Ok(_)) = socket.next().await {}
+}
+
+async fn run_probe(
+    venue: &str,
+    instrument: &str,
+    subscriptions: usize,
+    frames: Vec<Value>,
+    deadline: Duration,
+) -> Vec<Value> {
+    let sources = Sources::load(None).unwrap();
+    let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+        .await
+        .unwrap();
+    let endpoint = ws_url(
+        venue,
+        instrument,
+        &format!("ws://{}/stream", listener.local_addr().unwrap()),
+    );
+    let (checks, ()) = tokio::join!(
+        probe(
+            &sources,
+            venue,
+            instrument,
+            client(&endpoint, MAX_FRAME as usize).unwrap(),
+            deadline
+        ),
+        probe_server(listener, subscriptions, frames)
+    );
+    checks
+        .iter()
+        .map(|check| serde_json::to_value(check).unwrap())
+        .collect()
+}
+
+fn hyperliquid_book(coin: &str) -> Value {
+    json!({"channel": "l2Book", "data": {"coin": coin, "time": 1_767_225_600_000_i64,
+        "levels": [[{"px": "10", "sz": "1", "n": 1}], [{"px": "11", "sz": "2", "n": 1}]]}})
+}
+
+#[tokio::test]
+async fn probe_passes_on_the_first_decoded_book() {
+    let ack = json!({"channel": "subscriptionResponse", "data": {}});
+    let checks = run_probe(
+        "hyperliquid",
+        "BTC",
+        3,
+        vec![ack, hyperliquid_book("BTC")],
+        Duration::from_secs(5),
+    )
+    .await;
+    let names: Vec<_> = checks.iter().map(|check| check["name"].clone()).collect();
+    assert_eq!(names, ["connect", "subscribe", "market data"]);
+    assert!(checks.iter().all(|check| check["ok"] == true), "{checks:?}");
+    assert!(checks[2]["detail"].as_str().unwrap().contains("book"));
+}
+
+#[tokio::test]
+async fn binance_probe_skips_depth_diffs_and_accepts_a_trade() {
+    let diff = json!({"stream": "btcusdc@depth@100ms", "data": {"e": "depthUpdate",
+        "E": 200, "s": "BTCUSDC", "U": 5, "u": 6, "b": [["10", "1"]], "a": []}});
+    let trade = json!({"stream": "btcusdc@trade", "data": {"e": "trade", "E": 201,
+        "s": "BTCUSDC", "t": 71, "p": "10", "q": "1", "T": 1_767_225_600_200_i64, "m": true}});
+    let checks = run_probe(
+        "binance",
+        "BTCUSDC",
+        0,
+        vec![diff, trade],
+        Duration::from_secs(5),
+    )
+    .await;
+    assert!(checks.iter().all(|check| check["ok"] == true), "{checks:?}");
+    assert!(checks[2]["detail"].as_str().unwrap().contains("trade"));
+}
+
+#[tokio::test]
+async fn probe_rejects_a_message_the_decoder_refuses() {
+    let checks = run_probe(
+        "hyperliquid",
+        "BTC",
+        3,
+        vec![hyperliquid_book("ETH")],
+        Duration::from_secs(5),
+    )
+    .await;
+    assert_eq!(
+        (&checks[2]["name"], &checks[2]["ok"]),
+        (&json!("market data"), &json!(false))
+    );
+    assert!(checks[2]["detail"].as_str().unwrap().contains("malformed"));
+}
+
+#[tokio::test]
+async fn probe_fails_when_no_market_data_arrives_in_time() {
+    let checks = run_probe(
+        "hyperliquid",
+        "BTC",
+        3,
+        Vec::new(),
+        Duration::from_millis(300),
+    )
+    .await;
+    assert_eq!(
+        (&checks[2]["name"], &checks[2]["ok"]),
+        (&json!("market data"), &json!(false))
+    );
+}
+
+#[tokio::test]
+async fn probe_reports_a_refused_upgrade() {
+    let sources = Sources::load(None).unwrap();
+    let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+        .await
+        .unwrap();
+    let endpoint = format!("ws://{}/ws", listener.local_addr().unwrap());
+    let refuse = async {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let mut request = [0; 1024];
+        let _read = stream.read(&mut request).await.unwrap();
+        stream
+            .write_all(
+                b"HTTP/1.1 451 Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            )
+            .await
+            .unwrap();
+    };
+    let (checks, ()) = tokio::join!(
+        probe(
+            &sources,
+            "hyperliquid",
+            "BTC",
+            client(&endpoint, MAX_FRAME as usize).unwrap(),
+            Duration::from_secs(5)
+        ),
+        refuse
+    );
+    assert_eq!(checks.len(), 1);
+    let check = serde_json::to_value(&checks[0]).unwrap();
+    assert_eq!(
+        (&check["name"], &check["ok"]),
+        (&json!("connect"), &json!(false))
+    );
+    assert!(check["detail"].as_str().unwrap().contains("451"));
+}
+
+#[tokio::test]
+async fn public_resolver_refuses_private_addresses() {
+    for host in [
+        "127.0.0.1",
+        "[::1]",
+        "10.0.0.8",
+        "localhost",
+        "router.local",
+    ] {
+        assert!(
+            PublicResolver.resolve(host, 443).await.is_err(),
+            "{host} resolved"
+        );
+    }
 }

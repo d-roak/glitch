@@ -321,6 +321,24 @@ impl LiveNews {
         Ok(())
     }
 
+    pub(crate) fn status(&self) -> &'static str {
+        let entries = self.entries.read().unwrap_or_else(PoisonError::into_inner);
+        let enabled: Vec<_> = entries
+            .iter()
+            .filter(|entry| !entry.removed && entry.status != "disabled")
+            .map(|entry| entry.status)
+            .collect();
+        let ok = enabled.iter().filter(|status| **status == "ok").count();
+        let failed = enabled.iter().filter(|status| **status == "error").count();
+        match () {
+            () if enabled.is_empty() => "disabled",
+            () if ok == enabled.len() => "live",
+            () if ok > 0 => "degraded",
+            () if failed > 0 => "error",
+            () => "connecting",
+        }
+    }
+
     pub(super) fn snapshot(&self, now: i64) -> (Vec<Article>, Vec<Value>) {
         let entries = self.entries.read().unwrap_or_else(PoisonError::into_inner);
         let mut items = Vec::new();

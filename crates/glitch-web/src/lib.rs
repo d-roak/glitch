@@ -118,6 +118,7 @@ impl WebBundle {
                 | "/system/logs"
                 | "/system/terminal"
                 | "/containers"
+                | "/services"
                 | "/data"
                 | "/data/feeds"
                 | "/data/archive"
@@ -381,6 +382,7 @@ mod tests {
             "/data/markets/ETH-USDC",
             "/data/markets/ETH-USDC/amm.v1/",
             "/containers",
+            "/services",
             "/containers/lab.worker-1",
             "/containers/lab.worker-1/logs",
             "/containers/lab.worker-1/terminal",
