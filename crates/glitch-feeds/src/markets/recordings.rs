@@ -14,6 +14,7 @@ mod binance;
 pub(crate) mod bitget;
 mod coinbase;
 mod hyperliquid;
+pub(crate) mod pairs;
 pub(crate) mod stream;
 
 pub(crate) use binance::import as import_binance;
@@ -225,13 +226,16 @@ impl Record {
         }
     }
 
+    /// Venue time when the venue reports one, otherwise local receipt time.
+    fn source(&self) -> (i64, &'static str) {
+        match self.venue_ms {
+            Some(time) => (time, "venue"),
+            None => (self.received_ms, "receipt"),
+        }
+    }
+
     fn view(&self, depth: usize) -> Result<Map<String, Value>> {
-        let time = self.venue_ms.unwrap_or(self.received_ms);
-        let basis = if self.venue_ms.is_some() {
-            "venue"
-        } else {
-            "receipt"
-        };
+        let (time, basis) = self.source();
         let view = match &self.event {
             Event::Book { bids, asks } => {
                 let levels = |rows: &[WireLevel]| -> Result<Vec<Level>> {

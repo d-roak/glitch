@@ -20,6 +20,8 @@ provides 24h base volume. Candle history uses completed five-minute source
 candles and aggregates them for the larger intervals.
 
 HTTP 429, 451, 401 and 403 stop polling until restart. A restart clears
-the Markets cache. Market views also work with synthetic data in mock mode.
+the Markets cache. `serve` refuses to start when a polled pair is also a
+recorded pair from `--live-sources`, because one source would hide the
+other. Market views also work with synthetic data in mock mode.
 
 [Backfill and source details](../../data-feeds/coinbase.md) · [Market polling details](../../market-data-api.md#opt-in-live-spot-markets)

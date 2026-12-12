@@ -37,6 +37,34 @@ receives 103.95 per unit when the two sides are evaluated separately at
 those same levels. A size of 2 exceeds the displayed size, so the model
 reports insufficient depth with 1.5 units available. This example checks quote arithmetic.
 
+## Recorded live markets
+
+In real mode, every venue streamed with `--live-sources` (see
+[Stream live market data](feeds.md#stream-live-market-data)) appears in
+Markets. Instruments are grouped by base asset into one USD pair, for
+example BTC-USD, with one order-book venue per recorded instrument. A venue
+that records one instrument for the base keeps its name. Otherwise the ID adds
+the native quote or the instrument type, such as `binance-usdc` (spot USDC)
+and `binance-usdt` (USD-M perpetual), or `bitget-spot` and `bitget-perp`.
+USDC and USDT prices are shown as recorded, without conversion to USD.
+Recorded Hyperliquid RWA perpetuals join the registry-backed RWA pair of the
+same instrument. The dashboard shows that venue's Archive datasets.
+
+| View | Recorded source |
+| --- | --- |
+| Order book | Newest recorded book snapshot, up to the configured depth. |
+| Trades | Newest 50 recorded prints. Prints without an aggressor side are counted in `omitted_unknown_side` and left out. |
+| Candles | OHLC and base volume from recorded trades. A bucket appears only when the stream recorded all of it. A gap, the start of the archive or a bucket the stream has not passed yet leaves it missing. |
+| Stats | Mark and hourly funding from Hyperliquid asset context records. Other fields are not supported. 24h volume stays missing unless the archive covers the whole 24 hours. |
+| Comparison and depth | Each venue's newest book at every sampled minute. The reference midpoint is the first USD spot venue (Coinbase), otherwise the first USD venue. Quotes use book prices before fees, because no fee is configured for recorded venues. |
+
+A book, trade list, candle series or stat is **stale** when its newest
+record is older than two minutes or the stream's newest record is a gap.
+A book is also stale once any gap follows it.
+Stale and missing samples never rank. The per-stream payload limit
+(`payload_bytes_per_stream`) bounds history. Busy book streams can keep only
+minutes of records, so their candles stay missing.
+
 [Market data API](../../market-data-api.md) · [Correctness limits](correctness.md)
 
 ## Captured pool reserves

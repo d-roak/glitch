@@ -41,6 +41,11 @@ const SNAPSHOT_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_SNAPSHOT: usize = 1024 * 1024;
 const HEARTBEAT: Duration = Duration::from_secs(30);
 const STALE: Duration = Duration::from_secs(45);
+/// Books are stored at most this often per stream. Each book record is a complete
+/// top-of-book snapshot, so dropping the ones in between loses no state. Busy venues
+/// send 15+ a second, which filled the per-stream byte cap in minutes and left no
+/// room for the trades that candles are built from.
+const BOOK_SAMPLE_MS: i64 = 1000;
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
 // ponytail: one lock serializes every stream's SQLite append; split the archive per
@@ -441,6 +446,7 @@ impl<'a> Capture<'a> {
         let mut next_ping = last_book + HEARTBEAT;
         let mut pong_due = None;
         let mut venue_times = BTreeMap::new();
+        let mut book_written_ms: Option<i64> = None;
         loop {
             let frame = tokio::select! {
                 biased;
@@ -515,6 +521,12 @@ impl<'a> Capture<'a> {
                 }
                 if let Err(error) = record.view(self.sources.recording.depth) {
                     return Ok(self.reject(GapReason::Malformed, &error));
+                }
+                if record.kind() == "book" {
+                    if book_written_ms.is_some_and(|at| received_ms - at < BOOK_SAMPLE_MS) {
+                        continue;
+                    }
+                    book_written_ms = Some(received_ms);
                 }
                 write_line(&mut normalized, record)?;
             }
