@@ -170,3 +170,18 @@ fn rejects_malformed_worker_result() {
     ));
     assert_eq!(registry.records(Table::RunEvents).unwrap().len(), 1);
 }
+
+#[test]
+fn rejects_inline_evaluator_for_a_worker_declaration() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, registry, catalog, files, cell) = fixture(dir.path());
+    let digest = sha256_hex(WORKER.as_bytes());
+    let study = declare_worker_study(&registry, 30, &digest, vec![cell]).unwrap();
+    assert!(matches!(
+        glitch_lab::run_study(&registry, study, &digest, &catalog, &files, |_| {
+            unreachable!("inline evaluator must not run a worker cell")
+        }),
+        Err(StudyError::EvaluatorKind)
+    ));
+    assert!(registry.records(Table::RunEvents).unwrap().is_empty());
+}

@@ -1,18 +1,56 @@
-use std::fs::{self, File};
-use std::io::{self, Read, Seek, Write};
+use std::fs;
+#[cfg(not(unix))]
+use std::fs::File;
+#[cfg(not(unix))]
+use std::io;
+use std::io::{Seek, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use glitch_canon::{Strict, sha256_reader};
+use glitch_canon::Strict;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, value::RawValue};
 
 use crate::splitter::{Fold, NamedSplitter, SplitWindow, Splitter};
 use crate::{DatasetRecord, Outcome, StudyError};
 
-const MAX_OUTPUT: u64 = 1024 * 1024;
+#[cfg(unix)]
+use glitch_worker::open_executable;
+
+#[cfg(unix)]
+fn run_process(
+    path: &Path,
+    digest: &str,
+    input: std::fs::File,
+    timeout: Duration,
+) -> Result<Outcome, StudyError> {
+    let output =
+        glitch_worker::run_process(path, digest, input, timeout).map_err(|error| match error {
+            glitch_worker::Error::Io(error) => StudyError::WorkerIo(error),
+            glitch_worker::Error::Digest => StudyError::EvaluatorMismatch,
+            glitch_worker::Error::Limit => StudyError::WorkerLimit,
+            glitch_worker::Error::Exit(status) => StudyError::WorkerExit(status),
+        })?;
+    Ok(Strict::decode(&output)?)
+}
+
+#[cfg(not(unix))]
+fn open_executable(_path: &Path) -> io::Result<File> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "study workers require Unix",
+    ))
+}
+
+#[cfg(not(unix))]
+fn run_process(
+    _path: &Path,
+    _digest: &str,
+    _input: File,
+    _timeout: Duration,
+) -> Result<Outcome, StudyError> {
+    Err(io::Error::new(io::ErrorKind::Unsupported, "study workers require Unix").into())
+}
 const TIME_LIMIT: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
@@ -64,14 +102,7 @@ pub(crate) struct Worker {
 impl Worker {
     pub(crate) fn open(path: &Path) -> Result<(Self, String), StudyError> {
         let executable = fs::canonicalize(path)?;
-        if !fs::metadata(&executable)?.is_file() {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "expected a regular worker executable",
-            )
-            .into());
-        }
-        let (digest, _) = sha256_reader(File::open(&executable)?)?;
+        let (digest, _) = glitch_canon::sha256_reader(open_executable(&executable)?)?;
         Ok((
             Self {
                 executable,
@@ -130,51 +161,6 @@ impl Worker {
         serde_json::to_writer(&mut input, request)?;
         input.write_all(b"\n")?;
         input.rewind()?;
-        let mut output = tempfile::tempfile()?;
-        if sha256_reader(File::open(&self.executable)?)?.0 != self.digest {
-            return Err(StudyError::EvaluatorMismatch);
-        }
-        let mut child = Command::new(&self.executable)
-            .env_clear()
-            .stdin(input)
-            .stdout(output.try_clone()?)
-            .stderr(Stdio::null())
-            .spawn()?;
-        let started = Instant::now();
-        let status = loop {
-            let size = output.metadata().map(|metadata| metadata.len());
-            if started.elapsed() >= TIME_LIMIT || !matches!(&size, Ok(size) if *size <= MAX_OUTPUT)
-            {
-                child.kill().or_else(|error| {
-                    if child.try_wait()?.is_some() {
-                        Ok(())
-                    } else {
-                        Err(error)
-                    }
-                })?;
-                child.wait()?;
-                size?;
-                return Err(StudyError::WorkerLimit);
-            }
-            match child.try_wait() {
-                Ok(Some(status)) => break status,
-                Ok(None) => thread::sleep(Duration::from_millis(10)),
-                Err(error) => {
-                    child.kill()?;
-                    child.wait()?;
-                    return Err(error.into());
-                }
-            }
-        };
-        if !status.success() {
-            return Err(StudyError::WorkerExit(status));
-        }
-        output.rewind()?;
-        let mut bytes = Vec::new();
-        output.take(MAX_OUTPUT + 1).read_to_end(&mut bytes)?;
-        if bytes.len() as u64 > MAX_OUTPUT {
-            return Err(StudyError::WorkerLimit);
-        }
-        Ok(Strict::decode(&bytes)?)
+        run_process(&self.executable, &self.digest, input, TIME_LIMIT)
     }
 }
