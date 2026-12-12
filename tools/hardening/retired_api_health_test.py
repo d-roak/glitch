@@ -1,5 +1,3 @@
-"""Opt-in replay of the retired API health subcommand."""
-
 import os
 import subprocess
 from http.server import BaseHTTPRequestHandler, HTTPServer

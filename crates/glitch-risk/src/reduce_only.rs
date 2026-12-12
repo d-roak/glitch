@@ -1,11 +1,7 @@
-//! Exposure check for a single exit with no competing open orders.
-
 use glitch_num::{Dec, Qty};
 
 use crate::account::{AccountError, AccountSnapshot, Side, check_bounded};
 
-/// Require a real position, an opposing side and no possibility of crossing zero.
-/// Competing open orders make this narrow preflight ineligible.
 pub fn check(
     snapshot: &AccountSnapshot,
     symbol: &str,

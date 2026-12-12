@@ -1,9 +1,3 @@
-"""Compute a source manifest without importing technique code.
-
-The allowlist is a static policy for reviewed research code. It does not
-provide runtime isolation or prove that arbitrary Python is side-effect free.
-"""
-
 from __future__ import annotations
 
 import ast
@@ -58,8 +52,6 @@ _BLOCKED_NAMES = frozenset(
 
 
 class ClosureError(ValueError):
-    """A source could not be resolved or violated the import policy."""
-
     def __init__(self, path: str, line: int | None, reason: str) -> None:
         self.path = path
         self.line = line
@@ -69,8 +61,6 @@ class ClosureError(ValueError):
 
 @dataclass(frozen=True)
 class PythonClosure:
-    """SHA-256 hashes keyed by sorted, checkout-relative POSIX paths."""
-
     files: Mapping[str, str]
 
     @property
@@ -79,7 +69,6 @@ class PythonClosure:
         return sha256(payload.encode("ascii")).hexdigest()
 
     def changed_paths(self, current: PythonClosure) -> tuple[str, ...]:
-        """Return added, removed and changed source paths in sorted order."""
         return tuple(
             sorted(
                 path
@@ -183,7 +172,6 @@ class _Scanner:
             if alias.name == "*" or alias.name in _BLOCKED_NAMES:
                 raise ClosureError(path, node.lineno, f"forbidden import member {alias.name!r}")
             if module.partition(".")[0] in self.packages:
-                # A from-import can resolve a package attribute or load a submodule.
                 self.visit(f"{module}.{alias.name}", path, node.lineno, optional=True)
 
 
@@ -193,11 +181,6 @@ def compute_closure(
     *,
     project_packages: Sequence[str] = (),
 ) -> PythonClosure:
-    """Scan named techniques and their static imports under a checkout root.
-
-    Project packages must be regular packages or source modules at that root.
-    Supply datasets as inputs to techniques. Direct file I/O is outside this policy.
-    """
     packages = frozenset(("glitch", *project_packages))
     for package in sorted(packages):
         if not package.isidentifier():

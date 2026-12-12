@@ -117,7 +117,6 @@ enabled = false
             min_free_bytes: 0,
             markets: None,
             live_sources: None,
-            // `load` never starts the poller, so these tests make no requests.
             news: if live {
                 Some(LiveNews::load(Some(&config), root)?)
             } else {
@@ -185,7 +184,6 @@ enabled = false
                 "last_fetch": null, "error": null, "terms": null, "custom": true})
             )
         );
-        // A repeated slug gets a numeric suffix.
         let (status, second) = add(
             &api,
             &json!({"name": "my feed", "url": "https://other.example.com/feed.xml"}),
@@ -311,7 +309,6 @@ enabled = false
             .0,
             400
         );
-        // The longest URL fits the raised body limit; one byte more is refused.
         let long = format!("https://a.example.com/{}", "a".repeat(2048 - 22));
         assert_eq!(
             add(&api, &json!({"name": "A", "url": format!("{long}b")})).0,
@@ -444,7 +441,6 @@ enabled = false
             json!({"sources": [entry("custom-a", "https://a.example.com/rss")]}).to_string(),
         )?;
         assert_eq!(count(&sources(&new_api(root.path(), true)?)), Some(2));
-        // A removed ID that is not a configured source is named in the error.
         fs::write(
             root.path().join("news-custom.json"),
             json!({"sources": [entry("custom-a", "https://a.example.com/rss")], "removed": ["custom-a"]})

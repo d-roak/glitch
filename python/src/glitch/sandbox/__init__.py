@@ -1,5 +1,3 @@
-"""Run dashboard strategies in disposable Linux sandboxes before native paper replay."""
-
 from __future__ import annotations
 
 import json
@@ -30,12 +28,10 @@ type Json = None | bool | int | float | str | list[Json] | dict[str, Json]
 _LISTENER_LOCK = Path("/var/lib/glitch/strategy-runner.lock")
 
 
-class SandboxError(RuntimeError):
-    """The strategy did not produce an accepted result."""
+class SandboxError(RuntimeError): ...
 
 
-class SandboxCancelled(SandboxError):
-    """The operator cancelled the run."""
+class SandboxCancelled(SandboxError): ...
 
 
 @dataclass
@@ -159,10 +155,6 @@ def backtest(
     socket_path: Path = Path(SOCKET_PATH),
     **config: Unpack[ReplayConfig],
 ) -> str:
-    """Replay trusted feed rows using sandboxed signals and native accounting.
-
-    A prefix mismatch fails the trial. A clean sample is not a proof of causality.
-    """
     if not 2 <= len(bars) <= MAX_BARS or len(funding) > MAX_BARS or len(source) > 65536:
         raise SandboxError("Strategy input falls outside the supported size limits")
     signals = _run(source, bars, funding, params, cancel, socket_path)

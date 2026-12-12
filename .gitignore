@@ -22,5 +22,4 @@ state/
 .feedback/
 *.snap.new
 
-# Leftover local installs from before glitch-web moved to its own repository.
 /web/

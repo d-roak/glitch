@@ -1,5 +1,3 @@
-"""Emit a synthetic regression from the fixed whale analyzer on standard input."""
-
 import argparse
 import sys
 
@@ -13,7 +11,9 @@ EDITS = {
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(
+        description="Emit a synthetic regression from the fixed whale analyzer on standard input."
+    )
     parser.add_argument("defect", choices=EDITS)
     args = parser.parse_args()
     source = sys.stdin.read()

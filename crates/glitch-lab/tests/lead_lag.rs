@@ -157,7 +157,6 @@ fn chronological_comparison_retains_all_lags_and_distinguishes_changed_peaks() {
         .as_array_mut()
         .unwrap()
     {
-        // Keep the source lag but shorten the receipt lag in the second block.
         quote["receipt_ms"] = json!(quote["receipt_ms"].as_u64().unwrap() - 10);
     }
     let later = serde_json::from_value(later).unwrap();
@@ -301,8 +300,6 @@ fn shifted_placebo_preserves_every_lag_and_counts_only_shifted_overlaps() {
         else {
             panic!("expected shifted increments to overlap");
         };
-        // At the original matching lag, the +100 ms shift moves each
-        // follower increment onto the subsequent BTC interval.
         assert_eq!(covariance, -80_000.0);
         assert_eq!(overlap_pairs, 2);
     }
@@ -458,8 +455,6 @@ mod delayed_returns {
         let evaluate = |raw| evaluate_returns(&declaration, &serde_json::from_value(raw).unwrap());
         let report = evaluate(raw.clone()).unwrap();
         let ofi = report.trials.first().unwrap().btc_ofi.as_ref().unwrap();
-        // The three updates contribute 1, 3 and -0.125. Average side depth
-        // is the sum of all six displayed sizes divided by six.
         assert_eq!(ofi.normalized_numerator, "23.25");
         assert_eq!(ofi.depth_denominator, "16.125");
         assert!(ofi.approximate);
@@ -475,7 +470,6 @@ mod delayed_returns {
             serde_json::from_value::<glitch_lab::lead_lag::returns::ReturnReport>(encoded).is_err()
         );
 
-        // Exchange time is before the cutoff, but this malformed book was received at it.
         *raw.pointer_mut("/quotes/btc/4/bbo/bid_size").unwrap() = json!("invalid");
         assert_eq!(
             evaluate(raw.clone())
@@ -814,9 +808,6 @@ fn aggregate_placebo_averages_signed_scores_at_each_common_lag() {
 
     let (mut plan, mut replays) = day_fixture();
     plan.comparison.aggregate_statistic = Some(AggregateStatistic::MaxAbsoluteMeanSignedHyV1);
-    // Opposite follower changes on the second day cancel the first day's
-    // normalized scores at every lag. Taking magnitudes before averaging
-    // would instead produce a spurious nonzero peak.
     let follower = &mut replays
         .last_mut()
         .unwrap()
@@ -846,8 +837,6 @@ fn aggregate_placebo_averages_signed_scores_at_each_common_lag() {
         );
     }
 
-    // Reverse the direction on day two for both assets. Identity pairing
-    // now agrees and the shuffled pairing is negatively aligned.
     let btc = &mut replays.last_mut().unwrap().quotes.as_mut().unwrap().btc;
     for (row, midpoint) in btc.iter_mut().zip(["100", "99", "99", "101", "98"]) {
         row.midpoint = midpoint.into();
@@ -942,7 +931,6 @@ fn aggregate_retains_ties_and_withholds_grid_max_if_one_lag_is_unmeasured() {
         quote.source_ms -= 85_800_000;
     }
 
-    // One BTC increment and one follower increment overlap at both lags.
     for replay in &mut replays {
         let quotes = replay.quotes.as_mut().unwrap();
         quotes.btc.truncate(2);
@@ -995,7 +983,6 @@ fn exhaustive_permutation_rank_counts_identity_ties_and_missing_maxima() {
         assert_eq!(rank.at_least_observed, Some(2));
     }
 
-    // Reverse the sign of both assets in the second day.
     let quotes = replays.last_mut().unwrap().quotes.as_mut().unwrap();
     for (row, midpoint) in quotes.btc.iter_mut().zip(["100", "99", "99", "101", "98"]) {
         row.midpoint = midpoint.into();
@@ -1003,15 +990,11 @@ fn exhaustive_permutation_rank_counts_identity_ties_and_missing_maxima() {
     for (row, midpoint) in quotes.follower.iter_mut().zip(["200", "199", "201", "198"]) {
         row.midpoint = midpoint.into();
     }
-    // A one-sided maximum would rank the negative match lower. The
-    // declared absolute statistic must count that match as a tie.
     let report = evaluate_days(&plan, &replays).unwrap().comparison;
     for rank in report.permutation_rank.unwrap() {
         assert_eq!(rank.at_least_observed, Some(2));
     }
 
-    // Give each day a move in a different interval. Both observed pairs
-    // align, while the shuffled pairs' nonzero increments never overlap.
     for (replay, changes) in replays.iter_mut().zip([[0, 1, 1, 1], [0, 0, 0, 1]]) {
         let quotes = replay.quotes.as_mut().unwrap();
         let [a, _, b, c, d] = quotes.btc.as_mut_slice() else {

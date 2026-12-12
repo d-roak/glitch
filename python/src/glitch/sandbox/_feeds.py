@@ -1,5 +1,3 @@
-"""Trusted subprocess entry point for the feeds backtest worker."""
-
 import json
 import os
 import sys
@@ -122,7 +120,6 @@ def _main(path: Path) -> None:
     except SandboxError as error:
         report = {"data_sha256": digest, "error": str(error)}
     except Exception:
-        # Do not expose host paths or native exception details in the dashboard.
         message = "Native hourly replay or result processing failed" if digest else "Hourly archive missing or invalid"
         report = {"data_sha256": digest, "error": message}
     print(json.dumps(report, separators=(",", ":"), allow_nan=False), flush=True)

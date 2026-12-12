@@ -1,5 +1,3 @@
-# Set GLITCH_NEWS_CONFIG to this file (or an operator copy) and enable only
-# sources whose publisher terms permit this use. A public feed is not a license.
 [[sources]]
 id = "coindesk"
 name = "CoinDesk"

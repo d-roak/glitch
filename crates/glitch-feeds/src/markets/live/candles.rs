@@ -102,8 +102,6 @@ impl CandleHistory {
         let Some((first_receipt, first)) = rows.next() else {
             return Ok(None);
         };
-        // A normalized bucket has one row per five-minute boundary. Each
-        // constituent must be present and visible before aggregating.
         let (count, receipt) = rows
             .clone()
             .fold((1_u64, *first_receipt), |(count, receipt), (next, _)| {

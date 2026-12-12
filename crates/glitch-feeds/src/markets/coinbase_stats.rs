@@ -54,7 +54,6 @@ impl Stats {
             return Err("market stats receipt time regressed".into());
         }
         let minute = self.received_ms.div_euclid(MINUTE) * MINUTE;
-        // Keep the edge bucket for the exact 24-hour latest-value expiry.
         cache.0.retain(|sample, _| *sample >= minute - RETENTION);
         cache.0.insert(minute, self);
         Ok(())

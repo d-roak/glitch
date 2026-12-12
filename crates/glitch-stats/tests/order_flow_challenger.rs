@@ -19,7 +19,6 @@ fn fixed_logit_shift_preserves_prior_and_reverses_direction() {
         haircut: 0.5,
     };
     assert_eq!(variant.forecast(0.25, 0.0).unwrap(), 0.25);
-    // A +ln(3) shift takes prior odds 1:3 to 1:1.
     let signal = 2.0 * 3.0_f64.ln();
     assert!((variant.forecast(0.25, signal).unwrap() - 0.5).abs() < 1e-14);
     variant.direction = Direction::Reversal;

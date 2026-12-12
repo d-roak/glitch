@@ -14,7 +14,6 @@ pub struct Window {
 }
 
 impl Window {
-    /// Source must be stable across aliases and snapshots of the same stream.
     pub fn new(source: &str, start_ms: u64, end_ms: u64) -> Result<Self, EvidenceError> {
         if source.trim().is_empty()
             || source.trim() != source
@@ -75,8 +74,6 @@ struct Inspection {
     decision: Decision,
 }
 
-/// Registry-backed gate. Use one registry for a data universe. The embedding
-/// process supplies trusted owner identity and calls read before accessing data.
 pub struct InspectionLedger {
     registry: Registry,
     owner: String,
@@ -118,7 +115,6 @@ impl InspectionLedger {
         self.attempt(window, Operation::Read, at_ms)
     }
 
-    /// Consume an exact owner-unsealed holdout. An exploratory read is denied.
     pub(crate) fn read_holdout(
         &mut self,
         window: &Window,

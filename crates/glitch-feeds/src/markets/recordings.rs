@@ -1,5 +1,3 @@
-//! Indexed replay of normalized observations, independent of transport.
-
 use std::{collections::BTreeSet, io::Read, path::Path};
 
 use glitch_num::Dec;
@@ -27,8 +25,6 @@ const MAX_BATCH: u64 = 256 * 1024;
 const MAX_RECORD: usize = 32 * 1024;
 const ARCHIVE: &str = "market-recordings.sqlite3";
 
-/// Version of Binance's Terms of Use and API terms the owner accepted on 2026-12-10
-/// for public live market streams. Archive feeds record `binance-vision-v1` separately.
 pub(crate) const BINANCE_LIVE_TERMS: &str = "binance-terms-of-use-v1";
 
 #[derive(Clone, Deserialize)]
@@ -36,7 +32,6 @@ pub(crate) const BINANCE_LIVE_TERMS: &str = "binance-terms-of-use-v1";
 pub(crate) struct Sources {
     recording: Limits,
     venues: std::collections::BTreeMap<String, Source>,
-    /// Runtime health of streams started by `serve`, keyed by `venue/instrument`.
     #[serde(skip)]
     pub(crate) streams: stream::Registry,
 }
@@ -64,7 +59,6 @@ impl Sources {
         let text = path.map(std::fs::read_to_string).transpose()?;
         let mut config: Self = toml::from_str(text.as_deref().unwrap_or(defaults))?;
         let allowed: Self = toml::from_str(defaults)?;
-        // Older configurations predate the optional Bitget replay streams.
         if let Some(default) = allowed.venues.get("bitget") {
             config
                 .venues
@@ -226,7 +220,6 @@ impl Record {
         }
     }
 
-    /// Venue time when the venue reports one, otherwise local receipt time.
     fn source(&self) -> (i64, &'static str) {
         match self.venue_ms {
             Some(time) => (time, "venue"),

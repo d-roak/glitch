@@ -26,8 +26,6 @@ pub enum CaptureError {
     Json(#[from] serde_json::Error),
 }
 
-/// One immutable capture of a requested window. Reuse the client and budget
-/// across feeds so a terminal response stops the run.
 pub struct Capture<'a, 'b> {
     pub client: &'a mut PublicClient,
     pub budget: &'a mut BudgetScope<'b>,

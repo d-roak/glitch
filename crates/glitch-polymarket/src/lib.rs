@@ -1,4 +1,3 @@
-//! Offline BTC, ETH and SOL binary-market accounting.
 #![forbid(unsafe_code)]
 
 use dec::{Context, Rounding};
@@ -253,7 +252,6 @@ impl Book {
         &self.token
     }
 
-    /// Check displayed depth at a limit on a two-sided book.
     pub fn check_limit_depth(&self, buy: bool, limit: Decimal, shares: Decimal) -> Result<()> {
         validate_decimal(limit, true)?;
         validate_decimal(shares, true)?;
@@ -350,7 +348,6 @@ fn aligned(value: Decimal, quantum: Decimal) -> bool {
 }
 
 impl Market {
-    /// Validate historical depth without requiring a receipt time or applying live freshness.
     pub fn validate_historical_book(
         &self,
         token: &str,
@@ -410,7 +407,6 @@ fn round_up(mut value: Decimal, quantum: Decimal) -> Decimal {
     value
 }
 
-/// Conservative collateral fee per level, before any builder routes.
 pub fn fee_for(market: &Market, shares: Decimal, price: Decimal) -> Result<Decimal> {
     validate_decimal(shares, true)?;
     validate_decimal(price, true)?;

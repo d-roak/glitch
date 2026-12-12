@@ -1,5 +1,3 @@
-"""Installed CLI boundary regressions, with opt-in historical replay."""
-
 import json
 import os
 import subprocess

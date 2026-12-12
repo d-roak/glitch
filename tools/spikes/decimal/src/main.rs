@@ -16,7 +16,6 @@ static ALLOCATIONS: AtomicU64 = AtomicU64::new(0);
 
 struct Allocator;
 
-// All allocation requests go to System. Count Rust allocations and reallocations.
 unsafe impl GlobalAlloc for Allocator {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         ALLOCATIONS.fetch_add(1, Relaxed);
@@ -63,7 +62,6 @@ fn dec_guard(v: &Vector<'_>) -> Option<String> {
 }
 
 fn dec_eval(v: &Vector<'_>, guard: usize) -> Option<String> {
-    // Decimal construction is independent of the operation context in CPython.
     let mut a: Wide = v.left.parse().ok()?;
     let b: Wide = v.right.parse().ok()?;
     let mut ctx = wide_context(v.precision, Rounding::HalfEven);
@@ -118,7 +116,6 @@ macro_rules! fast {
             if excess > 0 && v.op != "ceil" {
                 let scale = value.fractional_digits_count().checked_sub(excess as i16)?;
                 value = value.rescale(scale);
-                // A carry can add a coefficient digit.
                 if value.digits_count() > v.precision {
                     value = value.rescale(scale.checked_sub(1)?);
                 }
@@ -154,8 +151,6 @@ fn arbitrary(v: &Vector<'_>) -> Option<String> {
         "add" => round(a + b),
         "sub" => round(a - b),
         "mul" => round(a * b),
-        // Screen a guard-digit approach. Correct rounding requires a remainder
-        // check at the target precision, which this adapter does not implement.
         "div" => {
             let guard = ctx.with_precision(NonZeroU64::new(v.precision as u64 + 24)?);
             ctx.round_decimal(a * b.inverse_with_context(&guard))

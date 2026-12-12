@@ -151,10 +151,8 @@ async fn resubscribes_and_rebuilds_after_sequence_gap() {
     )
     .unwrap();
     let events = page["events"].as_array().unwrap();
-    // The update 24 arrives within BOOK_SAMPLE_MS of snapshot 20, so it is applied but not stored.
     assert_eq!(events[1]["bids"][0]["size"], "1");
     assert_eq!(events[2]["reason"], "sequence");
-    // A new session stores its first book straight away.
     assert_eq!(events[3]["bids"][0]["size"], "4");
     assert_eq!(events[4]["price"], "10.123456789012345678");
     assert_eq!(events[4]["side"], "sell");
@@ -214,7 +212,6 @@ async fn coinbase_accepts_a_full_book_snapshot_above_the_default_frame_limit() {
         .unwrap();
     let endpoint = format!("ws://{}/", listener.local_addr().unwrap());
     let mut capture = Capture::new(dir.path(), &sources, "coinbase", "BTC-USD").unwrap();
-    // 2 x 8,000 levels is about 400 KiB, over the 256 KiB Bitget frame cap.
     let side = |first: u32, step: i64| {
         (0..8_000_i64)
             .map(|index| json!([format!("{}.01", i64::from(first) + step * index), "1"]))
@@ -292,7 +289,6 @@ async fn binance_snapshot_refusal_blocks_the_stream() {
             "E": 200, "s": "BTCUSDT", "U": 5, "u": 6, "pu": 4,
             "b": [["10", "1"]], "a": [["11", "1"]]}});
         socket.send(Message::text(diff.to_string())).await.unwrap();
-        // Keep the socket open until the session ends.
         let _ = socket.next().await;
     };
     let (stop, (), ()) = timeout(Duration::from_secs(5), async {

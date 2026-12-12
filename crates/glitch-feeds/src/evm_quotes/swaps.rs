@@ -4,7 +4,6 @@ use num_bigint::{BigInt, Sign};
 
 use super::{Failure, Read, RpcResult, Serialize, Value, address, json, quantity, read};
 
-// keccak256("Swap(address,address,int256,int256,uint160,uint128,int24)")
 pub(super) const SWAP_TOPIC: &str =
     "0xc42079f94a6350d7e6235f29174924f928cc2ac818eb64fed8004e115fbcca67";
 const MAX_LOGS: usize = 256;

@@ -1,5 +1,3 @@
-//! Expiry-conditioned Platt fits with a predeclared pooled weight.
-
 use std::num::NonZeroUsize;
 
 use serde::{Deserialize, Serialize};
@@ -10,7 +8,6 @@ use super::{
 };
 use crate::scoring::{self, Dataset};
 
-/// Scheduled contract expiry and the timestamp at which that schedule was known.
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Expiry {
@@ -21,7 +18,6 @@ pub struct Expiry {
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ExpiryConfig {
-    /// Positive, strictly increasing inclusive bounds. The last bucket is unbounded.
     pub upper_bounds_ms: Vec<u64>,
     pub min_fit_rows: NonZeroUsize,
     pub pooled_prior_rows: NonZeroUsize,
@@ -42,7 +38,6 @@ pub struct ExpiryBucket {
     pub fit_rows: usize,
     pub test_rows: usize,
     pub local: Option<PlattCoefficients>,
-    /// Intervals describe the unshrunk local fit, when identifiable.
     pub local_uncertainty: Option<PlattCoefficientUncertainty>,
     pub local_weight: f64,
     pub applied: PlattCoefficients,
@@ -84,8 +79,6 @@ impl ExpiryConfig {
     }
 }
 
-/// Each metadata slice must follow its dataset's row order. Scheduled expiry
-/// must come from a forecast-time snapshot, independently of label availability.
 pub fn evaluate_expiry_platt(
     config: &Config,
     declaration: &ExpiryConfig,

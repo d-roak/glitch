@@ -1,5 +1,3 @@
-//! Test-only helpers for comparing canonical outputs from migration adapters.
-
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::HashSet;
@@ -59,7 +57,6 @@ pub fn assert_bit_exact(actual: &[u8], expected: &[u8]) -> Result<(), String> {
     Err(format!("canonical bytes differ at offset {offset}"))
 }
 
-/// Classification supplied by the adapter's output schema.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum FieldKind {
     Exact,
@@ -67,7 +64,6 @@ pub enum FieldKind {
     Diagnostic,
 }
 
-/// Opt-in tolerance for one explicitly identified diagnostic of one function.
 #[allow(clippy::disallowed_types)]
 pub struct ToleranceSpec<'a> {
     function: &'a str,

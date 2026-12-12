@@ -7,10 +7,6 @@ use crate::{
 
 pub const EXECUTION_RISK_ENGINE_ID: &str = "polymarket_pair_execution_risk_v1";
 
-/// Unconditional outcome probabilities for a single paired attempt.
-/// The three settled outcomes are exclusive. A revert can overlap either
-/// one-leg outcome, charging both the unwind loss and the incremental revert
-/// cost. Attempts with no settlement and no revert contribute zero.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RiskPoint {
     pub both_settled: Decimal,
@@ -30,7 +26,6 @@ impl RiskPoint {
     }
 }
 
-/// Each book supplies the ask side for entry and the bid side for unwind.
 pub enum PairedBooks<'a> {
     CompleteSet(&'a Market, &'a Book, &'a Book),
     ThresholdDominance((&'a Market, &'a Book), (&'a Market, &'a Book)),
@@ -64,7 +59,6 @@ pub struct ExecutionRiskPricing {
 #[derive(Debug)]
 pub struct ExecutionRiskRow {
     pub point: RiskPoint,
-    /// None means the underlying plan failed its payout floor or buffer gate.
     pub expected_value: Result<Option<Decimal>>,
 }
 
@@ -75,8 +69,6 @@ impl ExecutionRiskRow {
 }
 
 impl ExecutionRiskGrid {
-    /// Declare every sensitivity point and the collateral cost of a
-    /// revert before evaluating a book. All inputs and outputs use decimals.
     pub fn new(points: Vec<RiskPoint>, revert_cost: Decimal) -> Result<Self> {
         validate_decimal(revert_cost, false)?;
         if points.is_empty() {
@@ -107,8 +99,6 @@ impl ExecutionRiskGrid {
         })
     }
 
-    /// Keep a row for every declared point, including unavailable and
-    /// non-positive outcomes. This evaluates the existing offline pair gate first.
     pub fn evaluate(
         &self,
         books: PairedBooks<'_>,

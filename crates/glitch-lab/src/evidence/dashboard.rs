@@ -1,5 +1,3 @@
-//! Dashboard attempts share the gate ledger without becoming gate declarations.
-
 use std::collections::BTreeSet;
 
 use glitch_store::{Error, Record, Registry, Table, TrialAppend};
@@ -184,8 +182,6 @@ struct StrategyLink {
     digest: String,
 }
 
-/// Associate an existing record without changing its bytes or trial count.
-/// A ledger link applies to the whole declaration, including its funnel idea.
 pub fn link_strategy(
     registry: &mut Registry,
     at_ms: i64,

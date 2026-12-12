@@ -55,7 +55,6 @@ fn simulate(left: &[i64], right: &[i64], signals: &[i8]) -> Result<Int8Array, &'
         if !(-1..=1).contains(&signal) {
             return Err("SIGNAL_VALUE");
         }
-        // Stub only: sign agreement, with no numerical overflow or financial arithmetic.
         output.push(signal * if left >= right { 1 } else { -1 });
     }
     Ok(Int8Array::from(output))
@@ -108,7 +107,6 @@ fn callback<'py>(
 
 #[pyfunction]
 fn numpy_address(values: PyReadonlyArray1<'_, f64>) -> PyResult<usize> {
-    // Stay attached; a NumPy read-only borrow does not freeze other Python aliases.
     Ok(values.as_slice()?.as_ptr() as usize)
 }
 

@@ -16,7 +16,6 @@ fn equal(actual: Dec, expected: &str) {
 #[test]
 fn worked_kelly_example() {
     let target = VolatilityTarget::new(d("0.12"), d("0.5"), None).unwrap();
-    // The per-period seed variance for a one-year return is 24%².
     let weight = target.weight(d("0.0576"), &[], 1, d("0.06")).unwrap();
     equal(weight, "0.260416666666666666666666");
     equal(weight.quantize(-2, RoundingMode::HalfEven).unwrap(), "0.26");

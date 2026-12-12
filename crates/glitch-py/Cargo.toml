@@ -11,7 +11,6 @@ description = "PyO3 entry point for the glitch Python package"
 [lib]
 name = "_native"
 crate-type = ["cdylib"]
-# Exercise the extension through Python without linking an embedding test binary.
 test = false
 doctest = false
 

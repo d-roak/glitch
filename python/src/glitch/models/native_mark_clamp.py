@@ -1,5 +1,3 @@
-"""Offline proxy diagnostic for the native Hyperliquid mark-price clamp."""
-
 from collections.abc import Mapping
 from dataclasses import dataclass
 from decimal import ROUND_HALF_EVEN, Context, Decimal, InvalidOperation, localcontext
@@ -45,7 +43,6 @@ class ClampBand:
 def clamp_band(
     reference: Decimal, fraction: Decimal | None, *, price_decimals: int, external_perp: bool
 ) -> ClampBand | None:
-    """Return no band for an ineligible reference or an unavailable override."""
     _decimal(reference, "reference")
     if fraction is not None:
         _decimal(fraction, "fraction")
@@ -71,7 +68,6 @@ class NativeSnapshot:
 
 
 def parse_native_snapshot(fields: Mapping[str, object]) -> NativeSnapshot:
-    """Read one normalized public snapshot with an explicitly joined native override."""
     if not REQUIRED_FIELDS <= fields.keys() or fields.keys() - REQUIRED_FIELDS - {"fundingClamp"}:
         raise ValueError("unexpected or missing native snapshot fields")
     asset = fields["asset"]
@@ -99,7 +95,6 @@ class ProxyDiagnostic:
 
 
 def diagnose_snapshot(snapshot: NativeSnapshot) -> ProxyDiagnostic | None:
-    """Compare an observed mark with the band obtained by substituting oraclePx for P."""
     _decimal(snapshot.mark, "mark")
     if snapshot.mark == ZERO:
         raise ValueError("mark must be positive")

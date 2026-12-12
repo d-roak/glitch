@@ -1,5 +1,3 @@
-"""Fixed 24-hour funding signal with unhedged price exposure."""
-
 from __future__ import annotations
 
 from array import array
@@ -26,7 +24,6 @@ class FundingCarry:
         observed: deque[FundingEvent] = deque(maxlen=24)
         cursor = 0
         for candle in batch.candles:
-            # Funding at the next open must be excluded from this close's direction.
             while cursor < len(funding) and funding[cursor].time_ms < candle.end_ms:
                 observed.append(funding[cursor])
                 cursor += 1

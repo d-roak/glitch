@@ -1,6 +1,4 @@
-//! Causal finite-horizon direction diagnostics on quality-qualified pairs.
-
-#![allow(clippy::disallowed_types, clippy::float_arithmetic)] // Statistical estimator only, after the checked boundary.
+#![allow(clippy::disallowed_types, clippy::float_arithmetic)]
 
 use std::{cmp::Ordering, path::Path};
 
@@ -46,7 +44,6 @@ pub struct FoldScores {
     pub rows: usize,
     pub logistic_brier: f64,
     pub no_signal_brier: f64,
-    /// Absent in reports written before the matched direction control was added.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub threshold_control: Option<ThresholdControlScores>,
 }
@@ -105,7 +102,6 @@ pub enum EvaluationError {
     Permutation(#[from] PermutationError),
 }
 
-/// Evaluate one declared variant on a finalized archive without network access.
 pub fn evaluate_archive(
     capture: &Path,
     sampling: &SamplingPlan,
@@ -114,8 +110,6 @@ pub fn evaluate_archive(
     evaluate_archive_inner(capture, sampling, logistic, |_, _, _| {})
 }
 
-/// Evaluate the archive and test fixed predictions from one predeclared fold.
-/// Do not pool folds: predictions in later folds may depend on earlier labels.
 pub fn evaluate_archive_with_permutation(
     capture: &Path,
     sampling: &SamplingPlan,
@@ -260,7 +254,6 @@ fn score(
     }
     let mut intercept = 0.0;
     let mut slopes = [0.0; 3];
-    // Full-batch descent on mean log loss with an L2 penalty on slopes.
     for _ in 0..256 {
         let mut intercept_gradient = 0.0;
         let mut slope_gradients = [0.0; 3];
@@ -316,9 +309,6 @@ fn score(
     })
 }
 
-/// Score populated UTC ten-minute blocks. Each block's micro-price fit uses
-/// only labels ending before that block. The logistic fit uses these frozen
-/// historical features and purges labels ending at or after the test cutoff.
 pub fn walk_forward(
     coin: &str,
     channel: &str,
@@ -356,7 +346,6 @@ fn walk_forward_inner(
             history,
         )
     };
-    // Validate the entire input before splitting it, including global ordering.
     fit(0, pairs)?;
     let zero = Dec::parse("0")?;
     let up_threshold = Dec::parse("0.6")?;

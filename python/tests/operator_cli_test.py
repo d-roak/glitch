@@ -60,8 +60,6 @@ raise SystemExit(main(sys.argv[1:]))
 
 
 def test_lab_entrypoint_offline(tmp_path: Path) -> None:
-    # Each invocation uses a fresh interpreter so the import guard also covers startup.
-
     def invoke(*args: str) -> subprocess.CompletedProcess[str]:
         code = _GUARD + "\nfrom glitch.lab.cli import main\nraise SystemExit(main(sys.argv[1:]))"
         return subprocess.run([sys.executable, "-c", code, *args], env={}, capture_output=True, text=True, check=False)
@@ -186,7 +184,6 @@ def test_lab_registry_workflow(tmp_path: Path) -> None:
     assert json.loads(invoke("verify").stdout)["status"] == "verified"
     assert registry.read_bytes() == before
 
-    # Reinstall the original trigger so verification reaches the row digest check.
     with sqlite3.connect(registry) as db:
         trigger = db.execute("SELECT sql FROM sqlite_schema WHERE name = 'artifacts_no_update'").fetchone()[0]
         db.execute("DROP TRIGGER artifacts_no_update")

@@ -1,5 +1,4 @@
-//! Ledger-backed walk-forward diagnostic for synthetic binary labels.
-#![allow(clippy::disallowed_types, clippy::float_arithmetic)] // Dimensionless forecast statistics.
+#![allow(clippy::disallowed_types, clippy::float_arithmetic)]
 
 use std::{collections::BTreeMap, ops::Range, path::Path};
 
@@ -132,7 +131,6 @@ pub enum ScoreFormat {
     DimensionlessBinary64,
 }
 
-/// Both Brier scores are dimensionless IEEE-754 binary64 statistics.
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Scores {
@@ -140,10 +138,6 @@ pub struct Scores {
     pub challenger_brier: f64,
 }
 
-/// Freeze the eight existing signed variants, then evaluate their verified
-/// local fixture bytes against a fixed half-probability baseline. Each fixture
-/// represents one synthetic series of five-minute decisions. No market or
-/// settlement inference is made from the fixture labels.
 pub fn run(
     registry_path: &Path,
     declared_at_ms: i64,
@@ -163,7 +157,6 @@ pub fn run(
     )
 }
 
-/// Freeze the same signed grid with an additional within-fold, whole-UTC-day null.
 pub fn run_daily_null(
     registry_path: &Path,
     declared_at_ms: i64,
@@ -284,7 +277,7 @@ pub(crate) fn plan_fixture(
     validation::plan(config.validation_config(), &labels).map_err(|error| error.to_string())
 }
 
-#[allow(clippy::indexing_slicing)] // The validated splitter returns ranges in the input rows.
+#[allow(clippy::indexing_slicing)]
 fn evaluate_fold(
     rows: &[Row],
     fold: &validation::Split,
@@ -321,7 +314,7 @@ fn evaluate_fold(
             probabilities.push(probability);
         }
     }
-    #[allow(clippy::cast_precision_loss)] // The splitter bounds row visits.
+    #[allow(clippy::cast_precision_loss)]
     let challenger_brier = squared_error / test.len() as f64;
     Ok(FoldReport {
         cutoff_ms,
@@ -398,8 +391,6 @@ pub(crate) fn score_null(
                 Some(loss + brier(probability, *labels.get(source)?))
             })?;
         let gain = 0.25 - loss / labels.len() as f64;
-        // A Brier gain is bounded by [-0.75, 0.25]. Round in the declared
-        // statistical units before conversion so the integer rank keeps ties.
         Some((gain * GAIN_SCALE).round() as i64)
     })
     .map_err(|error| error.to_string())

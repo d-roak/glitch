@@ -1,8 +1,3 @@
-//! Public venue WebSocket streams recorded into the rolling market archive.
-//!
-//! `serve` runs one stream per enabled venue and instrument until the process exits.
-//! The `recordings-record-bitget` command runs one bounded Bitget stream.
-
 use std::{
     collections::BTreeMap,
     future::Future,
@@ -41,15 +36,9 @@ const SNAPSHOT_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_SNAPSHOT: usize = 1024 * 1024;
 const HEARTBEAT: Duration = Duration::from_secs(30);
 const STALE: Duration = Duration::from_secs(45);
-/// Books are stored at most this often per stream. Each book record is a complete
-/// top-of-book snapshot, so dropping the ones in between loses no state. Busy venues
-/// send 15+ a second, which filled the per-stream byte cap in minutes and left no
-/// room for the trades that candles are built from.
 const BOOK_SAMPLE_MS: i64 = 1000;
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
-// ponytail: one lock serializes every stream's SQLite append; split the archive per
-// stream if write contention shows up in flush latency.
 static APPEND: Mutex<()> = Mutex::new(());
 
 #[derive(Clone, Default, Serialize)]
@@ -77,13 +66,11 @@ pub(super) struct StreamHealth {
     health: Health,
 }
 
-/// Latest health of each running stream, shared between stream threads and the API.
 #[derive(Clone, Default)]
 pub(crate) struct Registry(Arc<Mutex<BTreeMap<(String, String), Health>>>);
 
 impl Registry {
     fn lock(&self) -> MutexGuard<'_, BTreeMap<(String, String), Health>> {
-        // Entries are replaced whole, so a writer that panicked left the last complete value.
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -114,8 +101,6 @@ pub(super) struct Summary {
     pub(super) gap_count: u32,
 }
 
-/// Venue state: `disabled`, `blocked` if any stream is, `live` when every stream is,
-/// `degraded` when only some are, otherwise `connecting`.
 pub(super) fn summarize(active: bool, streams: &[StreamHealth]) -> Summary {
     let health = streams.iter().map(|stream| &stream.health);
     let blocked = health.clone().find(|health| health.state == "blocked");
@@ -142,7 +127,6 @@ pub(super) fn summarize(active: bool, streams: &[StreamHealth]) -> Summary {
     }
 }
 
-/// Why a session ended. `Blocked` is terminal for the stream.
 enum Stop {
     Gap(GapReason),
     Blocked(&'static str),
@@ -154,7 +138,6 @@ impl From<GapReason> for Stop {
     }
 }
 
-/// Venue wire protocol state for one connection. A new connection starts fresh.
 enum Protocol<'a> {
     Hyperliquid,
     Coinbase(coinbase::State),
@@ -255,7 +238,6 @@ impl<'a> Capture<'a> {
             endpoint,
             subscriptions,
             ping,
-            // Coinbase sends the full order book, over 1 MB for BTC-USD, in one snapshot frame.
             max_frame: if venue == "coinbase" {
                 coinbase::MAX_FRAME_BYTES
             } else {
@@ -397,14 +379,11 @@ impl<'a> Capture<'a> {
         }
     }
 
-    /// Logs why a frame ended the session: the venue, stream and decoder message,
-    /// never the payload.
     fn reject(&self, reason: GapReason, error: &dyn std::fmt::Display) -> Stop {
         eprintln!("live {}/{}: {error}", self.venue, self.instrument);
         reason.into()
     }
 
-    /// Binance diff-depth needs a REST snapshot taken after the first buffered diff.
     async fn snapshot(&self) -> Result<String, Stop> {
         let url = self.snapshot_url.as_deref().ok_or(GapReason::Sequence)?;
         let response = self
@@ -477,10 +456,8 @@ impl<'a> Capture<'a> {
                 Some(Err(Error::Protocol(_))) => return Ok(GapReason::Malformed.into()),
                 _ => return Ok(GapReason::Disconnect.into()),
             };
-            // Any frame proves the connection is alive.
             pong_due = None;
             if frame.is_ping() {
-                // The WebSocket transport queues the protocol pong on read.
                 if !matches!(timeout(IO_TIMEOUT, socket.flush()).await, Ok(Ok(()))) {
                     return Ok(GapReason::Disconnect.into());
                 }
@@ -504,7 +481,6 @@ impl<'a> Capture<'a> {
                 if record.kind() == "book" {
                     last_book = Instant::now();
                 }
-                // Venue clocks only move forward within one kind; context has no venue time.
                 if let Some(time) = record.venue_ms {
                     let prior = venue_times.entry(record.kind()).or_insert(time);
                     if time < *prior {
@@ -552,8 +528,6 @@ impl<'a> Capture<'a> {
         }
     }
 
-    /// Connects and reconnects until `stop` resolves, a terminal HTTP status, or
-    /// `attempts` consecutive unproductive connections. `None` retries forever.
     async fn run(
         mut self,
         client: ClientBuilder<'_>,
@@ -596,7 +570,6 @@ impl<'a> Capture<'a> {
                             return Ok(self.blocked(reason));
                         }
                     }
-                    // A session that recorded data resets the backoff.
                     if self.health.records > before {
                         failures = 0;
                     }
@@ -640,8 +613,6 @@ fn client(endpoint: &str, max_frame: usize) -> crate::Result<ClientBuilder<'_>> 
         .limits(Limits::default().max_payload_len(Some(max_frame))))
 }
 
-/// Starts one thread per enabled venue instrument. Each streams until the process exits
-/// or the venue blocks it. Health is published to `sources.streams`.
 pub(crate) fn start(root: &Path, sources: &Sources) -> crate::Result<()> {
     for (venue, source) in sources.venues.iter().filter(|(_, source)| source.real) {
         for instrument in &source.instruments {
@@ -683,7 +654,6 @@ pub(crate) fn start(root: &Path, sources: &Sources) -> crate::Result<()> {
     Ok(())
 }
 
-/// Bounded capture of one Bitget instrument for the operator CLI.
 pub(crate) fn record(
     root: &Path,
     sources: &Sources,

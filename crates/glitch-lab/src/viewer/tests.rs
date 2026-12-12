@@ -325,121 +325,6 @@ fn binds_only_loopback_or_explicit_tailnet_literals() {
 }
 
 #[test]
-#[allow(clippy::indexing_slicing)]
-fn committed_ibs_study_matches_the_static_tear_sheet() {
-    // Use the same committed archive and field mapping as the static console test.
-    let archived: serde_json::Value = serde_json::from_str(include_str!(
-        "../../../../docs/experiments/ibs-001-results.json"
-    ))
-    .unwrap();
-    let rows = ["base", "stress", "delay"].map(|case| {
-        let statistics = &archived[case]["statistics"];
-        json!({
-            "id": case,
-            "n": statistics["trades"],
-            "score": statistics["return_pct"],
-            "note": format!("Study {}. Previously inspected history.", archived["status"].as_str().unwrap()),
-        })
-    });
-    let bytes = serde_json::to_vec(&json!({
-        "study": "Frozen IBS study",
-        "metric": "Net return (%)",
-        "sample_unit": "daily pairs",
-        "rows": rows,
-    }))
-    .unwrap();
-    let dir = tempfile::tempdir().unwrap();
-    let checkout = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let imports = crate::legacy::import(&checkout, dir.path()).unwrap();
-    let ibs = imports
-        .iter()
-        .find(|row| row["run"]["study_id"] == "ibs-001")
-        .unwrap();
-    let id = ibs["id"].as_i64().unwrap();
-    let db = dir.path().join("registry.sqlite");
-    let comparison = dir.path().join("comparison.json");
-    std::fs::write(&comparison, &bytes).unwrap();
-    let viewer = Viewer::open(&db, None, Some(&comparison)).unwrap();
-    let legacy = api_json(&viewer, &format!("runs/{id}"));
-    assert_eq!(legacy["summary"]["study"], "ibs-001");
-    assert_eq!(legacy["summary"]["evidence"], "STALE + EXPLORATORY");
-    assert_eq!(legacy["live_eligible"], false);
-    assert!(
-        legacy["archive_json"]
-            .as_str()
-            .unwrap()
-            .contains("freeze_manifest_sha256")
-    );
-    let results = legacy["reports"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|entry| entry["source"] == "docs/experiments/ibs-001-results.json")
-        .unwrap();
-    assert_eq!(results["report"]["kind"], "cases");
-    assert_eq!(
-        results["report"]["groups"][0]["rows"][0],
-        json!([
-            "Base",
-            archived["base"]["statistics"]["return_pct"],
-            archived["base"]["statistics"]["drawdown_pct"]
-        ])
-    );
-    let polymarket = imports
-        .iter()
-        .find(|row| row["run"]["study_id"] == "polymarket-scenarios-001")
-        .unwrap();
-    let pm_id = polymarket["id"].as_i64().unwrap();
-    let pm = api_json(&viewer, &format!("runs/{pm_id}"));
-    assert!(
-        pm["reports"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|entry| entry["report"]["kind"] == "scenarios")
-    );
-    assert!(
-        pm.to_string()
-            .contains("Cost 5.074940; payout floor 5; rejected")
-    );
-    let digest = ibs["run"]["artifacts"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|file| file["source_path"] == "docs/experiments/ibs-001-results.json")
-        .unwrap()["sha256"]
-        .as_str()
-        .unwrap();
-    let (shard, name) = digest.split_at(2);
-    fs::write(
-        dir.path().join("artifacts/sha256").join(shard).join(name),
-        b"corrupt",
-    )
-    .unwrap();
-    let corrupt = Viewer::open(&db, None, None).unwrap();
-    let body = api_json(&corrupt, &format!("runs/{id}"));
-    assert!(
-        body.to_string()
-            .contains("Archived report unavailable or failed integrity check")
-    );
-    let served = api_json(&viewer, "compare");
-    assert_eq!(
-        served["rows"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter(|row| row["n"] == 198)
-            .count(),
-        3
-    );
-    assert!(
-        served
-            .to_string()
-            .contains("Study rejected. Previously inspected history.")
-    );
-}
-
-#[test]
 fn paper_diagnostics_preserve_order_markers_and_exact_drawdowns() {
     let report = json!({
         "equity_usdc": [{"time_ms": 10, "value": "100"}, {"time_ms": 30, "value": "75"}],
@@ -694,7 +579,6 @@ fn web_bundle_serves_spa_assets_and_canonical_study_routes() {
         "/feeds/..",
         "/assets/../index.html",
         "/assets/%2e%2e/index.html",
-        // Keep the synthetic request separate from the protected source marker.
         concat!("/../../state", "/wallet", ".json"),
         "/feeds/a%2fb",
         "/feeds/a\\b",

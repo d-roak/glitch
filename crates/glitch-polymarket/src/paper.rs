@@ -53,18 +53,12 @@ impl ProbabilityBounds {
     }
 }
 
-/// Minimum violation of Up-event ordering implied by two probability intervals.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct HorizonCoherenceDiagnostic {
     pub gap: Decimal,
     pub exceeds_cost: bool,
 }
 
-/// Compare simultaneous Up bounds for different horizons with a shared closing TWAP.
-///
-/// The caller independently verifies the strikes and the common settlement definition.
-/// `cost_per_share` is an explicit tolerance in collateral units per unit payout.
-/// The result describes interval coherence for research, with no executable price implied.
 pub fn horizon_coherence(
     (left, a): (&Market, &ProbabilityBounds),
     (right, b): (&Market, &ProbabilityBounds),
@@ -103,8 +97,6 @@ pub fn horizon_coherence(
         return Err(Error::Buffer);
     }
 
-    // With a shared close and tie rule, Up at a higher strike implies Up at
-    // a lower strike. For equal strikes the events coincide.
     let mut gap = Decimal::from(0u8);
     if x.strike <= y.strike && b.lower > a.upper {
         gap = b.lower;
@@ -233,7 +225,6 @@ impl PaperPortfolio {
         })
     }
 
-    /// Record a paper observation in chronological order.
     pub fn apply_settlement(
         &mut self,
         market: &Market,
@@ -262,7 +253,6 @@ impl PaperPortfolio {
         Ok(())
     }
 
-    /// Gross entry costs, including closed positions.
     pub fn spent(&self) -> Decimal {
         self.spent
     }
@@ -272,7 +262,6 @@ impl PaperPortfolio {
     }
 }
 
-/// Conservative probability minus executable collateral cost and an explicit per-share buffer.
 pub fn net_buy_edge(
     market: &Market,
     book: &Book,
@@ -313,7 +302,6 @@ fn edge_after_cost(
     edge
 }
 
-/// Reserve the full worst-case collateral for a five-share paper tranche.
 pub fn incremental_entry(
     market: &Market,
     book: &Book,
@@ -328,7 +316,6 @@ pub fn incremental_entry(
     decide_entry(market, book, bounds, portfolio, side, now_ms, None)
 }
 
-/// Apply declared settlement costs and track the accepted tranche through redemption.
 pub fn settlement_entry(
     market: &Market,
     book: &Book,

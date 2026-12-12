@@ -1,7 +1,3 @@
-//! Offline provenance and chronology checks for legacy prospective studies.
-//!
-//! Inspection validates the declaration and snapshot envelopes. The market
-//! payloads still require validation before any replay or accounting.
 use glitch_canon::{Strict, sha256_hex};
 use rustix::fs::{Mode, OFlags};
 use serde::Deserialize;
@@ -71,7 +67,6 @@ pub struct SnapshotStamp {
     pub sha256: String,
     pub started_at_ms: i64,
     pub completed_at_ms: i64,
-    /// True for the first snapshot and for timely successors in the next UTC hour.
     pub consecutive: bool,
 }
 
@@ -109,8 +104,6 @@ struct SnapshotEnvelope {
     snapshot_file: String,
 }
 
-/// Checks a local study against the Python modules in the trusted
-/// `frozen_source` directory. All identities hash the original file bytes.
 pub fn inspect_study(study: &Path, frozen_source: &Path) -> Result<StudyIntake, IntakeError> {
     let (metadata, declaration_sha256) = declaration(study, frozen_source)?;
     let mut paths = Vec::new();
@@ -245,7 +238,6 @@ fn declaration(
         });
         require(valid, "Code hash filename must be a local Python module")?;
         let path = frozen_source.join(name);
-        // Match the legacy source hashing rule, which resolves installed module symlinks.
         let actual = if path.is_file() {
             glitch_canon::sha256_file(&path).ok()
         } else {

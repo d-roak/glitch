@@ -1,5 +1,3 @@
-"""Typed interfaces for offline research techniques."""
-
 from collections.abc import Mapping
 from dataclasses import dataclass
 from decimal import Decimal
@@ -67,8 +65,7 @@ class AccountState:
     gross_exposure: Decimal
 
 
-class RiskViolation(ValueError):
-    """A paper plan violates a declared guard."""
+class RiskViolation(ValueError): ...
 
 
 class CostModel(Protocol):

@@ -1,5 +1,3 @@
-//! Public publisher feed transport. DNS answers are validated by the resolver
-//! that supplies addresses directly to the TLS client.
 use std::{
     io::{self, Read},
     net::{IpAddr, Ipv4Addr},
@@ -57,7 +55,6 @@ pub fn valid_feed_url(url: &Url) -> bool {
 
 fn public_ipv4(ip: Ipv4Addr) -> bool {
     let [a, b, c, _] = ip.octets();
-    // Reject special-use ranges, including carrier NAT, benchmark and documentation.
     !matches!(
         (a, b, c),
         (0 | 10 | 127 | 224..=255, _, _)
@@ -119,7 +116,6 @@ impl FeedClient {
         self.request(url, validators, scope, None)
     }
 
-    /// Make a single guarded request with an operator-approved Authorization header.
     pub fn get_authorized(
         &mut self,
         url: &Url,
@@ -230,7 +226,6 @@ mod tests {
         ));
         assert!(client.halted());
 
-        // The check precedes URL validation, pacing and transport.
         let other = Url::parse("http://example.net").map_err(|_| Error::InvalidFeedUrl)?;
         let mut budget = crate::RequestBudget::new(1)?;
         let mut scope = budget.scope();

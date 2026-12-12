@@ -1,4 +1,3 @@
-//! Bounded crypto headlines. Only feed metadata reaches the dashboard.
 use std::collections::{BTreeMap, HashSet};
 
 mod live;
@@ -22,7 +21,6 @@ const ASSETS: &[(&str, &[&str])] = &[
     ("SOL", &["solana", "sol"]),
     ("HYPE", &["hyperliquid", "hype"]),
 ];
-// Temporary adapter for the Companies slice's crypto company IDs.
 const COMPANIES: &[(&str, &[&str])] = &[("coinbase", &["coinbase"]), ("kraken", &["kraken"])];
 
 #[derive(Clone, Serialize)]
@@ -50,8 +48,6 @@ struct Entry {
 }
 
 fn plain(value: &str, limit: usize) -> String {
-    // Feed descriptions frequently contain HTML encoded as XML text or CDATA.
-    // Drop markup conservatively. React also escapes every displayed string.
     let mut tag = false;
     let stripped: String = value
         .chars()

@@ -9,7 +9,6 @@ pub(crate) struct ChainFile {
     pub profiles: Vec<ProfileRules>,
 }
 
-/// Rules for one closed block interval. Obtain validated rules from a catalog.
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProfileRules {
@@ -79,7 +78,6 @@ pub enum FeeMarket {
     },
 }
 
-/// Base-10 wei represented as a TOML string and bounded by u128.
 #[derive(Debug, Clone, Copy, Deserialize, Serialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct Wei(pub u128);
@@ -152,7 +150,6 @@ impl GasSchedule {
             - i64::from(self.access_list_address)
     }
 
-    /// The saving for one cold storage unit, as defined by this schedule.
     pub fn access_list_saving_key(&self) -> i64 {
         i64::from(self.cold_storage) - i64::from(self.warm_access) - i64::from(self.access_list_key)
     }

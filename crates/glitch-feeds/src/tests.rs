@@ -760,7 +760,6 @@ fn midnight_close_is_attributed_to_the_previous_month() -> Result<()> {
     let registry = Registry::parse(&scheduled_registry())?;
     let feed = registry.0.get("base").ok_or("missing feed")?;
     let close = date("2024-02-01")? * 60_000;
-    // The test feed has a Thursday session, but this bucket starts Wednesday.
     assert!(feed.scheduled_bucket(close)?.is_none());
     let registry = Registry::parse(
         &scheduled_registry()
@@ -914,7 +913,6 @@ fn user_feed_lifecycle_preserves_sync_evidence() -> Result<()> {
     assert_eq!(completed.get("covered_count"), Some(&json!(24)));
     assert_eq!(completed.get("source_rtt_ms"), Some(&json!(11)));
     assert_eq!(request("POST", sync, origin, period).0, 202);
-    // The existing archive is replayed without a network read.
     let mut replay_requests = 0;
     assert!(api.run_next_with(|_| {
         replay_requests += 1;
@@ -1494,7 +1492,6 @@ fn create_feed_batch_rolls_back_invalid_conflicting_and_over_capacity_requests()
         series,
         [("user-btc", "BTC-USD", 1), ("user-eth", "ETH-USD", 60)]
     );
-    // The full-size request is larger than the original 1 KiB request limit.
     let within_capacity = more.get(..14).ok_or("missing feed definitions")?;
     assert!(serde_json::to_vec(&json!({"feeds": within_capacity}))?.len() > 1024);
     assert_eq!(create(json!({"feeds": within_capacity}))?, 201);

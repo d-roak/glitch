@@ -1,5 +1,3 @@
-//! Offline placement from complete block evidence supplied by a chain reader.
-
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
     num::NonZeroU64,
@@ -28,19 +26,15 @@ pub struct Transaction {
     pub nonce: u64,
     pub contract: Option<Address>,
     pub system: bool,
-    /// Effective priority fee per gas in this block, after applying the base fee and cap.
     pub tip: u128,
-    /// Bid decoded by the reader from an actual auction call. A transfer to the handler has none.
     pub bid: Option<u128>,
 }
 
 pub struct Block<'a> {
     pub id: BlockId,
-    /// Finality attestation from the offline evidence source.
     pub finalized: bool,
     pub leader: Hash,
     pub listed_as_auction: bool,
-    /// Complete transactions in canonical order, including system transactions.
     pub transactions: &'a [Transaction],
 }
 
@@ -75,7 +69,6 @@ pub enum Placement {
 }
 
 impl Placement {
-    /// Project finalized evidence onto the existing bid fitting labels.
     pub fn bid_placement(&self) -> Option<BidPlacement> {
         let Self::Landed { index, section, .. } = self else {
             return None;
@@ -91,19 +84,14 @@ impl Placement {
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Backrun {
-    /// Negative when our transaction preceded the target.
     pub distance: i64,
-    /// Canonical order, excluding both endpoints.
     pub between: Vec<Transaction>,
 }
 
 pub struct Attempt {
     pub transaction: Hash,
     pub target: Option<Hash>,
-    /// Whether this attempt used a builder bundle. Adjacency alone does not prove bundling.
     pub bundle: bool,
-    /// Identified by independent opportunity attribution, such as a decoded trace.
-    /// The classifier attaches details only if the hash appears in the finalized block.
     pub attributed_winner: Option<Hash>,
 }
 
@@ -177,9 +165,6 @@ impl<'a> FinalizedPlacement<'a> {
         })
     }
 
-    /// Classify an attempt against its expected inclusion block after finality.
-    /// The caller must wait for its inclusion deadline before interpreting a missing
-    /// result as terminal, and reconcile attempts spanning several heights across all of them.
     pub fn classify(
         &self,
         attempt: &Attempt,
@@ -339,7 +324,6 @@ fn bids_in_order(run: &[Transaction]) -> bool {
     for tx in run {
         bids.entry(tx.sender).or_default().push_back(tx.bid);
     }
-    // A sender's next bid only becomes eligible after its preceding nonce is placed.
     let mut available: BTreeSet<_> = bids
         .iter()
         .filter_map(|(sender, queue)| Some((*queue.front()?, *sender)))
@@ -386,7 +370,6 @@ impl LeaderRate {
     }
 }
 
-/// A rolling height window per chain. Query forward from the latest observed height.
 pub struct LeaderHistory {
     blocks: NonZeroU64,
     chains: BTreeMap<u64, VecDeque<LeaderObservation>>,

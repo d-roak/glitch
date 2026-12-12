@@ -116,8 +116,6 @@ fn read_gate_limits_rpc_methods_contracts_and_parameter_shapes() {
 fn test_server() -> (TcpListener, Transport) {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     let mut transport = Transport::parse(&config("https://example.com")).unwrap();
-    // Only the test can replace the endpoint and HTTPS client. The normal
-    // operator parser always uses the production URL and DNS policy.
     transport.endpoint = Url::parse(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
     transport.client = client_builder().build().unwrap();
     (listener, transport)
@@ -254,7 +252,6 @@ fn rejects_chunked_bodies_over_the_cap() {
             .unwrap();
         write!(stream, "{:x}\r\n", MAX_RESPONSE + 1).unwrap();
         stream.write_all(&vec![b' '; MAX_RESPONSE + 1]).unwrap();
-        // Keep the connection open until the client rejects the chunk.
         wait.recv_timeout(Duration::from_secs(8)).unwrap();
     });
     assert_eq!(

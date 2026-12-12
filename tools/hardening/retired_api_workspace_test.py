@@ -1,5 +1,3 @@
-"""Opt-in replay of the retired API Docker build context."""
-
 import os
 import re
 import tomllib

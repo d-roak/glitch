@@ -1,5 +1,3 @@
-//! Offline signed indicators around scheduled Hyperliquid funding.
-
 use serde::{Deserialize, Serialize};
 
 const HOUR_MS: u64 = 3_600_000;
@@ -17,7 +15,6 @@ pub enum Trial {
     AfterNegative,
 }
 
-/// Fixed grid for a study to register before evaluation.
 pub const TRIALS: [Trial; 4] = [
     Trial::BeforePositive,
     Trial::BeforeNegative,
@@ -25,13 +22,10 @@ pub const TRIALS: [Trial; 4] = [
     Trial::AfterNegative,
 ];
 
-/// Caller-attested historical schedule for a native BTC, ETH or SOL perpetual.
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Schedule {
-    /// Time at which this schedule became observable.
     pub available_ms: u64,
-    /// Next scheduled funding boundary in Unix milliseconds.
     pub next_funding_ms: u64,
 }
 
@@ -43,9 +37,6 @@ pub enum ClockError {
     InvalidSchedule,
 }
 
-/// Computes a signed unitless indicator using the decision time. The caller
-/// must establish the hourly cadence for the historical period and bind the
-/// schedule to the input series. The feature uses scheduled boundaries only.
 pub fn feature(decision_ms: u64, trial: Trial, schedule: Schedule) -> Result<i8, ClockError> {
     let next_ms = schedule.next_funding_ms;
     let previous_ms = next_ms

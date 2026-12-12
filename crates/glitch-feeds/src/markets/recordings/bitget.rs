@@ -1,5 +1,3 @@
-//! Offline import of a single Bitget UTA v3 public WebSocket session for one instrument.
-
 use std::{
     cmp::Ordering,
     io::{BufRead, Read},
@@ -174,8 +172,6 @@ impl Session<'_> {
                         })
                     })
                     .collect::<Result<Vec<_>>>()?;
-                // Futures frames can list fills out of time order. A frame has one receipt
-                // time, so order by venue time and keep wire order for ties.
                 records.sort_by_key(|record| record.venue_ms);
                 Ok(records)
             }

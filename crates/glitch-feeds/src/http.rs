@@ -22,7 +22,6 @@ const HEADER_LIMIT: usize = 8192;
 const BODY_LIMIT: usize = 1024;
 const FEED_DEFINITION_BODY_LIMIT: usize = 16 * BODY_LIMIT;
 const RESEARCH_BODY_LIMIT: usize = 64 * 1024;
-// A 120-byte name plus a 2048-byte URL exceed BODY_LIMIT once JSON-encoded.
 const NEWS_SOURCE_BODY_LIMIT: usize = 4 * BODY_LIMIT;
 const TIMEOUT: Duration = Duration::from_secs(2);
 
@@ -212,8 +211,6 @@ impl Api {
     }
 
     fn company_news(&self, id: &str) -> Value {
-        // Use the same read-only interface as the Markets News page. Older builds
-        // without the News slice return an unavailable section.
         let target = format!("/api/news?company={id}");
         let (status, news) = self.route_inner(
             &Header {
@@ -919,7 +916,6 @@ fn rate_limited<'a>(mut jobs: impl Iterator<Item = &'a Job>) -> bool {
 }
 
 fn dataset_row(mut row: Value, id: &str, label: Option<&str>) -> Value {
-    // Keep the existing archive series key so the runner can continue using feed_id.
     if let Value::Object(fields) = &mut row {
         fields.insert("dataset_id".into(), json!(id));
         fields.insert("label".into(), json!(label));
@@ -936,10 +932,7 @@ fn ledger_coverage(
     let expected = feed.expected_at(period, now)?;
     let mut spans: Vec<_> = windows
         .iter()
-        .filter(|window| {
-            // Funding windows are validated archive spans without candle closes.
-            feed.monthly_sync() || window.last_candle_end_ms.is_some()
-        })
+        .filter(|window| feed.monthly_sync() || window.last_candle_end_ms.is_some())
         .map(|window| (window.start, window.end))
         .collect();
     spans.sort_unstable();
@@ -1313,7 +1306,6 @@ mod tests {
                 "archives": ["hl-xyz-gold-1h", "hl-xyz-gold-5m"], "live": true,
             }]))
         );
-        // Registry-only RWA pairs are still listed on their own.
         assert!(
             markets
                 .iter()

@@ -1,5 +1,3 @@
-"""Conditional same-close TWAP benchmark for offline diagnostics."""
-
 from dataclasses import dataclass, field
 from decimal import Context, Decimal, localcontext
 from math import sqrt
@@ -35,12 +33,6 @@ class OpeningStrike:
 
 @dataclass(frozen=True)
 class ClosingState:
-    """Common point and, inside the closing window, an average through as_of_ms.
-
-    Caller-verified evidence requires independent verification of the source,
-    coverage, and time alignment of both observations.
-    """
-
     source: str
     asset: str
     oracle: str
@@ -71,12 +63,6 @@ def twap_up_diagnostic(
     *,
     volatility_per_sqrt_second: Decimal,
 ) -> ConditionalTwapDiagnostic:
-    """Estimate Up under the same Gaussian terminal TWAP law for a shared close.
-
-    Completed segment signs alone do not identify the conditioning state.
-    Earlier observations enter the model through the current point and, once
-    averaging starts, the observed closing prefix. Supply lagged volatility.
-    """
     _hash(market.condition_id, "condition_id", condition=True)
     _hash(market.rule_hash, "rule_hash")
     if (
@@ -128,7 +114,6 @@ def twap_up_diagnostic(
     window_start_ms = market.end_ms - WINDOW_MS
     remaining_ms = market.end_ms - closing.as_of_ms
     prefix_average = closing.prefix_average
-    # Keep price × millisecond displacement exact before normalizing.
     with localcontext(Context(prec=64)):
         if closing.as_of_ms > window_start_ms:
             if prefix_average is None or closing.prefix_start_ms is None or closing.prefix_through_ms is None:
@@ -155,6 +140,5 @@ def twap_up_diagnostic(
 
 
 def _twap_probability(displacement: Decimal, effective_seconds: float, volatility: Decimal) -> Decimal:
-    """Apply the shared Gaussian TWAP model to a price × millisecond displacement."""
     scale = WINDOW_MS * _estimator_input(volatility) * sqrt(effective_seconds)
     return Decimal(str(NormalDist().cdf(_estimator_input(displacement) / scale)))

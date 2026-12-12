@@ -145,8 +145,6 @@ fn candle_return_and_drawdown_match_frozen_python_vectors() {
             events.push(fill);
         }
 
-        // This provider consumes funding totals. The reference already applies the
-        // candle-time funding policy and exposes the total independently of fills.
         let final_ms = (points.len() - 1) * 3_600_000;
         let mut funding = template["ledger"]["events"][0].clone();
         funding["event"]["time"] = json!({

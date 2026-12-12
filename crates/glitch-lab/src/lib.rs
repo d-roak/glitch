@@ -1,5 +1,3 @@
-//! Local dataset registration and immutable research snapshot manifests.
-
 use glitch_canon::sha256_hex;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -16,7 +14,6 @@ pub mod evidence;
 pub mod gate;
 pub mod hour_drift_study;
 pub mod lead_lag;
-pub mod legacy;
 pub mod maker_report;
 pub mod proxy_archive;
 pub mod registry_command;
@@ -61,13 +58,10 @@ pub enum CatalogError {
     },
 }
 
-/// Metadata for one byte-addressed dataset and a separate, verbatim provenance file.
-/// Coverage is caller-declared and uses a half-open Unix millisecond interval.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(try_from = "RecordFields")]
 pub struct DatasetRecord(RecordFields);
 
-// Keep fields in lexical order for deterministic encoding of snapshot format v1.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 struct RecordFields {
@@ -131,8 +125,6 @@ impl DatasetRecord {
     }
 }
 
-/// A process-local, append-only catalog. Paths are supplied for verification
-/// and kept out of the portable manifest.
 #[derive(Debug, Default)]
 pub struct DatasetCatalog {
     records: BTreeMap<String, DatasetRecord>,
@@ -157,7 +149,6 @@ impl DatasetCatalog {
         self.records.get(id)
     }
 
-    /// Check locally supplied bytes again before using a registered dataset.
     pub fn verify(&self, id: &str, data: &Path, provenance: &Path) -> Result<(), CatalogError> {
         self.require(id)?.verify(data, provenance)
     }
@@ -198,7 +189,6 @@ impl DatasetSnapshot {
         &self.records
     }
 
-    /// Format v1 uses compact JSON with lexically sorted keys and dataset IDs.
     #[allow(clippy::expect_used)]
     pub fn canonical_json(&self) -> Vec<u8> {
         #[derive(Serialize)]
@@ -207,7 +197,6 @@ impl DatasetSnapshot {
             version: u8,
         }
 
-        // All fields are bounded JSON primitives, with no custom serializers.
         serde_json::to_vec(&Manifest {
             datasets: &self.records,
             version: 1,

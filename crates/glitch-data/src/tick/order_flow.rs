@@ -1,5 +1,3 @@
-//! Receipt-time features over one market and one continuous recording segment.
-
 use std::{cmp::Ordering, fmt};
 
 use bigdecimal::BigDecimal;
@@ -27,10 +25,8 @@ impl fmt::Display for FlowError {
 
 impl std::error::Error for FlowError {}
 
-/// Maximum number of delayed windows in one replay batch.
 pub const MAX_BATCH_DECISIONS: usize = 32;
 
-/// Shared half-open receipt window `(start_ms, cutoff_ms]`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Window {
     start_ms: u64,
@@ -38,7 +34,6 @@ pub struct Window {
 }
 
 impl Window {
-    /// Build a Hyperliquid window with an explicit measured latency allowance.
     pub fn new(
         decision_ms: u64,
         width_ms: u64,
@@ -70,7 +65,6 @@ pub struct Level {
     pub size: BigDecimal,
 }
 
-/// Best price first on each side. Use one level for BBO or five for fast L2.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Book<const N: usize> {
     pub bids: [Level; N],
@@ -86,10 +80,7 @@ pub struct Snapshot<const N: usize> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OrderFlow<const N: usize> {
     pub approximate: bool,
-    /// Per-rank event sum multiplied by the number of depth observations.
     pub normalized_numerators: [BigDecimal; N],
-    /// Sum of bid and ask sizes across in-window updates and all ranks.
-    /// Divide each numerator by this value to normalize by average depth.
     pub depth_denominator: BigDecimal,
 }
 
@@ -129,10 +120,6 @@ fn queue_flow(previous: &Level, current: &Level, improvement: Ordering) -> BigDe
     }
 }
 
-/// Compute snapshot OFI from one validated BBO or fast-book stream. The caller
-/// must supply continuous, fresh coverage across the window and its predecessor
-/// and retain recorder order for equal receipt times. Returns no feature if the
-/// predecessor or a subsequent in-window update is missing.
 pub fn order_flow<const N: usize>(
     window: Window,
     snapshots: &[Snapshot<N>],
@@ -196,14 +183,11 @@ impl TradeFlow {
         &self.buy_volume - &self.sell_volume
     }
 
-    /// The denominator for TFI. Zero means the ratio is unavailable.
     pub fn classified_volume(&self) -> BigDecimal {
         &self.buy_volume + &self.sell_volume
     }
 }
 
-/// Accumulate one deduplicated trade stream with continuous coverage. Receipt
-/// time orders the window only. Ties need no trade-ID ordering.
 pub fn trade_flow(window: Window, trades: &[Trade<'_>]) -> Result<TradeFlow, FlowError> {
     let mut flow = TradeFlow::default();
     let zero = BigDecimal::default();

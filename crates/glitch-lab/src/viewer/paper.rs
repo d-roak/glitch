@@ -1,6 +1,3 @@
-//! Optional diagnostics from completed paper outcomes. Each panel keeps its own
-//! coverage, and display rounding never feeds back into the study.
-
 use std::collections::BTreeMap;
 
 use glitch_num::{Dec, RoundingMode::HalfEven};
@@ -110,7 +107,6 @@ pub(super) fn report(metrics: &Value) -> Value {
 }
 
 fn field<T: serde::de::DeserializeOwned>(value: &Value) -> Option<T> {
-    // Older reports may have unrelated metric shapes. Leave them in the raw outcome.
     serde_json::from_value(value.clone()).ok()
 }
 

@@ -1,5 +1,3 @@
-//! Selection-aware views of a frozen study and its recorded outcomes.
-
 pub mod command;
 
 use std::{cmp::Ordering, collections::BTreeMap, path::Path};
@@ -83,9 +81,6 @@ struct Row<'a> {
     score: Option<Dec>,
 }
 
-/// Declared-order comparison. Ranking is a fallible operation because the
-/// inherited trial count may be unknown.
-///
 /// ```compile_fail
 /// use glitch_lab::compare::leaderboard::Leaderboard;
 /// fn without_banner(board: &Leaderboard<'_>) {
@@ -106,8 +101,6 @@ pub struct Leaderboard<'a> {
     rows: Vec<Row<'a>>,
 }
 
-/// A metric-ordered view carries its banner and full trial counts even when
-/// truncated. The underlying rows are private so renderers always see context.
 #[derive(Serialize)]
 pub struct RankedLeaderboard<'a> {
     #[serde(flatten)]
@@ -123,8 +116,6 @@ pub struct AblationDelta<'a> {
 }
 
 impl<'a> Leaderboard<'a> {
-    /// The registry supplies outcomes. The supplementary archive supplies
-    /// metric values only, so it cannot change the declaration or trial counts.
     pub fn read(
         study: &'a StudyDeclaration,
         registry: &Path,
@@ -222,8 +213,6 @@ impl<'a> Leaderboard<'a> {
         })
     }
 
-    /// Consume the declared view and rank by descending metric. Tied scores
-    /// retain declaration order. Unscored cells stay visible without a rank.
     pub fn sort_metric(mut self) -> Result<RankedLeaderboard<'a>, LeaderboardError> {
         let total = self.counts.n_total.ok_or(LeaderboardError::UnknownTotal)?;
         self.rows
@@ -243,8 +232,6 @@ impl<'a> Leaderboard<'a> {
         })
     }
 
-    /// Compare each unordered pair of options within the same other-axis
-    /// settings. The difference is the later cell's score minus the earlier's.
     pub fn ablation(&self, axis: &str) -> Result<Vec<AblationDelta<'a>>, LeaderboardError> {
         if self.counts.n_pending != 0 {
             return Err(LeaderboardError::Incomplete(self.counts.n_pending));

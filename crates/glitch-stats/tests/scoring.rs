@@ -80,7 +80,6 @@ fn endpoints_are_clipped_for_log_loss_only() {
 
 #[test]
 fn truthful_probabilities_win_on_balanced_bernoulli_simulations() {
-    // Enumerate each equiprobable draw, so the simulated mean equals the expectation.
     for successes in 1..16 {
         let truth = f64::from(successes) / 16.0;
         for distortion in [truth * 0.5, (1.0 + truth) * 0.5] {

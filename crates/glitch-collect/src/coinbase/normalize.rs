@@ -13,7 +13,6 @@ type WireCandle<'a> = (
     &'a RawValue,
 );
 
-/// Exact USD OHLC and base-asset volume for a complete historical bucket.
 #[derive(Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Candle {
@@ -86,8 +85,6 @@ pub fn normalize(
     }
     rows.sort_unstable_by_key(|row| row.start_ms);
     if !rows.is_empty() {
-        // Sparse coverage comes from the successful window record. The archive
-        // validator still checks observed rows, chronology and price jumps.
         let observations: Vec<_> = rows
             .iter()
             .map(|row| {
@@ -119,7 +116,6 @@ pub fn normalize(
 
 fn exact(raw: &RawValue, positive: bool) -> Option<(String, Dec)> {
     let text = raw.get();
-    // Unsigned JSON numbers only. Preserve their decimal value without a float.
     if !text.as_bytes().first()?.is_ascii_digit() || text.len() > 64 {
         return None;
     }

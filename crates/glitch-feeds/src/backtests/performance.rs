@@ -1,4 +1,3 @@
-//! Dimensionless reporting statistics over the native paper ledger.
 #![allow(
     clippy::float_arithmetic,
     clippy::disallowed_types,

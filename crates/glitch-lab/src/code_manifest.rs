@@ -1,4 +1,3 @@
-//! Offline source provenance for local Rust packages.
 use glitch_canon::{manifest::CodeManifest, sha256_hex};
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -114,9 +113,6 @@ fn source_file(path: &Path, packages: &BTreeMap<PathBuf, bool>) -> bool {
         .unwrap_or(false)
 }
 
-/// Collect the all-features Cargo graph for named local packages, including
-/// build and dev dependencies across targets. Hash tracked working-tree bytes.
-/// Requires the Git checkout and Cargo workspace to share a root.
 pub fn collect_rust(root: &Path, entry_points: &[&str]) -> Result<CodeManifest, ManifestError> {
     let root = root.canonicalize().map_err(|source| ManifestError::Io {
         path: root.into(),
@@ -252,7 +248,6 @@ pub fn collect_rust(root: &Path, entry_points: &[&str]) -> Result<CodeManifest, 
     })
 }
 
-/// Hash the compact versioned wire representation, including execution metadata.
 pub fn digest(manifest: &CodeManifest) -> Result<String, serde_json::Error> {
     serde_json::to_vec(manifest).map(|bytes| sha256_hex(&bytes))
 }
@@ -260,13 +255,9 @@ pub fn digest(manifest: &CodeManifest) -> Result<String, serde_json::Error> {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Staleness {
     Fresh,
-    /// Changed, added or removed paths. Metadata-only differences have no paths.
-    Stale {
-        changed: Vec<String>,
-    },
+    Stale { changed: Vec<String> },
 }
 
-/// Compare on read without rewriting either manifest.
 pub fn staleness(stored: &CodeManifest, current: &CodeManifest) -> Staleness {
     if stored == current {
         return Staleness::Fresh;

@@ -1,4 +1,3 @@
-//! Versioned, local-only Polymarket research archives.
 pub mod cost_ledger;
 pub mod fill_ledger;
 pub mod pit;
@@ -43,7 +42,6 @@ impl std::error::Error for Error {}
 
 type Result<T> = std::result::Result<T, Error>;
 
-/// Verified bytes are read once. Consumers can inspect, but cannot alter, the loaded records.
 #[derive(Debug)]
 pub struct Archive {
     manifest_sha256: String,
@@ -68,7 +66,6 @@ impl Archive {
         self.provenance.regimes.len() > 1
     }
 
-    /// Check a declaration before pooling this archive's full coverage.
     pub fn require_pooling(&self, declaration: Option<&PoolingDeclaration>) -> Result<()> {
         let Some(declaration) = declaration else {
             return require(!self.mixed_regimes(), "mixed regimes need a declaration");
@@ -111,7 +108,6 @@ fn read_local(path: &Path, limit: u64) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
-/// Open an explicit local manifest/payload pair using a manifest hash pinned by the caller.
 pub fn load(payload_path: &Path, manifest_path: &Path, manifest_sha256: &str) -> Result<Archive> {
     let bytes = read_local(manifest_path, MAX_MANIFEST_BYTES)?;
     if sha256_hex(&bytes) != manifest_sha256 {
@@ -187,7 +183,6 @@ fn date(value: &str) -> bool {
 
 fn decimal(value: &DecimalString) -> Result<Decimal> {
     let text = value.as_str();
-    // Bound precision before parsing so the dec context cannot round source digits.
     require(
         text.len() <= 64
             && text

@@ -13,14 +13,11 @@ pub(super) fn decimal_units(amount: &BigUint, decimals: usize) -> Result<Dec> {
 }
 
 fn base_units(size: Dec) -> Result<u128> {
-    // The market query accepts up to eight fractional digits, so conversion
-    // to eighteen WETH decimals is exact even when Dec displays an exponent.
     let scale = Dec::parse("1000000000000000000")?;
     Ok(text(size.mul_round(&scale, 0, ROUND)?).parse()?)
 }
 
 fn price_ratio(numerator: BigUint, denominator: &BigUint) -> Result<Dec> {
-    // Rescale USDC/WETH atomic ratios to human prices with eight decimal places.
     let scaled = numerator * 10u128.pow(20);
     decimal_units(&((&scaled * 2u8 + denominator) / (denominator * 2u8)), 8)
 }
@@ -44,7 +41,6 @@ impl Pool {
         let bid = priced(sell(997), sell(1000), &base)?;
         let ask = if base < self.base {
             let buy = |multiplier: u32| {
-                // V2 getAmountIn always adds one, including exact divisions.
                 &self.counter * &base * 1000u32 / ((&self.base - &base) * multiplier) + 1u32
             };
             priced(buy(997), buy(1000), &base)?

@@ -1,5 +1,3 @@
-//! Validate public Hyperliquid frames and redact trade users before returning the payload.
-
 use std::{collections::HashSet, fmt, marker::PhantomData};
 
 use bigdecimal::BigDecimal;
@@ -67,7 +65,6 @@ pub struct ParsedMessage {
     pub trade_count: usize,
 }
 
-// Derived Serde structs support positional sequences as well as maps. Require JSON objects.
 struct Object<T>(T);
 
 impl<'de, T: Deserialize<'de>> Deserialize<'de> for Object<T> {
@@ -199,8 +196,6 @@ fn decode<'a, T: Deserialize<'a>>(raw: &'a str) -> Result<T, Error> {
     serde_json::from_str(raw).map_err(|_| Error::InvalidFrame)
 }
 
-/// Parse one UTF-8 frame with an exact market allowlist. Returned errors never echo frame text.
-/// The recorder must separately compare acknowledged speed with its subscription declaration.
 pub fn parse_message(raw: &str, coins: &[&str]) -> Result<ParsedMessage, Error> {
     if coins.is_empty()
         || coins.iter().any(|coin| coin.is_empty())

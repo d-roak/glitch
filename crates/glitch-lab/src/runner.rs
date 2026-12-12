@@ -48,8 +48,6 @@ pub enum StudyError {
     EmptyReason(String),
 }
 
-/// One explicitly declared combination of technique, split, costs, delay and control.
-/// The evaluator owns the vocabulary and validation of its config.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Cell {
@@ -58,13 +56,11 @@ pub struct Cell {
     pub config: Value,
 }
 
-/// Local dataset and provenance paths, in that order. Paths never enter the registry.
 pub type DatasetFiles = (PathBuf, PathBuf);
 
 pub struct CellInput<'a> {
     pub cell: &'a Cell,
     pub data: &'a [u8],
-    /// Lowercase hex SHA-256 digest suitable for seeding a deterministic evaluator.
     pub seed: &'a str,
 }
 
@@ -77,8 +73,6 @@ pub enum Outcome {
 }
 
 impl Outcome {
-    /// Build the versioned metrics payload for a checked engine run. The caller
-    /// supplies the provider selection and equity unit from the study declaration.
     pub fn from_engine_result(
         registry: &MetricRegistry,
         specs: &[ProviderSpec],
@@ -144,7 +138,6 @@ struct Checkpoint {
     attempt: Option<(u32, AttemptState)>,
 }
 
-/// Persist a fixed list and return its registry ID. The timestamp is caller supplied.
 pub fn declare_study(
     registry: &Registry,
     declared_at_ms: i64,
@@ -175,7 +168,6 @@ fn declare_locked(
     )?)
 }
 
-/// Register local inputs, execute a new study and return the persisted event payloads.
 pub fn run_new_study(
     registry_path: &Path,
     declared_at_ms: i64,
@@ -211,9 +203,6 @@ pub fn run_new_study(
     })
 }
 
-/// Run pending cells sequentially. The evaluator must be offline and deterministic,
-/// and use only the verified data and frozen configuration supplied to it.
-/// Outcomes are terminal for this declaration, including unavailable and untestable ones.
 pub fn run_study(
     registry: &Registry,
     study_id: i64,
@@ -273,13 +262,10 @@ fn run_locked(
             state,
         };
         let mut append = |event: Value| -> Result<(), StudyError> {
-            // Frozen timestamps keep canonical rows independent of runtime clocks.
             tail =
                 Some(registry.append_after(Table::RunEvents, tail, run.created_at_ms, &event)?);
             Ok(())
         };
-        // This runner evaluates inline, so holding the registry lock proves
-        // that any previous inline attempt can no longer be active.
         if let Some((number, AttemptState::Started)) = previous {
             append(serde_json::to_value(attempt_event(
                 number,
@@ -456,7 +442,6 @@ fn preflight_datasets(
             ] {
                 match verify_file(path, hash) {
                     Err(CatalogError::HashMismatch { .. }) => return Err(changed()),
-                    // The cell binding records unavailable or unreadable inputs.
                     Ok(())
                     | Err(
                         CatalogError::MissingFile(_)

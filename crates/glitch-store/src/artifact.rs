@@ -6,10 +6,6 @@ use tempfile::NamedTempFile;
 
 use crate::{Error, sha256};
 
-/// Immutable content addressed by lowercase SHA-256.
-///
-/// The caller provides an existing storage root on a filesystem that supports
-/// directory fsync and atomic no-clobber publication.
 pub struct ArtifactStore {
     root: PathBuf,
 }

@@ -1,4 +1,3 @@
-//! Score offline binary forecasts against labels available at a fixed cutoff.
 #![allow(clippy::disallowed_types)]
 
 use serde::{Deserialize, Serialize};
@@ -11,7 +10,6 @@ use crate::{
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
-    /// Exclusive Unix millisecond cutoff for decisions and scoreable releases.
     pub cutoff_ms: i64,
     pub base_rate: f64,
     pub base_rate_known_at_ms: i64,
@@ -27,7 +25,6 @@ pub struct Report {
     pub scoring: scoring::Report,
 }
 
-/// A probability and when its quoted value became available to the forecast.
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct KnownProbability {
@@ -42,8 +39,6 @@ pub struct MarketBaselines {
     pub ask: KnownProbability,
 }
 
-/// An archived decision whose settlement and outcome availability are separate.
-/// For a proxy, settlement is the end of the declared proxy payoff interval.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ArchivedRow<F> {
@@ -71,10 +66,6 @@ pub enum Error<E> {
     Scoring(#[from] ScoreError),
 }
 
-/// Replay every decision and join each saved forecast to its own synthetic label.
-/// Only releases strictly before the cutoff enter the scoring cohort. The replay
-/// uses its stricter per-decision bound for training. In the synthetic fixture,
-/// release time serves as the scorer's settlement timestamp.
 pub fn evaluate<F, M: Learner<F, bool, Prediction = f64>>(
     config: &Config,
     learner: M,
@@ -88,9 +79,6 @@ pub fn evaluate<F, M: Learner<F, bool, Prediction = f64>>(
     evaluate_rows(config, LabelSource::Synthetic, learner, rows)
 }
 
-/// Score archived outcomes using observed availability for replay and cutoff.
-/// The caller verifies the exact contract, payoff source and archived timestamps.
-/// Polymarket settlement rows require point-in-time midpoint and ask probabilities.
 pub fn evaluate_archived<F, M: Learner<F, bool, Prediction = f64>>(
     config: &Config,
     label_source: LabelSource,

@@ -1,5 +1,3 @@
-//! Operator-provided, block-pinned public reserve evidence. No RPC on startup or request.
-
 use std::{collections::HashSet, ffi::OsStr, fs::File, io::Read, path::Path};
 
 use rustix::fs::{Mode, OFlags, open, openat};

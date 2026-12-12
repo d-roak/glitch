@@ -1,5 +1,3 @@
-//! Frozen, content-addressed study declarations.
-
 use glitch_canon::{Jcs, Strict, sha256_hex};
 use glitch_stats::validation::{self, Config, Interval, Plan};
 use serde::{Deserialize, Serialize};
@@ -149,7 +147,6 @@ struct Techniques {
     guards: Vec<String>,
 }
 
-/// The authored plan has no mutable accessors. Any revision produces new bytes and a new digest.
 #[derive(Debug)]
 pub struct StudyDeclaration {
     fields: Fields,
@@ -303,7 +300,6 @@ impl StudyDeclaration {
         })
     }
 
-    /// Resolve a named splitter from the frozen declaration for one trial.
     pub fn split_plan(
         &self,
         window: SplitWindow,
@@ -312,7 +308,6 @@ impl StudyDeclaration {
         NamedSplitter::resolve(&self.fields.splitter, self.fields.validation)?.folds(window, labels)
     }
 
-    /// Produce the research split plan using the configuration frozen in this declaration.
     pub fn validation_plan(&self, labels: &[Interval]) -> Result<Plan, StudyError> {
         let config = self
             .fields
@@ -337,9 +332,6 @@ impl StudyDeclaration {
         self.fields.order_flow.as_ref()
     }
 
-    /// Plan purged walk-forward folds on the complete frozen order-flow
-    /// schedule. Row ranges index all decisions in archive order, including
-    /// decisions whose features or outcomes later prove unavailable.
     pub fn order_flow_split_plan(&self) -> Result<SplitPlan, StudyError> {
         let flow = self.order_flow().ok_or(StudyError::OrderFlow)?;
         let config = self
@@ -348,7 +340,6 @@ impl StudyDeclaration {
         flow.split_plan(config)
     }
 
-    /// Resolve a challenger from this study's frozen grid only.
     pub fn order_flow_variant(
         &self,
         cell: &Cell,

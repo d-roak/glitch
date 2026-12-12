@@ -1,8 +1,5 @@
 #![forbid(unsafe_code)]
 
-//! Offline SQLite intent journal. Venue adapters supply validated evidence.
-//! The journal does not authorize or send orders.
-
 use glitch_num::Dec;
 use rusqlite::{Connection, OptionalExtension, params};
 use std::cmp::Ordering;
@@ -71,8 +68,6 @@ pub struct Intent {
 }
 
 impl Intent {
-    /// Build a journal identity from an order validated by its venue/risk adapter.
-    /// For binary contracts, use the exact outcome token as the instrument.
     pub fn new(
         client_id: &str,
         instrument: &str,
@@ -149,7 +144,6 @@ pub enum Outcome {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum VenueStatus {
     Open,
-    /// The venue adapter has verified terminal fill status under its own rules.
     Filled,
     Canceled,
     Rejected,
@@ -206,7 +200,6 @@ impl State {
     }
 }
 
-/// Validated venue evidence for a client-ID lookup.
 pub struct Observation {
     binding: Binding,
     intent: Intent,
@@ -257,17 +250,12 @@ pub enum Error {
     Decimal(#[from] glitch_num::NumError),
 }
 
-// The connection drops before the lock so it cannot outlive exclusive ownership.
 pub struct Journal {
     db: Connection,
     binding: Binding,
     _lock: File,
 }
 
-/// Proof that this exact intent was committed in the bound journal. Keep the
-/// permit alive through submission so the journal stays locked. Future venue
-/// submission APIs should take the permit by value and use its order fields.
-/// Risk and venue readiness checks are the adapter's responsibility.
 #[must_use = "submission must consume the permit returned by the journal"]
 pub struct SendPermit<'journal> {
     binding: &'journal Binding,
@@ -284,9 +272,6 @@ impl SendPermit<'_> {
     }
 }
 
-/// Explicit operator confirmation for the active halt in one journal.
-/// Holds the journal exclusively until the confirmation is used or dropped.
-/// Operator identity and authorization belong to the calling operator interface.
 #[must_use = "a halt stays active until its release is committed"]
 pub struct HaltRelease<'journal> {
     journal: &'journal mut Journal,
@@ -386,7 +371,6 @@ impl Journal {
         })
     }
 
-    /// The account journal owns the pin across process restarts and strategy changes.
     pub fn pin_daily_opening(&mut self, venue: &str, day: i64, equity: Dec) -> Result<(), Error> {
         if self.binding.market() != Market::Hyperliquid
             || !matches!(venue, "" | "xyz")
@@ -412,17 +396,12 @@ impl Journal {
         Ok(())
     }
 
-    /// Commit the intent and its initial event together before issuing a permit.
-    ///
-    /// An adapter cannot construct a permit on its own.
     /// ```compile_fail
     /// use glitch_journal::{Binding, Intent, SendPermit};
     /// fn forge<'a>(binding: &'a Binding, intent: &'a Intent) -> SendPermit<'a> {
     ///     SendPermit { binding, intent }
     /// }
     /// ```
-    ///
-    /// A permit can be consumed only once.
     /// ```compile_fail
     /// use glitch_journal::SendPermit;
     /// fn submit(_permit: SendPermit<'_>) {}
@@ -431,8 +410,6 @@ impl Journal {
     ///     submit(permit);
     /// }
     /// ```
-    ///
-    /// The journal cannot change state while a caller still holds a usable permit.
     /// ```compile_fail
     /// use glitch_journal::{Error, Intent, Journal, SendPermit};
     /// fn submit(_permit: SendPermit<'_>) {}
@@ -524,10 +501,6 @@ impl Journal {
         self.transition(id, State::Reconciled(observation.status))
     }
 
-    /// Reconcile every outstanding client ID, then obtain a fresh venue snapshot.
-    /// The caller supplies the expected state and the venue adapter checks snapshot
-    /// freshness before returning its binding and normalized state. Missing lookup
-    /// evidence leaves the intent unresolved and prevents snapshot acquisition.
     pub fn recover<T: Eq>(
         &mut self,
         mut lookup: impl FnMut(&Binding, &str) -> Option<Observation>,
@@ -553,7 +526,6 @@ impl Journal {
         self.halt_event(true, reason)
     }
 
-    /// Require the operator to identify the active halt and supply an audit reason.
     pub fn confirm_halt_release(
         &mut self,
         reviewed_halt: &str,

@@ -1,5 +1,3 @@
-"""Offline console entry point for research tools."""
-
 import argparse
 import json
 import sys

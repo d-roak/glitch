@@ -1,4 +1,3 @@
-//! Hyperliquid execution boundary.
 #![forbid(unsafe_code)]
 
 mod order_response;

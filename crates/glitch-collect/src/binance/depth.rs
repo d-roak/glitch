@@ -1,5 +1,3 @@
-//! Transport-independent reconstruction of Binance public diff-depth streams.
-
 use std::{cmp::Ordering, collections::BTreeMap};
 
 use glitch_num::Dec;
@@ -96,8 +94,6 @@ pub struct Book {
     pub asks: Vec<(Dec, Dec)>,
 }
 
-/// One symbol on one socket. Supply the actual receipt time of each buffered diff.
-/// A gap discards the book. Restart with a fresh socket and snapshot after recording it.
 pub struct Depth {
     market: Market,
     symbol: String,
@@ -131,9 +127,6 @@ impl Depth {
         })
     }
 
-    /// Initialize from a REST response fetched with the market's full snapshot limit.
-    /// Pass the first buffered diff to detect a stale snapshot before replaying the buffer.
-    /// The caller must bind the REST response to this instance's market and symbol.
     pub fn snapshot(&mut self, snapshot: &[u8], first_buffered: &[u8]) -> Result<(), Gap> {
         self.state = None;
         let first = self.delta(first_buffered)?;
@@ -162,12 +155,10 @@ impl Depth {
         Ok(())
     }
 
-    /// Whether a snapshot has initialized the book since construction or the last gap.
     pub fn ready(&self) -> bool {
         self.state.is_some()
     }
 
-    /// Consume an unwrapped diff payload. Old buffered events produce no observation.
     pub fn apply(&mut self, payload: &[u8], received_ms: u64) -> Result<Option<Book>, Gap> {
         let mut state = self.state.take().ok_or(Gap::Sequence)?;
         let delta = self.delta(payload)?;

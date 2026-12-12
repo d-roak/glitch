@@ -1,5 +1,3 @@
-"""Generate the operator CLI reference from the built binary's help."""
-
 import argparse
 import difflib
 import re
@@ -7,7 +5,6 @@ import subprocess
 import sys
 from pathlib import Path
 
-REFERENCE = Path(__file__).resolve().parents[1] / "docs/guide/reference/operator-cli.md"
 HEADER = """---
 title: Operator CLI
 description: Look up the Rust operator commands and their arguments.
@@ -41,27 +38,30 @@ def help_sections(binary: Path, command: tuple[str, ...] = ()) -> list[str]:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description="Generate the operator CLI reference from the built binary's help.")
     parser.add_argument("binary", type=Path)
+    parser.add_argument("page", type=Path, help="guide/reference/operator-cli.md in a glitch-docs checkout.")
     parser.add_argument("--check", action="store_true", help="Fail if the checked-in page differs.")
     args = parser.parse_args()
+    if not args.page.parent.is_dir():
+        parser.error(f"{args.page.parent} does not exist; pass the page path inside a glitch-docs checkout")
     content = HEADER + "\n".join(help_sections(args.binary.resolve()))
     content += "\nList the available rules as JSON.\n\n```sh\nglitch strategies\n```\n"
     if not args.check:
-        REFERENCE.write_text(content, encoding="utf-8")
+        args.page.write_text(content, encoding="utf-8")
         return 0
-    existing = REFERENCE.read_text(encoding="utf-8") if REFERENCE.exists() else ""
+    existing = args.page.read_text(encoding="utf-8") if args.page.exists() else ""
     if existing == content:
         return 0
     sys.stderr.writelines(
         difflib.unified_diff(
             existing.splitlines(keepends=True),
             content.splitlines(keepends=True),
-            fromfile=REFERENCE.name,
+            fromfile=args.page.name,
             tofile="generated",
         )
     )
-    print("Run 'just reference-cli' to regenerate the operator CLI page.", file=sys.stderr)
+    print("Run 'just reference-cli <page>' to regenerate the operator CLI page.", file=sys.stderr)
     return 1
 
 

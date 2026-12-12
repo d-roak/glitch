@@ -1,5 +1,3 @@
-//! Journal-first orchestration for a simulated native BTC testnet exit.
-
 use std::fmt;
 
 use glitch_journal::{Binding, Intent, Journal, Market, Observation, Outcome, SendPermit};
@@ -46,9 +44,6 @@ impl fmt::Display for ReduceIocError {
 
 impl std::error::Error for ReduceIocError {}
 
-/// Exercise one IOC exit against an injected mock. The mock returns the exchange
-/// body, or None for a timeout or transport failure. Supply a validated account
-/// snapshot and current clock sample. No credentials or network client are used.
 pub fn submit_reduce_ioc(
     journal: &mut Journal,
     snapshot: &AccountSnapshot,
@@ -73,8 +68,6 @@ pub fn submit_reduce_ioc(
 
     let price = *order.limit.as_dec();
     let quantity = *order.quantity.as_dec();
-    // Fixed BTC metadata for this mock path: 5 size decimals and at most
-    // 1 price decimal. Fractional prices also have at most 5 significant digits.
     let significant_exponent =
         i32::try_from(price.digit_bounds().1 - 4).map_err(|_| ReduceIocError::Preflight)?;
     let exponent = if Ticks::from_dec_exact(&order.limit, 0).is_ok() {
@@ -130,8 +123,6 @@ fn dispatch(
     }))
 }
 
-/// Look up the exact account and client ID of an unresolved attempt. The mock
-/// must supply validated evidence. The journal checks its binding and identity.
 pub fn reconcile_reduce_ioc(
     journal: &mut Journal,
     client_id: &str,

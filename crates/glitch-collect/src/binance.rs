@@ -1,5 +1,3 @@
-//! Public Binance Spot and USD-M archive collection for offline research.
-
 use std::{
     fs::{self, File, OpenOptions},
     io::{BufRead, BufReader, Read, Write},
@@ -124,7 +122,6 @@ impl Feed {
         Self::declare(None, symbol, interval)
     }
 
-    /// Funding archives have no candle interval. Pass an empty interval for them.
     pub fn usd_m(dataset: UsdM, symbol: &str, interval: &str) -> Result<Self, Failure> {
         if !USD_M_SYMBOLS.contains(&symbol) {
             return Err(Failure::Declaration);
@@ -166,7 +163,6 @@ impl Feed {
     }
 }
 
-/// A complete UTC calendar month (YYYY-MM) or day (YYYY-MM-DD).
 pub struct Unit {
     period: String,
     feed: Feed,
@@ -286,7 +282,6 @@ impl Unit {
         )
     }
 
-    /// The current month becomes complete once its last UTC day closes.
     pub fn is_complete(&self, now_ms: u64) -> bool {
         self.end_ms <= now_ms
     }
@@ -312,7 +307,6 @@ impl Unit {
         })
     }
 
-    /// Return the original successful candle retrieval timings, including on cache hits.
     pub fn candle_windows(&self, directory: &Path) -> Result<Vec<CandleWindow>, Failure> {
         if self.feed.usd_m == Some(UsdM::FundingRate) {
             return Err(Failure::Declaration);
@@ -320,7 +314,6 @@ impl Unit {
         self.collected_windows(directory)
     }
 
-    /// Verified fetch windows for either candle or funding archive units.
     pub fn collected_windows(&self, directory: &Path) -> Result<Vec<CandleWindow>, Failure> {
         if self.feed.usd_m == Some(UsdM::FundingRate) {
             self.load_funding(directory)?;
@@ -336,7 +329,6 @@ impl Unit {
                 .cloned()
                 .ok_or(Failure::Declaration)?,
         )?;
-        // A ZIP's first source is its data download. Its checksum has separate timing.
         let from_rest = match metadata.get("source_kind").and_then(Value::as_str) {
             Some("archive") => false,
             Some("rest") => true,
@@ -540,7 +532,6 @@ fn read_rows<T>(
     let mut first = true;
     loop {
         line.clear();
-        // Limit even a single malformed line in a compressed response.
         let read = reader
             .by_ref()
             .take(513)
@@ -602,8 +593,6 @@ fn parse_zip<T>(
     let path = Scratch(path);
     file.write_all(zip)?;
     drop(file);
-    // Select a literal member name derived from declarations and extract to a
-    // pipe. The child never writes an archive member to disk.
     let mut child = Command::new("unzip")
         .env_remove("UNZIP")
         .env_remove("UNZIPOPT")
@@ -830,7 +819,6 @@ fn rest_rows(
     Ok(candles)
 }
 
-/// Owns the Binance pacing state and latches terminal HTTP responses.
 pub struct Collector(PublicClient);
 
 impl Collector {
@@ -838,7 +826,6 @@ impl Collector {
         Ok(Self(PublicClient::binance()?))
     }
 
-    /// Collect one declared bucket after its scheduled close offset.
     pub fn poll(
         &mut self,
         feed: Feed,

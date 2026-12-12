@@ -1,10 +1,3 @@
-//! Markets pairs served from the live WebSocket recording archive.
-//!
-//! Every `real = true` instrument in the live-sources file becomes one order-book
-//! venue of a pair grouped by base asset. Responses reuse the Markets wire formats,
-//! read the archive through short read-only transactions while `serve` keeps
-//! appending to it.
-
 use std::{
     collections::{BTreeMap, BTreeSet, btree_map::Entry},
     path::{Path, PathBuf},
@@ -28,9 +21,7 @@ use crate::{
     },
 };
 
-/// Trades per response: the newest prints, like the live poller's latest page.
 const TRADE_ROWS: i64 = 50;
-/// Appended to the catalog comparison note whenever recorded pairs are listed.
 pub(crate) const COMPARISON: &str = "Recorded pairs group USD, USDC and USDT quotes by base asset without currency conversion; spot and perpetual are distinct instruments; quotes use book prices before fees";
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -55,7 +46,6 @@ impl Instrument {
     }
 }
 
-/// One configured instrument, before venue IDs are assigned within its pair.
 #[derive(Clone)]
 struct Listing {
     pair: String,
@@ -66,7 +56,6 @@ struct Listing {
     symbol: String,
     instrument: Instrument,
     quote: &'static str,
-    /// Only Hyperliquid's `activeAssetCtx` stream records mark and funding.
     context: bool,
 }
 
@@ -76,9 +65,6 @@ fn usd_quote(symbol: &str) -> Option<(&str, &'static str)> {
         .find_map(|quote| symbol.strip_suffix(quote).map(|base| (base, quote)))
 }
 
-/// Maps a configured instrument to its pair. The live-sources loader already
-/// limits instruments to the checked-in allowlist; anything this table does not
-/// know is a startup error, never a guess.
 fn describe(source: &str, symbol: &str) -> Result<Listing> {
     let unknown = || format!("no Markets pair mapping for recorded {source} {symbol}");
     let (base, class, display, instrument, quote) = match source {
@@ -94,7 +80,6 @@ fn describe(source: &str, symbol: &str) -> Result<Listing> {
         },
         "binance" => {
             let (base, quote) = usd_quote(symbol).ok_or_else(unknown)?;
-            // The stream adapter routes these symbols to USD-M futures.
             let instrument = if USD_M_SYMBOLS.contains(&symbol) {
                 Instrument::Perpetual
             } else {
@@ -150,8 +135,6 @@ impl Venue {
             "id": self.id, "name": self.name, "kind": "clob", "symbol": self.listing.symbol,
             "instrument": self.listing.instrument.label(),
             "native_quote_currency": self.listing.quote,
-            // Recorded venues serve book, trades and quotes even when archives are attached,
-            // so the dashboard must not treat an attached archive as "archive only".
             "live": true,
         })
     }
@@ -161,11 +144,9 @@ struct Pair {
     base: String,
     class: &'static str,
     venues: Vec<Venue>,
-    /// Index of the venue whose midpoint anchors quotes and depth.
     reference: usize,
 }
 
-/// The web client and router accept these IDs as one URL segment.
 fn valid_segment(id: &str) -> bool {
     id.len() <= 128
         && id
@@ -187,8 +168,6 @@ impl Pair {
         for listing in &listings {
             let siblings = || listings.iter().filter(|item| item.source == listing.source);
             let count = siblings().count();
-            // One instrument keeps the bare venue name. Several get the field that
-            // tells them apart: native quote first, then spot versus perpetual.
             let (venue_id, name) = if count == 1 {
                 (listing.source.clone(), listing.display.to_owned())
             } else if distinct(siblings().map(|item| item.quote), count) {
@@ -229,8 +208,6 @@ impl Pair {
                 listing: listing.clone(),
             });
         }
-        // Prefer a USD spot book, then any USD book, so USDC and USDT books are
-        // measured against a USD midpoint rather than against each other.
         let usd = |item: &&Venue| item.listing.quote == "USD";
         let reference = venues
             .iter()
@@ -254,7 +231,6 @@ impl Pair {
     }
 }
 
-/// Recorded instruments grouped into Markets pairs, served from the archive.
 pub(crate) struct RecordedMarkets {
     root: PathBuf,
     retention_ms: i64,
@@ -262,7 +238,6 @@ pub(crate) struct RecordedMarkets {
 }
 
 impl RecordedMarkets {
-    /// Returns `None` when no venue streams in real mode.
     pub(crate) fn new(root: &Path, sources: &Sources) -> Result<Option<Self>> {
         let mut grouped = BTreeMap::<String, Vec<Listing>>::new();
         for (source, config) in sources.venues.iter().filter(|(_, config)| config.real) {
@@ -300,7 +275,6 @@ impl RecordedMarkets {
             .collect()
     }
 
-    /// Returns `None` for a pair this archive does not serve, so other sources can answer.
     pub(crate) fn route(&self, path: &str, query: &str, now: i64) -> Result<Option<Response>> {
         let Some((id, rest)) = path
             .strip_prefix("/api/markets/")
@@ -360,8 +334,6 @@ impl RecordedMarkets {
         Ok(Some((200, value)))
     }
 
-    /// One read transaction per response. The recorder appends concurrently, so
-    /// the archive opens read-only and the transaction ends with the response.
     fn read(&self, now: i64, view: impl FnOnce(&Archive<'_>) -> Result<Value>) -> Result<Value> {
         let path = self.root.join(ARCHIVE);
         let connection = match path.symlink_metadata() {
@@ -370,7 +342,6 @@ impl RecordedMarkets {
                 OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW,
             )?,
             Err(failure) if failure.kind() == std::io::ErrorKind::NotFound => {
-                // Before the first append there is no file: read an empty archive.
                 let empty = Connection::open_in_memory()?;
                 empty.execute_batch(SCHEMA)?;
                 empty
@@ -407,7 +378,6 @@ impl<'a> Archive<'a> {
         json!({"kind": "excluded", "label": "Book prices before fees: no fee is configured for recorded venues"})
     }
 
-    /// The reference venue's latest book midpoint, or `None` when it has no book.
     fn reference(&self, pair: &Pair) -> Result<(Option<Dec>, Value)> {
         let venue = pair
             .venues
@@ -440,8 +410,6 @@ impl<'a> Archive<'a> {
         let mut ranking = Vec::new();
         for venue in &pair.venues {
             let stream = self.stream(venue);
-            // A book older than the stale threshold before the first sample could
-            // only report stale, so the lookback stops there and reports missing.
             let lookback = first.saturating_sub(STALE_AFTER).max(self.floor);
             let books = stream.receipts("book", lookback)?;
             let gaps = stream.receipts("gap", lookback)?;
@@ -461,7 +429,6 @@ impl<'a> Archive<'a> {
                     Entry::Occupied(slot) => slot.into_mut(),
                     Entry::Vacant(slot) => slot.insert(book(&stream.record(book_id)?)?),
                 };
-                // A gap after the book means the venue's book was no longer being followed.
                 status = if gaps
                     .iter()
                     .any(|(gap, received)| *gap > book_id && *received <= as_of)
@@ -538,7 +505,6 @@ struct LatestBook {
     received_ms: i64,
 }
 
-/// One trade print. Some venues do not report the aggressor side.
 struct Print {
     id: i64,
     time: i64,
@@ -585,7 +551,6 @@ fn book(record: &Record) -> Result<Book> {
     Book::new(time, basis, levels(bids)?, levels(asks)?)
 }
 
-/// Receipt span of a stream and the intervals a gap may have lost.
 struct Coverage {
     first: i64,
     last: i64,
@@ -593,7 +558,6 @@ struct Coverage {
 }
 
 impl Coverage {
-    /// True when the stream was recording from `start` through `end` without a gap.
     fn complete(&self, start: i64, end: i64) -> bool {
         self.first <= start
             && self.last >= end
@@ -636,7 +600,6 @@ impl Stream<'_> {
             .transpose()
     }
 
-    /// IDs and receipt times of one kind since `from`, oldest first.
     fn receipts(&self, kind: &str, from: i64) -> Result<Vec<(i64, i64)>> {
         let mut statement = self.tx.prepare(
             "SELECT id, received_ms FROM recording WHERE venue=?1 AND instrument=?2 AND kind=?3
@@ -665,7 +628,6 @@ impl Stream<'_> {
         Ok(prints)
     }
 
-    /// The newest record of any kind is a gap: the stream is reconnecting or stopped.
     fn interrupted(&self) -> Result<bool> {
         let kind: Option<String> = self
             .tx
@@ -698,8 +660,6 @@ impl Stream<'_> {
             params![self.source, self.symbol, id, as_of],
             |row| row.get(0),
         )?;
-        // After a gap the recorder resubscribes for a fresh snapshot, so the
-        // earlier book no longer reflects the venue.
         let status = if broken {
             "stale"
         } else {
@@ -728,8 +688,6 @@ impl Stream<'_> {
         let Some(newest) = prints.last() else {
             return Ok(json!({"status": "missing", "coverage": "recorded_stream", "trades": []}));
         };
-        // The dashboard contract requires a side. Prints without one are counted,
-        // not assigned a side.
         let rows = prints
             .iter()
             .filter_map(|print| {
@@ -784,8 +742,6 @@ impl Stream<'_> {
                     )
                     .optional()?)
             };
-            // Anything after the last record before a gap, up to the first record
-            // after it, may be lost.
             outages.push((
                 neighbor("<", "DESC")?.unwrap_or(i64::MIN),
                 neighbor(">", "ASC")?.unwrap_or(i64::MAX),
@@ -824,8 +780,6 @@ impl Stream<'_> {
         let mut latest = None;
         let mut bucket = start;
         while bucket < end {
-            // A candle is only drawn for a bucket the stream recorded end to end:
-            // a partial bucket would show a wrong open, high, low or volume.
             let complete = coverage
                 .as_ref()
                 .is_some_and(|coverage| coverage.complete(bucket, bucket + interval));
@@ -872,7 +826,6 @@ impl Stream<'_> {
                 .transpose()?;
             (
                 stat(recording_price(mark)?, venue.listing.quote),
-                // Hyperliquid funding is an hourly rate.
                 funding.map_or_else(|| missing.clone(), |rate| stat(rate, "fraction_per_hour")),
             )
         } else {
@@ -885,7 +838,6 @@ impl Stream<'_> {
         }))
     }
 
-    /// Base volume over the last 24 hours, only when the stream covered all of it.
     fn volume(&self, base: &str) -> Result<Value> {
         let start = self.now - RETENTION;
         if !self

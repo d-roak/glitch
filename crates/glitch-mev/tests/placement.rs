@@ -103,7 +103,6 @@ fn rejects_coincidence_and_independent_bid_inversion() -> Result<(), Error> {
     let later_public = Transaction { nonce: 1, ..public };
     let catalog = catalog(AUCTION);
     for txs in [
-        // A later high tip from a sender already seen after the run is insufficient.
         [
             first,
             second,
@@ -114,7 +113,6 @@ fn rejects_coincidence_and_independent_bid_inversion() -> Result<(), Error> {
                 ..later_public
             },
         ],
-        // A strong tip witness cannot excuse an avoidable bid inversion.
         [second, first, tx(3, 20, None), tx(4, 7, None)],
     ] {
         let input = block(100, &txs);

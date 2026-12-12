@@ -1,5 +1,4 @@
-//! Exploratory clock sensitivity of a verified Hyperliquid BBO window.
-#![allow(clippy::disallowed_types, clippy::float_arithmetic)] // Dimensionless HY statistics.
+#![allow(clippy::disallowed_types, clippy::float_arithmetic)]
 
 use std::cmp::Ordering;
 
@@ -14,7 +13,6 @@ pub mod returns;
 #[serde(deny_unknown_fields)]
 pub struct Declaration {
     pub grid: LagGrid,
-    /// Power of ten used as a common price quantum for both series.
     pub quantum_exponent: i32,
 }
 
@@ -103,8 +101,6 @@ impl Declaration {
     }
 }
 
-// The first retained midpoint is the exact decimal origin. Keep centered
-// integer counts within ±2^52 so even a difference of two counts is exact.
 fn levels(
     quotes: &[Quote],
     clock: Clock,
@@ -214,10 +210,6 @@ fn evaluate_clocks(
     })
 }
 
-/// Evaluate the declared grid twice on the same verified paired archive replay.
-/// Retain the last archived book at each tied timestamp independently for each clock.
-/// # Errors
-/// Returns an error if the declaration's lag grid or quantum is invalid.
 pub fn evaluate(declaration: &Declaration, replay: &PairReplay) -> Result<Report, StudyError> {
     let quantum = declaration.quantum()?;
     let zero = Dec::parse("0").map_err(StudyError::Quantum)?;
@@ -233,8 +225,6 @@ pub fn evaluate(declaration: &Declaration, replay: &PairReplay) -> Result<Report
     })
 }
 
-/// Freeze equal-duration receipt windows and a common estimator before reading
-/// either block. The archive replay independently checks each window.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ChronologicalDeclaration {
@@ -244,9 +234,6 @@ pub struct ChronologicalDeclaration {
 }
 
 impl ChronologicalDeclaration {
-    /// Build the two inclusive requests for `read_pair`.
-    /// # Errors
-    /// Rejects invalid estimator parameters, windows, and insufficient separation.
     pub fn requests(&self) -> Result<[PairRequest; 2], StudyError> {
         self.estimator.quantum()?;
         let early = self.early;
@@ -255,8 +242,6 @@ impl ChronologicalDeclaration {
             .checked_sub(early.start_ms)
             .filter(|&value| value > 0)
             .ok_or(StudyError::Chronology)?;
-        // A later quote can be timestamped up to max_source_age_ms before
-        // receipt. Strict separation keeps even the source-clock endpoints disjoint.
         let separated = self
             .later_start_ms
             .checked_sub(early.end_ms)
@@ -300,15 +285,9 @@ pub struct ChronologicalReport {
     pub evidence_class: EvidenceClass,
     pub early: Report,
     pub later: Report,
-    /// Same order as the clock reports in both blocks (source, receipt).
     pub stability: [Stability; 2],
 }
 
-/// Compare two replays produced by `read_pair` from the same verified capture.
-/// Each block uses its own increments and keeps every declared lag.
-/// # Errors
-/// Returns an error for an invalid declaration or mismatched replay provenance
-/// or requests.
 pub fn evaluate_chronological(
     declaration: &ChronologicalDeclaration,
     early: &PairReplay,
@@ -342,14 +321,11 @@ pub fn evaluate_chronological(
     })
 }
 
-/// Freeze the receipt window, lag grid and timestamp shifts together.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ShiftDeclaration {
     pub estimator: Declaration,
     pub request: PairRequest,
-    /// Added to follower times. Strictly increasing, with magnitude greater
-    /// than the difference between the largest and smallest evaluated lag.
     pub follower_shifts_ms: Vec<i64>,
 }
 
@@ -369,10 +345,6 @@ pub struct ShiftReport {
     pub placebos: Vec<ShiftTrial>,
 }
 
-/// Translate the follower's timestamps without changing its increments.
-/// Reuse the observed lag grid and report all rows for both clocks.
-/// # Errors
-/// Rejects invalid estimator or shift grids and mismatched replay requests.
 pub fn evaluate_shifts(
     declaration: &ShiftDeclaration,
     replay: &PairReplay,

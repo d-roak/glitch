@@ -1,8 +1,3 @@
-//! Desired quote prices for an offline binary-market study.
-//!
-//! Build prices against the current UP book and tick. Sizing, order lifetime,
-//! inventory routing and fill simulation are separate concerns.
-
 use super::{
     Book, Decimal, Error, Market, QuoteTime, Result, Side, aligned, context, one, validate_book,
     validate_decimal,
@@ -11,14 +6,10 @@ use dec::Context;
 
 #[derive(Debug, Clone, Copy)]
 pub struct QuoteModel {
-    /// Point-in-time UP probability from the caller's model.
     pub fair_up: Decimal,
-    /// Signed UP minus DOWN shares.
     pub net_up: Decimal,
     pub gamma: Decimal,
-    /// Probability-price variance per minute, in the current expiry bucket.
     pub variance_per_minute: Decimal,
-    /// Trade intensity decay per unit of probability price, in the current expiry bucket.
     pub k: Decimal,
 }
 
@@ -28,7 +19,6 @@ pub struct QuotePrices {
     pub intended_width: Decimal,
     pub bid: Option<Decimal>,
     pub ask: Option<Decimal>,
-    /// Defined when both sides have a feasible price.
     pub realized_width: Option<Decimal>,
 }
 
@@ -43,10 +33,6 @@ fn snap_down(value: Decimal, tick: Decimal, arithmetic: &mut Context<Decimal>) -
     ticks
 }
 
-/// Compute Avellaneda–Stoikov-style prices using a bounded probability-price
-/// reservation and the exact milliseconds remaining, converted to minutes.
-/// The caller supplies estimates and recreates the market and book on tick changes.
-/// An absent price means the corresponding side has no feasible passive quote.
 pub fn up_quotes(
     market: &Market,
     book: &Book,
@@ -94,7 +80,6 @@ pub fn up_quotes(
     let mut arrival_term = model.gamma;
     arithmetic.div(&mut arrival_term, &model.k);
     arithmetic.add(&mut arrival_term, &one());
-    // The decimal transcendental backend requires bounded context exponents.
     let mut logarithm = context(60);
     logarithm
         .set_max_exponent(999_999)
@@ -118,8 +103,6 @@ pub fn up_quotes(
     let mut raw_ask = reservation;
     arithmetic.add(&mut raw_ask, &half_width);
 
-    // Book prices are on the current grid. One tick of separation is enough
-    // to keep a shifted price passive on this snapshot.
     let mut bid_limit = best_ask;
     arithmetic.sub(&mut bid_limit, &tick);
     arithmetic.min(&mut raw_bid, &bid_limit);

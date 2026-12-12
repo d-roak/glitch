@@ -1,5 +1,3 @@
-//! Cached Hyperliquid spot metadata validation for matched carry.
-
 use std::collections::{HashMap, HashSet};
 
 use glitch_num::Dec;
@@ -11,7 +9,6 @@ const MAX_BYTES: usize = 16 * 1024 * 1024;
 const USDC_INDEX: u64 = 0;
 const HYPE_INDEX: u64 = 150;
 
-// IDs frozen from the source cited by the legacy Unit carry study.
 const UNIT_TOKENS: &str = include_str!("unit_tokens.json");
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize)]
@@ -38,7 +35,6 @@ impl SpotMarket {
     pub fn size_decimals(&self) -> u8 {
         self.size_decimals
     }
-    /// Use the coarser of spot and active USDC-margined perp lot precision.
     pub fn common_precision(&self, raw: &[u8]) -> Result<u8, MetadataError> {
         let metadata: PerpMetadata = decode(raw)?;
         if metadata.collateral_token != USDC_INDEX {
@@ -63,7 +59,6 @@ impl SpotMarket {
         precision.ok_or(MetadataError::Perpetual)
     }
 
-    /// Decode cached exchange candles for this exact spot symbol and UTC window.
     pub fn decode_candles(
         &self,
         raw: &[u8],
@@ -255,8 +250,6 @@ fn unique_token<'a>(tokens: &'a [Token], name: &str) -> Result<&'a Token, Metada
     Ok(token)
 }
 
-/// Validate the complete cached map and resolve the native or Unit spot pair
-/// against canonical USDC token 0. Unit tickers alone cannot establish identity.
 pub fn resolve_spot_market(raw: &[u8], asset: Asset) -> Result<SpotMarket, MetadataError> {
     let metadata: Metadata = decode(raw)?;
     let mut tokens = HashMap::new();

@@ -23,7 +23,6 @@ fn intervals(times: &[(u64, u64)]) -> Vec<Interval> {
 
 #[test]
 fn purge_matches_closed_intersection_and_embargo_excludes_exact_starts() {
-    // Includes touching, nested, and disjoint intervals and uneven time gaps.
     let labels = intervals(&[
         (0, 10),
         (4, 6),

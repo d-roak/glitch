@@ -1,5 +1,3 @@
-"""Fixed hourly research techniques. The host supplies validated history."""
-
 from types import MappingProxyType
 
 from ._inputs import Batch as Batch

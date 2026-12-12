@@ -1,5 +1,3 @@
-//! Offline validation of finalized Solana token-safety observations.
-
 use base64::Engine;
 use serde::Deserialize;
 use std::collections::BTreeSet;
@@ -11,8 +9,6 @@ const RANK_LIMIT: usize = 20;
 mod cpmm;
 pub use cpmm::{CpmmLpSupply, cpmm_lp_supply};
 
-/// Exact share of total mint supply. The selected pool vault is excluded from
-/// the ranked numerator. Accounts controlled by the same owner are distinct.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Concentration {
     pub amount: u64,
@@ -85,7 +81,6 @@ struct Account {
     space: Option<usize>,
 }
 
-// UI fields are parsed for shape. All feature arithmetic uses raw units.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Supply {
@@ -126,7 +121,6 @@ fn response<T: serde::de::DeserializeOwned>(bytes: &[u8], id: u64) -> Result<(u6
     Ok((envelope.result.context.slot, envelope.result.value))
 }
 
-/// Validate a canonical base58 public key encoding of 32 bytes.
 pub fn is_pubkey(address: &str) -> bool {
     pubkey_bytes(address).is_some()
 }
@@ -195,8 +189,6 @@ fn authority(tag: &[u8]) -> Option<bool> {
 }
 
 fn mint_extensions(tail: &[u8]) -> Option<(bool, bool)> {
-    // Extended mints pad to the 165-byte token-account length, followed by
-    // account type 1 (mint), then u16 little-endian type/length/value records.
     let (padding, rest) = tail.split_first_chunk::<83>()?;
     let (account_type, mut extensions) = rest.split_first()?;
     if *account_type != 1 || extensions.is_empty() || padding.iter().any(|&byte| byte != 0) {
@@ -211,7 +203,6 @@ fn mint_extensions(tail: &[u8]) -> Option<(bool, bool)> {
         let (payload, remaining) = rest.split_at_checked(size)?;
         match u16::from_le_bytes([type_low, type_high]) {
             1 if !fee && size == 108 => {
-                // Older and newer basis points are the last u16 of each fee record.
                 for field in [payload.get(88..90)?, payload.get(106..108)?] {
                     if u16::from_le_bytes(field.try_into().ok()?) > 10_000 {
                         return None;
@@ -238,11 +229,6 @@ fn raw_amount(amount: &str, ui_amount: &serde_json::Value) -> Result<u64, Error>
         .map_err(|_| Error::Invalid("raw token amount"))
 }
 
-/// Replay the responses recorded for one mint, in recorder request-ID order
-/// (account info, supply, largest accounts). The caller must bind the archived
-/// requests to that mint and supply the independently verified pool vault.
-/// The slot span is an explicit study parameter. The caller must also compare
-/// the newest slot and capture times against its decision-time freshness rule.
 pub fn token_safety(
     pool_vault: &str,
     account_response: &[u8],

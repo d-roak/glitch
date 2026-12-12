@@ -1,5 +1,3 @@
-//! Deterministic research splits over closed label-information intervals.
-
 use serde::{Deserialize, Serialize};
 use std::ops::Range;
 
@@ -58,7 +56,6 @@ pub struct Block {
 
 #[derive(Debug, Eq, PartialEq, Serialize)]
 pub struct Split {
-    /// May be empty. Evaluators should record such splits as untestable.
     pub train: Vec<usize>,
     pub test: Vec<Block>,
 }
@@ -67,14 +64,10 @@ pub struct Split {
 pub struct Plan {
     pub walk_forward: Vec<Split>,
     pub cpcv: Vec<Split>,
-    /// Each path lists one CPCV split index per chronological test group.
-    /// Paths share source data and are statistically dependent.
     pub paths: Vec<Vec<usize>>,
 }
 
-/// Produce expanding walk-forward and lexicographic CPCV splits on the same groups.
-/// Labels must be sorted by start time. Input order breaks ties.
-#[allow(clippy::indexing_slicing)] // Group and row offsets are constructed from validated lengths.
+#[allow(clippy::indexing_slicing)]
 pub fn plan(config: Config, labels: &[Interval]) -> Result<Plan, Error> {
     config.validate()?;
     let Config {
@@ -126,9 +119,6 @@ pub fn plan(config: Config, labels: &[Interval]) -> Result<Plan, Error> {
                     merged.push(label);
                 }
             }
-            // The embargo begins at the maximum end in the block. That
-            // endpoint belongs to the final merged interval, so extending it
-            // preserves both the union and the ordering of interval starts.
             let last = merged.last_mut().ok_or(Error::TooFewLabels)?;
             last.end_ms = last
                 .end_ms
@@ -166,7 +156,6 @@ pub fn plan(config: Config, labels: &[Interval]) -> Result<Plan, Error> {
             *group = first + offset;
         }
     }
-    // Every group occurs in C(N-1, k-1) splits. Use its nth occurrence in path n.
     let paths = (0..split_count * test_groups / groups)
         .map(|path| splits_by_group.iter().map(|splits| splits[path]).collect())
         .collect();
@@ -189,15 +178,13 @@ fn combinations_count(groups: usize, test_groups: usize, budget: usize) -> Resul
     usize::try_from(count).map_err(|_| Error::PlanTooLarge)
 }
 
-#[allow(clippy::indexing_slicing)] // All block ranges and IDs come from plan.
+#[allow(clippy::indexing_slicing)]
 fn split(
     labels: &[Interval],
     test: Vec<Block>,
     exclusions: &[Vec<Interval>],
     limit: usize,
 ) -> Split {
-    // Test blocks are in group order, so interval starts stay sorted across
-    // blocks even when a block's embargo overlaps the next block.
     let mut excluded = test
         .iter()
         .flat_map(|block| &exclusions[block.group])
@@ -206,8 +193,6 @@ fn split(
         .iter()
         .enumerate()
         .filter_map(|(row, label)| {
-            // A past interval cannot intersect any later label. The first
-            // remaining interval is also the earliest-starting candidate.
             while excluded
                 .next_if(|interval| interval.end_ms < label.start_ms)
                 .is_some()

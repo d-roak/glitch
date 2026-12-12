@@ -8,7 +8,7 @@ use tempfile::NamedTempFile;
 
 use crate::{Error, sha256};
 
-const APPLICATION_ID: i32 = 0x474C4142; // GLAB
+const APPLICATION_ID: i32 = 0x474C4142;
 const SCHEMA_VERSION: i32 = 1;
 
 #[derive(Debug, Clone, Copy)]
@@ -62,7 +62,6 @@ pub struct Registry {
 }
 
 impl Registry {
-    /// Open the lab runner's write connection and initialize an empty database.
     pub fn open_rw(path: &Path) -> Result<Self, Error> {
         let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE;
         let mut db = Connection::open_with_flags(path, flags)?;
@@ -82,11 +81,9 @@ impl Registry {
         Ok(Self { db, writable: true })
     }
 
-    /// Run a study session under a nonblocking advisory lock on a sidecar
-    /// file. SQLite's transaction locks still protect individual operations.
-    /// The lock must not sit on the database inode: on macOS `flock` and
-    /// SQLite's `fcntl` locks share one lock table, so SQLite would report
-    /// "database is locked" to the lock holder's own writes.
+    // The lock must not sit on the database inode: on macOS `flock` and
+    // SQLite's `fcntl` locks share one lock table, so SQLite would report
+    // "database is locked" to the lock holder's own writes.
     pub fn with_writer_lock<T, E: From<Error>>(
         &self,
         action: impl FnOnce() -> Result<T, E>,
@@ -115,8 +112,6 @@ impl Registry {
         result
     }
 
-    /// Publish a verified, point-in-time SQLite backup to a new file.
-    /// The source uses SQLite locking even when it happens to be settled.
     pub fn export_snapshot(source: &Path, destination: &Path) -> Result<(), Error> {
         let source = fs::canonicalize(source)?;
         let name = destination.file_name().ok_or(Error::InvalidPath)?;
@@ -136,8 +131,6 @@ impl Registry {
         let staged = NamedTempFile::new_in(&parent)?;
         let mut copy =
             Connection::open_with_flags(staged.path(), OpenFlags::SQLITE_OPEN_READ_WRITE)?;
-        // One step holds a single SQLite read snapshot and avoids an unbounded
-        // retry loop if the writer is busy.
         if Backup::new(&source, &mut copy)?.step(-1)? != StepResult::Done {
             return Err(Error::SnapshotBusy);
         }
@@ -156,8 +149,6 @@ impl Registry {
         Ok(())
     }
 
-    /// Open a settled snapshot. The caller must keep the file unchanged for
-    /// the reader's lifetime because SQLite disables locking in immutable mode.
     pub fn open_ro(path: &Path) -> Result<Self, Error> {
         let path = fs::canonicalize(path)?;
         for suffix in ["-journal", "-wal", "-shm"] {
@@ -178,8 +169,6 @@ impl Registry {
         })
     }
 
-    /// Append a new record using RFC 8785 JSON. Exact decimals and integers
-    /// outside the interoperable range belong in JSON strings.
     pub fn append(&self, table: Table, created_at_ms: i64, payload: &Value) -> Result<i64, Error> {
         if !self.writable {
             return Err(Error::ReadOnly);
@@ -187,7 +176,6 @@ impl Registry {
         append(&self.db, table, created_at_ms, payload)
     }
 
-    /// Append only if the table still ends at the supplied checkpoint.
     pub fn append_after(
         &self,
         table: Table,
@@ -210,8 +198,6 @@ impl Registry {
         Ok(id)
     }
 
-    /// Return the first record for an application-defined identity, or insert it.
-    /// The immediate transaction serializes identity checks across writers.
     pub fn get_or_append(
         &mut self,
         table: Table,
@@ -246,9 +232,6 @@ impl Registry {
         Ok(record)
     }
 
-    /// Inspect and append under one SQLite write lock. Returning an error from
-    /// the callback rolls back the operation. Record domain rejections as
-    /// payloads if they must survive the transaction.
     pub fn append_checked(
         &mut self,
         table: Table,
@@ -267,7 +250,6 @@ impl Registry {
         Ok(payload)
     }
 
-    /// Persist a registry identifier without altering any existing evidence rows.
     pub fn identity(&mut self, at_ms: i64) -> Result<String, Error> {
         let nonce: String = self
             .db
@@ -287,7 +269,6 @@ impl Registry {
             .ok_or(Error::InvalidIdentity)
     }
 
-    /// Prepare a batch against one write-locked snapshot and return its ledger checkpoint.
     pub fn append_trial_runs<T>(
         &mut self,
         created_at_ms: i64,
@@ -327,7 +308,6 @@ impl Registry {
         get(&self.db, table, id)
     }
 
-    /// Check every stored payload digest in a single read transaction.
     pub fn verify(&self) -> Result<(), Error> {
         let snapshot =
             rusqlite::Transaction::new_unchecked(&self.db, TransactionBehavior::Deferred)?;
@@ -452,8 +432,6 @@ fn table_schema(table: Table) -> [String; 4] {
 }
 
 fn validate_schema(db: &Connection) -> Result<(), Error> {
-    // Keep the v1 DDL byte-for-byte compatible with SQLite's stored definitions
-    // for existing registries, including their append-only triggers.
     let mut expected: Vec<_> = Table::ALL.into_iter().flat_map(table_schema).collect();
     expected.sort_unstable();
     let mut query = db.prepare("SELECT coalesce(sql, '') FROM main.sqlite_schema ORDER BY sql")?;

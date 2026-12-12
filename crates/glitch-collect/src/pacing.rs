@@ -1,5 +1,3 @@
-// Python's shared pacing schema uses fractional Unix seconds. Keep binary
-// floating point confined to this clock and rate-limit protocol.
 #![allow(clippy::disallowed_types, clippy::float_arithmetic)]
 
 use crate::Error;
@@ -50,7 +48,6 @@ impl RequestBudget {
     }
 }
 
-/// A request spends one attempt from every enclosing budget after admission.
 pub struct BudgetScope<'a> {
     budgets: Vec<&'a mut RequestBudget>,
 }
@@ -177,7 +174,6 @@ impl Pacer {
             .mode(0o600)
             .custom_flags(libc::O_NOFOLLOW)
             .open(&self.path)?;
-        // On Unix File::lock uses flock, interoperating with Python fcntl.flock.
         file.lock()?;
         let mut bytes = Vec::new();
         file.read_to_end(&mut bytes)?;

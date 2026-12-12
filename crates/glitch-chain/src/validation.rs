@@ -129,7 +129,6 @@ fn validate_parameters(rules: &ProfileRules) -> Result<(), String> {
     Ok(())
 }
 
-// Restrict profile URLs to HTTPS and DNS-style authorities without userinfo or ports.
 fn is_https_url(value: &str) -> bool {
     let Some(rest) = value.strip_prefix("https://") else {
         return false;

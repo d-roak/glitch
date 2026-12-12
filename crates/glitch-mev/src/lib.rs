@@ -1,6 +1,3 @@
-//! Offline gas calibration, unsigned transaction pricing and bid research.
-//! Callers supply block-scoped rules and target-chain evidence.
-
 pub mod access_list;
 pub mod bid;
 pub mod placement;
@@ -87,7 +84,6 @@ pub struct ModelKey {
     pub chain_id: u64,
     pub profile_hash: [u8; 32],
     pub venue: [u8; 20],
-    /// Digest covering the code of the path, including any wrappers.
     pub code_hash: [u8; 32],
     pub shape: PathShape,
     pub warmth: Warmth,
@@ -97,9 +93,6 @@ pub struct ModelKey {
 pub struct GasTable(BTreeMap<ModelKey, u64>);
 
 impl GasTable {
-    /// Build a nearest-rank p99.9 entry from a complete, homogeneous capture.
-    /// Each sample is inner-frame gas from a successful simulation or transaction.
-    /// Rebuild with the combined capture when adding samples to an existing key.
     pub fn insert_capture(&mut self, key: ModelKey, inner_frames: &[u64]) -> Result<(), Reject> {
         if inner_frames.len() < QUANTILE_DENOMINATOR || inner_frames.contains(&0) {
             return Err(Reject::InvalidTraceCapture);
@@ -112,7 +105,6 @@ impl GasTable {
     }
 }
 
-/// Compute ceil(inner * (64/63)^depth) with one final rounding.
 pub fn forwarded_gas(inner: u64, depth: u16) -> Result<u64, Reject> {
     if depth > MAX_CALL_DEPTH {
         return Err(Reject::InvalidCallDepth);
@@ -258,11 +250,8 @@ pub struct Candidate<'a> {
     pub key: ModelKey,
     pub call_depth: u16,
     pub calldata: &'a [u8],
-    /// One entry per access-list address, containing its encoded key count.
     pub access_list_storage_keys: &'a [u32],
-    /// Profit before transaction fees, in native wei.
     pub simulated_profit: i128,
-    /// Expected charged gas after refunds for used-gas billing.
     pub simulated_billed_gas: u64,
 }
 
@@ -271,15 +260,12 @@ pub struct Candidate<'a> {
 pub struct Quote {
     pub gas_limit: u64,
     pub pricing: Pricing,
-    /// Cost at the projected base fee or explicit legacy price.
     pub estimated_cost: u128,
     pub priority_cost: Option<u128>,
-    /// Native wei per unit of signed gas, truncated toward zero.
     pub profit_per_gas: i128,
     billing: GasBilling,
 }
 
-/// Retain this row for every evaluated candidate, including rejected quotes.
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub struct Evaluation {
@@ -425,10 +411,8 @@ pub enum GasObservation {
 pub struct ShadowGas {
     pub gas_limit: u64,
     pub receipt_gas_used: Option<u64>,
-    /// Whole-transaction trace metering, including intrinsic gas before refunds.
     pub traced_gas: u64,
     pub billed_gas: u64,
-    /// Negative when an uncapped simulation needs more gas than the chosen limit.
     pub traced_headroom: i128,
     pub billed_unused_gas: u64,
     pub cost: u128,

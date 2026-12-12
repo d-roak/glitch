@@ -1,11 +1,9 @@
-//! Validation and point-in-time reads for versioned archived series.
-
 use std::{collections::BTreeSet, iter::Peekable, slice};
 
 use bigdecimal::BigDecimal;
 use serde::{Deserialize, Serialize};
 
-const MAX_UTC_MS: u64 = 253_402_300_799_999; // End of year 9999.
+const MAX_UTC_MS: u64 = 253_402_300_799_999;
 const MIN_BASELINE_RETURNS: u64 = 20;
 const DECIMAL_DIGITS: usize = 24;
 const RETURN_SCALE: i64 = 24;
@@ -41,7 +39,6 @@ pub struct Quarantine {
     pub source_sha256: String,
     pub reason: Reason,
     pub instrument: Option<String>,
-    /// Zero-based row index, when the failure is tied to an observation.
     pub row: Option<usize>,
 }
 
@@ -110,7 +107,6 @@ pub struct SeriesSnapshot<'a> {
 }
 
 impl ValidatedArchive {
-    /// Validate the complete file before making any observations available.
     pub fn from_json(bytes: &[u8]) -> Result<Self, Quarantine> {
         let source_sha256 = glitch_canon::sha256_hex(bytes);
         let quarantine = |reason, instrument, row| Quarantine {
@@ -162,7 +158,6 @@ impl ValidatedArchive {
         &self.source_sha256
     }
 
-    /// The census count includes terminal instruments and those without observations.
     pub fn instrument_count(&self) -> usize {
         self.series.len()
     }
@@ -320,7 +315,6 @@ fn interval_return(
 }
 
 fn relative_return(prior: &BigDecimal, price: &BigDecimal) -> BigDecimal {
-    // A price multiplied by an event factor can have up to 48 fractional digits.
     const INPUT_SCALE: i64 = 2 * DECIMAL_DIGITS as i64;
     let (numerator, _) = (price - prior)
         .with_scale(INPUT_SCALE + RETURN_SCALE)
@@ -345,8 +339,6 @@ impl Baseline {
         if !self.ready() {
             return false;
         }
-        // Compare squared distance with 100 times population variance.
-        // Multiply both sides by count² to avoid rounding a mean or computing a root.
         let count = BigDecimal::from(self.count);
         let distance = change * &count - &self.sum;
         let variance = &count * &self.sum_of_squares - &self.sum * &self.sum;

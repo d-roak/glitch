@@ -1,6 +1,3 @@
-//! Offline daily IBS accounting for pairs selected by the signal technique.
-//! Each leg supplies 24 holding candles and the candle at the exit open.
-
 use std::cmp::Ordering;
 
 use glitch_num::{Dec, NumError, RoundingMode, py_context::PyContext};
@@ -39,8 +36,6 @@ pub struct Leg {
     pub bars: [Bar; 25],
 }
 
-/// A unique long and short selected from a completed UTC day. The caller
-/// retains flat decisions (zero range or tied ranks) in its signal report.
 #[derive(Clone, Debug)]
 pub struct Day {
     pub decision_ms: u64,
@@ -89,8 +84,6 @@ pub struct IbsResult {
     pub days: Vec<DayRecord>,
 }
 
-/// Replay chronologically selected pairs with independent cash sleeves.
-/// Only after both legs exit does their combined cash fund another day.
 pub fn ibs_v1(days: &[Day], scenario: Scenario) -> Result<IbsResult, Error> {
     let ctx = PyContext::default28();
     let zero = Dec::parse("0")?;

@@ -1,5 +1,3 @@
-"""Replay a predeclared same-close diagnostic from a local minute-close file."""
-
 import argparse
 import csv
 import json
@@ -151,7 +149,9 @@ def _snapshot_closes(raw: bytes, asset: Asset, retrieved_at_ms: int) -> list[Min
 
 
 def main(arguments: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser = argparse.ArgumentParser(
+        description="Replay a predeclared same-close diagnostic from a local minute-close file.", allow_abbrev=False
+    )
     parser.add_argument("declaration", type=Path, help="frozen study declaration JSON")
     parser.add_argument("closes", type=Path, help="local completed minute-close CSV or archived candle response")
     parser.add_argument("run", type=Path, help="new run directory under an existing parent")

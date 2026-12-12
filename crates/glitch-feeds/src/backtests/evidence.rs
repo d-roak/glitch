@@ -46,8 +46,6 @@ pub(super) fn initialize(db: &Connection) -> Result<()> {
          ) STRICT;",
     )?;
     if upgrading_interruption_tracking {
-        // Earlier supervisors converted running rows in place, before syncing.
-        // A claimed cancellation with no terminal acknowledgement is ambiguous.
         tx.execute(
             "UPDATE backtests SET evidence_interrupted=1
              WHERE (state='failed' AND error='worker interrupted')
@@ -62,8 +60,6 @@ pub(super) fn initialize(db: &Connection) -> Result<()> {
     Ok(())
 }
 
-/// Keep acknowledgements for the same append-only history, including after relocation.
-/// Reconcile a replacement or restored older registry before starting the API.
 pub(crate) fn reconcile(db: &Connection, registry: &mut Registry) -> Result<String> {
     use rusqlite::OptionalExtension;
     let identity = registry.identity(now_ms()?)?;
@@ -86,8 +82,6 @@ pub(crate) fn reconcile(db: &Connection, registry: &mut Registry) -> Result<Stri
     Ok(identity)
 }
 
-/// The jobs DB is the durable outbox. The registry commits first so a crash
-/// before the local acknowledgement merely repeats an idempotent append.
 pub(crate) fn sync(
     db: &Connection,
     registry: &mut Registry,

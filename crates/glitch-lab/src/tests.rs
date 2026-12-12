@@ -117,19 +117,10 @@ fn rejects_unknown_fields_and_invalid_metadata() {
 }
 
 #[test]
-fn matches_python_hashlib_for_provenance_and_canonical_snapshot() {
-    // Oracle: hashlib.sha256 over the checked-in bytes and over Python
-    // json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode().
-    let provenance = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../docs/experiments/ticks-001-provenance.json");
-    verify_file(
-        &provenance,
-        "6a39fce6248d396b429a9074d8dc9120e9e7f3cfdd05abb0d9f2c7fa3f2590d8",
-    )
-    .unwrap();
-
+fn matches_python_hashlib_for_file_and_canonical_snapshot() {
     let data = tempfile::NamedTempFile::new().unwrap();
     fs::write(data.path(), b"abc").unwrap();
+    verify_file(data.path(), HASH).unwrap();
     let mut catalog = DatasetCatalog::default();
     catalog
         .register(record("btc"), data.path(), data.path())

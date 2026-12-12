@@ -9,7 +9,6 @@ const fn instruction(code: u16, jf: u8, k: u32) -> libc::sock_filter {
 }
 
 fn block_network() -> io::Result<()> {
-    // Load the syscall number, then kill the child on socket creation or connection.
     let kill = instruction(0x06, 0, libc::SECCOMP_RET_KILL_PROCESS);
     let mut instructions = [
         instruction(0x20, 0, 0),
@@ -113,7 +112,6 @@ fn invalid_arguments_exit_two_without_stdout() -> io::Result<()> {
 }
 
 fn replay_record(equity: &str, observed_ms: i64) -> serde_json::Value {
-    // Committed #39 regression vector: the first nine bars end at midnight.
     let closes = std::iter::repeat_n(100, 479).chain([120, 110]);
     let candles: Vec<_> = (0_i64..)
         .zip(closes)

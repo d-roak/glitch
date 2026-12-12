@@ -5,7 +5,6 @@ use std::fs;
 use super::*;
 use crate::markets::recordings::{BINANCE_LIVE_TERMS, append};
 
-/// Divisible by every candle interval, so bucket edges are exact.
 const NOW: i64 = 1_800_000_000_000;
 const S: i64 = 1_000;
 
@@ -165,7 +164,6 @@ fn groups_recorded_instruments_by_base_with_unique_venue_ids() {
 #[test]
 fn only_real_venues_are_served_and_unknown_instruments_are_rejected() -> Result<()> {
     let dir = tempfile::tempdir()?;
-    // The checked-in configuration streams nothing, so nothing is served.
     assert!(RecordedMarkets::new(dir.path(), &Sources::load(None)?)?.is_none());
 
     for (venue, symbol) in [
@@ -177,7 +175,6 @@ fn only_real_venues_are_served_and_unknown_instruments_are_rejected() -> Result<
     ] {
         assert!(describe(venue, symbol).is_err(), "{venue} {symbol}");
     }
-    // Two instruments that share both quote and instrument type cannot get distinct IDs.
     let twin = || describe("bitget", "BTCUSDT");
     assert!(Pair::build("BTC-USD", vec![twin()?, twin()?]).is_err());
     Ok(())
@@ -206,12 +203,10 @@ fn book_reports_the_latest_snapshot_and_turns_stale_on_age_or_gap() {
     assert_eq!(view["received_at_ms"], NOW - 10 * S);
     assert_eq!(view["bids"][0]["price"], "100");
 
-    // Older than the two-minute threshold.
     assert_eq!(
         fixture.ok(path, "", NOW - 10 * S + STALE_AFTER + S)["status"],
         "stale"
     );
-    // A gap after the book means the recorder lost the venue's book.
     fixture.put("coinbase", "BTC-USD", &[gap(NOW - 5 * S)]);
     assert_eq!(fixture.ok(path, "", NOW)["status"], "stale");
     fixture.put(
@@ -296,7 +291,6 @@ fn candles_aggregate_only_buckets_the_stream_fully_covered() {
     );
     assert_eq!(bucket(NOW - 10 * minute)["reason"], "no_trades");
     assert_eq!(bucket(NOW - 20 * minute)["reason"], "no_trades");
-    // Before the first record, and the bucket that holds the gap, even with a trade in it.
     assert_eq!(bucket(NOW - 25 * minute)["reason"], "incomplete_coverage");
     assert_eq!(bucket(NOW - 5 * minute)["reason"], "incomplete_coverage");
     assert_eq!(view["status"], "ok");
@@ -337,7 +331,6 @@ fn stats_report_recorded_context_and_never_invent_the_rest() {
     for field in ["oracle", "open_interest", "funding_countdown"] {
         assert_eq!(view[field]["status"], "not_supported");
     }
-    // A 24-hour retention can never prove a full 24 hours of coverage here.
     assert_eq!(view["volume_24h"]["status"], "missing");
 
     assert_eq!(
@@ -387,7 +380,6 @@ fn quotes_and_depth_compare_latest_books_against_the_usd_spot_reference() {
     assert_eq!(hyperliquid["fee"]["kind"], "excluded");
     let points = hyperliquid["points"].as_array().unwrap();
     assert_eq!(points.len(), 5);
-    // Earlier samples predate the first book.
     assert_eq!(points[0]["bid"]["status"], "missing");
     assert_eq!(points[4]["ask"]["price"], "100.70000000");
     assert_eq!(points[4]["ask"]["gross_price"], "100.70000000");
@@ -419,8 +411,6 @@ fn quotes_and_depth_compare_latest_books_against_the_usd_spot_reference() {
     assert_eq!(hyperliquid["bids"][0]["offset_bps"], "0.000000");
     assert_eq!(depth["venues"][0]["status"], "missing");
 
-    // A gap after the reference book keeps its price visible but marks it stale,
-    // so no venue can rank against it.
     fixture.put("coinbase", "BTC-USD", &[gap(NOW - 5 * S)]);
     let broken = fixture.ok("BTC-USD/quotes", "size=0.5&window=5m", NOW);
     assert_eq!(broken["reference_mid"]["status"], "stale");

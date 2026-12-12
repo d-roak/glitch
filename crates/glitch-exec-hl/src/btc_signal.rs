@@ -1,5 +1,3 @@
-//! Pure signals for completed native BTC three-minute candles.
-
 use glitch_num::{Dec, py_context::PyContext};
 use glitch_risk::account::check_bounded;
 
@@ -55,9 +53,6 @@ pub struct Signal {
     pub ema_vwap: Option<EmaVwap>,
 }
 
-/// Evaluate each bar in order. Callers must supply completed bars and check
-/// their freshness against the decision clock. EMA callers should supply
-/// history beginning at the previous UTC midnight.
 pub fn evaluate(strategy: Strategy, candles: &[Candle]) -> Result<Vec<Signal>> {
     validate(candles)?;
     match strategy {

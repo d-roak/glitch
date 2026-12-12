@@ -1,5 +1,3 @@
-"""Frozen offline benchmarks for one-minute arithmetic price variance."""
-
 from __future__ import annotations
 
 from collections import deque
@@ -65,8 +63,6 @@ def _validate_price(price: Decimal) -> None:
 
 @dataclass(frozen=True)
 class MinuteClose:
-    """A completed minute close, available at the given UTC timestamp."""
-
     as_of_ms: int
     price: Decimal
 
@@ -78,8 +74,6 @@ class MinuteClose:
 
 @dataclass(frozen=True)
 class MinuteRange(MinuteClose):
-    """Close and extrema for the completed minute ending at as_of_ms."""
-
     high: Decimal
     low: Decimal
 
@@ -93,8 +87,6 @@ class MinuteRange(MinuteClose):
 
 @dataclass(frozen=True)
 class MinuteOHLC(MinuteRange):
-    """Completed minute range with its observed opening price."""
-
     open: Decimal
 
     def __post_init__(self) -> None:
@@ -112,7 +104,6 @@ class Forecast:
 
     @property
     def sigma(self) -> Decimal | None:
-        """Price units / sqrt(second), or None outside the scenario input domain."""
         value = sqrt(self.variance / 60)
         sigma = Decimal(str(value))
         if not Decimal("1e-18") <= sigma <= Decimal("1e12"):
@@ -160,8 +151,6 @@ class Benchmark:
 
 @dataclass(frozen=True)
 class BenchmarkSuite:
-    """Frozen estimator census and one report per candidate on a shared input."""
-
     declaration: tuple[Estimator, ...]
     comparisons: tuple[Benchmark, ...]
 
@@ -176,30 +165,23 @@ def _changes(closes: Sequence[MinuteClose]) -> Iterator[tuple[int, float]]:
 
 
 def forecasts(closes: Sequence[MinuteClose]) -> tuple[tuple[Forecast, Forecast], ...]:
-    """Emit both forecasts at each minute boundary after a 60-return warm-up."""
     return _forecasts(closes, Estimator.EWMA)
 
 
 def bipower_forecasts(closes: Sequence[MinuteClose]) -> tuple[tuple[Forecast, Forecast], ...]:
-    """Emit the trailing RV control and rolling bipower forecast after 60 changes."""
     return _forecasts(closes, Estimator.BIPOWER)
 
 
 def minrv_forecasts(closes: Sequence[MinuteClose]) -> tuple[tuple[Forecast, Forecast], ...]:
-    """Emit the trailing RV control and MinRV after 60 changes."""
     return _forecasts(closes, Estimator.MINRV)
 
 
 def medrv_forecasts(closes: Sequence[MinuteClose]) -> tuple[tuple[Forecast, Forecast], ...]:
-    """Emit the trailing RV control and MedRV after 60 changes."""
     return _forecasts(closes, Estimator.MEDRV)
 
 
 class _HarFit:
-    """Update a four-column least-squares fit with Givens rotations."""
-
     def __init__(self) -> None:
-        # The fifth column holds the rotated response.
         self.triangle = [[0.0] * 5 for _ in range(4)]
         self.count = 0
 
@@ -229,7 +211,6 @@ class _HarFit:
 
 
 def har_forecasts(closes: Sequence[MinuteClose]) -> tuple[tuple[Forecast, Forecast | None], ...]:
-    """Fit on revealed targets, then forecast the next squared minute change."""
     fit = _HarFit()
     squares: deque[float] = deque(maxlen=HAR_WINDOWS[-1])
     previous_features: tuple[float, ...] | None = None
@@ -258,12 +239,10 @@ def har_forecasts(closes: Sequence[MinuteClose]) -> tuple[tuple[Forecast, Foreca
 
 
 def hourly_seasonality_forecasts(closes: Sequence[MinuteClose]) -> tuple[tuple[Forecast, Forecast], ...]:
-    """Scale trailing RV for the UTC hour of the next minute's endpoint."""
     return _seasonal_forecasts(closes, Estimator.HOURLY_SEASONALITY)
 
 
 def phase_seasonality_forecasts(closes: Sequence[MinuteClose]) -> tuple[tuple[Forecast, Forecast], ...]:
-    """Scale trailing RV for the next endpoint's minute modulo five."""
     return _seasonal_forecasts(closes, Estimator.PHASE_SEASONALITY)
 
 
@@ -307,22 +286,18 @@ def _seasonal_forecasts(closes: Sequence[MinuteClose], estimator: Estimator) -> 
 
 
 def parkinson_forecasts(bars: Sequence[MinuteRange]) -> tuple[tuple[Forecast, Forecast], ...]:
-    """Pair trailing close RV with arithmetic Parkinson over the same 60 minutes."""
     return _range_forecasts(bars, Estimator.PARKINSON, _squared_range, WINDOW * 4 * log(2))
 
 
 def garman_klass_forecasts(bars: Sequence[MinuteOHLC]) -> tuple[tuple[Forecast, Forecast], ...]:
-    """Pair trailing close RV with arithmetic Garman–Klass over the same 60 minutes."""
     return _range_forecasts(bars, Estimator.GARMAN_KLASS, _garman_klass_variance, WINDOW)
 
 
 def rogers_satchell_forecasts(bars: Sequence[MinuteOHLC]) -> tuple[tuple[Forecast, Forecast], ...]:
-    """Pair trailing close RV with arithmetic Rogers–Satchell over the same 60 minutes."""
     return _range_forecasts(bars, Estimator.ROGERS_SATCHELL, _rogers_satchell_variance, WINDOW)
 
 
 def yang_zhang_forecasts(bars: Sequence[MinuteOHLC]) -> tuple[tuple[Forecast, Forecast], ...]:
-    """Pair trailing RV with arithmetic Yang–Zhang over 60 completed minutes."""
     context = Context(prec=50)
     squared_changes: deque[float] = deque(maxlen=WINDOW)
     opening_gaps: deque[float] = deque(maxlen=WINDOW)
@@ -415,63 +390,52 @@ def _forecasts(closes: Sequence[MinuteClose], estimator: Estimator) -> tuple[tup
 
 
 def benchmark(asset: Asset, source: Source, closes: Sequence[MinuteClose]) -> Benchmark:
-    """Compare EWMA to trailing RV on the squared price change in the following minute."""
     return _benchmark(asset, source, closes, Estimator.EWMA)
 
 
 def benchmark_bipower(asset: Asset, source: Source, closes: Sequence[MinuteClose]) -> Benchmark:
-    """Compare bipower to trailing RV on the squared price change in the following minute."""
     return _benchmark(asset, source, closes, Estimator.BIPOWER)
 
 
 def benchmark_minrv(asset: Asset, source: Source, closes: Sequence[MinuteClose]) -> Benchmark:
-    """Compare MinRV to trailing RV on the next squared minute change."""
     return _benchmark(asset, source, closes, Estimator.MINRV)
 
 
 def benchmark_medrv(asset: Asset, source: Source, closes: Sequence[MinuteClose]) -> Benchmark:
-    """Compare MedRV to trailing RV on the next squared minute change."""
     return _benchmark(asset, source, closes, Estimator.MEDRV)
 
 
 def benchmark_hourly_seasonality(asset: Asset, source: Source, closes: Sequence[MinuteClose]) -> Benchmark:
-    """Score the frozen UTC hour scaler against its unscaled trailing RV control."""
     _validate_benchmark(asset, source, closes)
     return _score(asset, source, closes, Estimator.HOURLY_SEASONALITY, hourly_seasonality_forecasts(closes)[:-1])
 
 
 def benchmark_phase_seasonality(asset: Asset, source: Source, closes: Sequence[MinuteClose]) -> Benchmark:
-    """Score the frozen modulo-five scaler against its unscaled trailing RV control."""
     _validate_benchmark(asset, source, closes)
     return _score(asset, source, closes, Estimator.PHASE_SEASONALITY, phase_seasonality_forecasts(closes)[:-1])
 
 
 def benchmark_parkinson(asset: Asset, source: Source, bars: Sequence[MinuteRange]) -> Benchmark:
-    """Compare arithmetic Parkinson to trailing RV on the next squared minute change."""
     _validate_benchmark(asset, source, bars)
     return _score(asset, source, bars, Estimator.PARKINSON, parkinson_forecasts(bars)[:-1])
 
 
 def benchmark_garman_klass(asset: Asset, source: Source, bars: Sequence[MinuteOHLC]) -> Benchmark:
-    """Compare arithmetic Garman–Klass to trailing RV on the next squared minute change."""
     _validate_benchmark(asset, source, bars)
     return _score(asset, source, bars, Estimator.GARMAN_KLASS, garman_klass_forecasts(bars)[:-1])
 
 
 def benchmark_rogers_satchell(asset: Asset, source: Source, bars: Sequence[MinuteOHLC]) -> Benchmark:
-    """Compare arithmetic Rogers–Satchell to trailing RV on the next squared minute change."""
     _validate_benchmark(asset, source, bars)
     return _score(asset, source, bars, Estimator.ROGERS_SATCHELL, rogers_satchell_forecasts(bars)[:-1])
 
 
 def benchmark_yang_zhang(asset: Asset, source: Source, bars: Sequence[MinuteOHLC]) -> Benchmark:
-    """Compare arithmetic Yang–Zhang to trailing RV on the next squared minute change."""
     _validate_benchmark(asset, source, bars)
     return _score(asset, source, bars, Estimator.YANG_ZHANG, yang_zhang_forecasts(bars)[:-1])
 
 
 def benchmark_har(asset: Asset, source: Source, closes: Sequence[MinuteClose]) -> Benchmark:
-    """Score the frozen intraday HAR-RV adaptation on common forecast minutes."""
     _validate_benchmark(asset, source, closes)
     return _score(asset, source, closes, Estimator.HAR, har_forecasts(closes)[:-1])
 
@@ -492,7 +456,6 @@ _SUITE_CANDIDATES: tuple[tuple[Estimator, Callable[[Asset, Source, Sequence[Minu
 
 
 def benchmark_suite(asset: Asset, source: Source, bars: Sequence[MinuteOHLC]) -> BenchmarkSuite:
-    """Run every declared candidate on the same contiguous OHLC history."""
     completed = tuple(bars)
     if any(not isinstance(bar, MinuteOHLC) for bar in completed):
         raise ValueError("suite requires completed MinuteOHLC bars")

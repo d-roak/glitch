@@ -1,4 +1,3 @@
-//! Verified UTC opening equity for the native Hyperliquid account.
 mod files;
 
 use std::{error::Error, ffi::OsStr, fs::File, path::PathBuf, thread};
@@ -40,10 +39,6 @@ impl BaselineStore {
         Self { seed_path }
     }
 
-    /// Apply to a validated account snapshot. A bound account journal enables
-    /// checkpointing and rollover. Without it this operation is read-only.
-    /// The history reader must return complete, strictly decoded JSON responses
-    /// and propagate transport errors. Rollover calls it concurrently.
     pub fn apply(
         &self,
         snapshot: &mut AccountSnapshot,

@@ -1,4 +1,3 @@
-//! Evaluate predeclared adaptive probability learners on synthetic or archived rows.
 #![allow(clippy::disallowed_types)]
 
 use std::{collections::BTreeSet, fmt::Display};
@@ -22,7 +21,6 @@ pub struct Declaration<P> {
 #[serde(deny_unknown_fields)]
 pub struct Trial<P> {
     pub id: String,
-    /// Use a typed parameter schema that also rejects unknown fields.
     pub parameters: P,
 }
 
@@ -77,7 +75,6 @@ pub enum TrialError {
 }
 
 impl<P> Declaration<P> {
-    /// Require at least one trial with unique, nonempty, trimmed IDs.
     pub fn validate(&self) -> Result<(), TrialError> {
         if self.trials.is_empty() {
             return Err(TrialError::Empty);
@@ -94,10 +91,6 @@ impl<P> Declaration<P> {
     }
 }
 
-/// Validate the entire census before constructing a learner. Build fresh state
-/// for each declared variant and run every variant against the same rows and
-/// scoring configuration. The factory should use only the declared parameters.
-/// Returned initialization and scoring errors each occupy their trial's slot.
 pub fn run_synthetic<P, F, M, E>(
     declaration: Declaration<P>,
     rows: &[Observation<F, bool>],
@@ -117,9 +110,6 @@ where
     })
 }
 
-/// Evaluate each declared variant against the same archive and label source.
-/// The caller verifies the archive's provenance, payoff rules and timestamps.
-/// Keep the declared source in the report even if every variant fails.
 pub fn run_archived<P, F, M, E>(
     declaration: ArchivedDeclaration<P>,
     rows: &[ArchivedRow<F>],

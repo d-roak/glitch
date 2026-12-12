@@ -1,5 +1,3 @@
-//! Single-leg offline fill model for verified constant-product pools.
-
 use std::cmp::Ordering;
 
 use glitch_num::{Dec, NumError, RoundingMode};
@@ -9,13 +7,10 @@ pub const LIVE_EXECUTION_ELIGIBLE: bool = false;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Costs {
-    /// Fraction of gross input, charged in the input asset.
     pub dex_fee: Dec,
-    /// Fixed charges are denominated in the pool quote asset.
     pub network_fee: Dec,
     pub priority_fee: Dec,
     pub tip: Dec,
-    /// Maximum loss of output relative to the fee-adjusted spot quote.
     pub slippage_cap: Dec,
     pub quote_decimals: u8,
     pub base_decimals: u8,
@@ -31,7 +26,6 @@ pub struct Reserves {
 #[derive(Clone, Copy, Debug)]
 pub struct ReserveObservation {
     pub available_ms: u64,
-    /// An archive gap or unverifiable observation is represented by None.
     pub reserves: Option<Reserves>,
 }
 
@@ -88,13 +82,6 @@ fn aligned(value: Dec, scale: i32, zero: Dec) -> Result<bool, NumError> {
         && value.quantize(scale, RoundingMode::Floor)?.compare(&value) == Ordering::Equal)
 }
 
-/// Evaluate one simulated action on one pool's tape. The caller must bind the
-/// tape to the pool and verify its invariant, reserve provenance and quote
-/// denomination. The first receipt in the fill window decides the outcome.
-/// The source observation must also be at or after the scheduled fill time.
-///
-/// The caller owns exposure, cash and inventory checks across actions. This
-/// function is a counterfactual fill calculation and does not mutate the tape.
 pub fn evaluate_fill(
     tape: &[ReserveObservation],
     decision_ms: u64,
@@ -181,8 +168,6 @@ pub fn evaluate_fill(
     if output.compare(&zero) != Ordering::Greater {
         return reject(Reject::Dust);
     }
-    // output >= (1 - cap) * reserve_out * net_input / reserve_in.
-    // Quantums cover the full product so the comparison uses exact decimals.
     let minimum = numerator.mul_round(
         &one.checked_sub(&costs.slippage_cap)?,
         product_scale - 18,

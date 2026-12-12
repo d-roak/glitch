@@ -21,8 +21,6 @@ fn row(day: u64, hour: u64, log_return: f64) -> HourReturn {
 
 #[test]
 fn pooled_noise_shrinks_means_and_both_declared_signs_use_the_same_fit() {
-    // At hours 0 and 1 the means are both 0.1, with counts 1 and 2.
-    // Hour 2 has mean -0.2. Pooled within-hour variance is 0.005.
     let rows = [
         row(0, 0, 0.1),
         row(0, 1, 0.05),
@@ -31,7 +29,6 @@ fn pooled_noise_shrinks_means_and_both_declared_signs_use_the_same_fit() {
         row(1, 2, -0.15),
     ];
     let fit = HourFit::fit(&rows, 2 * DAY).unwrap();
-    // Prior variance = (0.01 + 0.01 + 0.04)/3 - 0.005*(1 + 1/2 + 1/2)/3.
     let prior = 1.0 / 60.0;
     let sparse = fit.feature(2 * DAY, TRIALS[0]).unwrap();
     let dense = fit.feature(2 * DAY + HOUR, TRIALS[0]).unwrap();

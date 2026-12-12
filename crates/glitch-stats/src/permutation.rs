@@ -1,5 +1,3 @@
-//! Monte Carlo upper-tail tests over exchangeable blocks of a regular panel.
-
 use std::collections::BTreeMap;
 
 use rand_chacha::{
@@ -23,10 +21,7 @@ pub enum BlockMode {
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Matching {
     Unrestricted {},
-    /// One frozen, pre-outcome intensity bin per source block, in time order.
-    Intensity {
-        bins: Vec<u32>,
-    },
+    Intensity { bins: Vec<u32> },
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -137,10 +132,6 @@ impl PermutationPlan {
     }
 }
 
-/// Evaluate the same frozen gain function on the observed ordering and each null draw.
-/// The callback receives the source label row for every destination row. Higher gains
-/// are better. It must keep predictions and baseline fixed, recompute both scores against
-/// the supplied label order, and return a gain in the same integer units on every call.
 pub fn blocked_permutation(
     plan: &PermutationPlan,
     rows: usize,
@@ -157,7 +148,6 @@ pub fn blocked_permutation(
             let mut sources = group.clone();
             for index in (1..sources.len()).rev() {
                 let bound = index as u64 + 1;
-                // Rejection sampling avoids modulo bias without a platform-dependent RNG API.
                 let threshold = bound.wrapping_neg() % bound;
                 let sampled = loop {
                     let sample = rng.next_u64();

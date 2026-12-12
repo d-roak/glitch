@@ -1,5 +1,3 @@
-//! Hyperliquid public perpetual history for offline research.
-
 mod archive;
 mod decode;
 
@@ -152,7 +150,6 @@ impl<'a> Feed<'a> {
         }
     }
 
-    /// Collect three cadences of closed observations to tolerate missed runs.
     pub fn keep_fresh_window(self, now_ms: u64) -> Result<Window, HistoryError> {
         let span = self.cadence_ms() * 3;
         let settled_through = now_ms

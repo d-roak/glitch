@@ -1,5 +1,3 @@
-//! Combine bounded collector outputs without collecting or inventing observations.
-
 use std::{collections::BTreeMap, fs::File, io::Read, path::Path};
 
 use super::{

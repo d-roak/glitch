@@ -1,4 +1,4 @@
-#![allow(clippy::indexing_slicing, clippy::unwrap_used)] // Test fixture shape is asserted by the tests.
+#![allow(clippy::indexing_slicing, clippy::unwrap_used)]
 
 use std::cmp::Ordering;
 

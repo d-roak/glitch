@@ -1,4 +1,3 @@
-//! Test-only adapter for the archived API modules.
 #![cfg(test)]
 #![allow(dead_code)]
 
@@ -14,7 +13,6 @@ mod waitlist;
 mod state {
     use crate::waitlist::{WaitlistClient, WaitlistConfig};
 
-    // The historical waitlist routes only access this field.
     pub struct AppState {
         pub waitlist: WaitlistClient,
     }
@@ -89,7 +87,6 @@ mod properties {
     #[tokio::test]
     async fn forwards_referral_and_serializes_verification() {
         let identities = ("[a-z0-9]{1,24}", "[A-Za-z0-9_-]{1,32}", any::<bool>());
-        // Proptest's runner is synchronous. Keep shrinking outside the async runtime.
         tokio::task::spawn_blocking(move || {
             let runtime = tokio::runtime::Handle::current();
             runner()

@@ -5,8 +5,6 @@ const UNIT: i128 = 10_i128.pow(SCALE);
 
 fn parse(value: &str) -> Option<i128> {
     let decimal: Wide = value.parse().ok()?;
-    // Use the common formatting adapter for input decoding only. Trim
-    // representational zeros before checking whether the value fits.
     let mut text = decimal.to_standard_notation_string();
     let places = if let Some((whole, fraction)) = text.split_once('.') {
         let fractional = fraction.trim_end_matches('0');

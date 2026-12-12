@@ -1,5 +1,3 @@
-//! Historical Coinbase Exchange spot candles for offline research.
-
 mod ledger;
 mod normalize;
 
@@ -23,11 +21,8 @@ pub enum LiveCapability {
     Poll,
 }
 
-/// Source capability for the job runner. Scheduling is owned by the runner.
 pub const LIVE: LiveCapability = LiveCapability::Poll;
-/// Grace period between bucket close and the first scheduled read.
 pub const POLL_OFFSET_MS: u64 = 10_000;
-// The shared pacer allows 240 weighted units per rolling minute.
 const REQUEST_WEIGHT: u64 = 4;
 const MAX_UTC_S: u64 = 253_402_300_799;
 
@@ -72,7 +67,6 @@ impl std::str::FromStr for Product {
     }
 }
 
-/// Half-open UTC epoch seconds, with a candle identified by its bucket start.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Window {
@@ -121,8 +115,6 @@ impl Backfill {
         Ok(())
     }
 
-    /// Validate and reuse or atomically publish a single page. Returns the record
-    /// and newly written bytes (zero on reuse).
     pub fn collect_page(
         self,
         directory: &Path,
@@ -148,7 +140,6 @@ impl Backfill {
     }
 }
 
-/// One bounded collection run. Geographic restrictions and HTTP 429 latch it shut.
 pub struct CoinbaseClient(PublicClient);
 
 impl CoinbaseClient {
@@ -170,7 +161,6 @@ impl CoinbaseClient {
         })
     }
 
-    /// Fetch an aggregated public spot book with the shared request budget.
     pub fn market_book(
         &mut self,
         product: Product,
@@ -179,7 +169,6 @@ impl CoinbaseClient {
         self.market_get(product, "book?level=2", budget)
     }
 
-    /// Maximum number of observations in a public spot trades request.
     pub const MARKET_TRADE_LIMIT: usize = 50;
 
     pub fn market_trades(
@@ -215,7 +204,6 @@ impl CoinbaseClient {
         self.fetch_public(&url, budget, Duration::from_secs(5))
     }
 
-    /// Fetch one page from the declared public endpoint.
     pub fn fetch_page(
         &mut self,
         request: Backfill,
@@ -224,7 +212,6 @@ impl CoinbaseClient {
         self.fetch_page_with_timeout(request, budget, Duration::from_secs(120))
     }
 
-    /// Fetch completed five-minute spot candles with a bounded polling deadline.
     pub fn market_candles(
         &mut self,
         product: Product,
@@ -251,7 +238,6 @@ impl CoinbaseClient {
             request.product.id(),
             request.granularity,
             iso8601(window.start),
-            // Exclude the next bucket even if the server treats its end as inclusive.
             iso8601(window.end - 1),
         );
         self.fetch_public(&url, budget, timeout)
@@ -279,7 +265,6 @@ impl CoinbaseClient {
     }
 }
 
-/// Timing and body from a successful page response, before validation.
 pub struct PageResponse {
     pub received_ms: u64,
     pub round_trip_ms: u64,
@@ -304,7 +289,6 @@ fn status(code: u16, bytes: &[u8]) -> Result<(), Error> {
     }
 }
 
-// Use the existing UTC calendar conversion. IMF-fixdate has fixed ASCII fields.
 fn iso8601(seconds: u64) -> String {
     let date = httpdate::fmt_http_date(UNIX_EPOCH + Duration::from_secs(seconds));
     let month = match &date[8..11] {

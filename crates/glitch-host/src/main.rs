@@ -179,7 +179,6 @@ fn main() -> io::Result<()> {
         let (socket, _) = listener.accept()?;
         let connections = Arc::clone(&connections);
         let config = Arc::clone(&config);
-        // Keep the reservation through thread creation and response handling.
         if connections
             .try_update(Ordering::AcqRel, Ordering::Relaxed, |count| {
                 (count < CLIENT_LIMIT).then_some(count + 1)

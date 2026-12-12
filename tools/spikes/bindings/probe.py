@@ -1,5 +1,3 @@
-"""Offline benchmark. Run in the standalone project after dependency setup."""
-
 from __future__ import annotations
 
 import argparse
@@ -28,6 +26,32 @@ import pyarrow as pa
 BARS = 1_000_000
 TICKS = 328_156
 SAMPLES = 7
+TICK_CHANNEL_COUNTS = {
+    "bbo:BTC": 38127,
+    "bbo:ETH": 38394,
+    "bbo:HYPE": 32314,
+    "bbo:SOL": 32970,
+    "bbo:xyz:CL": 20776,
+    "bbo:xyz:GOLD": 25142,
+    "bbo:xyz:NVDA": 17435,
+    "bbo:xyz:XYZ100": 24331,
+    "l2Book:BTC": 6698,
+    "l2Book:ETH": 6695,
+    "l2Book:HYPE": 6693,
+    "l2Book:SOL": 6695,
+    "l2Book:xyz:CL": 6690,
+    "l2Book:xyz:GOLD": 6691,
+    "l2Book:xyz:NVDA": 6687,
+    "l2Book:xyz:XYZ100": 6688,
+    "trades:BTC": 13456,
+    "trades:ETH": 9420,
+    "trades:HYPE": 9588,
+    "trades:SOL": 5147,
+    "trades:xyz:CL": 2350,
+    "trades:xyz:GOLD": 2012,
+    "trades:xyz:NVDA": 762,
+    "trades:xyz:XYZ100": 2139,
+}
 
 
 def timed[T](function: Callable[[], T], samples: int = SAMPLES) -> tuple[T, list[int]]:
@@ -46,9 +70,7 @@ def bars() -> pa.RecordBatch:
 
 
 def synthetic_records() -> Iterator[bytes]:
-    provenance = Path(__file__).resolve().parents[3] / "docs/experiments/ticks-001-provenance.json"
-    manifest = json.loads(provenance.read_text())
-    counts = manifest["capture_summary"]["counts"]
+    counts = TICK_CHANNEL_COUNTS
     channels = [key for key, count in counts.items() for _ in range(count)]
     channels.extend(["control"] * (TICKS - len(channels)))
     rng = random.Random(160)
@@ -88,8 +110,6 @@ def archive_records(archive: Path) -> Iterator[bytes]:
 
 
 def ticks(archive: Path | None) -> pa.RecordBatch:
-    # Benchmark boundary width independently of price parsing and clock validity.
-    # This projection retains one row per envelope, including control records.
     left, right = [], []
     for line in synthetic_records() if archive is None else archive_records(archive):
         record = json.loads(line)
@@ -158,7 +178,6 @@ def bounded_probe(batch: pa.RecordBatch) -> dict[str, object]:
     assert raw(vector_result) == raw(callback_result)
     guard_ns = {str(count): timed(lambda count=count: guard(batch, signals, count), 3)[1] for count in (1, 8, 32)}
     try:
-        # Make each row read the next row's signal, with a sentinel at the end.
         leaky = np.roll(signals.to_numpy(), -1)
         leaky[-1] = 2
         guard(batch, pa.array(leaky), 8)
@@ -232,7 +251,6 @@ def gil_probe(detached: bool) -> int:
     thread = threading.Thread(target=observer)
     thread.start()
     ready.wait()
-    # Prevent a periodic interpreter handoff in the two Python call gaps.
     previous = sys.getswitchinterval()
     sys.setswitchinterval(5)
     try:
@@ -312,7 +330,9 @@ def panic_probe(abort: bool) -> dict[str, object]:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(
+        description="Offline benchmark. Run in the standalone project after dependency setup."
+    )
     parser.add_argument("--archive", type=lambda path: Path(path).resolve())
     parser.add_argument("--workers", type=int, choices=(1, 2, 8))
     parser.add_argument("--abort-panic-only", action="store_true")

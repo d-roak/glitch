@@ -1,5 +1,4 @@
-//! Offline validation of a frozen, fixed-size, one-bar strategy archive.
-#![allow(clippy::disallowed_types, clippy::float_arithmetic)] // Statistics only.
+#![allow(clippy::disallowed_types, clippy::float_arithmetic)]
 
 mod ladder;
 
@@ -138,8 +137,6 @@ pub fn holdout_window(study: &StudyDeclaration) -> Result<Window, Error> {
     Ok(declaration(study)?.windows()?.1)
 }
 
-/// Persist the declaration before evaluation. The evaluation loads only
-/// archives whose exact byte identities are committed in this declaration.
 pub fn freeze(study: &StudyDeclaration, artifacts: &ArtifactStore) -> Result<String, Error> {
     let gate = declaration(study)?;
     gate.margin()?;
@@ -563,8 +560,6 @@ fn gates(
         .as_ref()
         .map(SharpeSample::t_statistic)
         .filter(|t| t.is_finite());
-    // IID zero-Sharpe reference variance at the candidate's observation count.
-    // The raw ledger count includes failures and never discounts correlations.
     let dsr = full_sample
         .and_then(|s| {
             let observations = f64::from(u32::try_from(dev?.len()).ok()?);

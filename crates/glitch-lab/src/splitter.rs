@@ -1,21 +1,15 @@
-//! Versioned row plans for offline evaluators. All folds belong to one trial.
-
 use std::{iter, ops::Range};
 
 use glitch_stats::validation::{self, Config, Interval, Split};
 
 use crate::Outcome;
 
-/// A verified contiguous row window. For hour-aligned blocks, the evaluator
-/// must verify an hour-aligned origin and supply the number of bars per hour.
 #[derive(Clone, Copy, Debug)]
 pub struct SplitWindow {
     pub rows: usize,
     pub bars_per_hour: Option<usize>,
 }
 
-/// Half-open row ranges relative to the supplied window. Purged training and
-/// CPCV test sets can have several disjoint ranges.
 #[derive(Debug, Eq, PartialEq)]
 pub struct Fold {
     pub train: Vec<Range<usize>>,
@@ -148,8 +142,6 @@ impl Splitter for NamedSplitter {
     }
 }
 
-/// Equivalent to count * numerator / 5 for numerators from zero to five,
-/// without overflowing the intermediate product.
 fn fifths(count: usize, numerator: usize) -> usize {
     count / 5 * numerator + count % 5 * numerator / 5
 }

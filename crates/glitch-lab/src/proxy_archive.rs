@@ -1,5 +1,3 @@
-//! Durable publication of a local proxy replay attempt and its result.
-
 use std::{
     fs::{self, File},
     io::{self, Write},
@@ -8,7 +6,6 @@ use std::{
 
 use tempfile::NamedTempFile;
 
-/// Reserve a fresh directory and persist the declaration before replay.
 pub fn start(run: &Path, declaration: &[u8]) -> io::Result<()> {
     fs::create_dir(run)?;
     let parent = run.parent().filter(|path| !path.as_os_str().is_empty());
@@ -16,7 +13,6 @@ pub fn start(run: &Path, declaration: &[u8]) -> io::Result<()> {
     publish(run, "declaration.json", declaration)
 }
 
-/// Publish the completed or rejected attempt without replacing an earlier result.
 pub fn finish(run: &Path, result: &[u8]) -> io::Result<()> {
     File::open(run.join("declaration.json"))?;
     publish(run, "result.json", result)

@@ -1,4 +1,3 @@
-//! Offline UTC-hour return shrinkage. Floats represent dimensionless statistics.
 #![allow(clippy::disallowed_types, clippy::float_arithmetic)]
 
 use serde::{Deserialize, Serialize};
@@ -12,7 +11,6 @@ pub enum Trial {
     UtcHourNegative,
 }
 
-/// Fixed variants for a caller to register before evaluation.
 pub const TRIALS: [Trial; 2] = [Trial::UtcHourPositive, Trial::UtcHourNegative];
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
@@ -64,8 +62,6 @@ fn utc_hour(timestamp_ms: u64) -> usize {
 }
 
 impl HourFit {
-    /// Fit a single source and asset with training rows in increasing start order.
-    /// Each row covers exactly one UTC hour. Availability includes any feed delay.
     pub fn fit(rows: &[HourReturn], cutoff_ms: u64) -> Result<Self, HourError> {
         let mut buckets = [Moments::default(); 24];
         let mut previous = None;
@@ -117,7 +113,6 @@ impl HourFit {
         Ok(Self { cutoff_ms, means })
     }
 
-    /// Return the signed shrinkage feature for the decision's opening UTC hour.
     pub fn feature(&self, decision_ms: u64, trial: Trial) -> Result<f64, HourError> {
         if decision_ms < self.cutoff_ms {
             return Err(HourError::BeforeFit);

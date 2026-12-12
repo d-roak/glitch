@@ -1,5 +1,3 @@
-//! Receipt-delayed BTC midpoint returns, best-book OFI and forward ETH/SOL targets.
-
 use std::cmp::Ordering;
 
 use glitch_data::{
@@ -18,7 +16,6 @@ pub struct ReturnDeclaration {
     pub decision_ms: u64,
     pub delay_ms: u64,
     pub measured_latency_ms: u64,
-    /// Strictly increasing widths in milliseconds, between 1 and 30 seconds or exactly 60 seconds.
     pub lookbacks_ms: Vec<u64>,
     pub horizon_ms: u64,
 }
@@ -32,7 +29,6 @@ pub struct ReturnReport {
     pub max_receipt_age_ms: Option<u64>,
     pub max_clock_divergence_ms: Option<u64>,
     pub trials: Vec<ReturnTrial>,
-    /// Hyperliquid follower midpoint move, a venue-local proxy for external settlement prices.
     pub target: Option<MidpointReturn>,
 }
 
@@ -40,18 +36,10 @@ pub struct ReturnReport {
 #[serde(deny_unknown_fields)]
 pub struct ReturnTrial {
     pub lookback_ms: u64,
-    /// Unavailable if the replay or either usable endpoint is missing.
     pub btc_return: Option<MidpointReturn>,
-    /// Unavailable if the window lacks fresh, continuous BTC best-book data.
     pub btc_ofi: Option<BestBookOfi>,
 }
 
-/// Snapshot approximation of best-level OFI divided by average in-window depth
-/// (Cont, Cucuringu and Zhang, equations 1–3, https://arxiv.org/abs/2112.13213).
-/// Subtract ask queue flow from bid queue flow for each update, then sum.
-/// For N updates, average side depth is the sum of the 2N displayed sizes
-/// divided by 2N. Store the flow sum times 2N over the depth sum as exact
-/// decimal strings. The quotient is dimensionless and uses no floats.
 #[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct BestBookOfi {
@@ -60,8 +48,6 @@ pub struct BestBookOfi {
     pub depth_denominator: String,
 }
 
-/// Exact simple return represented as change divided by base. Both are decimal
-/// strings in quote-price units. There are no statistical floats in this report.
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct MidpointReturn {
@@ -137,8 +123,6 @@ fn delayed_ofi(
                 .map_err(|_| ReturnError::Book)?,
         );
     }
-    // The shared primitive uses (start, end]. Moving both integer
-    // millisecond boundaries back one gives [cutoff - width, cutoff).
     let window = Window::new(
         declaration.decision_ms - 1,
         width,
@@ -155,15 +139,6 @@ fn delayed_ofi(
         }))
 }
 
-/// Evaluate one frozen decision on a paired replay from the verified archive reader.
-/// BTC endpoints must be strictly before their window boundaries. OFI uses
-/// the same interval and the last quote before its start as predecessor. At receipt
-/// ties, OFI keeps every update in archive order and returns use the last quote.
-/// The target uses as-of quotes at decision
-/// and horizon and requires a fresh update after the decision.
-///
-/// # Errors
-/// Returns an error for invalid parameters, mismatched requests, malformed receipt ordering, or invalid in-window best books.
 pub fn evaluate_returns(
     declaration: &ReturnDeclaration,
     replay: &PairReplay,

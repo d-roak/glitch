@@ -149,8 +149,6 @@ fn rejects_invalid_frozen_archive_schedules() {
 
 #[test]
 fn freezes_whole_bin_folds_and_purges_training_bins_at_label_overlap() {
-    // The third occupied bin spans an archive boundary. The last
-    // label in the second bin closes exactly at the start of the first test bin.
     let first = with_replay(STUDY, &"a".repeat(64), "[100000, 700000, 900000, 1400000]");
     let both = with_replay(&first, &"b".repeat(64), "[1500000, 2600000]");
     let study = StudyDeclaration::from_toml(&both).unwrap();

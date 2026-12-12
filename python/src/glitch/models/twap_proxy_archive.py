@@ -1,5 +1,3 @@
-"""Local append-only archive for the chronological proxy replay."""
-
 import json
 from collections.abc import Callable, Sequence
 from dataclasses import asdict
@@ -12,7 +10,6 @@ from glitch.models.volatility import MinuteClose
 
 
 def archive_proxy_replay(run: Path, declaration: ProxyDeclaration, closes: Sequence[MinuteClose]) -> ProxyReport:
-    """Reserve a new run directory, publish its declaration, and retain the result."""
     return _archive(run, asdict(declaration), lambda: replay_proxy(declaration, closes))
 
 

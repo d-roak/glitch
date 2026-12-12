@@ -1,5 +1,3 @@
-//! Static exports of native runner evidence from a settled, read-only snapshot.
-
 use std::{
     fmt::{self, Write as _},
     fs::{self, File},

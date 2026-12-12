@@ -1,5 +1,3 @@
-//! Operator-only transport for the shared, block-pinned EVM parsers.
-
 use std::{
     collections::HashSet,
     net::{IpAddr, SocketAddr},
@@ -81,8 +79,6 @@ impl Transport {
             return Err(Failure::InvalidConfiguration);
         }
 
-        // All EVM callers in the process share one request lane. Keep it through
-        // response reading so queued callers cannot create concurrent bursts.
         let mut last_request = LAST_REQUEST.lock().map_err(|_| Failure::Transport)?;
         if let Some(last) = *last_request {
             thread::sleep(REQUEST_SPACING.saturating_sub(last.elapsed()));
@@ -142,7 +138,6 @@ fn client_builder() -> reqwest::ClientBuilder {
         .timeout(REQUEST_TIMEOUT)
 }
 
-/// EIP-1898 selector pinning a call to one canonical block hash.
 fn canonical_block_hash(block: &Value) -> bool {
     block.as_object().is_some_and(|obj| {
         obj.len() == 2
@@ -275,8 +270,6 @@ fn public_ip(ip: IpAddr) -> bool {
         }
         IpAddr::V6(ip) => {
             let [a, b, ..] = ip.segments();
-            // Require global unicast. Exclude special allocations, documentation
-            // and transition networks within that range.
             matches!(a, 0x2000..=0x3fff)
                 && !matches!((a, b), (0x2001, 0..=0x1ff | 0xdb8) | (0x2002 | 0x3fff, _))
         }

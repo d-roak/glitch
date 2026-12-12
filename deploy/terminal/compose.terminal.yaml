@@ -7,7 +7,6 @@ services:
     build:
       context: ${GLITCH_TERMINAL_BUILD_CONTEXT:-.}
       target: terminal
-    # TERMINAL_HOST is the hostname component of TERMINAL_ORIGIN.
     environment:
       TERMINAL_HOST: ${TERMINAL_HOST:?Set the dedicated terminal hostname}
       TERMINAL_WS_ORIGIN: ${TERMINAL_WS_ORIGIN:?Set the terminal wss origin}

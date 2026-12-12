@@ -1,5 +1,3 @@
-//! Pointwise uncertainty for the pooled Platt coefficients.
-
 use std::{collections::BTreeMap, num::NonZeroUsize};
 
 use serde::{Deserialize, Serialize};
@@ -71,14 +69,11 @@ pub(super) fn estimate(
         return report;
     }
 
-    // The total Hessian in centered log odds is diagonal. Project each
-    // day's score through its inverse, then return to the original intercept.
     let slope_influence = |day: &Day| day.slope_score / scatter;
     let intercept_influence =
         |day: &Day| day.intercept_score / weight_sum - mean_x * slope_influence(day);
     let interval = |estimate, influence: &dyn Fn(&Day) -> f64| {
         let mean = days.values().map(influence).sum::<f64>() / days.len() as f64;
-        // Influences already include the inverse total Hessian.
         daily_hac::margin(coverage, lags, 1, || {
             days.values()
                 .map(|day| daily_hac::center(influence(day), mean))

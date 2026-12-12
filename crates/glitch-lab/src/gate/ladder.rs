@@ -63,7 +63,6 @@ impl Rule {
                     return Some(0);
                 };
                 let mean = mean(past)?;
-                // Scale before squaring to avoid overflow in the variance.
                 let scale = past.iter().copied().fold(current, f64::max);
                 let variance = past
                     .iter()

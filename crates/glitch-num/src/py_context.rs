@@ -1,11 +1,7 @@
-//! Explicit CPython-style decimal contexts for finite results.
-
 use dec::{Context, Status};
 
 use crate::{Backend, Dec, NumError, RoundingMode, check_fatal, quantum};
 
-/// Traps for signals that can accompany a finite result. Invalid operations,
-/// division by zero and overflow always return an error in the finite API.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct Traps {
     pub underflow: bool,
@@ -33,8 +29,6 @@ impl Traps {
     }
 }
 
-/// Significant digit arithmetic with an explicit exponent range and rounding
-/// policy. Each operation starts with a fresh status. Clamp is disabled.
 #[derive(Debug, Clone, Copy)]
 pub struct PyContext {
     precision: usize,

@@ -1,4 +1,3 @@
-//! UTC-day support and normal intervals for row-weighted diagnostics.
 #![allow(clippy::disallowed_types, clippy::float_arithmetic)]
 
 use std::{collections::BTreeMap, num::NonZeroUsize};
@@ -38,7 +37,6 @@ impl Coverage {
 
 pub(crate) fn center(total: f64, expected: f64) -> f64 {
     let residual = total - expected;
-    // Discard residuals attributable to binary64 summation noise.
     if residual.abs() <= 8.0 * f64::EPSILON * total.abs().max(expected.abs()) {
         0.0
     } else {

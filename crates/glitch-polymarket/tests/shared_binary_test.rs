@@ -101,7 +101,6 @@ fn inputs(rate: &str, visible: u64, release: u64) -> (FixtureFeed, Vec<Signal>) 
 #[test]
 fn shared_ledger_retains_delay_depth_fee_and_redemption() {
     for (rate, expected) in [("0.07", "0.00333"), ("0.05", "0.00238")] {
-        // Use the fixture quote only when it was visible at the decision cutoff.
         let result =
             check_conformance(&BinaryBook, &spec(), || inputs(rate, 1100, 301100)).unwrap();
         let ledger = result.ledger();

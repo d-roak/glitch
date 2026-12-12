@@ -1,4 +1,3 @@
-//! Offline probability challenger for receipt-delayed order-flow features.
 #![allow(clippy::disallowed_types, clippy::float_arithmetic)]
 
 use std::{fmt::Display, str::FromStr};
@@ -18,7 +17,6 @@ pub enum Direction {
     Reversal,
 }
 
-/// One fixed sensitivity and direction, selected before evaluation.
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Variant {
@@ -55,8 +53,6 @@ pub enum Error {
 }
 
 impl Variant {
-    /// Apply a frozen additive shift to the prior log odds. The caller supplies
-    /// a delayed BBO, signed trade-flow or past-only integrated OFI value.
     pub fn forecast(self, prior: f64, signal: f64) -> Result<f64, Error> {
         if !(0.0 < self.haircut && self.haircut <= 1.0) {
             return Err(Error::Haircut);
@@ -85,7 +81,6 @@ impl Variant {
 }
 
 impl Feature {
-    /// Convert exact depth-normalized BBO OFI at the statistical boundary.
     pub fn from_bbo(flow: &OrderFlow<1>) -> Result<Self, Error> {
         if &flow.depth_denominator <= 0i64 {
             return Err(Error::InvalidFlow);
@@ -96,7 +91,6 @@ impl Feature {
         })
     }
 
-    /// Convert signed classified volume. Missing classified volume stays missing.
     pub fn from_trades(flow: &TradeFlow) -> Result<Option<Self>, Error> {
         if &flow.buy_volume < 0i64 || &flow.sell_volume < 0i64 {
             return Err(Error::InvalidFlow);
@@ -122,10 +116,6 @@ fn ratio<T: Display + FromStr + PartialEq>(numerator: &T, denominator: &T) -> Re
     Ok(result)
 }
 
-/// Score all controls using the paired gate's one-sided 95% upper bounds.
-/// Calls must be in row order and derived from matched delayed observations
-/// using the existing inclusive queue-probe thresholds. `None` is a covered
-/// abstention. The caller retains uncovered rows separately in the census.
 pub fn compare(
     plan: &Plan,
     rows: &[Row],

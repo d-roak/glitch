@@ -503,7 +503,6 @@ fn online_gradient_improves_brier_and_preserves_identity() {
 fn online_forgetting_and_tied_settlements_are_deterministic() {
     let test = block(200, f64::from_bits(1), 1.0 - f64::EPSILON / 2.0);
     let mut fit = settled_batch(0, 151, 0.05, 0.95);
-    // Forecasts arrive in one order but labels become available in another.
     fit.rows.extend(settled_batch(50, 150, 0.2, 0.8).rows);
     fit.rows.sort_by_key(|row| row.forecast_at_ms);
     let mut cfg = online_config();
@@ -612,14 +611,13 @@ fn study_data() -> Dataset {
     let mut data = block(0, 0.1, 0.9);
     data.rows.extend(block(200, 0.1, 0.9).rows);
     data.rows.extend(block(400, 0.1, 0.9).rows);
-    // This earlier forecast settles on the first evaluation timestamp.
     data.rows.get_mut(99).unwrap().settles_at_ms = 200;
     data.rows.get_mut(99).unwrap().forecast_at_ms = 199;
     data
 }
 
 #[test]
-#[allow(clippy::panic)] // Unexpected trial outcomes should fail with context.
+#[allow(clippy::panic)]
 fn study_keeps_all_trials_and_scores_only_fold_rows() {
     let ledger = calibration::evaluate_study(&study(), &study_data()).unwrap();
     assert_eq!(ledger.folds.len(), 2);
@@ -652,7 +650,7 @@ fn study_keeps_all_trials_and_scores_only_fold_rows() {
 }
 
 #[test]
-#[allow(clippy::panic)] // Unexpected trial outcomes should fail with context.
+#[allow(clippy::panic)]
 fn study_cannot_fit_on_purged_or_current_test_forecasts() {
     let mut data = study_data();
     let run = |data: &Dataset| {
@@ -731,7 +729,6 @@ fn study_records_empty_fit_and_runs_later_folds() {
         ]
     ));
     let second = ledger.folds.last().unwrap();
-    // Two distinct forecast values cannot identify beta. Online still scores the fold.
     assert!(matches!(
         second.trials.as_slice(),
         [
@@ -789,8 +786,6 @@ fn paired_hac_matches_hand_calculated_daily_covariance() {
         ),
     ] {
         let mean = (correct + wrong) / 2.0;
-        // Two constant runs of 15 days give 28 same-sign and one opposite-sign
-        // adjacent cross-products. The lag-one Bartlett weight is 1/2.
         let margin = 1.959_963_984_540_054 * 57.0_f64.sqrt() * (correct - wrong).abs() / 60.0;
         let interval = loss.interval_95.unwrap();
         assert!((loss.mean_difference - mean).abs() < 1e-12);
@@ -833,7 +828,7 @@ fn paired_hac_matches_hand_calculated_daily_covariance() {
 }
 
 #[test]
-#[allow(clippy::indexing_slicing)] // The fixture declares the expected JSON structure.
+#[allow(clippy::indexing_slicing)]
 fn paired_study_retains_points_and_disallows_gaps_and_unknown_settings() {
     let mut declaration = study();
     declaration.paired_hac_lags = std::num::NonZeroUsize::new(1);
@@ -899,7 +894,6 @@ fn reliability_uses_test_day_covariance_and_calibrated_bin_membership() {
         assert_eq!(uncertainty.observed_days, 30);
         assert_eq!(uncertainty.span_days, 30);
         let interval = uncertainty.interval_95.unwrap();
-        // Thirty residuals of magnitude 1/2, plus 27 net lag-one products.
         let margin = 1.959_963_984_540_054 * 57.0_f64.sqrt() / 60.0;
         assert!((interval.lower - (0.5 - margin)).abs() < 1e-12);
         assert!((interval.upper - (0.5 + margin)).abs() < 1e-12);
@@ -959,9 +953,6 @@ fn platt_coefficient_intervals_use_only_earlier_fit_days() {
     assert_eq!((uncertainty.observed_days, uncertainty.span_days), (32, 32));
     let slope = uncertainty.slope_95.unwrap();
     let intercept = uncertainty.intercept_95.unwrap();
-    // At identity the Hessian is diagonal. For both daily residual series
-    // the sum of squares is 64 and the lag-1 cross-products are −32
-    // for slope and −28 for intercept. Lag 1 has Bartlett weight 1/2.
     let x = 4.0_f64.ln();
     let weight = 320.0 * 0.16;
     let z = 1.959_963_984_540_054;

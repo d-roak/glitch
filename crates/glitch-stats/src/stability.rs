@@ -1,5 +1,3 @@
-//! One-step sensitivity checks on a complete, frozen Cartesian grid.
-
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
@@ -75,7 +73,6 @@ pub enum StabilityError {
 }
 
 impl StabilityPlan {
-    /// Validate the frozen declaration before scoring any grid points.
     pub fn validate(&self) -> Result<(), StabilityError> {
         self.index().map(|_| ())
     }
@@ -127,8 +124,6 @@ impl StabilityPlan {
     }
 }
 
-/// Scores are in declaration order and share a single unit. The tolerance is inclusive
-/// and symmetric. A score strictly below the floor is catastrophic.
 pub fn parameter_stability(
     plan: &StabilityPlan,
     scores: &[GridScore],

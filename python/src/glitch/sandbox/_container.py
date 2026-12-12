@@ -1,5 +1,3 @@
-"""One evaluation per container start. The web service never launches this program."""
-
 from __future__ import annotations
 
 import ctypes
@@ -17,8 +15,9 @@ from pathlib import Path
 from time import monotonic, sleep
 from types import FrameType
 
-# The runner image copies only this package and the technique input types.
 from ._protocol import MAX_BARS, MAX_INPUT, SOCKET_PATH, WALL_SECONDS, read_frame, write_frame
+
+PR_SET_DUMPABLE = 4
 
 
 class JobTimeout(Exception):
@@ -103,7 +102,6 @@ def _job(conn: socket.socket) -> None:
             raise ValueError("job input exceeds its budget")
         output = _evaluate(payload, count, check_worker)
     except JobTimeout:
-        # Allow one short, bounded attempt to report the worker deadline.
         deadline += 0.1
         write_frame(conn, b"T", check_time)
         return
@@ -138,7 +136,6 @@ def _stop(signum: int, frame: FrameType | None) -> None:
 def main() -> None:
     if os.getpid() != 1:
         raise RuntimeError("Strategy runner must be PID 1 in its private PID namespace")
-    # Linux gives PID 1 special signal semantics. Handle Docker shutdown explicitly.
     signal.signal(signal.SIGTERM, _stop)
     signal.signal(signal.SIGINT, _stop)
     started = monotonic()
@@ -147,7 +144,7 @@ def main() -> None:
         raise RuntimeError("Strategy runner requires a read-only /tmp")
     # Workers run as the same non-root UID. Hide the trusted parent's memory
     # and descriptors, including the job socket, from /proc and ptrace.
-    if ctypes.CDLL(None).prctl(4, 0, 0, 0, 0) != 0:  # PR_SET_DUMPABLE
+    if ctypes.CDLL(None).prctl(PR_SET_DUMPABLE, 0, 0, 0, 0) != 0:
         raise RuntimeError("Could not protect the runner supervisor")
     with socket.socket(socket.AF_UNIX) as conn:
         while True:
@@ -160,7 +157,6 @@ def main() -> None:
         try:
             _job(conn)
         except (EOFError, OSError, JobTimeout):
-            # A vanished or timed-out client drops this evaluation's entire lifetime.
             pass
     # Docker resets restart backoff once a container has run for ten seconds.
     # No worker or job socket survives this wait.

@@ -22,7 +22,6 @@ use crate::{Result, coverage::valid_id, http::now_ms};
 const RETENTION_MS: i64 = 14 * 86_400_000;
 const MAX_PER_SOURCE: usize = 200;
 const MAX_CONFIG_BYTES: u64 = 32 * 1024;
-// 16 entries of at most 80 + 120 + 2048 bytes plus JSON escaping stay far below this.
 const MAX_CUSTOM_BYTES: u64 = 64 * 1024;
 const MAX_SOURCES: usize = 16;
 pub(crate) const MAX_CUSTOM: usize = 16;
@@ -52,7 +51,6 @@ struct ConfiguredSource {
 #[serde(deny_unknown_fields)]
 struct CustomFile {
     sources: Vec<CustomSource>,
-    /// IDs of configured sources hidden from the dashboard.
     #[serde(default)]
     removed: Vec<String>,
 }
@@ -65,8 +63,6 @@ struct CustomSource {
     url: String,
 }
 
-/// Configured sources carry publisher terms from the TOML file. Custom sources
-/// come from the dashboard and have no terms on record.
 enum Kind {
     Configured { terms: String, enabled: bool },
     Custom,
@@ -82,7 +78,6 @@ struct Entry {
     status: &'static str,
     error: Option<String>,
     validators: FeedValidators,
-    // Only configured sources are hidden; custom sources are deleted outright.
     removed: bool,
 }
 
@@ -110,8 +105,6 @@ impl Entry {
         }
     }
 
-    /// Hides the source and drops its articles and fetch state, so a restore
-    /// starts as fresh as a newly loaded source.
     fn hide(&mut self) {
         self.removed = true;
         self.articles.clear();
@@ -154,12 +147,9 @@ pub(crate) struct LiveNews {
     entries: Arc<RwLock<Vec<Entry>>>,
     custom_path: PathBuf,
     wake: Sender<()>,
-    // Held until `start` hands it to the poller, so a wake sent before then
-    // queues instead of failing.
     waiting: Mutex<Option<Receiver<()>>>,
 }
 
-/// Shared by the startup loader and `POST /api/news/sources`.
 pub(crate) fn valid_custom(name: &str, url: &str) -> Option<(String, Url)> {
     let name = name.trim();
     if name.is_empty() || name.len() > MAX_NAME_BYTES || url.len() > MAX_URL_BYTES {
@@ -195,7 +185,6 @@ fn slug(name: &str) -> String {
     slug.trim_end_matches('-').to_owned()
 }
 
-/// `custom-<slug>`, or `custom-<slug>-N` on collision, always within 80 bytes.
 fn custom_id(name: &str, taken: impl Fn(&str) -> bool) -> Option<String> {
     let slug = match slug(name) {
         slug if slug.is_empty() => "feed".to_owned(),
@@ -222,7 +211,6 @@ impl LiveNews {
         Ok(Some(news))
     }
 
-    /// Reads both source lists without starting the poller.
     pub(crate) fn load(config: Option<&Path>, root: &Path) -> Result<Self> {
         let mut entries = Vec::new();
         if let Some(path) = config {
@@ -357,8 +345,6 @@ impl LiveNews {
             .write()
             .map_err(|_| "news cache lock poisoned")?;
         if let Some(index) = entries.iter().position(|entry| entry.url == url) {
-            // Posting the URL of a hidden configured source restores it with its
-            // own ID, name and terms.
             let Some(entry) = entries.get_mut(index).filter(|entry| entry.removed) else {
                 return Ok(Added::DuplicateUrl);
             };
@@ -414,7 +400,6 @@ impl LiveNews {
             return Ok(Removed::Missing);
         };
         if matches!(entry.kind, Kind::Configured { .. }) {
-            // Configured sources stay in the TOML file, so hide them instead.
             entry.removed = true;
             if let Err(error) = self.persist(&entries) {
                 if let Some(entry) = entries.get_mut(index) {
@@ -473,8 +458,6 @@ fn collect(shared: &RwLock<Vec<Entry>>, wake: &Receiver<()>) -> Result<()> {
         if full {
             next_full = Instant::now() + INTERVAL;
         }
-        // A wake after an add fetches only sources that were never fetched, so
-        // dashboard edits cannot force extra requests to existing publishers.
         let targets: Vec<(String, Url, FeedValidators)> = {
             let mut entries = shared.write().map_err(|_| "news cache lock poisoned")?;
             entries
@@ -517,8 +500,6 @@ fn collect(shared: &RwLock<Vec<Entry>>, wake: &Receiver<()>) -> Result<()> {
             };
             {
                 let mut entries = shared.write().map_err(|_| "news cache lock poisoned")?;
-                // The source may have been deleted, or deleted and re-added under the
-                // same ID, while its request was in flight.
                 if let Some(entry) = entries
                     .iter_mut()
                     .find(|entry| !entry.removed && entry.id == id && entry.url == url)

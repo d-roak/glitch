@@ -110,8 +110,6 @@ impl fmt::Display for Stamp {
     }
 }
 
-/// Docker includes records at `since`. Track how many records at the
-/// boundary were consumed, including redacted or search-filtered records.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Cursor {
     pub stamp: Stamp,
@@ -127,7 +125,6 @@ impl Cursor {
         let mut fields = value.split('~');
         let stamp = Stamp::parse(fields.next()?)?;
         let consumed = fields.next().unwrap_or("0").parse().ok()?;
-        // Accept an old replay anchor so active viewers can resume across an upgrade.
         let legacy_context = match fields.next() {
             Some(value) => Some(Stamp::parse(value)?),
             None => None,

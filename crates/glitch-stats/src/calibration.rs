@@ -1,4 +1,3 @@
-//! Offline pooled binary calibration on a frozen chronological split.
 #![allow(clippy::disallowed_types, clippy::float_arithmetic)]
 
 use std::num::NonZeroUsize;
@@ -28,17 +27,12 @@ const MIN_ISOTONIC_STEP_ROWS: usize = 200;
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
-    /// Fit outcomes must be settled strictly before this timestamp. Evaluation
-    /// forecasts must be available at or after it.
     pub cutoff_ms: i64,
     pub scoring: scoring::Config,
-    /// Enable paired intervals using this many UTC-day lags.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub paired_hac_lags: Option<NonZeroUsize>,
-    /// Enable pointwise reliability intervals using this many UTC-day lags.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reliability_hac_lags: Option<NonZeroUsize>,
-    /// Enable pooled Platt coefficient intervals using this many UTC-day lags.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub platt_coefficient_hac_lags: Option<NonZeroUsize>,
 }
@@ -48,9 +42,7 @@ pub struct Config {
 pub struct Report {
     pub cutoff_ms: i64,
     pub fit_rows: usize,
-    /// Inverse temperature, represented in IEEE-754 binary64.
     pub slope: f64,
-    /// Fixed at zero, represented in IEEE-754 binary64.
     pub intercept: f64,
     pub slope_at_bound: bool,
     pub before: scoring::Report,
@@ -64,9 +56,7 @@ pub struct Report {
 pub struct PlattReport {
     pub cutoff_ms: i64,
     pub fit_rows: usize,
-    /// Log-odds coefficient, represented in IEEE-754 binary64.
     pub slope: f64,
-    /// Log-odds offset, represented in IEEE-754 binary64.
     pub intercept: f64,
     pub slope_at_bound: bool,
     pub intercept_at_bound: bool,
@@ -83,11 +73,8 @@ pub struct PlattReport {
 pub struct BetaReport {
     pub cutoff_ms: i64,
     pub fit_rows: usize,
-    /// Coefficient of ln(p), represented in IEEE-754 binary64.
     pub a: f64,
-    /// Coefficient of -ln(1 - p), represented in IEEE-754 binary64.
     pub b: f64,
-    /// Log-odds offset, represented in IEEE-754 binary64.
     pub intercept: f64,
     pub a_at_bound: bool,
     pub b_at_bound: bool,
@@ -102,9 +89,7 @@ pub struct BetaReport {
 #[serde(deny_unknown_fields)]
 pub struct OnlineConfig {
     pub split: Config,
-    /// Normalized gradient step in (0, 1].
     pub learning_rate: f64,
-    /// Fraction of the previous deviation from identity retained per update.
     pub retention: f64,
 }
 
@@ -126,7 +111,6 @@ pub struct OnlineReport {
     pub paired: Option<PairedReport>,
 }
 
-/// A single, predeclared isotonic trial.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct IsotonicConfig {
@@ -140,7 +124,6 @@ pub struct IsotonicReport {
     pub cutoff_ms: i64,
     pub fit_rows: usize,
     pub min_rows_per_step: usize,
-    /// Fitted support and empirical rates before clipping to open probabilities.
     pub steps: Vec<IsotonicBlock>,
     pub before: scoring::Report,
     pub after: scoring::Report,
@@ -176,8 +159,6 @@ pub enum Error {
     Scoring(#[from] ScoreError),
 }
 
-/// Replay earlier outcomes by settlement batch, then freeze the logistic map
-/// before scoring any evaluation rows.
 pub fn evaluate_online(
     config: &OnlineConfig,
     fit: &Dataset,
@@ -249,8 +230,6 @@ pub fn evaluate_online(
     })
 }
 
-/// Fit once and score both forecasts on the exact same later rows.
-/// The caller supplies verified point-in-time forecasts and settled outcomes.
 pub fn evaluate(config: &Config, fit: &Dataset, test: &Dataset) -> Result<Report, Error> {
     let slope = fit_slope(config, fit)?;
     let (before, after, paired) = score_pair(config, test, |p| {
@@ -275,8 +254,6 @@ pub fn evaluate(config: &Config, fit: &Dataset, test: &Dataset) -> Result<Report
     })
 }
 
-/// Fit a monotone affine logit map on the earlier block and score the fixed
-/// map on the later block.
 pub fn evaluate_platt(
     config: &Config,
     fit: &Dataset,
@@ -334,8 +311,6 @@ fn fit_platt(fit: &Dataset) -> Result<(f64, f64), Error> {
                 .sum()
         })
     };
-    // Profiling out the intercept preserves convexity. At its constrained
-    // optimum the derivative of the profile is the partial slope derivative.
     let slope = minimize_convex(0.0, MAX_SLOPE, |slope| {
         let intercept = intercept_for(slope);
         points
@@ -362,8 +337,6 @@ fn apply_platt(p: f64, slope: f64, intercept: f64) -> Result<f64, Error> {
     })
 }
 
-/// Fit a monotone beta map on earlier settled rows and score the fixed
-/// map on the exact same later rows as the uncalibrated forecasts.
 pub fn evaluate_beta(config: &Config, fit: &Dataset, test: &Dataset) -> Result<BetaReport, Error> {
     validate_fit(config, fit)?;
     let (a, b, intercept) = fit_beta(fit)?;
@@ -409,7 +382,6 @@ fn fit_beta(fit: &Dataset) -> Result<(f64, f64, f64), Error> {
         return Err(Error::UnidentifiedBeta);
     }
 
-    // Group repeated probabilities without changing the likelihood.
     let mut rows: Vec<_> = fit.rows.iter().collect();
     rows.sort_unstable_by(|left, right| left.model.total_cmp(&right.model));
     let points: Vec<_> = rows
@@ -429,8 +401,6 @@ fn fit_beta(fit: &Dataset) -> Result<(f64, f64, f64), Error> {
         return Err(Error::UnidentifiedBeta);
     }
 
-    // Each profiled loss remains convex. Its derivative is the partial
-    // derivative at the bounded optimum of the coefficients profiled out.
     let intercept_for = |a, b| {
         minimize_convex(-MAX_INTERCEPT, MAX_INTERCEPT, |intercept| {
             points
@@ -467,8 +437,6 @@ fn fit_beta(fit: &Dataset) -> Result<(f64, f64, f64), Error> {
     )
 }
 
-/// Fit PAV on the earlier rows and reject the entire trial if any step
-/// lacks the declared support. Apply the fixed map to the later block.
 pub fn evaluate_isotonic(
     config: &IsotonicConfig,
     fit: &Dataset,
@@ -495,8 +463,6 @@ pub fn evaluate_isotonic(
     }
     let (before, after, paired) = score_pair(&config.split, test, |p| {
         validate_probability(p)?;
-        // Change steps at the next observed lower bound and extend the outer
-        // steps beyond the observed support.
         let index = steps.partition_point(|step| step.low_probability <= p);
         let step = steps
             .get(index.saturating_sub(1))
@@ -587,16 +553,12 @@ fn fit_slope(config: &Config, fit: &Dataset) -> Result<f64, Error> {
         return Err(Error::Unidentified);
     }
 
-    // The binary negative log likelihood is convex in inverse temperature.
-    // For y = 1, use -sigmoid(-z) to avoid cancellation in sigmoid(z) - 1.
     let slope = minimize_convex(MIN_SLOPE, MAX_SLOPE, |slope| {
         points
             .iter()
             .map(|&(x, y)| x * logistic_residual(slope * x, y))
             .sum()
     });
-    // Preserve the original probabilities when the fit recovers the identity
-    // within rounding error.
     Ok(if (slope - 1.0).abs() <= 32.0 * f64::EPSILON {
         1.0
     } else {
@@ -604,7 +566,6 @@ fn fit_slope(config: &Config, fit: &Dataset) -> Result<f64, Error> {
     })
 }
 
-/// Find the bounded minimum of a differentiable convex objective.
 fn minimize_convex(mut low: f64, mut high: f64, derivative: impl Fn(f64) -> f64) -> f64 {
     if derivative(low) >= 0.0 {
         return low;
@@ -627,7 +588,6 @@ fn minimize_convex(mut low: f64, mut high: f64, derivative: impl Fn(f64) -> f64)
 }
 
 pub(crate) fn logistic_residual(logit: f64, outcome: bool) -> f64 {
-    // Use the negative tail for positive labels to avoid subtracting from 1.
     if outcome {
         -sigmoid(-logit)
     } else {

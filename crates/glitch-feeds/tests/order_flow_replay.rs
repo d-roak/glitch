@@ -155,7 +155,6 @@ fn archive_replay_uses_the_frozen_delay_and_preserves_unavailable_decisions() {
         Err(OrderFlowReplayError::UndeclaredArchive)
     ));
 
-    // Whitespace makes a different summary with identical decoded metadata.
     let mut changed_summary = summary;
     changed_summary.push(b' ');
     fs::write(dir.path().join("summary.json"), changed_summary).unwrap();

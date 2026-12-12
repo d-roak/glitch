@@ -57,8 +57,6 @@ fn scores_saved_predictions_for_their_own_released_labels() {
         row(7, Some((11, false))),
     ];
     let report = evaluate(&config(), LastLabel(0.5), &rows).unwrap();
-    // Row 4's decision sees the false label released at 3, but not the true
-    // label released at 4. Row 6's decision sees the release at 4.
     assert_eq!(report.scoring.row_count, 4);
     assert_eq!(report.unresolved, 1);
     assert_eq!(report.released_at_or_after_cutoff, 2);

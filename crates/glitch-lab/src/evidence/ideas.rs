@@ -7,7 +7,6 @@ use super::{
 };
 use crate::study::StudyDeclaration;
 
-/// Human-readable metadata and a cohort name shared by ideas in one run.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Idea {
@@ -16,7 +15,6 @@ pub struct Idea {
     pub hypothesis: String,
     pub rationale: String,
     pub failure_mode: String,
-    // Optional on decode so append-only records from older releases remain readable.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub proposer_model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

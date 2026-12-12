@@ -1,5 +1,3 @@
-//! Paired forecast-loss uncertainty for a frozen calibration map.
-
 use std::{collections::BTreeMap, num::NonZeroUsize};
 
 use serde::{Deserialize, Serialize};
@@ -24,9 +22,7 @@ pub struct PairedReport {
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct PairedLoss {
-    /// Mean calibrated minus raw loss over the same rows, in binary64.
     pub mean_difference: f64,
-    /// Absent with incomplete coverage, insufficient days, or degenerate variance.
     pub interval_95: Option<Interval>,
 }
 
@@ -37,8 +33,6 @@ struct Day {
     log_loss_sum: f64,
 }
 
-/// Both datasets have already passed scoring validation. The calibrated dataset
-/// is a copy of the raw one with only the forecast probability replaced.
 pub(super) fn compare(lags: NonZeroUsize, raw: &Dataset, calibrated: &Dataset) -> PairedReport {
     let mut days = BTreeMap::<i64, Day>::new();
     for (before, after) in raw.rows.iter().zip(&calibrated.rows) {

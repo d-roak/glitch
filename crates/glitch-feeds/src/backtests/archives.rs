@@ -81,7 +81,6 @@ pub(crate) fn catalog(api: &Api) -> Result<Response> {
         });
     }
     archives.sort_by(|a, b| {
-        // Prefer a complete warm-up with recent data, then sort by stable dataset ID.
         let key = |entry: &CatalogEntry<'_>| {
             (
                 entry.end - entry.start == DEFAULT_HOURS * HOUR_MS,

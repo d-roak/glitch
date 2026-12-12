@@ -226,94 +226,28 @@ fn classification_checks_receipts_and_preserves_class_when_source_changes() {
 }
 
 #[test]
-fn historical_trial_names_and_counts_match_both_ledgers() {
-    use std::collections::BTreeMap;
-
-    let batch = include_str!("../../../docs/experiments/strategy-batch-001-ledger.md");
-    let replication = include_str!("../../../docs/experiments/replication-001-ledger.md");
-    let mut candidate = "";
-    let batch_rows: BTreeMap<_, _> = batch
-        .lines()
-        .filter_map(|line| {
-            if let Some(name) = line.strip_prefix("## ") {
-                candidate = name;
-            }
-            let columns = line.strip_prefix("| ")?.strip_suffix(" |")?;
-            let [market, _, _, _, _, _, _, _, _, _, _, status] =
-                columns.split(" | ").collect::<Vec<_>>().try_into().ok()?;
-            let outcome = match status {
-                "no" => TrialOutcome::Rejected,
-                "yes" => TrialOutcome::Passed,
-                _ => return None,
-            };
-            Some((cell(market, candidate), outcome))
-        })
-        .collect();
-    let replication_rows: BTreeMap<_, _> = replication
-        .lines()
-        .filter_map(|line| {
-            let columns = line.strip_prefix("| ")?.strip_suffix(" |")?;
-            let [market, candidate, _, _, _, _, status] =
-                columns.split(" | ").collect::<Vec<_>>().try_into().ok()?;
-            let outcome = match status {
-                "rejected" => TrialOutcome::Rejected,
-                "unavailable" => TrialOutcome::Unavailable,
-                "untestable" => TrialOutcome::Untestable,
-                "pass" | "lead" => TrialOutcome::Passed,
-                _ => return None,
-            };
-            Some((cell(market, candidate), outcome))
-        })
-        .collect();
-    for (plan, rows, expected_n) in [
-        (
-            include_str!("../../../docs/experiments/strategy-batch-001-trial-plan.toml"),
-            batch_rows,
-            140,
-        ),
-        (
-            include_str!("../../../docs/experiments/replication-001-trial-plan.toml"),
-            replication_rows,
-            42,
-        ),
-    ] {
-        let study = StudyDeclaration::from_toml(plan).expect("historical transcription");
-        assert_eq!(study.declared_trial_count(), expected_n);
-        assert_eq!(study.cells().len(), rows.len());
-        for cell in study.cells() {
-            assert!(rows.contains_key(cell), "missing {cell:?}");
-        }
-        let restored = StudyDeclaration::from_json(study.canonical_json().as_bytes())
-            .expect("JSON round trip");
-        assert_eq!(study.sha256(), restored.sha256());
-
-        let dir = tempfile::tempdir().expect("tempdir");
-        let artifacts = glitch_store::ArtifactStore::new(dir.path());
-        let mut forward =
-            TrialLedger::open(&dir.path().join("forward.sqlite3"), &artifacts, &study)
-                .expect("forward");
-        let mut reverse =
-            TrialLedger::open(&dir.path().join("reverse.sqlite3"), &artifacts, &study)
-                .expect("reverse");
-        for (cell, outcome) in &rows {
-            forward.record(cell, *outcome, 1).expect("forward record");
-        }
-        for (cell, outcome) in rows.iter().rev() {
-            reverse.record(cell, *outcome, 1).expect("reverse record");
-        }
-        assert_eq!(
-            forward.export_snapshot(2).expect("forward export"),
-            reverse.export_snapshot(2).expect("reverse export")
-        );
+fn ledger_export_does_not_depend_on_recording_order() {
+    let study = StudyDeclaration::from_toml(STUDY).expect("declaration");
+    let [btc, eth] = study.cells() else {
+        unreachable!("two cells");
+    };
+    let rows = [(btc, TrialOutcome::Rejected), (eth, TrialOutcome::Passed)];
+    let dir = tempfile::tempdir().expect("tempdir");
+    let artifacts = glitch_store::ArtifactStore::new(dir.path());
+    let mut forward = TrialLedger::open(&dir.path().join("forward.sqlite3"), &artifacts, &study)
+        .expect("forward");
+    let mut reverse = TrialLedger::open(&dir.path().join("reverse.sqlite3"), &artifacts, &study)
+        .expect("reverse");
+    for (cell, outcome) in &rows {
+        forward.record(cell, *outcome, 1).expect("forward record");
     }
-
-    fn cell(market: &str, candidate: &str) -> glitch_lab::study::Cell {
-        [
-            ("market".to_owned(), market.to_owned()),
-            ("candidate".to_owned(), candidate.to_owned()),
-        ]
-        .into()
+    for (cell, outcome) in rows.iter().rev() {
+        reverse.record(cell, *outcome, 1).expect("reverse record");
     }
+    assert_eq!(
+        forward.export_snapshot(2).expect("forward export"),
+        reverse.export_snapshot(2).expect("reverse export")
+    );
 }
 
 #[test]

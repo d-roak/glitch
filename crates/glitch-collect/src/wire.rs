@@ -4,7 +4,6 @@ use serde_json::{Map, Value};
 use std::fmt;
 use std::io::{self, Write};
 
-/// The only POST bodies accepted by the collector. No signed actions are representable.
 #[derive(Serialize)]
 #[serde(
     tag = "type",
@@ -75,8 +74,6 @@ impl InfoRequest<'_> {
     }
 }
 
-// Request shapes contain objects, strings, integers, and booleans. Match
-// json.dumps defaults including field order, spaces, and ensure_ascii.
 struct PythonJson;
 impl serde_json::ser::Formatter for PythonJson {
     fn begin_object_key<W: Write + ?Sized>(

@@ -1,5 +1,3 @@
-"""Read-only scalar inputs for the hourly technique ports."""
-
 from collections.abc import Sequence
 from dataclasses import dataclass
 from decimal import Decimal

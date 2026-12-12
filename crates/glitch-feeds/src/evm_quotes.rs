@@ -1,5 +1,3 @@
-//! Bounded, exact-input quote sampling through an allowlisted EVM ABI.
-
 mod capture;
 pub(crate) use capture::capture_amm;
 
@@ -124,7 +122,6 @@ fn calldata(abi: Abi, token_in: &str, token_out: &str, amount: u128) -> RpcResul
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
 struct Quote {
-    // Canonical hex quantities preserve full ABI uint256 values in JSON.
     amount_out: String,
     quoter_gas_units: String,
     estimated_base_fee_wei: Option<String>,

@@ -126,7 +126,6 @@ impl Queue {
                 WHERE state='running';
         ")?;
         crate::user_feeds::migrate(&mut db)?;
-        // A NULL close preserves the original dense-window semantics.
         let has_close: bool = db.query_row(
             "SELECT EXISTS(SELECT 1 FROM pragma_table_info('fetched_windows')
              WHERE name='last_candle_end_ms')",
@@ -479,9 +478,6 @@ impl Queue {
             return Err("invalid fetched window".into());
         }
         let db = self.db()?;
-        // Reusing a validated page can restore evidence after a crash between
-        // the file commit and the SQLite write. Keep one row per observation.
-        // A scheduled job keeps its own row: follow state is derived from it.
         db.execute(
             "INSERT INTO fetched_windows (job_id, start_minute, end_minute, retrieved_at_ms,
                                            source_rtt_ms, last_candle_end_ms)
@@ -601,7 +597,6 @@ impl Noop {
 
 impl Fetcher for Noop {
     fn run(&mut self, work: Work<'_>) -> Result<()> {
-        // A no-op cannot truthfully supply any successful fetch observations.
         let Work {
             job,
             check_cancel,

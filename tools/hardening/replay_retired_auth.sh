@@ -16,7 +16,6 @@ extern crate self as glitch_execution;
 pub mod auth;
 pub mod types;
 pub mod error {
-    // The exported module only constructs this variant from the parent crate.
     #[derive(Debug)]
     pub enum ExecutionError {
         Auth(String),

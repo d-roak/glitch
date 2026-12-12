@@ -35,7 +35,6 @@ fn bodies_match_python_json_dumps() -> Result<(), Box<dyn std::error::Error>> {
             aggregate_by_time: false,
         },
     ];
-    // Build the expected dictionaries independently of the Rust schema.
     let script = r#"
 import json
 a = "0xfixture"

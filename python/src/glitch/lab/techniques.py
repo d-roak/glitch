@@ -1,5 +1,3 @@
-"""Explicit, immutable technique specifications for offline research."""
-
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
@@ -21,8 +19,6 @@ _PARAMETER_TYPES: Mapping[str, type[Param]] = MappingProxyType(
 
 @dataclass(frozen=True, slots=True)
 class ObjectSpec:
-    """A closed object with required scalar fields and no default values."""
-
     fields: Mapping[str, str]
 
     def __post_init__(self) -> None:
@@ -113,6 +109,5 @@ class TechniqueRegistry:
         return RunIdentity(spec.technique_id, spec.version, study_label_source, spec.label_source)
 
 
-# Populate this table as techniques adopt the point-in-time interface.
 TECHNIQUES: tuple[TechniqueSpec, ...] = ()
 REGISTRY = TechniqueRegistry(TECHNIQUES)

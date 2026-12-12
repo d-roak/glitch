@@ -1,5 +1,3 @@
-//! Visibility rules for a single offline research decision.
-
 #[derive(Clone, Copy)]
 pub struct ObservationTime {
     pub source_ms: u64,
@@ -15,8 +13,6 @@ pub enum Stream {
     Static,
 }
 
-/// Return visible row indices in event order (receipt order for book snapshots).
-/// Equal timestamps retain input order.
 pub fn visible_indices(times: &[ObservationTime], decision_ms: u64, stream: Stream) -> Vec<usize> {
     let mut visible: Vec<_> = times
         .iter()

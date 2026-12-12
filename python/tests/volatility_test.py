@@ -107,8 +107,6 @@ def test_forecast_does_not_depend_on_callers_decimal_context() -> None:
 
 def test_paired_loss_comparison_preserves_minute_spacing() -> None:
     prices = [100] * 61
-    # The isolated jump leaves the trailing window after 60 minutes, creating
-    # a gap in the common sample before the later varying-price segment.
     prices.extend([103] * 65)
     prices.extend(103 + (index % 7) for index in range(50))
     tape = tuple(MinuteClose(index * MINUTE_MS, Decimal(price)) for index, price in enumerate(prices))
@@ -126,8 +124,6 @@ def test_paired_loss_comparison_preserves_minute_spacing() -> None:
             target = (prices[minute + 1] - prices[minute]) ** 2
             differences[minute] = (target - candidate.variance) ** 2 - (target - control.variance) ** 2
 
-    # Bartlett's weighted covariance sum equals the sum of squared six-minute
-    # rolling sums divided by six, including the zero-padded boundaries.
     average = sum(differences.values()) / len(differences)
     centered = {minute: loss - average for minute, loss in differences.items()}
     variance_sum = (
@@ -237,8 +233,6 @@ def test_truncated_variance(
     assert candidate.variance == pytest.approx(scale * 9)
     assert candidate.sigma == D(str(sqrt(candidate.variance / 60)))
 
-    # Absolute changes 0, 3, 2, 0, ... give one nonzero pair minimum
-    # (2) and two nonzero triple medians (2, 2).
     tape = tuple(
         MinuteClose(index * MINUTE_MS, D(price))
         for index, price in enumerate([100, 100, 103, 101] + [101] * 57 + [111])

@@ -1,5 +1,3 @@
-//! Evaluate one recorded BTC decision without a transport or signer.
-
 use std::{
     error::Error,
     fs::File,
@@ -59,7 +57,6 @@ struct Candle {
     volume: String,
 }
 
-/// A dedicated local journal holds the halt. Replay never generates send permits.
 pub fn run(record_path: &Path, journal_path: &Path, mut output: impl Write) -> Result<()> {
     let binding = Binding::new(
         Market::Hyperliquid,
@@ -125,7 +122,6 @@ fn evaluate(path: &Path, journal: &mut Journal) -> Result<Value> {
 }
 
 fn decimal_text(value: Dec) -> String {
-    // Drop fractional trailing zeros while keeping integer prices in plain notation.
     let text = value.to_canonical_string();
     if text.contains('.') && !text.contains('E') {
         return text.trim_end_matches('0').trim_end_matches('.').to_owned();
@@ -164,7 +160,6 @@ impl Snapshot {
             return Err("invalid BTC limit precision".into());
         }
 
-        // The journal and this baseline belong to the same fixed replay account.
         let binding = glitch_risk::account::Binding::new(
             Network::Testnet,
             "0x0000000000000000000000000000000000000000",

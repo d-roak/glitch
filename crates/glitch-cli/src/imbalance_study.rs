@@ -1,5 +1,3 @@
-//! Offline queue-imbalance variant declarations and Lab trial evidence.
-
 use std::{collections::BTreeMap, path::Path};
 
 use glitch_canon::{Jcs, Strict, sha256_file, sha256_hex};
@@ -53,8 +51,6 @@ fn valid_digest(digest: &str) -> bool {
             .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-/// Freeze all variants and the evaluator identity before opening the capture.
-/// A terminal result is immutable. A corrected input needs a new declaration.
 fn run(
     input: &[u8],
     capture: &Path,

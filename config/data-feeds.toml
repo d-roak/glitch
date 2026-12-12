@@ -1,5 +1,3 @@
-# Historical Hyperliquid candle archives documented in strategy-batch-001 and pairs-001.
-
 [[feeds]]
 id = "hl-btc-1h"
 venue = "hyperliquid"
@@ -214,8 +212,6 @@ timezone = "UTC"
 start = "2026-09-02"
 archive = "reports/pairs-001/xyz-SILVER-dataset.json"
 format = "hyperliquid_candles"
-
-# Conservative starting bounds for Coinbase Exchange research collection.
 
 [[feeds]]
 id = "cb-btc-1m"

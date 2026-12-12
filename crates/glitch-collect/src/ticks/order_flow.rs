@@ -1,5 +1,3 @@
-//! Delayed features computed during a verified, local archive scan.
-
 use std::{
     collections::{BTreeMap, VecDeque},
     path::Path,
@@ -48,17 +46,14 @@ pub struct FlowRequest<'a> {
 #[derive(Debug, PartialEq, Eq)]
 pub struct Features<const N: usize> {
     pub book: OrderFlow<N>,
-    /// Last qualified quote at or before the delayed cutoff.
     pub cutoff_snapshot: Snapshot<N>,
     pub trades: TradeFlow,
-    /// Repeated trade receipts within the feature window.
     pub duplicate_trades: usize,
 }
 
 #[derive(Debug)]
 pub struct Replay<const N: usize> {
     pub archive: VerifiedArchive,
-    /// Unavailable when the two streams cannot cover the delayed window.
     pub features: Option<Features<N>>,
 }
 
@@ -390,8 +385,6 @@ impl<'a, const N: usize> Pending<'a, N> {
     }
 }
 
-/// Replay a single decision using BBO for one rank or fast L2 for five ranks.
-/// Whole-archive integrity is checked before any results are returned.
 pub fn replay_order_flow<const N: usize>(
     capture: &Path,
     request: FlowRequest<'_>,
@@ -405,9 +398,6 @@ pub fn replay_order_flow<const N: usize>(
     })
 }
 
-/// Replay a bounded schedule for one market and book channel in one verified scan.
-/// Each row is finalized on the first receipt strictly after its cutoff, including
-/// when the clock later moves backward. Every archive record is still verified.
 pub fn replay_order_flow_batch<const N: usize>(
     capture: &Path,
     requests: &[FlowRequest<'_>],

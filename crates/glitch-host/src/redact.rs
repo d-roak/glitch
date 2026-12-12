@@ -2,8 +2,6 @@ use std::borrow::Cow;
 
 pub const MASK: &str = "[redacted]";
 
-// Source text is never a display value. Exact messages can select one of
-// these fixed operational summaries. Unknown messages have no projection.
 fn operational_event(message: &str) -> &'static str {
     match message {
         "ready for connections" => "[ready]",
@@ -27,7 +25,6 @@ pub struct Redactor {
 impl Redactor {
     pub fn line(&mut self, message: &str) -> &'static str {
         let Some(message) = strip_sgr(message) else {
-            // An unrecognized escape may conceal a prompt or block marker.
             self.continuation = true;
             return MASK;
         };
@@ -44,9 +41,6 @@ impl Redactor {
         if begin || end {
             self.pem = begin;
         }
-        // Arbitrary intervening text cannot establish that a prompt's value
-        // has ended. Keep protection for the rest of the bounded read, across
-        // both streams. PEM has an explicit delimiter.
         self.continuation |= !begin
             && !end
             && (payload.ends_with([':', '=', '{', '['])
@@ -66,7 +60,6 @@ impl Redactor {
     }
 }
 
-// Strip only ANSI SGR (colour and text attributes). Other escapes are masked.
 fn strip_sgr(mut text: &str) -> Option<Cow<'_, str>> {
     if !text.contains('\x1b') {
         return Some(text.into());

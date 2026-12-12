@@ -39,12 +39,10 @@ impl Venue {
     }
 }
 
-/// Company profiles can refer to crypto venue pages in the market catalog.
 pub(crate) fn company_market(pair: &str, venue: &str) -> bool {
     pair == "BTC-USD" && VENUES.iter().any(|entry| entry.id() == venue)
 }
 
-/// Market sources are configured before the server starts.
 pub(crate) struct MarketData {
     spot: Option<live::LiveMarkets>,
     replay: Option<replay::source::ReplaySource>,
@@ -179,7 +177,6 @@ impl MarketData {
     }
 }
 
-/// Advertise registry-backed markets separately from configured quote providers.
 pub(crate) fn with_rwa_archives(api: &Api, (code, mut response): Response) -> Result<Response> {
     let Some(markets) = response.get_mut("markets").and_then(Value::as_array_mut) else {
         return Ok((code, response));
@@ -201,8 +198,6 @@ pub(crate) fn with_rwa_archives(api: &Api, (code, mut response): Response) -> Re
     for (base, archives) in by_symbol {
         let pair = format!("xyz-{base}-USD");
         let symbol = format!("xyz:{base}");
-        // A recorded live stream of the same instrument is the same venue: attach
-        // the archives to it instead of listing the pair twice.
         if let Some(venue) = markets
             .iter_mut()
             .filter(|market| market.get("pair").and_then(Value::as_str) == Some(pair.as_str()))
@@ -233,8 +228,6 @@ pub(crate) fn with_rwa_archives(api: &Api, (code, mut response): Response) -> Re
     Ok((code, response))
 }
 
-/// Two sources for one pair would need a merged venue list and reference.
-/// Refuse the overlap instead of letting one silently shadow the other.
 fn reject_overlap(
     recorded: Option<&recordings::pairs::RecordedMarkets>,
     spot_pairs: &str,

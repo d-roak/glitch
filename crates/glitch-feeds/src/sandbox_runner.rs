@@ -14,7 +14,6 @@ use crate::{
     backtests::{MAX_RESULT_BYTES, Metrics, Outcome, Runner, Work},
 };
 
-/// The configured interpreter belongs to an operator-installed glitch environment.
 pub(crate) struct SandboxRunner(pub Option<PathBuf>);
 
 #[derive(Deserialize)]
@@ -59,8 +58,6 @@ impl SandboxRunner {
             return Err("backtest cancelled".into());
         }
 
-        // Private files bound launch I/O without blocking the cancellation loop.
-        // Stdin is a lease: closing it (also on service exit) cancels the supervisor.
         let mut input = tempfile::NamedTempFile::new()?;
         serde_json::to_writer(
             &mut input,
@@ -80,9 +77,6 @@ impl SandboxRunner {
         supervise(
             &mut command,
             work.check_cancel,
-            // Full run plus at most four prefixes. Each has 13 seconds to
-            // connect to a fresh container and 12 seconds to get its result.
-            // Leave time for the supervisor's archive read and native replay.
             Duration::from_secs(130),
             Duration::from_secs(2),
             (MAX_RESULT_BYTES + 32 * 1024) as u64,
@@ -143,7 +137,6 @@ fn supervise(
     };
     drop(lease);
     if status.is_err() {
-        // Even a wait failure must close the lease before forced termination.
         thread::sleep(grace);
         if let Err(error) = child.kill()
             && child.try_wait()?.is_none()

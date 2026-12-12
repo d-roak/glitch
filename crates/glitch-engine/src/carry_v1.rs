@@ -1,5 +1,3 @@
-//! Offline matched spot/short-perpetual carry under separate collateral.
-
 use std::cmp::Ordering;
 pub mod market;
 
@@ -82,8 +80,6 @@ pub struct CarryResult {
 }
 
 impl CarryResult {
-    /// Carry results are always research-only.
-    ///
     /// ```compile_fail,E0560
     /// use glitch_engine::carry_v1::CarryResult;
     /// fn promote(result: CarryResult) -> CarryResult {
@@ -100,7 +96,6 @@ fn lt(left: Dec, right: Dec) -> bool {
 }
 
 fn positive(value: Dec, zero: Dec) -> bool {
-    // Decimal zero may carry either sign and any input exponent.
     value.compare(&zero) == Ordering::Greater
 }
 
@@ -215,8 +210,6 @@ impl Costs {
     }
 }
 
-/// Evaluate one hourly window. The caller supplies normalized closed candles
-/// and funding; market metadata and cached-file provenance belong at input.
 pub fn simulate(
     spot: &[Candle],
     perp: &[Candle],

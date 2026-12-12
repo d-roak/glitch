@@ -1,5 +1,3 @@
-//! Evaluate declared calibration alternatives on the purged walk-forward folds.
-
 use std::num::NonZeroUsize;
 
 use serde::{Deserialize, Serialize};
@@ -16,13 +14,10 @@ use crate::{scoring, validation};
 pub struct Study {
     pub validation: validation::Config,
     pub scoring: scoring::Config,
-    /// Apply one predeclared bandwidth to every trial and fold.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub paired_hac_lags: Option<NonZeroUsize>,
-    /// Enable pointwise reliability intervals using this many UTC-day lags.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reliability_hac_lags: Option<NonZeroUsize>,
-    /// Enable pooled Platt coefficient intervals using this many UTC-day lags.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub platt_coefficient_hac_lags: Option<NonZeroUsize>,
     pub variants: Vec<Variant>,
@@ -67,7 +62,6 @@ pub struct Fold {
     pub cutoff_ms: i64,
     pub fit_rows: usize,
     pub test_rows: usize,
-    /// One outcome per declared variant, in declaration order.
     pub trials: Vec<Trial>,
 }
 
@@ -83,13 +77,10 @@ pub enum Trial {
     Failed { reason: String },
 }
 
-/// Fit on the planner's retained earlier rows and score the entire next block.
-/// The input must already contain causally produced out-of-fold forecasts.
 pub fn evaluate_study(study: &Study, data: &scoring::Dataset) -> Result<Ledger, StudyError> {
     run(study, data, None)
 }
 
-/// Supply forecast-time scheduled expiry metadata in dataset row order.
 pub fn evaluate_study_with_expiries(
     study: &Study,
     data: &scoring::Dataset,
@@ -98,7 +89,7 @@ pub fn evaluate_study_with_expiries(
     run(study, data, Some(expiries))
 }
 
-#[allow(clippy::indexing_slicing)] // The planner constructs all indices from this dataset.
+#[allow(clippy::indexing_slicing)]
 fn run(
     study: &Study,
     data: &scoring::Dataset,
@@ -139,7 +130,6 @@ fn run(
     let plan = validation::plan(study.validation, &intervals)?;
     let mut folds = Vec::new();
     for split in plan.walk_forward {
-        // The walk-forward planner emits exactly one nonempty test block.
         let block = &split.test[0];
         let fit = scoring::Dataset {
             label_source: data.label_source,

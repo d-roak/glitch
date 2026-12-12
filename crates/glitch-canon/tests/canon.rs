@@ -120,57 +120,29 @@ fn rejects_duplicate_keys_before_encoding_children() {
 }
 
 #[test]
-fn frozen_provenance_matches_bytes_and_hash() {
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/experiments");
-    let fixtures = [
-        (
-            "carry-001",
-            "943f9fab7ac5dc45b9c25d14025f8568b44ad317e537b88100072ffac09729af",
-        ),
-        (
-            "ibs-001",
-            "5dc509729121b0b23343fd8daf49061f3be129b5a5d77da536307988a8b905f6",
-        ),
-        (
-            "pairs-001",
-            "1559b20b57afb031edbbffa344db8794025193740147f1e05237777de85b97d2",
-        ),
-        (
-            "replication-001",
-            "5ffe7c107ec89327165aa30ab07b8567851b0a692c7b0eec6eb35dc53f015494",
-        ),
-        (
-            "replication-002",
-            "f4164378142195182ddea03935c775a592480f52161006105fbe6702f16f6338",
-        ),
-        (
-            "ticks-001",
-            "6a39fce6248d396b429a9074d8dc9120e9e7f3cfdd05abb0d9f2c7fa3f2590d8",
-        ),
-        (
-            "unit-carry-001",
-            "73df71bae765faeee0fa42a73c2dd15471afa1b73354a164a47f94dfe04d3c7f",
-        ),
-        (
-            "unit-sol-001",
-            "d7d863f4bcbad5603277b8b9536f4dbb0fdb5f17ac947624acc76490e4d1646d",
-        ),
-    ];
-    for (name, hash) in fixtures {
-        let path = dir.join(format!("{name}-provenance.json"));
-        let bytes = std::fs::read(&path).unwrap();
-        let value = Strict::value(&bytes).unwrap();
-        let encoded = PyJson::new(Indent::TwoSpaces, false)
-            .encode(&value)
-            .unwrap()
-            + "\n";
-        assert!(
-            encoded.as_bytes() == bytes,
-            "archived bytes differ for {name}"
-        );
-        assert_eq!(sha256_hex(encoded.as_bytes()), hash);
-        assert_eq!(sha256_file(&path).unwrap(), hash);
-    }
+fn python_indented_bytes_and_legacy_digest_match_python() {
+    let value = Strict::value(
+        br#"{"z":{"b":[1,"\u00e9",null],"a":true},"code_sha256":{"data.py":"x"},"n":"1.50"}"#,
+    )
+    .unwrap();
+    let encoded = PyJson::new(Indent::TwoSpaces, false)
+        .encode(&value)
+        .unwrap()
+        + "\n";
+    assert_eq!(
+        encoded,
+        "{\n  \"z\": {\n    \"b\": [\n      1,\n      \"\\u00e9\",\n      null\n    ],\n    \"a\": true\n  },\n  \"code_sha256\": {\n    \"data.py\": \"x\"\n  },\n  \"n\": \"1.50\"\n}\n"
+    );
+    let file = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("python-indented.json");
+    std::fs::write(&file, &encoded).unwrap();
+    assert_eq!(
+        sha256_file(&file).unwrap(),
+        "9b3dc6c200da873c28316741990267a44402f0900319725fd3cdab577e3d2096"
+    );
+    assert_eq!(
+        PyJson::legacy_digest(&value).unwrap().as_str(),
+        "2b4d2cc38484cb2bdd02cf06e8c0149edb88ec07025ae41415c29f6a368eafc7"
+    );
 }
 
 #[test]
@@ -186,85 +158,8 @@ fn clock_and_sha256_vectors() {
     );
 }
 
-fn at<'a>(mut value: &'a Value, path: &[&str]) -> &'a Value {
-    for name in path {
-        let Value::Object(entries) = value else {
-            panic!("expected object at {name}")
-        };
-        value = &entries.iter().find(|(key, _)| key == name).unwrap().1;
-    }
-    value
-}
-
-#[test]
-fn recomputes_recorded_digests_when_payload_is_in_the_archive() {
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/experiments");
-    let cases: &[(&str, &[&str], &[&str])] = &[
-        (
-            "carry-001",
-            &["data_declaration"],
-            &["collection", "files", "declaration.json"],
-        ),
-        (
-            "carry-001",
-            &["collection"],
-            &["data_hashes", "collection.json"],
-        ),
-        (
-            "carry-001",
-            &["strategy_declaration", "source"],
-            &["strategy_declaration", "source_declaration_sha256"],
-        ),
-        (
-            "ibs-001",
-            &["declaration", "source"],
-            &["declaration", "source_declaration_sha256"],
-        ),
-        (
-            "replication-001",
-            &["sources"],
-            &["source_declaration_sha256"],
-        ),
-        (
-            "replication-002",
-            &["sources"],
-            &["source_declaration_sha256"],
-        ),
-        (
-            "unit-carry-001",
-            &["strategy_declaration", "sources"],
-            &["strategy_declaration", "source_declaration_sha256"],
-        ),
-        (
-            "unit-carry-001",
-            &["collection"],
-            &["data_hashes", "collection.json"],
-        ),
-        (
-            "unit-sol-001",
-            &["declaration", "sources"],
-            &["declaration", "source_declaration_sha256"],
-        ),
-        (
-            "unit-sol-001",
-            &["collection"],
-            &["data_hashes", "collection.json"],
-        ),
-    ];
-    for &(name, payload, digest) in cases {
-        let bytes = std::fs::read(dir.join(format!("{name}-provenance.json"))).unwrap();
-        let value = Strict::value(&bytes).unwrap();
-        let Value::String(expected) = at(&value, digest) else {
-            panic!("expected digest in {name}")
-        };
-        let actual = PyJson::legacy_digest(at(&value, payload)).unwrap();
-        assert_eq!(actual.as_str(), expected, "{name} {payload:?}");
-    }
-}
-
 #[test]
 fn jcs_number_edge_cases() {
-    // RFC 8785, Appendix B.
     let vectors = [
         (0x0000_0000_0000_0001, "5e-324"),
         (0x7fef_ffff_ffff_ffff, "1.7976931348623157e+308"),

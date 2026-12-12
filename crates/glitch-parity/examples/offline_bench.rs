@@ -1,5 +1,3 @@
-//! Release-mode offline benchmark fixtures.
-
 #![allow(
     clippy::unwrap_used,
     reason = "invalid committed fixtures should fail the benchmark"

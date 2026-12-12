@@ -73,13 +73,10 @@ proptest! {
         };
         let prepared = prepare_order(&market, &book, order, limits, NOW).unwrap();
 
-        // A 10^-6 share unit at the peak costs rate / (100,000 * 4^exponent)
-        // in 10^-5 USDC quanta, where rate is in ten-thousandths.
         let unit_fee_quanta = rate_ten_thousandths.div_ceil(100_000 * 4_u64.pow(fee_exponent.into()));
         let fee_quanta = share_hundredths * 10_000 * unit_fee_quanta;
         prop_assert_eq!(prepared.fee_reserve(), scaled_decimal(fee_quanta, 5));
 
-        // At 0.50 USDC per share, each hundredth costs 500 cash quanta.
         let cash_quanta = share_hundredths * 500 + fee_quanta;
         let exact_cap = Limits {
             max_order_cash: scaled_decimal(cash_quanta, 5),

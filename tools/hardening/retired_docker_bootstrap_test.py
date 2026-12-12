@@ -1,5 +1,3 @@
-"""Opt-in replay tests for exported revisions of the retired Docker setup."""
-
 import os
 import shutil
 import subprocess

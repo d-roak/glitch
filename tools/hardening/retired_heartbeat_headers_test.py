@@ -1,5 +1,3 @@
-"""Opt-in source inspection for the retired heartbeat header repair."""
-
 import os
 import re
 from pathlib import Path

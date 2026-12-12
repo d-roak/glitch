@@ -42,8 +42,6 @@ macro_rules! integer_unit {
         impl $name {
             pub fn from_dec_exact(value: &$source, exponent: i32) -> Result<Self, NumError> {
                 let value = value.as_dec();
-                // Positive financial values have adjusted exponent >= -24.
-                // Finer steps cannot leave a coefficient that fits i128.
                 if exponent < -62 {
                     return Err(NumError::Overflow);
                 }
@@ -68,8 +66,6 @@ macro_rules! integer_unit {
 integer_unit!(Lots, Qty);
 integer_unit!(Ticks, Price);
 
-/// Native perpetual symbol syntax and lot precision. Market existence must be
-/// verified by the venue adapter.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Instrument {
     coin: String,

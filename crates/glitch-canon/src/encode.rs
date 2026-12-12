@@ -16,7 +16,6 @@ pub struct PyJson {
 }
 
 impl PyJson {
-    /// Mirrors Python json.dumps with ensure_ascii and allow_nan=False.
     pub const fn new(indent: Indent, sort_keys: bool) -> Self {
         Self {
             indent,
@@ -25,7 +24,6 @@ impl PyJson {
         }
     }
 
-    /// Sorted, two-space-indented Python JSON with the archived trailing newline.
     pub const fn legacy() -> Self {
         Self {
             trailing_newline: true,
@@ -33,7 +31,6 @@ impl PyJson {
         }
     }
 
-    /// Hashes the archived encoding. Other formats cannot construct this digest type.
     pub fn legacy_digest(value: &Value) -> Result<LegacyDigest, EncodeError> {
         let encoded = Self::legacy().encode(value)?;
         Ok(LegacyDigest(crate::sha256_hex(encoded.as_bytes())))
@@ -58,11 +55,9 @@ impl LegacyDigest {
     }
 }
 
-/// RFC 8785 formatting for new records. Use `PyJson::legacy` for archived bytes.
 pub struct Jcs;
 
 impl Jcs {
-    /// Rejects integer inputs that would lose information when converted to binary64.
     pub fn encode(value: &Value) -> Result<String, EncodeError> {
         let mut output = String::new();
         write_value(value, Mode::Jcs, 0, &mut output)?;
@@ -127,7 +122,6 @@ impl Mode {
         self.indent(depth + 1, output);
     }
 
-    // Formatting into a String cannot fail.
     #[allow(clippy::unwrap_used)]
     fn string(self, value: &str, output: &mut String) {
         output.push('"');
@@ -152,7 +146,6 @@ impl Mode {
     }
 }
 
-// JCS uses binary64 numbers. Formatting into a String cannot fail.
 #[allow(clippy::disallowed_types, clippy::unwrap_used)]
 fn write_value(
     value: &Value,
@@ -232,7 +225,6 @@ fn write_value(
     Ok(())
 }
 
-// Ryu emits a bounded ASCII mantissa and a valid integer exponent.
 #[allow(
     clippy::disallowed_types,
     clippy::expect_used,
@@ -252,7 +244,6 @@ fn write_float(value: f64, mode: Mode, output: &mut String) -> Result<(), Encode
         return Ok(());
     }
 
-    // Extract the shortest digits and the exponent of the leading digit.
     let mut buffer = ryu::Buffer::new();
     let shortest = buffer.format_finite(value.abs());
     let (mantissa, exponent) = shortest.split_once('e').map_or((shortest, 0), |(m, e)| {

@@ -1,5 +1,3 @@
-//! Exact asynchronous BBO inputs for an exploratory Hyperliquid lead–lag study.
-
 use std::path::Path;
 
 use glitch_data::lead_lag::BestBook;
@@ -54,11 +52,6 @@ fn spans_window(quotes: &[Quote], request: PairRequest) -> bool {
         })
 }
 
-/// Read BTC and ETH or SOL in the inclusive receipt-time window. Ties are
-/// preserved in archive order. Both streams must cover a single connection.
-///
-/// # Errors
-/// Returns an error for an invalid window or an invalid/unmatched archive.
 pub fn read_pair(capture: &Path, request: PairRequest) -> Result<PairReplay, ArchiveError> {
     if request.start_ms >= request.end_ms
         || request.max_quote_gap_ms == 0

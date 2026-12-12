@@ -1,5 +1,3 @@
-//! Test-only CLI for the harness fixture. Uses integer arithmetic independently of Decimal.
-
 use glitch_parity::{Vector, assert_bit_exact, load_vectors};
 use serde::Deserialize;
 use std::io::{self, BufWriter, Write};

@@ -16,7 +16,6 @@ pub(super) struct RunSummary {
 pub(super) struct LedgerEntry {
     pub id: String,
     pub created_at_ms: String,
-    // Preserve the registry's exact JSON text, including large integer values.
     pub payload_json: String,
 }
 

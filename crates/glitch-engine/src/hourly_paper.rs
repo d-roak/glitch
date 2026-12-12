@@ -1,11 +1,8 @@
-//! Offline next-open accounting for the hourly directional batch techniques.
-
 use glitch_num::{Dec, NumError, RoundingMode};
 
 const HOUR: u64 = 3_600_000;
 const SCALE: i32 = -24;
 const ROUND: RoundingMode = RoundingMode::HalfEven;
-/// Accounting identity for new study manifests.
 pub const ENGINE_ID: &str = "hourly-paper-v1";
 
 #[derive(Clone, Copy, Debug)]
@@ -48,7 +45,6 @@ pub struct Fill {
 pub struct Replay {
     pub equity: Vec<Dec>,
     pub fills: Vec<Fill>,
-    /// Positive values are net debits.
     pub funding_paid: Dec,
     pub skipped_entries: usize,
     pub closed_pnl: Vec<Dec>,
@@ -269,10 +265,6 @@ fn validate(
     Ok(())
 }
 
-/// Replay completed-bar signals at the following open. Boundary funding settles
-/// before fills, and the final open closes exposure without opening a new leg.
-/// Funding uses the containing open as a mark proxy. This model has no brackets
-/// or exchange margin and liquidation mechanics.
 pub fn simulate(
     bars: &[Bar],
     funding: &[Funding],
@@ -322,8 +314,6 @@ pub fn simulate(
         previous = desired;
         prior_signal = *signal;
 
-        // Extreme prices have no timestamps. Test both before and after the
-        // intrabar settlements, so a credit cannot mask prior insolvency.
         account.check_extreme(bar)?;
         while let Some(event) = funding.next_if(|event| event.time_ms < bar.start_ms + HOUR) {
             result.funding_paid = result.funding_paid.checked_add(&account.settle(

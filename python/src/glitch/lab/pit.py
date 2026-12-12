@@ -1,5 +1,3 @@
-"""Engine-built views containing only observations visible at one decision."""
-
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
@@ -81,8 +79,6 @@ def _tail[T](rows: tuple[T, ...], n: int) -> tuple[T, ...]:
 
 
 class PitView(Protocol):
-    """The decision data supplied by the offline research engine."""
-
     @property
     def decision_ms(self) -> int: ...
 
@@ -148,12 +144,6 @@ def build_view(
     trades: Mapping[str, Sequence[Observation[Trade]]],
     static: Mapping[str, Sequence[Observation[Static]]],
 ) -> PitView:
-    """Select visible observations in Rust before giving a technique its view.
-
-    For historical sources, receipt may be unknown. Book latency checks require
-    a known receipt. Candle source time marks the close, and trade lookbacks
-    include events exactly at the requested source time.
-    """
     for timestamp in (decision_ms, next_open_ms, latency_ms):
         _timestamp(timestamp)
     if next_open_ms < decision_ms:

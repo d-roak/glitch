@@ -67,7 +67,6 @@ def test_parkinson_scores_the_next_close_change_in_price_units() -> None:
 
 def test_parkinson_preserves_zero_trial_and_rolls_off_old_ranges() -> None:
     tape = tuple(MinuteRange(bar.as_of_ms, bar.price, bar.price, bar.price) for bar in ranges(63))
-    # The first bar anchors the close changes and contributes no range.
     anchor = replace(tape[0], high=D(200))
     wide = replace(tape[1], high=tape[1].price + D(6))
     report = benchmark_parkinson(Asset.SOL, Source.SYNTHETIC, (anchor, wide, *tape[2:]))

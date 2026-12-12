@@ -41,7 +41,6 @@ impl From<io::Error> for ArchiveError {
 
 pub use glitch_data::lead_lag::VerifiedArchive;
 
-// Historical metadata contains additional runtime and environment fields.
 #[derive(Deserialize)]
 struct Declaration {
     schema_version: u32,
@@ -77,8 +76,6 @@ struct Chunk {
     bytes: u64,
 }
 
-// Serde's derived struct decoder also accepts arrays in field order. The
-// legacy manifest requires named fields for every chunk.
 fn chunk_manifest<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<BTreeMap<String, Chunk>, D::Error> {
@@ -236,7 +233,6 @@ fn object_payload(raw: &RawValue) -> Result<serde_json::Map<String, Value>, Arch
         .ok_or(ArchiveError::Invalid("invalid control event payload"))
 }
 
-/// A validated record borrowed from the archive reader.
 pub(super) struct Event<'a> {
     pub kind: &'a str,
     pub received_ms: u64,
@@ -336,9 +332,6 @@ fn read_chunk(
     }
 }
 
-/// Verify a local Python-format capture by streaming all gzip records through the
-/// public frame schema. Finalized incomplete captures are valid evidence and keep
-/// their original completion flags. Source files are hashed and never executed.
 pub fn verify_archive(capture: &Path) -> Result<VerifiedArchive, ArchiveError> {
     scan_archive(capture, None, &mut |_| Ok(()))
 }
@@ -354,8 +347,6 @@ fn checked_capture_path(capture: &Path) -> Result<std::path::PathBuf, ArchiveErr
     Ok(capture)
 }
 
-/// Check the identity of bounded archive metadata before reading any events.
-/// Full validation still belongs to the archive scanner.
 pub fn verify_archive_identity(
     capture: &Path,
     declaration_sha256: &str,

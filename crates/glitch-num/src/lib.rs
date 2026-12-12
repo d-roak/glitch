@@ -1,15 +1,9 @@
-//! Finite decimal arithmetic for the Rust financial core.
-//!
-//! Multiplication and division require a result quantum and rounding mode, or
-//! an explicit [CPython context](py_context::PyContext).
-//!
 //! ```compile_fail,E0369
 //! use glitch_num::Dec;
 //! let a = Dec::parse("1.2").unwrap();
 //! let b = Dec::parse("3").unwrap();
 //! let _ = a * b;
 //! ```
-//!
 //! ```compile_fail,E0369
 //! use glitch_num::Dec;
 //! let a = Dec::parse("1.2").unwrap();
@@ -85,14 +79,10 @@ impl fmt::Display for NumError {
 
 impl std::error::Error for NumError {}
 
-/// A finite decimal with at most 96 coefficient digits and decNumber's exponent
-/// range. The stored sign and exponent are retained, including for zero.
 #[derive(Debug, Clone, Copy)]
 pub struct Dec(Backend);
 
 impl Dec {
-    /// Parse ASCII decimal text exactly. Invalid syntax and values outside the
-    /// storage envelope are errors, including any loss of trailing zeros.
     pub fn parse(text: &str) -> Result<Self, NumError> {
         let mut ctx: Context<Backend> = Context::default();
         let value = ctx.parse(text).map_err(|_| NumError::InvalidSyntax)?;
@@ -103,7 +93,6 @@ impl Dec {
         Ok(Self(value))
     }
 
-    /// Coefficient digit count and exponent of its most significant digit.
     pub fn digit_bounds(&self) -> (u32, i64) {
         let digits = self.0.digits();
         (digits, i64::from(self.0.exponent()) + i64::from(digits) - 1)
@@ -140,7 +129,6 @@ impl Dec {
         Ok(Self(value))
     }
 
-    /// Round the exact product once to the requested power of ten.
     pub fn mul_round(
         &self,
         rhs: &Self,
@@ -153,7 +141,6 @@ impl Dec {
         Self::quantize_wide(value, exponent, mode)
     }
 
-    /// Round the quotient to the requested power of ten.
     pub fn div_round(
         &self,
         rhs: &Self,
@@ -161,9 +148,6 @@ impl Dec {
         mode: RoundingMode,
     ) -> Result<Self, NumError> {
         let (mut value, mut ctx) = self.widen()?;
-        // Keep two guard digits beyond the largest output coefficient. 05UP
-        // preserves which side of a coarser integer or midpoint the quotient
-        // lies on, even if all discarded digits followed a zero or a five.
         ctx.set_precision(MAX_PRECISION + 2)
             .map_err(|_| NumError::InvalidContext)?;
         ctx.set_rounding(Rounding::ZeroFiveUp);
@@ -176,7 +160,6 @@ impl Dec {
         Self::quantize_wide(value, exponent, mode)
     }
 
-    /// Round a nonnegative square root toward positive infinity.
     pub fn sqrt_ceil(&self, exponent: i32) -> Result<Self, NumError> {
         let (original, mut ctx) = self.widen()?;
         let mut root = original;
@@ -184,9 +167,6 @@ impl Dec {
         check_fatal(ctx.status())?;
         let rounded = Self::quantize_wide(root, exponent, RoundingMode::Ceiling)?;
 
-        // The intermediate square root is rounded by decNumber. Check the
-        // output's exact square in case the estimate fell on a quantum below
-        // the true root.
         let (mut square, mut ctx) = rounded.widen()?;
         ctx.mul(&mut square, &rounded.0);
         ensure_exact(ctx.status())?;

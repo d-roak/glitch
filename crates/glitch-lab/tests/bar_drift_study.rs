@@ -191,7 +191,7 @@ fn daily_rows() -> Vec<Value> {
 }
 
 #[test]
-#[allow(clippy::disallowed_types)] // Compare the quantized gain to its binary64 Brier score.
+#[allow(clippy::disallowed_types)]
 fn records_a_whole_day_null_for_each_signed_trial_and_fold() {
     let input = daily_rows();
     let (declaration, events) = run_fixture(&input, true);

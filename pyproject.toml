@@ -28,7 +28,7 @@ platform = "linux"
 strict = true
 explicit_package_bases = true
 mypy_path = ["python/src"]
-files = ["python", "tools/boundary", "tools/check_provenance.py", "tools/tests"]
+files = ["python", "tools/boundary", "tools/tests"]
 
 [tool.uv.workspace]
 members = ["python"]

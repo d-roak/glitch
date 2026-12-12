@@ -1,4 +1,3 @@
-//! Past-only statistical projection of five-rank snapshot order flow.
 #![allow(clippy::disallowed_types, clippy::float_arithmetic)]
 
 use std::{fmt::Display, str::FromStr};
@@ -14,7 +13,6 @@ type Matrix = [Vector; RANKS];
 
 #[derive(Debug, Clone, Copy)]
 pub struct Observation<'a> {
-    /// Decision time from the delayed replay row, in receipt-clock milliseconds.
     pub decision_ms: u64,
     pub flow: &'a OrderFlow<RANKS>,
 }
@@ -45,16 +43,11 @@ pub struct IntegratedOfi {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Projection {
-    /// Dimensionless dot product with the uncentered normalized OFI vector.
     pub value: f64,
-    /// Snapshot features omit intervening book events.
     pub approximate: bool,
 }
 
 impl IntegratedOfi {
-    /// Fit a single market's covered training windows from a frozen split.
-    /// The caller supplies windows from the same delayed feature definition.
-    /// The fit uses centered covariance, without standardizing each level.
     pub fn fit(training: &[Observation<'_>], evaluation_start_ms: u64) -> Result<Self, Error> {
         if training.len() < 2 {
             return Err(Error::InsufficientTraining);
@@ -83,7 +76,6 @@ impl IntegratedOfi {
         self.weights
     }
 
-    /// Apply the frozen fit to a held-out delayed observation.
     pub fn project(&self, observation: Observation<'_>) -> Result<Projection, Error> {
         if observation.decision_ms < self.evaluation_start_ms {
             return Err(Error::Chronology);
@@ -134,9 +126,8 @@ fn normalized_levels(flow: &OrderFlow<RANKS>) -> Result<Vector, Error> {
     Ok(levels)
 }
 
-#[allow(clippy::indexing_slicing)] // All rank indices come from the fixed matrix dimensions.
+#[allow(clippy::indexing_slicing)]
 fn covariance(rows: &[Vector]) -> Result<Matrix, Error> {
-    // A common scale keeps products in range and preserves the eigenvectors.
     let scale = rows
         .iter()
         .flatten()
@@ -149,7 +140,6 @@ fn covariance(rows: &[Vector]) -> Result<Matrix, Error> {
         .first()
         .ok_or(Error::InsufficientTraining)?
         .map(|value| value / scale);
-    // Subtract a reference before averaging so constant levels stay exactly zero.
     let offsets =
         |row: &Vector| std::array::from_fn::<_, RANKS, _>(|rank| row[rank] / scale - base[rank]);
     let mut mean = [0.0; RANKS];
@@ -169,11 +159,10 @@ fn covariance(rows: &[Vector]) -> Result<Matrix, Error> {
             }
         }
     }
-    // The sample covariance divisor is common to the entire matrix.
     Ok(covariance)
 }
 
-#[allow(clippy::indexing_slicing)] // Pivots, sorted ranks and axes share the fixed matrix dimensions.
+#[allow(clippy::indexing_slicing)]
 fn principal_weights(mut covariance: Matrix) -> Result<Vector, Error> {
     let trace: f64 = (0..RANKS).map(|rank| covariance[rank][rank]).sum();
     if trace <= 0.0 {
@@ -199,7 +188,7 @@ fn principal_weights(mut covariance: Matrix) -> Result<Vector, Error> {
     Err(Error::NonConvergence)
 }
 
-#[allow(clippy::indexing_slicing)] // Pivots are initialized in bounds and then drawn from matrix indices.
+#[allow(clippy::indexing_slicing)]
 fn largest_off_diagonal(matrix: &Matrix) -> (usize, usize) {
     let mut pivot = (0, 1);
     for (left, row) in matrix.iter().enumerate() {
@@ -212,7 +201,7 @@ fn largest_off_diagonal(matrix: &Matrix) -> (usize, usize) {
     pivot
 }
 
-#[allow(clippy::indexing_slicing)] // Pivots come from the same five-by-five matrix as the axes.
+#[allow(clippy::indexing_slicing)]
 fn jacobi_rotate(matrix: &mut Matrix, axes: &mut Matrix, left: usize, right: usize) {
     let off = matrix[left][right];
     let half_difference = (matrix[right][right] - matrix[left][left]) / 2.0;
@@ -243,8 +232,6 @@ fn jacobi_rotate(matrix: &mut Matrix, axes: &mut Matrix, left: usize, right: usi
 }
 
 fn unit_l1(axis: Vector) -> Vector {
-    // Orient the largest absolute loading positively. Prefer the earlier rank
-    // for ties to make the arbitrary PCA sign reproducible.
     let anchor = axis.into_iter().fold(0.0_f64, |largest, loading| {
         if loading.abs() > largest.abs() {
             loading

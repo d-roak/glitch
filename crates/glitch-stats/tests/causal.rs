@@ -15,8 +15,6 @@ fn trailing_sum(inputs: &[i16]) -> Vec<i32> {
         .collect()
 }
 
-// The five-point, degree-two Savitzky–Golay center coefficients,
-// scaled by 35 to keep the negative control in integer arithmetic.
 fn centered_quadratic(inputs: &[i16]) -> Vec<Option<i32>> {
     let centers = inputs.windows(5).map(|window| {
         Some(

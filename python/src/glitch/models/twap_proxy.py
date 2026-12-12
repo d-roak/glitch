@@ -1,5 +1,3 @@
-"""Chronological same-close TWAP diagnostics on completed minute-close proxies."""
-
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from decimal import Context, Decimal, localcontext
@@ -113,7 +111,6 @@ class SummarizedProxyReport(PairedProxyReport):
 
 
 def replay_proxy(declaration: ProxyDeclaration, closes: Sequence[MinuteClose]) -> ProxyReport:
-    """Account for each declared close and estimator without selecting results."""
     start = declaration.first_close_ms - HORIZONS[-1] * MINUTE_MS
     end = declaration.last_close_ms
     evidence = tuple(bar for bar in closes if start <= bar.as_of_ms <= end)
@@ -246,7 +243,6 @@ def _brier(probability: Decimal | None, up: bool) -> Decimal | None:
 
 
 def _ordering_gap(strikes: tuple[Decimal, ...], probabilities: tuple[Decimal, ...]) -> Decimal:
-    """Largest pairwise violation, including separation at identical strikes."""
     gap = Decimal(0)
     for (low, lower_strike_probability), (high, higher_strike_probability) in combinations(
         sorted(zip(strikes, probabilities, strict=True)), 2

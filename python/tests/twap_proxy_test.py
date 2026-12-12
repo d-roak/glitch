@@ -42,7 +42,7 @@ def test_replay_books_every_trial_and_scores_only_against_its_close() -> None:
     assert [row.estimator for row in result.rows] == [Estimator.TRAILING, Estimator.EWMA] * 2
     assert first.maximum_ordering_gap == 0
     assert first.gap_exceeds_tolerance is False
-    assert first.horizons[0].probability == D("0.5")  # The 5m opening close is the forecast point.
+    assert first.horizons[0].probability == D("0.5")
     returns = [data[i].price - data[i - 1].price for i in range(176, 236)]
     sigma = sqrt(float(sum(change**2 for change in returns) / 3600))
     displacement = data[235].price - first.horizons[1].strike_proxy

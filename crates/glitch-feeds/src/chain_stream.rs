@@ -1,9 +1,3 @@
-//! Deterministic consumer for normalized node-local execution descriptors.
-//!
-//! The transport owns payload retention and must report loss through
-//! [ChainStream::transport_failed]. Outputs are speculative and must be
-//! discarded when the consumer halts.
-
 use std::collections::{BTreeMap, BTreeSet};
 
 use thiserror::Error;
@@ -23,7 +17,6 @@ pub enum SourceKind {
     Ipc,
 }
 
-/// The transport supplies the first sequence at the retained snapshot's start.
 #[derive(Clone, Copy, Debug)]
 pub struct RetainedStart {
     pub kind: SourceKind,
@@ -33,13 +26,9 @@ pub struct RetainedStart {
 
 #[derive(Clone, Copy, Debug)]
 pub enum MutationKind {
-    /// Only normalized, pure balance deltas may use this variant.
     BalanceDelta,
     Log,
-    StorageWrite {
-        account: Address,
-        slot: Word,
-    },
+    StorageWrite { account: Address, slot: Word },
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -114,7 +103,6 @@ pub enum Update<P> {
     },
     BlockEnded {
         block: BlockId,
-        /// Rebuild these pools using this exact block hash before searching on them.
         dirty_pools: BTreeSet<Address>,
     },
 }
@@ -160,8 +148,6 @@ pub struct ChainStream<P> {
 }
 
 impl<P> ChainStream<P> {
-    /// The caller must take all initial reads against the same pinned block.
-    /// Missing or mismatched sources fail before a replay can publish updates.
     pub fn from_snapshot(
         declared: SourceKind,
         retained: Option<RetainedStart>,
@@ -197,8 +183,6 @@ impl<P> ChainStream<P> {
         self.is_ready() && !self.dirty_pools.contains(&pool)
     }
 
-    /// Call after installing a read pinned to the latest completed block.
-    /// Once the next block starts that pin is too old to repair the pool.
     pub fn acknowledge_rebuild(&mut self, pool: Address, pin: BlockId) -> bool {
         self.is_ready()
             && self.active.is_none()
@@ -206,15 +190,11 @@ impl<P> ChainStream<P> {
             && self.dirty_pools.remove(&pool)
     }
 
-    /// Report disconnect, queue saturation, or payload loss even if no further
-    /// descriptors can be delivered. A halt is sticky for this consumer.
     pub fn transport_failed(&mut self, error: StreamError) -> StreamError {
         self.active = None;
         *self.halted.get_or_insert(error)
     }
 
-    /// Idle requires no call and does not advance the sequence. `decode` is
-    /// invoked only for retained mutations after descriptor filtering.
     pub fn ingest(
         &mut self,
         sequence: u64,

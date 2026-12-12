@@ -1,5 +1,3 @@
-"""Static source checks for the Rust workspace and Python wheel."""
-
 import ast
 from pathlib import Path, PurePosixPath
 

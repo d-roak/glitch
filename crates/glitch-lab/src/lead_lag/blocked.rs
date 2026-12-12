@@ -1,5 +1,4 @@
-//! Frozen intraday and cross-day follower-block permutations for exploratory HY diagnostics.
-#![allow(clippy::disallowed_types, clippy::float_arithmetic)] // Dimensionless HY statistics.
+#![allow(clippy::disallowed_types, clippy::float_arithmetic)]
 
 use std::collections::BTreeSet;
 
@@ -20,12 +19,8 @@ const DAY_MS: u64 = 86_400_000;
 #[serde(deny_unknown_fields)]
 pub struct BlockDeclaration {
     pub estimator: Declaration,
-    /// Chronologically ordered, UTC-aligned 10-minute bins.
     pub blocks: Vec<PairRequest>,
-    /// Each row gives the source follower bin index for each destination BTC bin.
-    /// The observed identity order is implicit and evaluated once.
     pub follower_orders: Vec<Vec<usize>>,
-    /// Omit for a comparison with only the individual bin results.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub aggregate_statistic: Option<AggregateStatistic>,
 }
@@ -42,7 +37,6 @@ pub enum AggregateStatistic {
 pub struct ClockAggregate {
     pub clock: Clock,
     pub lags: Vec<AggregateLag>,
-    /// Available only when every lag is measured in every bin.
     pub max_absolute_mean: Option<f64>,
     pub best_lags_ms: Vec<i64>,
 }
@@ -51,7 +45,6 @@ pub struct ClockAggregate {
 #[serde(deny_unknown_fields)]
 pub struct AggregateLag {
     pub lag_ms: i64,
-    /// Equal-weight mean signed HY contrast, available only with all bins.
     pub mean_signed_score: Option<f64>,
 }
 
@@ -59,10 +52,8 @@ pub struct AggregateLag {
 #[serde(deny_unknown_fields)]
 pub struct PermutationRank {
     pub clock: Clock,
-    /// Includes the observed identity order.
     pub total_orders: usize,
     pub measured_orders: usize,
-    /// Inclusive upper-tail count, available only for a complete measured census.
     pub at_least_observed: Option<usize>,
 }
 
@@ -83,7 +74,6 @@ pub struct BlockReport {
 #[serde(deny_unknown_fields)]
 pub struct BlockTrial {
     pub follower_order: Vec<usize>,
-    /// Destination order, then source and receipt clocks.
     pub blocks: Vec<[ClockReport; 2]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub aggregate: Option<[ClockAggregate; 2]>,
@@ -92,9 +82,7 @@ pub struct BlockTrial {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct DayDeclaration {
-    /// One 10-minute window per UTC day at the same time of day.
     pub comparison: BlockDeclaration,
-    /// Verified archive provenance in the same order as the windows.
     pub archives: Vec<VerifiedArchive>,
 }
 
@@ -163,11 +151,6 @@ impl BlockDeclaration {
     }
 }
 
-/// Compare observed and permuted pairs within each declared bin. The follower's
-/// samples move by the difference in receipt-window starts on both clocks.
-/// Increments and overlap pairs never span two bins.
-/// # Errors
-/// Rejects invalid estimator settings, bins, orders, or mismatched replay provenance.
 pub fn evaluate_blocks(
     declaration: &BlockDeclaration,
     replays: &[PairReplay],
@@ -177,12 +160,6 @@ pub fn evaluate_blocks(
     })
 }
 
-/// Pair each BTC window with the same UTC slot from a declared follower day.
-/// The comparison is descriptive and retains every order, window, clock and lag.
-///
-/// # Errors
-/// Rejects invalid estimator settings, bins, orders, day alignment, archive
-/// declarations, or mismatched replay requests or provenance.
 pub fn evaluate_days(
     declaration: &DayDeclaration,
     replays: &[PairReplay],
@@ -359,7 +336,6 @@ fn mean_by_lag<'a>(
     let mut count = 0.0;
     for block in blocks {
         count += 1.0;
-        // All clock reports come from the same validated grid, in grid order.
         for (lag, trial) in lags.iter_mut().zip(&block.trials) {
             lag.mean_signed_score = match trial.outcome {
                 Outcome::Estimated {

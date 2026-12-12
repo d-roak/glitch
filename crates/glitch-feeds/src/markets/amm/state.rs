@@ -1,5 +1,3 @@
-//! ABI decoding for captured WETH/USDC v2 pool replies.
-
 use num_bigint::BigUint;
 
 use super::Result;
