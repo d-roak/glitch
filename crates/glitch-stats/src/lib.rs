@@ -1,3 +1,4 @@
+pub mod adaptive_estimators;
 pub mod adaptive_replay;
 pub mod adaptive_scoring;
 pub mod adaptive_trials;

@@ -607,11 +607,11 @@ fn log_odds(p: f64) -> f64 {
     p.ln() - (-p).ln_1p()
 }
 
-fn open_probability(p: f64) -> f64 {
+pub(crate) fn open_probability(p: f64) -> f64 {
     p.clamp(f64::from_bits(1), 1.0 - f64::EPSILON / 2.0)
 }
 
-fn sigmoid(z: f64) -> f64 {
+pub(crate) fn sigmoid(z: f64) -> f64 {
     let tail = (-z.abs()).exp();
     if z >= 0.0 {
         1.0 / (1.0 + tail)
