@@ -11,7 +11,10 @@ use reqwest::header::HeaderValue;
 use serde_json::{Value, json};
 use url::Url;
 
-use crate::{Result, user_feeds::Create};
+use crate::{
+    Result,
+    custom_candles::{Connector, RestDefinition},
+};
 
 pub(crate) enum Mode {
     Public,
@@ -32,8 +35,8 @@ pub(crate) fn run_fixture(input: impl Read, path: &Path) -> Result<Value> {
     fixture(&input, || Ok(File::open(path)?))
 }
 
-fn fixture<R: Read>(input: &Create, response: impl FnOnce() -> Result<R>) -> Result<Value> {
-    let rows = input.rest_sample(|_, _| {
+fn fixture<R: Read>(input: &RestDefinition, response: impl FnOnce() -> Result<R>) -> Result<Value> {
+    let rows = input.sample(|_, _| {
         let mut bytes = Vec::new();
         response()?
             .take(FIXTURE_LIMIT + 1)
@@ -61,15 +64,15 @@ pub(crate) fn collect_public(input: impl Read, candles: usize) -> Result<Value> 
 }
 
 fn collect(
-    input: &Create,
+    input: &RestDefinition,
     candles: usize,
     fetch: impl FnMut(&Url) -> Result<Vec<u8>>,
 ) -> Result<Value> {
-    let rows = input.rest_public_window(candles, fetch)?;
+    let rows = input.public_window(candles, fetch)?;
     Ok(json!({"rows": rows}))
 }
 
-fn parse_definition(input: impl Read) -> Result<Create> {
+fn parse_definition(input: impl Read) -> Result<RestDefinition> {
     let mut bytes = Vec::new();
     input.take(INPUT_LIMIT + 1).read_to_end(&mut bytes)?;
     if bytes.len() as u64 > INPUT_LIMIT {
@@ -79,13 +82,13 @@ fn parse_definition(input: impl Read) -> Result<Create> {
 }
 
 fn sample(
-    input: &Create,
+    input: &RestDefinition,
     mode: &Mode,
     read: impl FnOnce(&Path) -> Result<String>,
     fetch: impl FnOnce(&Url, Option<HeaderValue>) -> Result<Vec<u8>>,
 ) -> Result<Value> {
     let mut token = None;
-    let rows = input.rest_sample(|url, reference| {
+    let rows = input.sample(|url, reference| {
         let authorization = match (mode, reference) {
             (Mode::Public, None) => None,
             (Mode::Public, Some(_)) => return Err("public mode refuses auth references".into()),
