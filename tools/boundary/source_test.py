@@ -1,3 +1,4 @@
+import re
 import subprocess
 import tomllib
 from pathlib import Path
@@ -88,7 +89,7 @@ def test_lab_console_dependency_boundary() -> None:
     allowed = set(
         """
         glitch-py glitch-lab glitch-num glitch-canon glitch-store
-        glitch-polymarket glitch-stats glitch-engine glitch-data glitch-web
+        glitch-polymarket glitch-stats glitch-engine glitch-data glitch-web glitch-worker
         adler2 autocfg base64 bigdecimal bitflags block-buffer cc cfg-if const-oid cpufeatures crypto-common
         crc32fast dec decnumber-sys digest errno fallible-iterator fallible-streaming-iterator fastrand
         find-msvc-tools flate2 getrandom heck hex hybrid-array itoa libc libsqlite3-sys
@@ -148,3 +149,13 @@ def test_lab_viewer_transport_only_accepts_inbound_connections() -> None:
             assert "TcpListener" not in text
             assert "TcpStream" not in text
     assert "TcpListener::bind(bind)" in transport.read_text(encoding="utf-8")
+
+
+def test_worker_os_calls_are_limited_to_process_supervision() -> None:
+    worker = ROOT / "crates" / "glitch-worker" / "src"
+    for source in sorted(worker.rglob("*.rs")):
+        text = source.read_text(encoding="utf-8")
+        assert "use libc" not in text, source
+        assert "std::net" not in text, source
+        calls = set(re.findall(r"libc::([a-zA-Z_0-9]+)\s*\(", text))
+        assert calls <= {"getrlimit", "setrlimit", "waitid", "killpg"}, (source, calls)

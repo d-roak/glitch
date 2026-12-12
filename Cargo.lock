@@ -665,6 +665,7 @@ dependencies = [
  "glitch-stats",
  "glitch-store",
  "glitch-web",
+ "glitch-worker",
  "serde",
  "serde_json",
  "tempfile",
@@ -755,6 +756,16 @@ dependencies = [
 [[package]]
 name = "glitch-web"
 version = "0.1.0"
+
+[[package]]
+name = "glitch-worker"
+version = "0.1.0"
+dependencies = [
+ "glitch-canon",
+ "libc",
+ "tempfile",
+ "thiserror",
+]
 
 [[package]]
 name = "hashbrown"

@@ -10,9 +10,11 @@ use glitch_store::{Record, Registry, Table};
 
 use super::{html_text, markdown_text};
 use crate::{
+    Outcome,
     evidence::{Evidence, unverified},
-    runner::{Declaration, read_declaration, read_outcomes, validate_evaluator_digest},
-    {Cell, Outcome},
+    runner::{
+        Declaration, DeclaredCell, read_declaration, read_outcomes, validate_evaluator_digest,
+    },
 };
 
 pub const USAGE: &str = "glitch-lab report RUN_ID --registry SNAPSHOT [--code-sha256 HASH] [--html PATH | --out PATH] [--md PATH]";
@@ -102,7 +104,7 @@ pub fn command(args: &[String]) -> Result<(), Error> {
 
 struct Run {
     row: Record,
-    declaration: Declaration<Vec<Cell>>,
+    declaration: Declaration<Vec<DeclaredCell>>,
     outcomes: Vec<Outcome>,
     evidence: Evidence,
 }
@@ -250,24 +252,25 @@ impl Report {
         }
     }
 
-    fn trial(&mut self, cell: &Cell, outcome: Option<&Outcome>) -> Result<(), Error> {
+    fn trial(&mut self, cell: &DeclaredCell, outcome: Option<&Outcome>) -> Result<(), Error> {
         match self.format {
-            Format::Html => writeln!(self, "<h3>{}</h3>", html_text(&cell.id))?,
-            Format::Markdown => writeln!(self, "### {}\n", markdown_text(&cell.id))?,
+            Format::Html => writeln!(self, "<h3>{}</h3>", html_text(cell.id()))?,
+            Format::Markdown => writeln!(self, "### {}\n", markdown_text(cell.id()))?,
         }
-        let data = &cell.dataset;
-        let coverage = data.coverage_ms();
-        self.line(&format!(
-            "Dataset: {} [{}, {})",
-            data.id(),
-            coverage.start,
-            coverage.end
-        ))?;
-        self.line(&format!("Data SHA-256: {}", data.content_sha256()))?;
-        self.line(&format!(
-            "Data provenance SHA-256: {}",
-            data.provenance_sha256()
-        ))?;
+        for data in cell.datasets() {
+            let coverage = data.coverage_ms();
+            self.line(&format!(
+                "Dataset: {} [{}, {})",
+                data.id(),
+                coverage.start,
+                coverage.end
+            ))?;
+            self.line(&format!("Data SHA-256: {}", data.content_sha256()))?;
+            self.line(&format!(
+                "Data provenance SHA-256: {}",
+                data.provenance_sha256()
+            ))?;
+        }
         match outcome {
             None => self.line("Pending")?,
             Some(Outcome::Unavailable { reason }) => {

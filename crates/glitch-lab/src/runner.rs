@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::code_manifest::{BUILD_MANIFEST_SHA256, freeze_build};
+use crate::worker::{Worker, WorkerCell};
 use crate::{CatalogError, DatasetCatalog, DatasetRecord, verify_file};
 
 const DECLARATION: &str = "study_declaration_v1";
@@ -55,6 +56,16 @@ pub enum StudyError {
     AttemptOverflow(String),
     #[error("cell {0} returned an empty failure reason")]
     EmptyReason(String),
+    #[error("use the evaluator that matches the study declaration")]
+    EvaluatorKind,
+    #[error("cell {0} requires at least one dataset and unique dataset IDs")]
+    InvalidDatasetBindings(String),
+    #[error("worker I/O failed: {0}")]
+    WorkerIo(#[from] io::Error),
+    #[error("worker returned unsuccessfully: {0}")]
+    WorkerExit(std::process::ExitStatus),
+    #[error("worker exceeded the time or output limit")]
+    WorkerLimit,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -63,6 +74,34 @@ pub struct Cell {
     pub id: String,
     pub dataset: DatasetRecord,
     pub config: Value,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+pub(crate) enum DeclaredCell {
+    Inline(Cell),
+    Worker(WorkerCell),
+}
+
+impl DeclaredCell {
+    pub(crate) fn id(&self) -> &str {
+        match self {
+            Self::Inline(cell) => &cell.id,
+            Self::Worker(cell) => &cell.id,
+        }
+    }
+
+    pub(crate) fn datasets(&self) -> &[DatasetRecord] {
+        match self {
+            Self::Inline(cell) => std::slice::from_ref(&cell.dataset),
+            Self::Worker(cell) => &cell.datasets,
+        }
+    }
+}
+
+enum Evaluator<F> {
+    Inline(F),
+    Worker(Worker),
 }
 
 pub type DatasetFiles = (PathBuf, PathBuf);
@@ -162,16 +201,39 @@ pub fn declare_study(
     evaluator_sha256: &str,
     cells: &[Cell],
 ) -> Result<i64, StudyError> {
-    registry.with_writer_lock(|| declare_locked(registry, declared_at_ms, evaluator_sha256, cells))
+    registry.with_writer_lock(|| {
+        declare_locked(
+            registry,
+            declared_at_ms,
+            evaluator_sha256,
+            cells.iter().cloned().map(DeclaredCell::Inline).collect(),
+        )
+    })
+}
+
+pub fn declare_worker_study(
+    registry: &Registry,
+    declared_at_ms: i64,
+    evaluator_sha256: &str,
+    cells: Vec<WorkerCell>,
+) -> Result<i64, StudyError> {
+    registry.with_writer_lock(|| {
+        declare_locked(
+            registry,
+            declared_at_ms,
+            evaluator_sha256,
+            cells.into_iter().map(DeclaredCell::Worker).collect(),
+        )
+    })
 }
 
 fn declare_locked(
     registry: &Registry,
     declared_at_ms: i64,
     evaluator_sha256: &str,
-    cells: &[Cell],
+    cells: Vec<DeclaredCell>,
 ) -> Result<i64, StudyError> {
-    validate_cells(cells)?;
+    validate_cells(&cells)?;
     validate_evaluator_digest(evaluator_sha256)?;
     let parent = registry
         .path()?
@@ -224,8 +286,20 @@ pub fn run_new_study(
         if !registry.records(Table::Runs)?.is_empty() {
             return Err(StudyError::ExistingRegistry);
         }
-        let id = declare_locked(&registry, declared_at_ms, evaluator_sha256, cells)?;
-        run_locked(&registry, id, evaluator_sha256, &catalog, files, evaluate)?;
+        let id = declare_locked(
+            &registry,
+            declared_at_ms,
+            evaluator_sha256,
+            cells.iter().cloned().map(DeclaredCell::Inline).collect(),
+        )?;
+        run_locked(
+            &registry,
+            id,
+            evaluator_sha256,
+            &catalog,
+            files,
+            Evaluator::Inline(evaluate),
+        )?;
         let mut outcomes = Vec::new();
         for row in registry.records(Table::RunEvents)? {
             let payload: Value = serde_json::from_str(&row.payload_json)?;
@@ -252,18 +326,38 @@ pub fn run_study(
             evaluator_sha256,
             catalog,
             files,
-            evaluate,
+            Evaluator::Inline(evaluate),
         )
     })
 }
 
-fn run_locked(
+pub fn run_worker_study(
+    registry: &Registry,
+    study_id: i64,
+    executable: &Path,
+    catalog: &DatasetCatalog,
+    files: &BTreeMap<String, DatasetFiles>,
+) -> Result<(), StudyError> {
+    let (worker, digest) = Worker::open(executable)?;
+    registry.with_writer_lock(|| {
+        run_locked::<fn(CellInput<'_>) -> Outcome>(
+            registry,
+            study_id,
+            &digest,
+            catalog,
+            files,
+            Evaluator::Worker(worker),
+        )
+    })
+}
+
+fn run_locked<F: FnMut(CellInput<'_>) -> Outcome>(
     registry: &Registry,
     study_id: i64,
     evaluator_sha256: &str,
     catalog: &DatasetCatalog,
     files: &BTreeMap<String, DatasetFiles>,
-    mut evaluate: impl FnMut(CellInput<'_>) -> Outcome,
+    mut evaluator: Evaluator<F>,
 ) -> Result<(), StudyError> {
     let run = registry
         .get(Table::Runs, study_id)?
@@ -274,6 +368,15 @@ fn run_locked(
     }
     if declaration.code_manifest_sha256.as_deref() != Some(BUILD_MANIFEST_SHA256) {
         return Err(StudyError::BuildManifestMismatch);
+    }
+    if declaration.cells.iter().any(|cell| {
+        !matches!(
+            (&evaluator, cell),
+            (Evaluator::Inline(_), DeclaredCell::Inline(_))
+                | (Evaluator::Worker(_), DeclaredCell::Worker(_))
+        )
+    }) {
+        return Err(StudyError::EvaluatorKind);
     }
     let events = registry.records(Table::RunEvents)?;
     let mut tail = events.last().map(|row| row.id);
@@ -288,13 +391,13 @@ fn run_locked(
             None => 1,
             Some((attempt, _)) => attempt
                 .checked_add(1)
-                .ok_or_else(|| StudyError::AttemptOverflow(cell.id.clone()))?,
+                .ok_or_else(|| StudyError::AttemptOverflow(cell.id().to_owned()))?,
         };
         let attempt_event = |attempt, state| AttemptEvent {
             kind: ATTEMPT_EVENT.into(),
             study_id: study_id.clone(),
             declaration_sha256: run.payload_sha256.clone(),
-            cell_id: cell.id.clone(),
+            cell_id: cell.id().to_owned(),
             attempt,
             state,
         };
@@ -314,23 +417,39 @@ fn run_locked(
             AttemptState::Started,
         ))?)?;
 
-        let seed = seed(&run.payload_sha256, &cell.id);
-        let outcome = match verified_data(cell, catalog, files) {
-            Ok(data) => evaluate(CellInput {
-                cell,
-                data: &data,
-                seed: &seed,
-            }),
-            Err(outcome) => outcome,
+        let seed = seed(&run.payload_sha256, cell.id());
+        let outcome = match (&mut evaluator, cell) {
+            (Evaluator::Inline(evaluate), DeclaredCell::Inline(cell)) => {
+                match verified_data(&cell.dataset, catalog, files) {
+                    Ok(data) => evaluate(CellInput {
+                        cell,
+                        data: &data,
+                        seed: &seed,
+                    }),
+                    Err(outcome) => outcome,
+                }
+            }
+            (Evaluator::Worker(worker), DeclaredCell::Worker(cell)) => {
+                match cell
+                    .datasets
+                    .iter()
+                    .map(|record| verified_data(record, catalog, files))
+                    .collect::<Result<Vec<_>, _>>()
+                {
+                    Ok(data) => worker.evaluate(cell, data, &seed)?,
+                    Err(outcome) => outcome,
+                }
+            }
+            _ => return Err(StudyError::EvaluatorKind),
         };
         if !outcome.valid() {
-            return Err(StudyError::EmptyReason(cell.id.clone()));
+            return Err(StudyError::EmptyReason(cell.id().to_owned()));
         }
         let event = CellEvent {
             kind: CELL_EVENT.into(),
             study_id: study_id.clone(),
             declaration_sha256: run.payload_sha256.clone(),
-            cell_id: cell.id.clone(),
+            cell_id: cell.id().to_owned(),
             seed,
             live_execution_eligible: false,
             outcome,
@@ -340,12 +459,14 @@ fn run_locked(
     Ok(())
 }
 
-pub(crate) fn read_declaration(run: &Record) -> Result<Option<Declaration<Vec<Cell>>>, StudyError> {
+pub(crate) fn read_declaration(
+    run: &Record,
+) -> Result<Option<Declaration<Vec<DeclaredCell>>>, StudyError> {
     let payload: Value = serde_json::from_str(&run.payload_json)?;
     if payload.get("kind").and_then(Value::as_str) != Some(DECLARATION) {
         return Ok(None);
     }
-    let declaration: Declaration<Vec<Cell>> = serde_json::from_value(payload)?;
+    let declaration: Declaration<Vec<DeclaredCell>> = serde_json::from_value(payload)?;
     validate_cells(&declaration.cells)?;
     validate_evaluator_digest(&declaration.evaluator_sha256)?;
     if let Some(hash) = &declaration.code_manifest_sha256 {
@@ -359,7 +480,7 @@ pub(crate) fn read_declaration(run: &Record) -> Result<Option<Declaration<Vec<Ce
 
 pub(crate) fn read_outcomes(
     run: &Record,
-    declaration: &Declaration<Vec<Cell>>,
+    declaration: &Declaration<Vec<DeclaredCell>>,
     events: &[Record],
 ) -> Result<Vec<Outcome>, StudyError> {
     Ok(read_checkpoint(run, declaration, events)?.outcomes)
@@ -367,7 +488,7 @@ pub(crate) fn read_outcomes(
 
 fn read_checkpoint(
     run: &Record,
-    declaration: &Declaration<Vec<Cell>>,
+    declaration: &Declaration<Vec<DeclaredCell>>,
     events: &[Record],
 ) -> Result<Checkpoint, StudyError> {
     let study_id = run.id.to_string();
@@ -399,7 +520,7 @@ fn read_checkpoint(
                     .map(|next| (next, AttemptState::Started)),
             };
             if event.declaration_sha256 != run.payload_sha256
-                || event.cell_id != cell.id
+                || event.cell_id != cell.id()
                 || expected != Some((event.attempt, event.state))
             {
                 return Err(invalid());
@@ -409,8 +530,8 @@ fn read_checkpoint(
         } else {
             let event: CellEvent = serde_json::from_value(payload)?;
             if event.declaration_sha256 != run.payload_sha256
-                || event.cell_id != cell.id
-                || event.seed != seed(&run.payload_sha256, &cell.id)
+                || event.cell_id != cell.id()
+                || event.seed != seed(&run.payload_sha256, cell.id())
                 || event.live_execution_eligible
                 || !event.outcome.valid()
                 || (tracked && !matches!(checkpoint.attempt, Some((_, AttemptState::Started))))
@@ -424,14 +545,21 @@ fn read_checkpoint(
     Ok(checkpoint)
 }
 
-fn validate_cells(cells: &[Cell]) -> Result<(), StudyError> {
+fn validate_cells(cells: &[DeclaredCell]) -> Result<(), StudyError> {
     let mut ids = BTreeSet::new();
     if cells.is_empty()
         || cells
             .iter()
-            .any(|cell| cell.id.trim().is_empty() || !ids.insert(&cell.id))
+            .any(|cell| cell.id().trim().is_empty() || !ids.insert(cell.id()))
     {
         return Err(StudyError::InvalidCells);
+    }
+    for cell in cells {
+        let datasets = cell.datasets();
+        let unique: BTreeSet<_> = datasets.iter().map(DatasetRecord::id).collect();
+        if datasets.is_empty() || unique.len() != datasets.len() {
+            return Err(StudyError::InvalidDatasetBindings(cell.id().to_owned()));
+        }
     }
     Ok(())
 }
@@ -457,20 +585,20 @@ fn seed(declaration_digest: &str, cell_id: &str) -> String {
 }
 
 fn preflight_datasets(
-    cells: &[Cell],
+    cells: &[DeclaredCell],
     catalog: &DatasetCatalog,
     files: &BTreeMap<String, DatasetFiles>,
 ) -> Result<(), StudyError> {
     let mut verified = BTreeSet::new();
-    for cell in cells {
-        let id = cell.dataset.id();
+    for dataset in cells.iter().flat_map(DeclaredCell::datasets) {
+        let id = dataset.id();
         let Some(record) = catalog.get(id) else {
             continue;
         };
         let changed = || StudyError::DatasetChanged {
             dataset_id: id.into(),
         };
-        if record != &cell.dataset {
+        if record != dataset {
             return Err(changed());
         }
         if let Some((data, provenance)) = files.get(id)
@@ -497,11 +625,11 @@ fn preflight_datasets(
 }
 
 fn verified_data(
-    cell: &Cell,
+    dataset: &DatasetRecord,
     catalog: &DatasetCatalog,
     files: &BTreeMap<String, DatasetFiles>,
 ) -> Result<Vec<u8>, Outcome> {
-    let id = cell.dataset.id();
+    let id = dataset.id();
     let unavailable = |reason: &str| Outcome::Unavailable {
         reason: reason.into(),
     };
@@ -511,7 +639,7 @@ fn verified_data(
     let record = catalog
         .get(id)
         .ok_or_else(|| unavailable("dataset_not_registered"))?;
-    if record != &cell.dataset {
+    if record != dataset {
         return Err(untestable("catalog_record_mismatch"));
     }
     let (data, provenance) = files
