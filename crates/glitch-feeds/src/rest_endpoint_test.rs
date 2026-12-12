@@ -257,3 +257,28 @@ fn collection_rejects_bad_counts_and_auth_before_fetch() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn fixture_dry_run_uses_the_candle_mapping_without_resolving_auth() -> Result<()> {
+    let output = fixture(&definition(Some(REFERENCE))?, || {
+        Ok(&br#"[[1735689600000,"1","2","1","2","3"]]"#[..])
+    })?;
+    assert_eq!(
+        output,
+        json!({"mock": true, "rows": [{
+            "start_ms": 1735689600000_i64, "end_ms": 1735693200000_i64,
+            "open": "1", "high": "2", "low": "1", "close": "2", "volume": "3"
+        }]})
+    );
+    Ok(())
+}
+
+#[test]
+fn fixture_dry_run_rejects_oversized_wire_data() -> Result<()> {
+    let body = br#"[[1735689600000,"1","2","1","2","3"]]"#;
+    let oversized = body
+        .as_slice()
+        .chain(std::io::repeat(b' ').take(512 * 1024));
+    assert!(fixture(&definition(None)?, || Ok(oversized)).is_err());
+    Ok(())
+}

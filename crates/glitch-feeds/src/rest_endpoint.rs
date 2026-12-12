@@ -1,4 +1,5 @@
 use std::{
+    fs::File,
     io::Read,
     path::{Path, PathBuf},
 };
@@ -18,11 +19,31 @@ pub(crate) enum Mode {
 }
 
 const INPUT_LIMIT: u64 = 16 * 1024;
+const FIXTURE_LIMIT: u64 = 512 * 1024;
 #[cfg(unix)]
 const AUTH_LIMIT: u64 = 8 * 1024;
 
 pub(crate) fn run(input: impl Read, mode: &Mode) -> Result<Value> {
     sample(&parse_definition(input)?, mode, read_binding, request)
+}
+
+pub(crate) fn run_fixture(input: impl Read, path: &Path) -> Result<Value> {
+    let input = parse_definition(input)?;
+    fixture(&input, || Ok(File::open(path)?))
+}
+
+fn fixture<R: Read>(input: &Create, response: impl FnOnce() -> Result<R>) -> Result<Value> {
+    let rows = input.rest_sample(|_, _| {
+        let mut bytes = Vec::new();
+        response()?
+            .take(FIXTURE_LIMIT + 1)
+            .read_to_end(&mut bytes)?;
+        if bytes.len() as u64 > FIXTURE_LIMIT {
+            return Err("REST fixture exceeds 512 KiB".into());
+        }
+        Ok(bytes)
+    })?;
+    Ok(json!({"mock": true, "rows": rows}))
 }
 
 pub(crate) fn collect_public(input: impl Read, candles: usize) -> Result<Value> {

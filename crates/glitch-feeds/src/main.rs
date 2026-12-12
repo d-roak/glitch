@@ -39,7 +39,7 @@ use rusqlite::Connection;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
-const USAGE: &str = "usage: glitch-feeds recordings-import LIVE_SOURCES.toml ARCHIVE_ROOT VENUE INSTRUMENT [--hyperliquid-wire] < events.ndjson\n       glitch-feeds recordings-import-binance LIVE_SOURCES.toml ARCHIVE_ROOT INSTRUMENT < capture.ndjson\n       glitch-feeds recordings-import-coinbase LIVE_SOURCES.toml ARCHIVE_ROOT INSTRUMENT < frames.ndjson\n       glitch-feeds recordings-import-bitget LIVE_SOURCES.toml ARCHIVE_ROOT INSTRUMENT < frames.ndjson\n       glitch-feeds recordings-capture-bitget LIVE_SOURCES.toml ARCHIVE_ROOT INSTRUMENT SECONDS\n       glitch-feeds test-rest-endpoint (--public | --auth-env FILE) < feed.json\n       glitch-feeds collect-rest-window --public CANDLES < feed.json\n       glitch-feeds evm-rpc-check CONFIG.toml\n       glitch-feeds evm-pamm-sample RPC.toml LADDER.toml\n       glitch-feeds evm-amm-capture RPC.toml FIRST_BLOCK BLOCK_COUNT [--secondary]\n       glitch-feeds evm-amm-assemble BATCH.json [BATCH.json ...]\n       glitch-feeds serve REGISTRY ARCHIVE_ROOT JOBS.sqlite3 [BIND] [WORKERS] [MIN_FREE_BYTES] [--allowed-host HOST]... [--web-dir DIR] [--live-sources FILE] [--allow-wildcard --proxy-token-file FILE] [--research-registry FILE]";
+const USAGE: &str = "usage: glitch-feeds recordings-import LIVE_SOURCES.toml ARCHIVE_ROOT VENUE INSTRUMENT [--hyperliquid-wire] < events.ndjson\n       glitch-feeds recordings-import-binance LIVE_SOURCES.toml ARCHIVE_ROOT INSTRUMENT < capture.ndjson\n       glitch-feeds recordings-import-coinbase LIVE_SOURCES.toml ARCHIVE_ROOT INSTRUMENT < frames.ndjson\n       glitch-feeds recordings-import-bitget LIVE_SOURCES.toml ARCHIVE_ROOT INSTRUMENT < frames.ndjson\n       glitch-feeds recordings-capture-bitget LIVE_SOURCES.toml ARCHIVE_ROOT INSTRUMENT SECONDS\n       glitch-feeds test-rest-endpoint (--public | --auth-env FILE | --fixture FILE) < feed.json\n       glitch-feeds collect-rest-window --public CANDLES < feed.json\n       glitch-feeds evm-rpc-check CONFIG.toml\n       glitch-feeds evm-pamm-sample RPC.toml LADDER.toml\n       glitch-feeds evm-amm-capture RPC.toml FIRST_BLOCK BLOCK_COUNT [--secondary]\n       glitch-feeds evm-amm-assemble BATCH.json [BATCH.json ...]\n       glitch-feeds serve REGISTRY ARCHIVE_ROOT JOBS.sqlite3 [BIND] [WORKERS] [MIN_FREE_BYTES] [--allowed-host HOST]... [--web-dir DIR] [--live-sources FILE] [--allow-wildcard --proxy-token-file FILE] [--research-registry FILE]";
 
 struct ServeOptions {
     bind: SocketAddr,
@@ -147,6 +147,11 @@ fn main() -> Result<()> {
                 (Some("--public"), None, None) => rest_endpoint::Mode::Public,
                 (Some("--auth-env"), Some(path), None) => {
                     rest_endpoint::Mode::Authorized(PathBuf::from(path))
+                }
+                (Some("--fixture"), Some(path), None) => {
+                    let rows = rest_endpoint::run_fixture(io::stdin().lock(), Path::new(&path))?;
+                    println!("{rows}");
+                    return Ok(());
                 }
                 _ => return Err(USAGE.into()),
             };
