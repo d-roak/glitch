@@ -9,7 +9,7 @@ from glitch import _native
 def test_declared_guards_keep_all_outcomes_and_do_not_repeat_finished_trials(tmp_path: Path) -> None:
     registry = str(tmp_path / "registry.sqlite3")
     day = 86_400_000
-    source = "hyperliquid_proxy"
+    source = "synthetic"
     inputs = {
         "permutation": b"frozen permutation data",
         "callback_failure": b"frozen permutation data",
