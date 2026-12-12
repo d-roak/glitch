@@ -7,7 +7,7 @@ const URL: &str =
 const TOKEN: &str = "placeholder-token";
 const REFERENCE: &str = "GLITCH_FEED_AUTH";
 
-fn definition(reference: Option<&str>) -> Result<Create> {
+fn definition(reference: Option<&str>) -> Result<RestDefinition> {
     Ok(serde_json::from_value(json!({
         "id": "user-eth-hourly",
         "connector": "rest_candles",
@@ -165,7 +165,7 @@ fn auth_file_rejects_fifo_without_writer() -> Result<()> {
     Ok(())
 }
 
-fn paginated_definition() -> Result<Create> {
+fn paginated_definition() -> Result<RestDefinition> {
     Ok(serde_json::from_value(json!({
         "id": "user-eth-hourly", "connector": "rest_candles",
         "instrument": "ETH/USD", "interval_minutes": 60, "start": "2025-01-01",
