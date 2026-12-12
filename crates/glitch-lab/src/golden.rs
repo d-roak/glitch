@@ -1,7 +1,13 @@
 use std::{io, path::Path};
 
 use glitch_canon::{Jcs, Strict, sha256_hex};
-use glitch_engine::hourly_paper::{self, Bar, Config, Funding, Replay};
+use glitch_engine::contract::{
+    CANDLE_PERP_V1, CostModel as EngineCosts, EngineSpec, Event, FundingPolicy, Side,
+    TerminalPolicy, check_conformance,
+};
+use glitch_engine::hourly_paper::{
+    self, Bar, CandleEngine, CandleFeed, CandlePipeline, Config, Funding, Replay,
+};
 use glitch_num::{Dec, RoundingMode};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -217,18 +223,82 @@ fn summary(replay: &Replay) -> Result<Summary> {
     })
 }
 
+fn check_candle_adapter(inputs: &Inputs, config: Config, seed: u32, replay: &Replay) -> Result<()> {
+    let zero = Dec::parse("0")?;
+    let spec = EngineSpec {
+        engine: CANDLE_PERP_V1.into(),
+        costs: EngineCosts {
+            fee_bps_taker: Some(config.fee_bps),
+            slippage_bps: config.slippage_bps,
+            funding_policy: if config.credit_funding {
+                FundingPolicy::CreditAndDebit
+            } else {
+                FundingPolicy::DiscardReceipts
+            },
+            taker_delay_ms: 0,
+            regime_tag: None,
+        },
+        terminal_policy: TerminalPolicy::LastCoveredOpenAfterBoundaryFundingNoNewEntry,
+        reconciliation_tolerance: zero,
+        seed: Some(seed.into()),
+    };
+    let report = check_conformance(&CandleEngine, &spec, || {
+        (
+            CandleFeed::new("BTC".into(), inputs.bars.clone(), inputs.funding.clone()),
+            CandlePipeline {
+                signals: inputs.signals.clone(),
+                initial_cash: config.initial_cash,
+                exposure: config.exposure,
+                min_notional: config.min_notional,
+                size_decimals: config.size_decimals,
+            },
+        )
+    })?;
+    let ledger = report.ledger();
+    let mut fills = Vec::new();
+    let mut funding_paid = zero;
+    for event in &ledger.events {
+        match event {
+            Event::Fill(fill) => fills.push(fill),
+            Event::Funding(funding) => funding_paid = funding_paid.checked_add(&funding.paid)?,
+            _ => return Err(invalid("unexpected candle adapter event").into()),
+        }
+    }
+    if ledger.equity.len() != replay.equity.len()
+        || ledger
+            .equity
+            .iter()
+            .zip(&replay.equity)
+            .any(|(point, equity)| point.equity.compare(equity).is_ne())
+        || fills.len() != replay.fills.len()
+        || fills.iter().zip(&replay.fills).any(|(fill, expected)| {
+            fill.time.effective_ms != expected.time_ms
+                || fill.side
+                    != if expected.direction > 0 {
+                        Side::Buy
+                    } else {
+                        Side::Sell
+                    }
+                || fill.price.compare(&expected.price).is_ne()
+                || fill.quantity.compare(&expected.quantity).is_ne()
+                || fill.fee.compare(&expected.fee).is_ne()
+        })
+        || funding_paid.compare(&replay.funding_paid).is_ne()
+        || !ledger.censored_positions.is_empty()
+    {
+        return Err(invalid("candle adapter differs from hourly golden replay").into());
+    }
+    Ok(())
+}
+
 fn check_fixture(fixture: &Fixture) -> Result<String> {
     if fixture.engine_id != hourly_paper::ENGINE_ID {
         return Err(invalid(format!("unsupported engine {}", fixture.engine_id)).into());
     }
     let inputs = build(fixture.pipeline)?;
     let input_digest = inputs.digest()?;
-    let replay = hourly_paper::simulate(
-        &inputs.bars,
-        &inputs.funding,
-        &inputs.signals,
-        fixture.cost_model.config()?,
-    )?;
+    let config = fixture.cost_model.config()?;
+    let replay = hourly_paper::simulate(&inputs.bars, &inputs.funding, &inputs.signals, config)?;
     let result_digest = result_digest(&replay)?;
     let summary = summary(&replay)?;
     if input_digest != fixture.expected_input_sha256
@@ -241,8 +311,9 @@ fn check_fixture(fixture: &Fixture) -> Result<String> {
         ))
         .into());
     }
+    check_candle_adapter(&inputs, config, fixture.pipeline.seed, &replay)?;
     Ok(format!(
-        "{} {} input={input_digest} result={result_digest}",
+        "{} {} input={input_digest} result={result_digest} {CANDLE_PERP_V1} conformant",
         fixture.fixture_id, fixture.engine_id
     ))
 }

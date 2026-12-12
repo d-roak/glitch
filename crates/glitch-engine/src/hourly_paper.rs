@@ -3,6 +3,9 @@ use glitch_num::{Dec, NumError, RoundingMode};
 const HOUR: u64 = 3_600_000;
 const SCALE: i32 = -24;
 const ROUND: RoundingMode = RoundingMode::HalfEven;
+mod adapter;
+pub use adapter::{CandleEngine, CandleFeed, CandlePipeline};
+
 pub const ENGINE_ID: &str = "hourly-paper-v1";
 
 #[derive(Clone, Copy, Debug)]
@@ -58,6 +61,11 @@ pub enum Error {
     Insolvent,
     #[error(transparent)]
     Numeric(#[from] NumError),
+}
+
+enum Execution<'a> {
+    Fill(&'a Fill, Dec),
+    Funding(u64, Dec),
 }
 
 struct Position {
@@ -145,27 +153,28 @@ impl Account {
         desired: i8,
         config: Config,
         result: &mut Replay,
+        record: &mut impl FnMut(Execution<'_>),
     ) -> Result<(), Error> {
         if let Some(position) = self.position.take() {
             let direction = -position.direction;
             let price = self.price(bar.open, direction)?;
             let fee = product(product(position.quantity, price)?, self.fee)?;
-            self.cash = self
-                .cash
-                .checked_add(&self.pnl(&position, price)?)?
-                .checked_sub(&fee)?;
+            let pnl = self.pnl(&position, price)?;
+            self.cash = self.cash.checked_add(&pnl)?.checked_sub(&fee)?;
             self.equity(bar.open)?;
             result
                 .closed_pnl
                 .push(self.cash.checked_sub(&position.cash_before_entry)?);
-            result.fills.push(Fill {
+            let fill = Fill {
                 time_ms: bar.start_ms,
                 direction,
                 quantity: position.quantity,
                 price,
                 fee,
                 reduce_only: true,
-            });
+            };
+            record(Execution::Fill(&fill, pnl));
+            result.fills.push(fill);
         }
         if desired == 0 {
             return Ok(());
@@ -199,14 +208,16 @@ impl Account {
             cash_before_entry,
         });
         self.equity(bar.open)?;
-        result.fills.push(Fill {
+        let fill = Fill {
             time_ms: bar.start_ms,
             direction: desired,
             quantity,
             price,
             fee,
             reduce_only: false,
-        });
+        };
+        record(Execution::Fill(&fill, self.zero));
+        result.fills.push(fill);
         Ok(())
     }
 }
@@ -271,6 +282,16 @@ pub fn simulate(
     signals: &[i8],
     config: Config,
 ) -> Result<Replay, Error> {
+    simulate_recorded(bars, funding, signals, config, |_| {})
+}
+
+fn simulate_recorded(
+    bars: &[Bar],
+    funding: &[Funding],
+    signals: &[i8],
+    config: Config,
+    mut record: impl FnMut(Execution<'_>),
+) -> Result<Replay, Error> {
     let zero = Dec::parse("0")?;
     let one = Dec::parse("1")?;
     let bps = Dec::parse("10000")?;
@@ -297,11 +318,11 @@ pub fn simulate(
     while let Some((bar, signal)) = bars.next() {
         account.equity(bar.open)?;
         if let Some(event) = funding.next_if(|event| event.time_ms == bar.start_ms) {
-            result.funding_paid = result.funding_paid.checked_add(&account.settle(
-                bar.open,
-                event,
-                config.credit_funding,
-            )?)?;
+            let paid = account.settle(bar.open, event, config.credit_funding)?;
+            result.funding_paid = result.funding_paid.checked_add(&paid)?;
+            if paid.compare(&zero).is_ne() {
+                record(Execution::Funding(event.time_ms, paid));
+            }
         }
         let desired = if bars.peek().is_some() {
             prior_signal
@@ -309,18 +330,18 @@ pub fn simulate(
             0
         };
         if desired != previous {
-            account.transition(bar, desired, config, &mut result)?;
+            account.transition(bar, desired, config, &mut result, &mut record)?;
         }
         previous = desired;
         prior_signal = *signal;
 
         account.check_extreme(bar)?;
         while let Some(event) = funding.next_if(|event| event.time_ms < bar.start_ms + HOUR) {
-            result.funding_paid = result.funding_paid.checked_add(&account.settle(
-                bar.open,
-                event,
-                config.credit_funding,
-            )?)?;
+            let paid = account.settle(bar.open, event, config.credit_funding)?;
+            result.funding_paid = result.funding_paid.checked_add(&paid)?;
+            if paid.compare(&zero).is_ne() {
+                record(Execution::Funding(event.time_ms, paid));
+            }
         }
         account.check_extreme(bar)?;
         result.equity.push(account.equity(bar.close)?);
