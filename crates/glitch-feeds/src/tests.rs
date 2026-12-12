@@ -1225,6 +1225,7 @@ fn binance_registry_migrates_and_preserves_sync_evidence() -> Result<()> {
                 source_rtt_ms: 37,
             }])
         },
+        Remote::unavailable("test transport is offline"),
         || Ok(()),
     )?);
     let detail = "/api/feeds/user-spot?period=2025-01";
@@ -1242,6 +1243,7 @@ fn binance_registry_migrates_and_preserves_sync_evidence() -> Result<()> {
             requests += 1;
             Err(CollectError::RateLimited.into())
         },
+        Remote::unavailable("test transport is offline"),
         || Ok(()),
     )?);
     assert_eq!(requests, 1);
@@ -1370,8 +1372,8 @@ fn migration_refuses_feeds_from_removed_connectors() -> Result<()> {
             deleted INTEGER NOT NULL, terms_acceptance TEXT, endpoint TEXT
         ) STRICT;
         INSERT INTO user_feeds VALUES
-            ('user-pool','uniswap_v3','0x0000000000000000000000000000000000001234',
-             1440,'2024-01-01',0,1,NULL,'https://subgraph.example/uniswap');
+            ('user-rest','rest_candles','BTC-USD',
+             60,'2024-01-01',0,1,NULL,'https://provider.example/candles');
         ",
     )?;
     assert!(crate::user_feeds::migrate(&mut db).is_err());
@@ -1706,8 +1708,8 @@ fn managed_binance_mark_and_funding_feeds_validate_through_dashboard() -> Result
         assert_eq!(queued.0, 202, "{queued:?}");
     }
     let removed = json!({
-        "id":"user-follow", "connector":"hyperliquid_candles", "instrument":"BTC",
-        "interval_minutes":5, "start":"2024-02-01"
+        "id":"user-follow", "connector":"rest_candles", "instrument":"BTC-USD",
+        "interval_minutes":60, "start":"2024-02-01", "endpoint":"https://provider.example.org"
     });
     assert_eq!(request("POST", "/api/feeds", removed)?.0, 400);
     Ok(())

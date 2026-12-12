@@ -1,4 +1,5 @@
 use glitch_collect::binance::{SPOT_SYMBOL_PATTERN, USD_M_SYMBOLS, valid_spot_symbol};
+use glitch_collect::hyperliquid_history::MARKETS;
 use rusqlite::{OptionalExtension, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -15,6 +16,10 @@ pub(crate) const BINANCE: &str = "binance_klines";
 const BINANCE_MARK: &str = "binance_usd_m_mark_price_klines";
 const BINANCE_FUNDING: &str = "binance_usd_m_funding";
 const BINANCE_USD_M: &str = "binance_usd_m_klines";
+const HL_CANDLES: &str = "hyperliquid_candles";
+const HL_FUNDING: &str = "hyperliquid_funding";
+const UNISWAP: &str = "uniswap_v3";
+const POOL_PATTERN: &str = "^0x[0-9a-f]{40}$";
 const BINANCE_TERMS: &str = "binance-vision-v1";
 const BINANCE_INTERVALS: &[i64] = &[1, 5, 15, 60, 240, 1440];
 const CAPACITY: usize = 16;
@@ -28,11 +33,13 @@ struct Connector {
     intervals: &'static [i64],
     earliest: &'static str,
     terms: Option<&'static str>,
+    custom_endpoint: Option<&'static str>,
 }
 
 enum Instrument {
     Listed(&'static [&'static str]),
     BinanceSpot,
+    Pool,
 }
 
 impl Instrument {
@@ -40,6 +47,12 @@ impl Instrument {
         match self {
             Self::Listed(symbols) => symbols.contains(&symbol),
             Self::BinanceSpot => valid_spot_symbol(symbol),
+            Self::Pool => symbol.strip_prefix("0x").is_some_and(|hex| {
+                hex.len() == 40
+                    && hex
+                        .bytes()
+                        .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+            }),
         }
     }
 
@@ -48,6 +61,9 @@ impl Instrument {
             Self::Listed(symbols) => json!({"type": "string", "enum": symbols}),
             Self::BinanceSpot => {
                 json!({"type": "string", "pattern": SPOT_SYMBOL_PATTERN, "placeholder": "ETHUSDT"})
+            }
+            Self::Pool => {
+                json!({"type": "string", "pattern": POOL_PATTERN, "title": "Pool address", "placeholder": "0x…"})
             }
         }
     }
@@ -63,6 +79,7 @@ const CONNECTORS: &[Connector] = &[
         intervals: &[1, 60],
         earliest: "2020-01-01",
         terms: None,
+        custom_endpoint: None,
     },
     Connector {
         kind: BINANCE,
@@ -73,6 +90,7 @@ const CONNECTORS: &[Connector] = &[
         intervals: BINANCE_INTERVALS,
         earliest: "2017-08-18",
         terms: Some(BINANCE_TERMS),
+        custom_endpoint: None,
     },
     Connector {
         kind: BINANCE_USD_M,
@@ -83,6 +101,7 @@ const CONNECTORS: &[Connector] = &[
         intervals: BINANCE_INTERVALS,
         earliest: "2019-09-08",
         terms: Some(BINANCE_TERMS),
+        custom_endpoint: None,
     },
     Connector {
         kind: BINANCE_MARK,
@@ -93,6 +112,7 @@ const CONNECTORS: &[Connector] = &[
         intervals: BINANCE_INTERVALS,
         earliest: "2019-09-08",
         terms: Some(BINANCE_TERMS),
+        custom_endpoint: None,
     },
     Connector {
         kind: BINANCE_FUNDING,
@@ -103,6 +123,40 @@ const CONNECTORS: &[Connector] = &[
         intervals: &[60],
         earliest: "2019-10-01",
         terms: Some(BINANCE_TERMS),
+        custom_endpoint: None,
+    },
+    Connector {
+        kind: HL_CANDLES,
+        fetcher: FetcherName::HyperliquidCandles,
+        label: "Hyperliquid perpetual candles",
+        endpoint: "https://api.hyperliquid.xyz/info",
+        instrument: Instrument::Listed(MARKETS),
+        intervals: &[1, 5, 15, 60, 240, 1440],
+        earliest: "2023-01-01",
+        terms: None,
+        custom_endpoint: None,
+    },
+    Connector {
+        kind: HL_FUNDING,
+        fetcher: FetcherName::HyperliquidFunding,
+        label: "Hyperliquid perpetual funding",
+        endpoint: "https://api.hyperliquid.xyz/info",
+        instrument: Instrument::Listed(MARKETS),
+        intervals: &[60],
+        earliest: "2023-01-01",
+        terms: None,
+        custom_endpoint: None,
+    },
+    Connector {
+        kind: UNISWAP,
+        fetcher: FetcherName::UniswapV3,
+        label: "Uniswap v3 pool days",
+        endpoint: "",
+        instrument: Instrument::Pool,
+        intervals: &[1440],
+        earliest: "2021-05-05",
+        terms: None,
+        custom_endpoint: Some("Subgraph HTTPS endpoint"),
     },
 ];
 
@@ -144,12 +198,18 @@ impl CreateRequest {
 
 impl Create {
     pub fn valid(&self) -> bool {
-        self.endpoint.is_none()
-            && self.auth_ref.is_none()
+        self.auth_ref.is_none()
             && self.rest_settings.is_none()
             && self.identified()
             && CONNECTORS.iter().any(|connector| {
                 self.connector == connector.kind
+                    && match connector.custom_endpoint {
+                        Some(_) => self
+                            .endpoint
+                            .as_deref()
+                            .is_some_and(valid_subgraph_endpoint),
+                        None => self.endpoint.is_none(),
+                    }
                     && connector.instrument.accepts(&self.instrument)
                     && connector.intervals.contains(&self.interval_minutes)
                     && self.start.as_str() >= connector.earliest
@@ -166,10 +226,28 @@ impl Create {
     }
 }
 
+pub(crate) fn valid_subgraph_endpoint(value: &str) -> bool {
+    crate::custom_candles::definition::valid_endpoint(value)
+        && url::Url::parse(value).is_ok_and(|url| glitch_collect::valid_feed_url(&url))
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+pub(crate) enum Edit {
+    Enabled(EnabledEdit),
+    Endpoint(EndpointEdit),
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Edit {
+pub(crate) struct EnabledEdit {
     pub enabled: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct EndpointEdit {
+    pub endpoint: String,
 }
 
 pub(crate) fn connectors() -> Value {
@@ -187,6 +265,10 @@ pub(crate) fn connectors() -> Value {
             ("interval_minutes".into(), json!({"type": "integer", "enum": connector.intervals})),
             ("start".into(), json!({"type": "string", "format": "date", "minimum_date": connector.earliest})),
         ]);
+        if let Some(title) = connector.custom_endpoint {
+            required.push("endpoint");
+            drop(properties.insert("endpoint".into(), json!({"type": "string", "format": "uri", "title": title, "maxLength": 2048})));
+        }
         if let Some(version) = connector.terms {
             required.push("terms_acceptance");
             drop(properties.insert("terms_acceptance".into(), json!({"const": version})));
@@ -335,7 +417,7 @@ impl Queue {
     pub fn user_series(&self, archive: bool) -> Result<Vec<UserFeed>> {
         let db = self.db()?;
         let mut query = db.prepare(
-            "SELECT id, instrument, interval_minutes, start, enabled, connector
+            "SELECT id, instrument, interval_minutes, start, enabled, connector, endpoint
              FROM user_feeds WHERE deleted=0 OR (?1 AND EXISTS (
                  SELECT 1 FROM feed_jobs WHERE feed=user_feeds.id
              )) ORDER BY id",
@@ -346,13 +428,17 @@ impl Queue {
                 .iter()
                 .find(|connector| connector.kind == kind)
                 .ok_or(rusqlite::Error::InvalidQuery)?;
-            let feed = Feed::managed(
+            let mut feed = Feed::managed(
                 row.get(0)?,
                 row.get(1)?,
                 row.get(2)?,
                 row.get(3)?,
                 connector.fetcher,
             );
+            feed.endpoint = row.get(6)?;
+            if feed.endpoint.is_some() != connector.custom_endpoint.is_some() {
+                return Err(rusqlite::Error::InvalidQuery);
+            }
             Ok(UserFeed {
                 feed,
                 enabled: row.get(4)?,
@@ -379,8 +465,8 @@ impl Queue {
         }
         {
             let mut insert = tx.prepare(
-                "INSERT INTO user_feeds (id, connector, instrument, interval_minutes, start, terms_acceptance)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT(id) DO NOTHING",
+                "INSERT INTO user_feeds (id, connector, instrument, interval_minutes, start, terms_acceptance, endpoint)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) ON CONFLICT(id) DO NOTHING",
             )?;
             for input in inputs {
                 let inserted = insert.execute(params![
@@ -390,6 +476,7 @@ impl Queue {
                     input.interval_minutes,
                     input.start,
                     input.terms_acceptance,
+                    input.endpoint,
                 ])?;
                 if inserted == 0 {
                     return Ok(Some(Mutation::Conflict));
@@ -398,6 +485,35 @@ impl Queue {
         }
         tx.commit()?;
         Ok(Some(Mutation::Applied))
+    }
+
+    pub fn edit_endpoint(&self, id: &str, endpoint: &str) -> Result<Mutation> {
+        if !valid_subgraph_endpoint(endpoint) {
+            return Err("expected a validated subgraph endpoint".into());
+        }
+        let mut db = self.db()?;
+        let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let exists = tx
+            .query_row(
+                "SELECT 1 FROM user_feeds WHERE id=?1 AND deleted=0",
+                [id],
+                |_| Ok(()),
+            )
+            .optional()?;
+        if exists.is_none() {
+            return Ok(Mutation::Missing);
+        }
+        let changed = tx.execute(
+            "UPDATE user_feeds SET endpoint=?2 WHERE id=?1 AND deleted=0 AND connector=?3
+             AND NOT EXISTS (SELECT 1 FROM feed_jobs WHERE feed=?1)",
+            params![id, endpoint, UNISWAP],
+        )?;
+        tx.commit()?;
+        Ok(if changed == 1 {
+            Mutation::Applied
+        } else {
+            Mutation::Conflict
+        })
     }
 
     pub fn change_user_feed(&self, id: &str, enabled: Option<bool>) -> Result<Mutation> {

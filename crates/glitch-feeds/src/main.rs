@@ -7,6 +7,7 @@ mod custom_candles;
 mod evm_quotes;
 mod freshness;
 mod http;
+mod hyperliquid;
 mod markets;
 mod news;
 mod queue;
@@ -14,6 +15,7 @@ mod research_notes;
 mod rest_endpoint;
 mod sandbox_runner;
 mod strategies;
+mod uniswap;
 mod user_feeds;
 
 use std::{
@@ -30,7 +32,8 @@ use coinbase::Coinbase;
 use coverage::{FetcherName, Period, Registry};
 use custom_candles::{Connector, RestDefinition};
 use glitch_collect::{
-    Error as CollectError, RequestBudget,
+    Error as CollectError, FeedClient, InfoRequest, Network, PublicClient, RawResponse,
+    RequestBudget,
     binance::{CandleWindow, Unit},
     coinbase::{Backfill, CoinbaseClient, PageResponse},
 };
@@ -433,6 +436,25 @@ fn disk_available(path: &Path, floor_bytes: u64) -> Result<bool> {
     Ok(available_bytes >= u128::from(floor_bytes))
 }
 
+type HyperliquidPost<'a> =
+    dyn FnMut(&InfoRequest<'_>) -> std::result::Result<RawResponse, CollectError> + 'a;
+type SubgraphPost<'a> =
+    dyn FnMut(&url::Url, Vec<u8>) -> std::result::Result<Vec<u8>, CollectError> + 'a;
+
+struct Remote<'a> {
+    hyperliquid: Box<HyperliquidPost<'a>>,
+    subgraph: Box<SubgraphPost<'a>>,
+}
+
+impl Remote<'_> {
+    fn unavailable(reason: &'static str) -> Self {
+        Self {
+            hyperliquid: Box::new(move |_| Err(io::Error::other(reason).into())),
+            subgraph: Box::new(move |_, _| Err(io::Error::other(reason).into())),
+        }
+    }
+}
+
 fn coinbase_fetch() -> std::result::Result<
     impl FnMut(Backfill) -> std::result::Result<PageResponse, CollectError>,
     CollectError,
@@ -474,18 +496,43 @@ impl Api {
                 break;
             }
             if let Some(job) = self.queue.claim_scheduled(&feed.id, period, close, due)? {
-                self.run_job(&job, &mut fetch, |_, _, _| {
-                    Err("scheduled archive sync is unavailable".into())
-                })?;
+                self.run_job(
+                    &job,
+                    &mut fetch,
+                    |_, _, _| Err("scheduled archive sync is unavailable".into()),
+                    Remote::unavailable("scheduled Hyperliquid and Uniswap sync is unavailable"),
+                )?;
             }
         }
         Ok(())
     }
 
     fn run_next(&self) -> Result<bool> {
+        let mut hyperliquid = None;
+        let mut hyperliquid_budget = RequestBudget::new(hyperliquid::REQUEST_BUDGET)?;
+        let mut hyperliquid_scope = hyperliquid_budget.scope();
+        let mut subgraph = None;
+        let mut subgraph_budget = RequestBudget::new(uniswap::REQUEST_BUDGET)?;
+        let mut subgraph_scope = subgraph_budget.scope();
         self.run_next_checked(
             coinbase_fetch()?,
             binance::collector()?,
+            Remote {
+                hyperliquid: Box::new(|request| {
+                    let client = match &mut hyperliquid {
+                        Some(client) => client,
+                        slot @ None => slot.insert(PublicClient::new(Network::Mainnet)?),
+                    };
+                    client.post_history(request, &mut hyperliquid_scope)
+                }),
+                subgraph: Box::new(|url, body| {
+                    let client = match &mut subgraph {
+                        Some(client) => client,
+                        slot @ None => slot.insert(FeedClient::new()?),
+                    };
+                    client.post_json(url, body, &mut subgraph_scope)
+                }),
+            },
             require_worker_priority,
         )
     }
@@ -495,13 +542,19 @@ impl Api {
         &self,
         fetch: impl FnMut(Backfill) -> std::result::Result<PageResponse, CollectError>,
     ) -> Result<bool> {
-        self.run_next_checked(fetch, binance::collector()?, || Ok(()))
+        self.run_next_checked(
+            fetch,
+            binance::collector()?,
+            Remote::unavailable("test transport is offline"),
+            || Ok(()),
+        )
     }
 
     fn run_next_checked(
         &self,
         fetch: impl FnMut(Backfill) -> std::result::Result<PageResponse, CollectError>,
         collect: impl FnMut(&Unit, &Path, bool) -> Result<Vec<CandleWindow>>,
+        remote: Remote<'_>,
         priority: impl FnOnce() -> Result<()>,
     ) -> Result<bool> {
         let Some(job) = self.queue.claim()? else {
@@ -512,7 +565,7 @@ impl Api {
         {
             self.queue.finish(job.id, Some(&error.to_string()), false)?;
         } else {
-            self.run_job(&job, fetch, collect)?;
+            self.run_job(&job, fetch, collect, remote)?;
         }
         Ok(true)
     }
@@ -522,6 +575,7 @@ impl Api {
         job: &Job,
         fetch: impl FnMut(Backfill) -> std::result::Result<PageResponse, CollectError>,
         collect: impl FnMut(&Unit, &Path, bool) -> Result<Vec<CandleWindow>>,
+        remote: Remote<'_>,
     ) -> Result<()> {
         let period = Period::selection(&job.period)?;
         let now = now_ms()?;
@@ -543,6 +597,7 @@ impl Api {
                     || feed.expected_at(period, now).is_ok_and(|buckets| {
                         i64::try_from(buckets.len()).is_ok_and(|total| {
                             job.buckets_total == total
+                                || (feed.closes_each_interval() && job.buckets_total < total)
                                 || (feed.uses_daily_sync()
                                     && job.buckets_total < total
                                     && job.buckets_total % (coverage::DAY / feed.interval_minutes)
@@ -580,6 +635,24 @@ impl Api {
                     collect,
                 }
                 .run(work),
+                FetcherName::HyperliquidCandles | FetcherName::HyperliquidFunding => {
+                    hyperliquid::Hyperliquid {
+                        feed,
+                        root: &self.root,
+                        period,
+                        min_free_bytes: self.min_free_bytes,
+                        post: remote.hyperliquid,
+                    }
+                    .run(work)
+                }
+                FetcherName::UniswapV3 => uniswap::Uniswap {
+                    feed,
+                    root: &self.root,
+                    period,
+                    min_free_bytes: self.min_free_bytes,
+                    post: remote.subgraph,
+                }
+                .run(work),
             };
             let error = result.err();
             if (user.is_some() || feed.keep_fresh.is_some())
@@ -598,7 +671,10 @@ impl Api {
                     ) || matches!(
                         error.downcast_ref(),
                         Some(glitch_collect::binance::Failure::Quarantine(_))
-                    )
+                    ) || error
+                        .downcast_ref::<glitch_collect::hyperliquid_history::HistoryError>()
+                        .is_some()
+                        || error.downcast_ref::<uniswap::Quarantine>().is_some()
                 });
                 let message = error.map(|error| error.to_string());
                 self.queue.finish(job.id, message.as_deref(), quarantined)?;

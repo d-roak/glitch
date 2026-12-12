@@ -1,10 +1,12 @@
 mod archive;
 mod decode;
 
-pub use archive::{Capture, CaptureError};
+pub use archive::{Archived, Capture, CaptureError};
 pub use decode::Page;
 
 use serde::Serialize;
+
+use crate::{CandleWindow, InfoRequest};
 
 const MINUTE: u64 = 60_000;
 pub const HOUR: u64 = 60 * MINUTE;
@@ -54,6 +56,13 @@ impl Interval {
             Self::FourHours => "4h",
             Self::Day => "1d",
         }
+    }
+
+    pub fn from_minutes(minutes: u64) -> Option<Self> {
+        let step = minutes.checked_mul(MINUTE)?;
+        Self::ALL
+            .into_iter()
+            .find(|interval| interval.step_ms() == step)
     }
 
     pub fn step_ms(self) -> u64 {
@@ -138,6 +147,40 @@ impl<'a> Feed<'a> {
         self.interval.map_or(HOUR, Interval::step_ms)
     }
 
+    pub fn page_rows(self) -> u64 {
+        self.interval.map_or(FUNDING_SLOTS, |_| CANDLE_LIMIT)
+    }
+
+    pub fn pages(self, window: Window) -> Vec<Window> {
+        let span = self.page_rows() * self.step_ms();
+        let mut pages = Vec::new();
+        let mut start_ms = window.start_ms;
+        while start_ms < window.end_ms {
+            let end_ms = (start_ms + span).min(window.end_ms);
+            pages.push(Window { start_ms, end_ms });
+            start_ms = end_ms;
+        }
+        pages
+    }
+
+    pub(crate) fn request(self, window: Window) -> InfoRequest<'a> {
+        match self.interval {
+            Some(interval) => InfoRequest::CandleSnapshot {
+                req: CandleWindow {
+                    coin: self.market,
+                    interval: interval.as_str(),
+                    start_time: window.start_ms,
+                    end_time: window.end_ms - 1,
+                },
+            },
+            None => InfoRequest::FundingHistory {
+                coin: self.market,
+                start_time: window.start_ms,
+                end_time: window.end_ms - 1,
+            },
+        }
+    }
+
     pub fn cadence_ms(self) -> u64 {
         self.step_ms().max(15 * MINUTE)
     }
@@ -178,14 +221,19 @@ impl<'a> Feed<'a> {
         Ok(())
     }
 
-    pub fn plan(self, requested: Window, now_ms: u64) -> Result<Plan, HistoryError> {
-        self.check_window(requested, now_ms)?;
+    pub fn retention_start_ms(self, now_ms: u64) -> u64 {
         let step = self.step_ms();
-        let retention_start = match self.interval {
+        match self.interval {
             Some(_) => (now_ms / step).saturating_sub(CANDLE_LIMIT - 1) * step,
             None => 0,
-        };
-        let split = retention_start.clamp(requested.start_ms, requested.end_ms);
+        }
+    }
+
+    pub fn plan(self, requested: Window, now_ms: u64) -> Result<Plan, HistoryError> {
+        self.check_window(requested, now_ms)?;
+        let split = self
+            .retention_start_ms(now_ms)
+            .clamp(requested.start_ms, requested.end_ms);
         Ok(Plan {
             requested,
             fetch: Window::new(split, requested.end_ms).ok(),
