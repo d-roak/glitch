@@ -80,7 +80,24 @@ fn strategies_returns_json_with_fixed_catalog_metadata() -> Result<(), Box<dyn s
     assert_eq!(rows.len(), 21);
     assert!(rows.contains(&serde_json::json!({
         "name": "ema_vwap_3", "interval": "3m", "coin": "BTC", "coverage": "latest",
+        "verdict": "unvalidated", "study": null,
     })));
+    for row in &rows {
+        let name = row["name"].as_str().ok_or("strategy name")?;
+        let (verdict, study) = match name {
+            "ema_vwap_3" => ("unvalidated", None),
+            "breakout_168_48" => ("observing", Some("strategy-batch-001")),
+            "connors_r2_hourly"
+            | "alvarez_rsi5_hourly"
+            | "bollinger_squeeze_hourly"
+            | "btc_session_reversal"
+            | "eth_session_reversal"
+            | "reversal_15m" => ("rejected", Some("replication-001")),
+            _ => ("rejected", Some("strategy-batch-001")),
+        };
+        assert_eq!(row["verdict"], verdict, "{name}");
+        assert_eq!(row["study"], serde_json::json!(study), "{name}");
+    }
     Ok(())
 }
 

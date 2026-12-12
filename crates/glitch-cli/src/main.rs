@@ -6,7 +6,7 @@ use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 use glitch_collect::ticks::verify_archive;
-use glitch_engine::catalog::{Coverage, STRATEGIES};
+use glitch_engine::catalog::{Coverage, STRATEGIES, Verdict};
 use serde::Serialize;
 
 mod imbalance_study;
@@ -57,19 +57,30 @@ struct StrategyRow {
     interval: &'static str,
     coin: Option<&'static str>,
     coverage: &'static str,
+    verdict: &'static str,
+    study: Option<&'static str>,
 }
 
 fn write_strategies(mut output: impl Write) -> io::Result<()> {
     let rows: Vec<_> = STRATEGIES
         .iter()
-        .map(|rule| StrategyRow {
-            name: rule.name,
-            interval: rule.interval,
-            coin: rule.coin,
-            coverage: match rule.coverage {
-                Coverage::Series => "series",
-                Coverage::Latest => "latest",
-            },
+        .map(|rule| {
+            let (verdict, study) = match rule.verdict {
+                Verdict::Rejected { study } => ("rejected", Some(study)),
+                Verdict::Observing { study } => ("observing", Some(study)),
+                Verdict::Unvalidated => ("unvalidated", None),
+            };
+            StrategyRow {
+                name: rule.name,
+                interval: rule.interval,
+                coin: rule.coin,
+                coverage: match rule.coverage {
+                    Coverage::Series => "series",
+                    Coverage::Latest => "latest",
+                },
+                verdict,
+                study,
+            }
         })
         .collect();
     serde_json::to_writer_pretty(&mut output, &rows)?;
