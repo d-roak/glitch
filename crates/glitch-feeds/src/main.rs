@@ -30,6 +30,7 @@ use std::{
 
 use coinbase::Coinbase;
 use coverage::{FetcherName, Period, Registry};
+use custom_candles::{Connector, RestDefinition};
 use glitch_collect::{
     Error as CollectError, FeedClient, InfoRequest, Network, PublicClient, RawResponse,
     RequestBudget,
@@ -146,7 +147,7 @@ fn main() -> Result<()> {
     use markets::recordings::{self, Sources};
     match args.next().as_deref() {
         Some("rest-connector-schema") if args.next().is_none() => {
-            println!("{}", user_feeds::rest_schema());
+            println!("{}", RestDefinition::schema());
             return Ok(());
         }
         Some("rest-connector-schema") => return Err(USAGE.into()),
