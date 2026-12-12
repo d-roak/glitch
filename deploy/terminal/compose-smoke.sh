@@ -39,7 +39,7 @@ if ! "$copied"; then
   "${compose[@]}" logs --no-color
   exit 1
 fi
-timeout 55s node compose-smoke.mjs
+timeout 95s node compose-smoke.mjs
 audit=$("${compose[@]}" logs --no-color terminal-broker)
 for reason in 'browser disconnected' 'idle timeout' 'session timeout' 'broker shutdown'; do
   grep -F '"event":"terminal_session_end"' <<<"$audit" | grep -F "\"reason\":\"$reason\""

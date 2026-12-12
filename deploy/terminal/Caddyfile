@@ -1,5 +1,6 @@
 {
 	admin off
+	order terminal_auth after header
 	log default {
 		format filter {
 			request>headers>X-Terminal-Key delete
@@ -12,9 +13,7 @@
 https://{$TERMINAL_HOST}:8443 {
 	bind 0.0.0.0
 	tls internal
-	basic_auth {
-		operator {$TERMINAL_PASSWORD_HASH}
-	}
+	terminal_auth {$TERMINAL_PASSWORD_HASH}
 	header {
 		Cache-Control "no-store"
 		Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' {$TERMINAL_WS_ORIGIN}; frame-ancestors 'none'; base-uri 'none'"
