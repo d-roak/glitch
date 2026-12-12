@@ -72,6 +72,14 @@ Use typed Python signatures and small dataclasses. Co-locate Python tests as `*_
 
 ## Scope boundaries
 
+Issue #797 records the 2026-12-11 owner decision to build private, manual
+operator execution for native perpetual orders and browser-wallet EVM swaps
+under hard server limits. This replaces strategy phase promotion for those
+manual orders. The [manual execution boundary](docs/adr/phased-execution.md#manual-operator-execution)
+requires an isolated executor, operator authentication with a passkey, and a
+pre-live audit. Centralized exchange integrations are paused. Wallet swaps are
+separate from EVM MEV strategies and their existing phase gates.
+
 A static public landing page is allowed. No other public webapp, customer auth, billing, waitlist or generic multi-venue router. On 2026-12-10 the owner allowed a block canvas in the research dashboard's strategy editor (issue #779). It compiles to and from the paper strategy's Python and has no execution path. The landing page has no order submission, wallet access, signing or outbound calls. Polymarket crypto up/down and per-chain EVM scope leave the retired product closed. Cross-chain atomic arbitrage and netting, hedging an EVM bundle against a perpetual position, and a shared key store are out of scope.
 
 Solana memecoin research uses read-only public data and offline paper simulation. It has no execution, wallet access, keys, signing, swap or transaction building, or RPC write methods. Build only on `glitch-collect`, `glitch-data`, `glitch-num`, `glitch-engine`, `glitch-risk`, `glitch-store`, `glitch-lab`, and `glitch-py`. Exclude external bots, trading frameworks, signal providers, copied strategy code, and new third-party trading SDKs. Use Rust for core code and Python for strategy testing under ADR #161. Live execution requires a separate owner decision and audit.
