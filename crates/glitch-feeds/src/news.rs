@@ -3,9 +3,10 @@ use std::collections::{BTreeMap, HashSet};
 
 mod live;
 pub(crate) use live::LiveNews;
+use live::{Added, MAX_CUSTOM, Removed, valid_custom};
 
 use quick_xml::{Reader, XmlVersion, events::Event};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use time::{
     OffsetDateTime,
@@ -303,7 +304,7 @@ pub(crate) fn route(
             match parse(bytes, id, Some(midnight)) {
                 Ok(parsed) => {
                     items.extend(parsed);
-                    sources.push(json!({"id": id, "name": name, "status": "ok", "last_fetch": now, "error": null}));
+                    sources.push(json!({"id": id, "name": name, "status": "ok", "last_fetch": now, "error": null, "terms": null, "custom": false}));
                 }
                 Err(message) => return error(500, message),
             }
@@ -378,6 +379,72 @@ pub(crate) fn route(
         json!({"items":items, "sources": sources, "assets": ASSETS.iter().map(|(id, _)| id).collect::<Vec<_>>(),
         "companies": COMPANIES.iter().map(|(id, _)| id).collect::<Vec<_>>(), "next_before": next_before, "as_of": now, "mock": mock}),
     )
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NewSource {
+    name: String,
+    url: String,
+}
+
+/// `POST /api/news/sources` and `DELETE /api/news/sources/<id>`. The caller has
+/// already checked Host and Origin, so these writes are CSRF-safe.
+pub(crate) fn change(
+    live: Option<&LiveNews>,
+    method: &str,
+    path: &str,
+    query: &str,
+    json: bool,
+    body: &[u8],
+) -> crate::Result<Response> {
+    let id = path.strip_prefix("/api/news/sources/");
+    match (method, path, id) {
+        ("POST", "/api/news/sources", _) => {
+            if !query.is_empty() {
+                return Ok(error(400, "unexpected query"));
+            }
+            if !json {
+                return Ok(error(415, "expected application/json"));
+            }
+            let Ok(input) = serde_json::from_slice::<NewSource>(body) else {
+                return Ok(error(400, "expected only name and url strings"));
+            };
+            let Some((name, url)) = valid_custom(&input.name, &input.url) else {
+                return Ok(error(
+                    400,
+                    "expected a name of 1 to 120 bytes and a public HTTPS feed URL of at most 2048 bytes",
+                ));
+            };
+            let Some(live) = live else {
+                return Ok(error(409, "custom feeds need live news"));
+            };
+            Ok(match live.add(name, url)? {
+                Added::Created(source) => (201, json!({"source": source})),
+                Added::DuplicateUrl => error(409, "feed URL is already a news source"),
+                Added::Full => error(
+                    409,
+                    &format!("custom news feeds are limited to {MAX_CUSTOM}"),
+                ),
+            })
+        }
+        ("DELETE", _, Some(id)) => {
+            if !query.is_empty() || !body.is_empty() {
+                return Ok(error(400, "expected no query or body"));
+            }
+            let Some(live) = live else {
+                return Ok(error(409, "custom feeds need live news"));
+            };
+            if !crate::coverage::valid_id(id) {
+                return Ok(error(404, "unknown news source"));
+            }
+            Ok(match live.remove(id)? {
+                Removed::Deleted => (200, json!({"deleted": true})),
+                Removed::Missing => error(404, "unknown news source"),
+            })
+        }
+        _ => Ok(error(405, "news routes are read-only")),
+    }
 }
 
 #[cfg(test)]

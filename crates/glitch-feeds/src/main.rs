@@ -378,13 +378,14 @@ fn main() -> Result<()> {
     }
     companies::validate_configuration(options.mock)?;
     let markets = markets::MarketData::from_env(options.mock, &root, &live_sources)?;
+    let news = news::LiveNews::from_env(options.mock, &root)?;
     let api = Arc::new(Api {
         registry,
         root,
         queue,
         min_free_bytes: options.min_free_bytes,
         markets,
-        news: news::LiveNews::from_env(options.mock)?,
+        news,
         mock: options.mock,
         live_sources: Some(live_sources),
     });
@@ -463,22 +464,9 @@ fn require_worker_priority() -> Result<()> {
 }
 
 fn disk_available(path: &Path, floor_bytes: u64) -> Result<bool> {
-    let output = Command::new("df")
-        .args(["-k", "--output=avail", "--"])
-        .arg(path)
-        .env("LC_ALL", "C")
-        .output()?;
-    if !output.status.success() {
-        return Err("cannot check free disk space".into());
-    }
-    let report = std::str::from_utf8(&output.stdout)?;
-    let available_kib = report
-        .lines()
-        .nth(1)
-        .map(str::trim)
-        .ok_or("missing available disk space")?
-        .parse::<u64>()?;
-    Ok(available_kib >= floor_bytes.div_ceil(1024))
+    let filesystem = rustix::fs::statvfs(path)?;
+    let available_bytes = u128::from(filesystem.f_bavail) * u128::from(filesystem.f_frsize);
+    Ok(available_bytes >= u128::from(floor_bytes))
 }
 
 impl Api {
