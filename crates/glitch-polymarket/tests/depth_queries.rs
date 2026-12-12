@@ -44,7 +44,6 @@ proptest! {
                 Err(Error::Depth),
             );
 
-            // Change one field at a time so either validation guard can regress independently.
             let invalid_limits = [
                 hundredths(-price_offset),
                 hundredths(0),

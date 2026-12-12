@@ -1,5 +1,3 @@
-//! Offline conversion of public Hyperliquid snapshot, trade and context frames.
-
 use serde::Deserialize;
 
 use super::{Book, Event, MAX_BATCH, Record, Side, Sources, WireLevel, append, recording_level};
@@ -36,7 +34,6 @@ enum Frame {
 struct Level {
     px: String,
     sz: String,
-    // Required in the wire format, but the replay archive stores aggregated size.
     #[serde(rename = "n")]
     _count: u32,
 }
@@ -85,7 +82,6 @@ impl Frame {
                 levels: [bids, asks],
             } => {
                 check_coin(&coin)?;
-                // Validate full snapshots before dropping deeper levels.
                 let parse = |rows: &[Level]| -> Result<Vec<_>> {
                     rows.iter()
                         .map(|level| recording_level(&level.px, &level.sz))
@@ -110,7 +106,6 @@ impl Frame {
                 )])
             }
             Self::Trades(mut trades) => {
-                // A frame has one receipt time. Preserve wire order for ties.
                 trades.sort_by_key(|trade| trade.time);
                 trades
                     .into_iter()
@@ -146,7 +141,6 @@ impl Frame {
     }
 }
 
-/// Decodes one live frame. Every l2Book frame is a full snapshot.
 pub(super) fn decode(
     raw: &str,
     instrument: &str,

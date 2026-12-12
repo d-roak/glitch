@@ -1,5 +1,3 @@
-//! Offline sender-account allocation and reconciliation for one chain.
-
 use std::{
     collections::{BTreeMap, btree_map::Entry},
     sync::Arc,
@@ -44,7 +42,6 @@ pub struct AccountSnapshot {
 pub struct SpendLimits {
     pub gas_limit: u64,
     pub max_fee: u128,
-    /// Use zero when the bid is funded outside the sender account.
     pub eoa_bid: u128,
 }
 
@@ -76,7 +73,6 @@ pub enum State {
     Quarantined,
 }
 
-/// An in-memory reservation. A future journal must persist its identity before signing.
 #[derive(Debug)]
 pub struct Assignment {
     chain_id: u64,
@@ -108,12 +104,9 @@ impl Assignment {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Observation {
-    /// An identified transaction for this intent completed, even if it reverted.
     Landed,
-    /// A transaction outside this intent consumed the assigned nonce.
     Foreign,
     Seen,
-    /// All versions of this attempt were checked and none is visible.
     Absent,
 }
 
@@ -159,7 +152,6 @@ pub struct LaneBook {
 }
 
 impl LaneBook {
-    /// All reads must come from the same authoritative block hash.
     pub fn from_snapshot(
         chain_id: u64,
         block: Block,
@@ -223,8 +215,6 @@ impl LaneBook {
         Ok(())
     }
 
-    /// The caller validates chain lineage, finality and transaction identity.
-    /// Evidence from a speculative or detached fork must never enter this method.
     pub fn reconcile(
         &mut self,
         assignment: &Assignment,
@@ -291,7 +281,6 @@ pub struct Fees {
     pub tip: u128,
 }
 
-/// Check fees for an unchanged reservation. This policy does not issue send permits.
 pub fn can_replace(
     profile: &ChainProfile,
     original: &Assignment,
@@ -322,7 +311,6 @@ pub fn can_replace(
     }
     const BPS: u128 = 10_000;
     let bump = u128::from(policy.min_bump_bps);
-    // Split before multiplying to keep the arithmetic exact near u128::MAX.
     let increase = (old.max_fee / BPS) * bump + ((old.max_fee % BPS) * bump).div_ceil(BPS);
     if old
         .max_fee

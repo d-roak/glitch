@@ -6,8 +6,6 @@ use crate::{CandleWindow, InfoRequest, client::RawResponse};
 
 use super::{CaptureError, Feed, HOUR, Interval, Page, Window, archive};
 
-/// Archive a synthetic provider response using the normal request, decoder,
-/// and manifest. An empty response is retained as a coverage failure.
 pub fn capture(
     market: &str,
     interval: Option<Interval>,
@@ -16,7 +14,6 @@ pub fn capture(
     directory: &Path,
     empty: bool,
 ) -> Result<(), CaptureError> {
-    // Built-in archive fixtures can cover markets outside the managed feed census.
     let feed = Feed { market, interval };
     feed.check_window(window, received_ms)?;
     let start = window.start_ms();
@@ -55,7 +52,6 @@ pub fn capture(
     )
 }
 
-/// Parse an in-memory wire-format example without creating archive evidence.
 pub fn candle_sample(
     market: &str,
     interval: Interval,
@@ -64,7 +60,6 @@ pub fn candle_sample(
     sample(Feed::candles(market, interval)?, start_ms)
 }
 
-/// Parse an hourly funding example without creating archive evidence.
 pub fn funding_sample(market: &str, start_ms: u64) -> Result<Page, CaptureError> {
     sample(Feed::funding(market)?, start_ms)
 }
@@ -105,7 +100,6 @@ fn payload(
     serde_json::to_vec(&rows)
 }
 
-/// Timing from a validated response, or from the deliberately empty mock page.
 pub fn receipt(directory: &Path) -> Result<(u64, u64), CaptureError> {
     #[derive(serde::Deserialize)]
     struct Receipt {

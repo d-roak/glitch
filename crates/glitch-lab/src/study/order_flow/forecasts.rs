@@ -1,4 +1,3 @@
-//! Assemble matched held-out rows for the paired probability gate.
 #![allow(clippy::disallowed_types, clippy::float_arithmetic)]
 
 use glitch_stats::{
@@ -14,16 +13,12 @@ use crate::{
     study::{Cell, OrderFlowFeatureError, OrderFlowInput, OrderFlowRowError, StudyDeclaration},
 };
 
-/// A covered queue observation. An empty call is a covered abstention.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct OrderFlowQueueProbe {
     pub received_ms: u64,
-    /// `Some(true)` calls up and `Some(false)` calls down.
     pub call: Option<bool>,
 }
 
-/// Caller-supplied label and decision-time executable probability.
-/// The probability is a dimensionless binary64 value and includes fees.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct OrderFlowTarget {
@@ -63,8 +58,6 @@ pub enum OrderFlowForecastSlot {
 #[derive(Debug)]
 pub struct OrderFlowFoldForecasts {
     pub fold: Fold,
-    /// Slots align with the fold's original test indices. A failed
-    /// integrated OFI fit preserves the fold and its indices.
     pub rows: Result<Vec<OrderFlowForecastSlot>, integrated_ofi::Error>,
 }
 
@@ -79,10 +72,7 @@ pub enum OrderFlowForecastError {
 }
 
 impl StudyDeclaration {
-    /// Match caller-verified labels and controls to a declared cell. Preserve the
-    /// source label and every held-out slot for a later scorer. This checks
-    /// alignment and chronology, while provenance belongs at the archive boundary.
-    #[allow(clippy::indexing_slicing)] // Folds index the matched input schedule.
+    #[allow(clippy::indexing_slicing)]
     pub fn order_flow_forecasts(
         &self,
         cell: &Cell,

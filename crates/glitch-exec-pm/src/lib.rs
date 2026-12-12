@@ -1,4 +1,3 @@
-//! Offline preparation of single-leg fill-or-kill Polymarket orders.
 #![forbid(unsafe_code)]
 
 use dec::{Context, Rounding};
@@ -23,8 +22,6 @@ pub struct Order<'a> {
 #[derive(Debug, Clone, Copy)]
 pub struct Limits {
     pub max_order_cash: Decimal,
-    /// Account-level cap. Preparation rejects a buy that alone exceeds it.
-    /// Checking aggregate exposure requires an account snapshot.
     pub max_total_position_shares: Decimal,
     pub max_fee_rate: Decimal,
     pub max_age_ms: u64,
@@ -147,10 +144,6 @@ fn literal(value: &str) -> Decimal {
     value.parse().expect("valid decimal literal")
 }
 
-/// Validate a quote and reserve worst-case cash for a single paper FOK order.
-///
-/// The paper fee bound assumes each independently rounded fill is a multiple
-/// of 0.000001 shares. Book levels can aggregate many such fills.
 pub fn prepare_order<'a>(
     market: &'a Market,
     book: &Book,
@@ -227,8 +220,6 @@ pub fn prepare_order<'a>(
         return Err(PrepareError::Precision);
     }
 
-    // The fee curve peaks at 0.5. Rounding each minimum fill at that
-    // peak bounds any grouping: ceil(n * fee) <= n * ceil(fee).
     let mut factor = decimals.peak_factor;
     arithmetic.pow(&mut factor, &Decimal::from(spec.fee_exponent));
     let mut fee_per_fill_unit = decimals.fill_quantum;

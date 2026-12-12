@@ -1,5 +1,3 @@
-//! Report-only diagnostics for a frozen family of aligned higher-is-better scores.
-
 use std::{
     cmp::Reverse,
     collections::{BTreeMap, BTreeSet},
@@ -23,7 +21,6 @@ pub enum Benchmark {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Plan {
-    /// Complete ledger census, in frozen tie-breaking order.
     pub trial_ids: Vec<String>,
     pub score_unit: String,
     pub benchmark: Benchmark,
@@ -38,9 +35,7 @@ pub struct Plan {
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Panel {
-    /// Scores of the declared probability forecast, in the same units as the trials.
     pub benchmark_scores: Vec<i64>,
-    /// Complete columns, on the same regular chronological grid as the benchmark.
     pub trial_scores: BTreeMap<String, Vec<i64>>,
 }
 
@@ -55,7 +50,6 @@ pub struct Fraction {
 #[serde(deny_unknown_fields)]
 pub struct TrialReport {
     pub is_selections: u64,
-    /// Exact integer string, including sums outside the i64 range.
     pub excess_sum: String,
     pub marginal_p: Fraction,
     pub stepdown_p: Fraction,
@@ -88,7 +82,7 @@ pub enum EvaluationError {
     InvalidCscv,
 }
 
-#[allow(clippy::indexing_slicing)] // All result vectors have one entry per validated ID.
+#[allow(clippy::indexing_slicing)]
 pub fn evaluate(plan: &Plan, panel: &Panel) -> Result<Report, EvaluationError> {
     let periods = panel.benchmark_scores.len();
     let ids: BTreeSet<_> = plan.trial_ids.iter().collect();
@@ -174,7 +168,7 @@ pub fn evaluate(plan: &Plan, panel: &Panel) -> Result<Report, EvaluationError> {
     })
 }
 
-#[allow(clippy::indexing_slicing)] // Columns are nonempty and aligned. Winner indexes come from the trial family.
+#[allow(clippy::indexing_slicing)]
 fn cscv(columns: &[Vec<i128>], observed: &[i128], blocks: usize) -> (Fraction, Vec<u64>) {
     let block_size = columns[0].len() / blocks;
     let block_sums: Vec<Vec<i128>> = columns
@@ -212,8 +206,6 @@ fn cscv(columns: &[Vec<i128>], observed: &[i128], blocks: usize) -> (Fraction, V
             below += usize::from(test < winner_test);
             above += usize::from(test > winner_test);
         }
-        // Midrank / (N + 1) <= 1/2 exactly when the winner beats no more
-        // peers than beat it. This is equivalent to logit <= 0.
         pbo.hits += u64::from(below <= above);
         pbo.total += 1;
         selections[winner] += 1;
@@ -221,7 +213,7 @@ fn cscv(columns: &[Vec<i128>], observed: &[i128], blocks: usize) -> (Fraction, V
     (pbo, selections)
 }
 
-#[allow(clippy::indexing_slicing)] // Row and trial indexes are generated within the validated panel dimensions.
+#[allow(clippy::indexing_slicing)]
 fn bootstrap(plan: &Plan, columns: &[Vec<i128>], observed: &[i128]) -> (Vec<u64>, Vec<u64>, u64) {
     let periods = columns[0].len();
     let mut order: Vec<_> = (0..columns.len()).collect();
@@ -275,7 +267,7 @@ fn uniform_below(rng: &mut ChaCha20Rng, bound: usize) -> usize {
     }
 }
 
-#[allow(clippy::indexing_slicing)] // Ranks and the rejection prefix are derived from the marginal vector.
+#[allow(clippy::indexing_slicing)]
 fn bh_rejections(marginal: &[u64], total: u64, q_ppm: u32) -> Vec<bool> {
     let mut order: Vec<_> = (0..marginal.len()).collect();
     order.sort_by_key(|&index| marginal[index]);

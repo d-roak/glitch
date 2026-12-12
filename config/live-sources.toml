@@ -1,4 +1,3 @@
-# Collection stays off. Replay is a separate, local archive operation.
 [recording]
 depth = 20
 retention_hours = 24

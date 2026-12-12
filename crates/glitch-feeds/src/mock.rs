@@ -16,7 +16,6 @@ use crate::{
 const MARKER: &str = ".glitch-mock";
 const SIGNATURE: &[u8] = b"glitch-feeds mock v1\n";
 
-/// Hold the root lock before claiming an empty directory or opening its database.
 pub(crate) fn prepare(root: &Path, database: &Path, enabled: bool) -> Result<File> {
     let root = root.canonicalize()?;
     if root
@@ -227,7 +226,6 @@ pub(crate) fn hyperliquid(
     let mut done = 0;
     while let Some((&start, tail)) = remaining.split_first() {
         (work.check_cancel)()?;
-        // Keep pages within a UTC day and never claim coverage across a session break.
         let adjacent = tail
             .iter()
             .enumerate()
@@ -240,8 +238,6 @@ pub(crate) fn hyperliquid(
         let count = adjacent + 1;
         let end = start + i64::try_from(count)? * step;
         let path = directory.join(start.to_string());
-        // The lagging source withholds recent observations even during a
-        // manual sync. Historical scenarios also have whole days without data.
         let (month_start, _) = period.bounds();
         let empty = start >= available_through
             || (!managed && !scheduled && [3, 10, 17].contains(&((start - month_start) / DAY)));
@@ -281,7 +277,6 @@ pub(crate) fn hyperliquid(
             end,
             retrieved_at_ms: i64::try_from(retrieved)?,
             source_rtt_ms: i64::try_from(rtt)?,
-            // The ledger tracks the end of the validated bucket for either dataset.
             last_candle_end_ms: Some(if empty { 0 } else { end * MINUTE_MS }),
         })?;
         done += i64::try_from(count)?;

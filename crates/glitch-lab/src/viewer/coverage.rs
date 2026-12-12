@@ -98,7 +98,6 @@ fn flag(value: bool) -> &'static str {
 }
 
 fn timeline(body: &mut String, entry: &Entry, window: &Range<u64>) -> fmt::Result {
-    // Scale Unix milliseconds using integers. Exact timestamps stay in the text.
     let x = |time: u64| {
         let offset = time.clamp(window.start, window.end) - window.start;
         960 * u128::from(offset) / u128::from(window.end - window.start)

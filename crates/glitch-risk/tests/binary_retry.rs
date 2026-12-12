@@ -26,8 +26,6 @@ proptest! {
     ) {
         let debit = cost + fees;
         let shares = cost + extra_shares;
-        // Leave enough cash to fund a second submission so the duplicate leg
-        // is the only reason for rejecting it.
         let mut cash = PolymarketCollateral::from_atoms(2 * debit + spare_cash);
         reserve(&mut cash, leg_id, shares, cost, fees).unwrap();
         prop_assert_eq!(cash.available_atoms(), debit + spare_cash);

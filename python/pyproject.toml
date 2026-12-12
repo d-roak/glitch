@@ -19,9 +19,6 @@ manifest-path = "../crates/glitch-py/Cargo.toml"
 module-name = "glitch._native"
 python-source = "src"
 features = ["pyo3/extension-module", "pyo3/abi3-py312"]
-# Maturin copies the workspace lockfile into a source distribution containing
-# only the binding crate. Cargo must prune the omitted workspace members there.
-# Workspace verification still requires the root lockfile with --locked.
 
 [tool.uv]
 cache-keys = [

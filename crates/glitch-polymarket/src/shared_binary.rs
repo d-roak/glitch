@@ -1,5 +1,3 @@
-//! Shared-contract adapter for synthetic, single-market taker fixtures.
-
 use std::collections::BTreeMap;
 
 use glitch_engine::contract::{
@@ -85,8 +83,6 @@ impl PitFeed for FixtureFeed {
     }
 }
 
-/// Frozen probability input at the decision clock. An optional lower bound
-/// applies to Up. Down uses the complement of the supplied point estimate.
 pub struct Signal {
     pub as_of_ms: u64,
     pub side: Side,

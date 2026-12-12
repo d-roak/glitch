@@ -1,5 +1,3 @@
-"""Verify the committed language-neutral golden snapshots."""
-
 from __future__ import annotations
 
 import argparse
@@ -177,7 +175,7 @@ def append_snapshot(root: Path, module: str, blob: bytes, source: str, commit: s
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description="Verify the committed language-neutral golden snapshots.")
     parser.add_argument("module", choices=("verify",))
     parser.add_argument("--base", help="Git revision containing the prior manifest")
     args = parser.parse_args()

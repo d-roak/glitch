@@ -1,5 +1,3 @@
-//! Shared timing and feature choices for a frozen Hyperliquid order-flow study.
-
 use std::{collections::BTreeSet, iter};
 
 use glitch_data::tick::order_flow::{MAX_BATCH_DECISIONS, Window};
@@ -50,7 +48,6 @@ struct ArchiveSchedule {
     decision_ms: Vec<u64>,
 }
 
-/// The three feature paths implemented by the delayed flow challenger.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum FeatureKind {
     BboOfi,
@@ -67,14 +64,12 @@ impl OrderFlowStudy {
         self.horizon_ms
     }
 
-    /// Verified summary digests expected by the replay schedule, in decision order.
     pub fn archive_digests(&self) -> impl ExactSizeIterator<Item = &str> {
         self.archives
             .iter()
             .map(|archive| archive.summary_sha256.as_str())
     }
 
-    /// Frozen decision times for a declared archive summary.
     pub fn archive_decisions(&self, summary_sha256: &str) -> Option<&[u64]> {
         self.archives
             .iter()
@@ -82,7 +77,7 @@ impl OrderFlowStudy {
             .map(|schedule| schedule.decision_ms.as_slice())
     }
 
-    #[allow(clippy::indexing_slicing)] // Group and bin indices are bounded by the validated schedule.
+    #[allow(clippy::indexing_slicing)]
     pub(super) fn split_plan(&self, config: Config) -> Result<SplitPlan, StudyError> {
         let decisions: Vec<_> = self
             .archives
@@ -113,9 +108,6 @@ impl OrderFlowStudy {
                     bins[(group + 1) * width].start
                 };
                 let test_bin_start = decisions[test_start] / EMBARGO_UNIT_MS * EMBARGO_UNIT_MS;
-                // Every training decision precedes the test. The after-test
-                // embargo cannot affect this expanding fold. Purge a whole
-                // training bin if its last closed label reaches the first test bin.
                 let kept_bins = bins[..first_bin].partition_point(|bin| {
                     decisions[bin.end - 1] + self.horizon_ms < test_bin_start
                 });
@@ -181,7 +173,7 @@ impl OrderFlowStudy {
         })
     }
 
-    #[allow(clippy::float_arithmetic, clippy::disallowed_types)] // Dimensionless forecast haircut.
+    #[allow(clippy::float_arithmetic, clippy::disallowed_types)]
     pub(super) fn variant(&self, cell: &Cell) -> Option<(FeatureKind, Variant)> {
         if cell.len() != 2 {
             return None;

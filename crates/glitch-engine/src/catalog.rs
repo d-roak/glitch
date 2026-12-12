@@ -1,5 +1,3 @@
-//! Metadata for the fixed operator strategy catalog.
-
 #[derive(Clone, Copy)]
 pub struct Strategy {
     pub name: &'static str,
@@ -29,7 +27,6 @@ impl Strategy {
     }
 }
 
-/// Fixed operator catalog in display order.
 pub const STRATEGIES: &[Strategy] = &[
     Strategy::series("trend_8_32", "1h", None),
     Strategy::series("trend_16_64", "1h", None),

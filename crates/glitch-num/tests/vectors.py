@@ -1,5 +1,3 @@
-"""Generate deterministic, offline CPython decimal oracle vectors."""
-
 import random
 from decimal import ROUND_DOWN, ROUND_HALF_EVEN, Context, Decimal, DecimalException
 
@@ -42,8 +40,6 @@ def main() -> None:
                 if operation == 9:
                     result = wide.quantize(wide.multiply(left, right), quantum)
                 else:
-                    # For these operand sizes, 256 digits distinguish either
-                    # side of a tie at the generated result quantum.
                     result = wide.quantize(wide.divide(left, right), quantum)
         except DecimalException:
             expected = "error"

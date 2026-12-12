@@ -1,12 +1,9 @@
-"""Keep the dashboard API completion signatures aligned with the sandbox inputs."""
-
 import ast
 import os
 import re
 from pathlib import Path
 
 _ROOT = Path(__file__).resolve().parents[2]
-# The editor lives in the glitch-web repository. CI checks it out and sets GLITCH_WEB_DIR.
 _WEB = Path(os.environ.get("GLITCH_WEB_DIR", _ROOT.parent / "glitch-web"))
 
 
@@ -33,7 +30,6 @@ def test_strategy_editor_api_matches_real_sandbox_inputs() -> None:
         path = "python/src/glitch/techniques/_inputs.py" if name == "Batch" else "python/src/glitch/sandbox/_worker.py"
         expected = _signatures(path, name)
         if name == "Batch":
-            # The worker always populates the protocol sequences with these concrete types.
             expected = {
                 key: value.replace("Sequence[Bar]", "Sequence[Candle]").replace(
                     "Sequence[FundingEvent]", "Sequence[Funding]"

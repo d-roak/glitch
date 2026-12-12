@@ -1,5 +1,3 @@
-"""Opt-in source-only replay of the retired course-link cleanup."""
-
 import os
 from pathlib import Path
 

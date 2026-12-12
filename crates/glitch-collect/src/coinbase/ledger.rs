@@ -12,9 +12,7 @@ pub struct Record {
     pub product: Product,
     pub granularity: u64,
     pub window: Window,
-    /// UTC epoch milliseconds when the complete HTTP body had been read.
     pub retrieved_at_ms: u64,
-    /// Monotonic request time through body receipt, excluding pacing.
     pub round_trip_ms: u64,
     pub sha256: String,
     pub response: String,
@@ -48,7 +46,6 @@ const MAX_RECORD_BYTES: u64 = 4 * 1024 * 1024;
 fn lock_directory(directory: &Path) -> Result<(File, File), Error> {
     create_dir_all(directory)?;
     let dir = File::open(directory)?;
-    // Serialize runs sharing an output directory, including across processes.
     let lock = OpenOptions::new()
         .write(true)
         .create(true)

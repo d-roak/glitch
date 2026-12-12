@@ -160,7 +160,6 @@ fn logistic_walk_forward_scores_matched_rows_and_purges_boundary_labels() {
     assert_eq!(scores.rows, 3);
     assert!(scores.logistic_brier < scores.no_signal_brier);
     let control = scores.threshold_control.as_ref().unwrap();
-    // Two up calls are correct; the neutral queue abstains and incurs 0.25.
     assert_eq!(control.up_calls, 2);
     assert_eq!(control.down_calls, 0);
     assert_eq!(control.abstentions, 1);

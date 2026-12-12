@@ -92,7 +92,6 @@ pub(crate) struct Archive {
     pub mock: bool,
 }
 
-/// Resolve a public selection ID to a server-owned, local hourly archive.
 pub(crate) trait ArchiveSelector {
     fn select(&self, id: &str) -> Result<Option<Archive>>;
 }
@@ -117,8 +116,6 @@ impl ArchiveSelector for crate::http::Api {
 pub(crate) use archives::catalog;
 pub(crate) use archives::mock_bars;
 
-/// The sandbox adapter must load only the selected archive, hash the exact replay
-/// input, run the native hourly replay, and poll cancellation while work is active.
 pub(crate) trait Runner {
     fn run(&self, work: Work<'_>) -> Outcome;
 }
@@ -154,7 +151,6 @@ pub(crate) struct Metrics {
     pub equity: Vec<Point>,
     pub drawdown: Vec<Point>,
     pub fills: Vec<Value>,
-    /// Net PnL per completed round trip, in replay order.
     #[serde(skip_serializing)]
     pub closed_pnl: Vec<Number>,
 }
@@ -1115,7 +1111,6 @@ mod tests {
             "UPDATE backtests SET state='running' WHERE id=?1",
             [interrupted],
         )?;
-        // Simulate the schema before evidence synchronization was introduced.
         legacy.queue.db()?.execute_batch(
             "DROP TABLE backtest_evidence_sync; DROP TABLE backtest_evidence_source;
              DROP TABLE backtest_evidence_checkpoint; ALTER TABLE backtests DROP COLUMN attempt_nonce;",

@@ -11,19 +11,11 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def comparison_input(tmp_path: Path) -> Path:
-    source = ROOT / "docs" / "experiments" / "ibs-001-results.json"
-    archived = json.loads(source.read_text(encoding="utf-8"))
-    rows = []
-    for case in ("base", "stress", "delay"):
-        statistics = archived[case]["statistics"]
-        rows.append(
-            {
-                "id": case,
-                "n": statistics["trades"],
-                "score": statistics["return_pct"],
-                "note": f"Study {archived['status']}. Previously inspected history.",
-            }
-        )
+    returns = {"base": "-18.39541558952404900", "stress": "-36.82088486879789800", "delay": "-16.81247994121336100"}
+    rows = [
+        {"id": case, "n": 198, "score": score, "note": "Study rejected. Previously inspected history."}
+        for case, score in returns.items()
+    ]
     path = tmp_path / "comparison.json"
     path.write_text(
         json.dumps(
@@ -141,7 +133,6 @@ def test_lab_invariants_report_bytes_across_process_environments(tmp_path: Path)
             timeout=30,
         ).stdout
 
-    # -I ignores PYTHONHASHSEED. Exercise isolation separately so seeded subprocesses honor it.
     expected = render(["-I"], "random", "UTC", "C")
     assert json.loads(expected)["content"]
     for seed, tz, locale in [

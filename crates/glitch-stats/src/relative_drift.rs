@@ -1,4 +1,3 @@
-//! Offline BTC/ETH/SOL relative-return challengers.
 #![allow(clippy::disallowed_types, clippy::float_arithmetic)]
 
 use serde::{Deserialize, Serialize};
@@ -34,7 +33,6 @@ pub enum Trial {
     Bars12Negative,
 }
 
-/// Fixed grid for a study to register before evaluation.
 pub const TRIALS: [Trial; 8] = [
     Trial::Bars1Positive,
     Trial::Bars1Negative,
@@ -66,12 +64,10 @@ impl Trial {
 pub struct ReturnWindow {
     pub start_ms: u64,
     pub end_ms: u64,
-    /// Time at which the whole return was observable, including feed delay.
     pub available_ms: u64,
     pub log_return: f64,
 }
 
-/// Trailing returns from one source, built by the caller from completed bars.
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Panel {
@@ -84,7 +80,6 @@ pub struct Panel {
 #[serde(deny_unknown_fields)]
 pub struct Feature {
     pub centered_log_return: f64,
-    /// Ascending midrank of the original return, independent of trial sign.
     pub rank: f64,
 }
 
@@ -99,7 +94,6 @@ pub enum RelativeError {
 }
 
 impl Panel {
-    /// Score the latest completed five-minute boundary as of the decision.
     pub fn feature(
         self,
         decision_ms: u64,
@@ -128,8 +122,6 @@ impl Panel {
             Asset::Eth => (eth, [btc, sol]),
             Asset::Sol => (sol, [btc, eth]),
         };
-        // r_i - mean(r) = sum over peers of (r_i - r_j) / 3.
-        // Scale first to avoid overflowing the intermediate differences.
         let centered = peers.iter().map(|peer| own / 3.0 - peer / 3.0).sum::<f64>();
         if !centered.is_finite() {
             return Err(RelativeError::NonFiniteFeature);

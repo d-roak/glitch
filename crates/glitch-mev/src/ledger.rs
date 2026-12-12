@@ -41,8 +41,6 @@ enum Record {
     ObservationV1(ObservationRecord),
 }
 
-/// Immutable gas records in a caller-owned, existing artifact directory.
-/// The caller supplies stable IDs for the evaluated candidate and each observation.
 pub struct GasLedger {
     artifacts: ArtifactStore,
 }
@@ -54,8 +52,6 @@ impl GasLedger {
         }
     }
 
-    /// Retain the evaluation (including a rejection) and return its content digest.
-    /// Submitting the same record again returns the same digest.
     pub fn record_evaluation(
         &self,
         candidate_id: [u8; 32],
@@ -74,7 +70,6 @@ impl GasLedger {
         }
     }
 
-    /// Compare with the exact persisted quote, retaining even a metering rejection.
     pub fn observe(
         &self,
         observation_id: [u8; 32],

@@ -14,7 +14,6 @@ use crate::{
 };
 
 const REQUEST_BUDGET: u16 = 124;
-// Reserve room for a day's artifacts, including atomic-write scratch files.
 const DAY_RESERVE: u64 = 64 * 1024 * 1024;
 
 pub(crate) fn capabilities(feed: &Feed) -> Capabilities {
@@ -126,8 +125,6 @@ where
             };
             let unit = Unit::new(feed.clone(), &label)?;
             let windows = (self.collect)(&unit, &directory, allow_rest)?;
-            // The archive download and REST fallback have distinct source windows.
-            // Disable fallback for older days once a published archive is found.
             if let Some(source) = windows.first() {
                 allow_rest &= source.from_rest;
             }

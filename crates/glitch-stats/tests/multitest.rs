@@ -102,7 +102,6 @@ fn repeated_synthetic_calibration() {
             let innovation: Vec<_> = (0..=PERIODS)
                 .map(|_| i64::from(rng.next_u32() % 10_001) - 5_000)
                 .collect();
-            // Independent candidates with serially dependent, mean-zero scores.
             let series = innovation
                 .windows(2)
                 .map(|pair| 2 * pair[1] + pair[0])
@@ -126,7 +125,6 @@ fn repeated_synthetic_calibration() {
         "{noise_hits}/{splits}"
     );
     assert!(signal_hits <= splits / 20, "{signal_hits}/{splits}");
-    // One-sided simulation tolerance for a 5% rate over 160 runs.
     assert!(
         bh_false_discoveries <= 15,
         "{bh_false_discoveries}/{REPETITIONS}"

@@ -268,40 +268,8 @@ fn main() -> ExitCode {
             }
         };
     }
-    if args
-        .peek()
-        .is_some_and(|command| command == "import-legacy")
-    {
-        let options: Vec<_> = args.skip(1).map(PathBuf::from).collect();
-        let dry_run = std::path::Path::new("--dry-run");
-        let result = match options.as_slice() {
-            [flag, source] if flag == dry_run => glitch_lab::legacy::preview(source),
-            [source, destination] if destination != dry_run => {
-                glitch_lab::legacy::import(source, destination).map(serde_json::Value::Array)
-            }
-            _ => {
-                eprintln!("Usage: glitch-lab import-legacy <checkout> <registry-directory>");
-                eprintln!("       glitch-lab import-legacy --dry-run <checkout>");
-                return ExitCode::FAILURE;
-            }
-        }
-        .and_then(|report| {
-            serde_json::to_writer_pretty(io::stdout().lock(), &report)?;
-            println!();
-            Ok(())
-        });
-        return match result {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(error) => {
-                eprintln!("glitch-lab: {error}");
-                ExitCode::FAILURE
-            }
-        };
-    }
 
-    eprintln!("       glitch-lab golden check [golden-directory]");
-    eprintln!("Usage: glitch-lab import-legacy <checkout> <registry-directory>");
-    eprintln!("       glitch-lab import-legacy --dry-run <checkout>");
+    eprintln!("Usage: glitch-lab golden check [golden-directory]");
     eprintln!("       glitch-lab sharpe-report <declaration.toml> <registry.sqlite3>");
     eprintln!("       {}", declare_command::USAGE);
     eprintln!("       {MULTITEST_USAGE}");

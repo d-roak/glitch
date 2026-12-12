@@ -1,5 +1,4 @@
-//! Durable trial accounting for offline adaptive probability forecasts.
-#![allow(clippy::disallowed_types)] // Probabilities and score diagnostics use binary64.
+#![allow(clippy::disallowed_types)]
 
 use std::{collections::BTreeMap, fmt::Display, path::Path};
 
@@ -46,11 +45,6 @@ struct ArchivedCellConfig<P> {
     parameters: P,
 }
 
-/// Freeze all variants in a new Lab registry before running any learner.
-/// The caller supplies synthetic fixture bytes, their provenance, and a digest
-/// covering the evaluator and factory. Use strict feature and parameter schemas.
-/// The factory must initialize fresh state using only the frozen parameters.
-/// Each variant replays the same decisions and release times.
 pub fn run_synthetic<P, F, M, E>(
     input: StudyInput<'_>,
     declaration: Declaration<P>,
@@ -88,10 +82,6 @@ where
     )
 }
 
-/// Freeze the source and all variants before replaying a local archive.
-/// The caller verifies archive provenance, payoff identity and timestamp evidence,
-/// and supplies strict feature and parameter schemas. The factory initializes
-/// fresh state for each cell from its frozen parameters.
 pub fn run_archived<P, F, M, E>(
     input: StudyInput<'_>,
     declaration: ArchivedDeclaration<P>,

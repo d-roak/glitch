@@ -28,8 +28,6 @@ def tape(prices: Sequence[int], start_minute: int = 0) -> tuple[MinuteClose, ...
 def test_shrinkage_and_next_minute_phase_accounting() -> None:
     observations = tape([*range(100, 160), 162, 172])
     pooled = (59 + 9) / 60
-    # At 01:00 the next endpoint is 01:01. Its UTC hour has one
-    # completed change of magnitude 3. Its modulo-five cell has twelve of magnitude 1.
     hourly_multiplier = 1 + (sqrt(9 / pooled) - 1) / 61
     phase_multiplier = 1 + (sqrt(1 / pooled) - 1) * 12 / 72
     for forecast, run, multiplier in (

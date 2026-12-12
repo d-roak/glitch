@@ -1,7 +1,4 @@
-//! Read-only HTTP views of a settled local lab registry snapshot.
-
 mod api;
-mod archive;
 mod coverage;
 mod funnel;
 mod http;
@@ -12,7 +9,7 @@ mod tests;
 
 use std::{collections::BTreeMap, fs, io, net::SocketAddr, path::Path};
 
-use glitch_store::{ArtifactStore, Registry, Table};
+use glitch_store::{Registry, Table};
 use glitch_web::WebBundle;
 use serde_json::json;
 
@@ -141,8 +138,6 @@ pub struct Viewer {
 }
 
 impl Viewer {
-    /// Build the JSON snapshot once, then release the database before accepting requests.
-    /// Keep a settled registry copy unchanged during this call.
     pub fn open(
         path: &Path,
         current_code_hash: Option<&str>,
@@ -192,7 +187,6 @@ impl Viewer {
         let events = registry.records(Table::RunEvents)?;
         let datasets = Catalog::new(&registry).entries()?;
         let mut api = BTreeMap::new();
-        let artifacts = ArtifactStore::new(path.with_file_name("artifacts"));
         let trial_records = registry.records(Table::LedgerEntries)?;
         let trial_entries = crate::evidence::trials::all_entries(&trial_records)?;
         let dashboard_outcomes = crate::evidence::dashboard::terminal_outcomes(&trial_entries);
@@ -237,45 +231,6 @@ impl Viewer {
                             "trial_number": payload.get("trial_number"),
                             "inputs_json": serde_json::to_string_pretty(&payload.get("provenance"))?,
                             "outcome_json": outcome.map(serde_json::to_string_pretty).transpose()?,
-                        }))?,
-                    );
-                    summaries.push(summary);
-                    continue;
-                }
-                if payload
-                    .get("provenance")
-                    .and_then(serde_json::Value::as_str)
-                    == Some("imported_legacy")
-                    && payload
-                        .get("schema_version")
-                        .and_then(serde_json::Value::as_u64)
-                        == Some(1)
-                    && payload
-                        .get("live_eligible")
-                        .and_then(serde_json::Value::as_bool)
-                        == Some(false)
-                    && let Some(study) = payload.get("study_id").and_then(serde_json::Value::as_str)
-                {
-                    let id = row.id;
-                    let evidence = unverified(true, false);
-                    let summary = RunSummary {
-                        id: id.to_string(),
-                        study: Some(study.to_owned()),
-                        strategy_id: None,
-                        evidence: evidence.label(),
-                        recorded_trials: None,
-                        declared_cells: None,
-                        inherited_trials: "unknown",
-                    };
-                    api.insert(
-                        format!("runs/{id}"),
-                        serde_json::to_string(&json!({
-                            "kind": "imported",
-                            "evidence": evidence,
-                            "summary": summary,
-                            "live_eligible": false,
-                            "archive_json": serde_json::to_string_pretty(&payload)?,
-                            "reports": archive::reports(&payload, &artifacts),
                         }))?,
                     );
                     summaries.push(summary);
@@ -409,7 +364,6 @@ impl Viewer {
         })
     }
 
-    /// Serve the immutable snapshot synchronously until the process is stopped.
     pub fn serve(&self, bind: SocketAddr, keep_running: impl FnMut() -> bool) -> io::Result<()> {
         http::serve(self, bind, None, keep_running)
     }

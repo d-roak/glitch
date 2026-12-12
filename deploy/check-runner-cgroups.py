@@ -1,5 +1,3 @@
-"""Trusted CI probe, run in a separate container with the runner's cgroups."""
-
 import errno
 import signal
 import subprocess

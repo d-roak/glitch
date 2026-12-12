@@ -22,8 +22,6 @@ fn observation(decision_ms: u64, flow: &OrderFlow<5>) -> Observation<'_> {
 
 #[test]
 fn fits_centered_covariance_and_projects_uncentered_ofi_with_unit_l1_weights() {
-    // All variation is along (0, 2, -1, 0, 0). The common offset on
-    // level one is deliberately larger than any of the varying levels.
     let low = flow([100, -2, 1, 0, 0], 1);
     let high = flow([200, 4, -2, 0, 0], 2);
     let training = [observation(10, &low), observation(20, &high)];
@@ -115,7 +113,6 @@ fn rejects_invalid_depth_and_lossy_decimal_terms_at_fit_and_projection() {
 
 #[test]
 fn selects_the_leading_axis_in_the_presence_of_other_variation() {
-    // Orthogonal pairs with variances proportional to 27, 2, 1 and 4.
     let samples = [
         flow([3, 0, 3, 0, -3], 1),
         flow([-3, 0, -3, 0, 3], 1),
@@ -129,7 +126,6 @@ fn selects_the_leading_axis_in_the_presence_of_other_variation() {
     let training =
         std::array::from_fn::<_, 8, _>(|index| observation(index as u64, &samples[index]));
     let model = IntegratedOfi::fit(&training, 8).unwrap();
-    // The global sign is arbitrary for equal-magnitude leading loadings.
     let [first, second, third, fourth, fifth] = model.weights();
     assert!((first.abs() - 1.0 / 3.0).abs() < 1e-12);
     assert!((first - third).abs() < 1e-12);

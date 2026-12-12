@@ -1,5 +1,3 @@
-//! Shifted Hayashi–Yoshida covariation on dimensionless statistical inputs.
-//! Positive lags align later follower observations with earlier leader observations.
 #![allow(clippy::disallowed_types, clippy::float_arithmetic)]
 
 use std::cmp::Ordering;
@@ -10,21 +8,16 @@ use serde::{Deserialize, Serialize};
 #[serde(deny_unknown_fields)]
 pub struct Sample {
     pub time_ms: i64,
-    /// Dimensionless level (for example a log-relative price), never a monetary amount.
     pub level: f64,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct LagGrid {
-    /// Strictly increasing, declared before evaluation.
     pub lags_ms: Vec<i64>,
 }
 
 impl LagGrid {
-    /// Reject an empty, duplicated or unordered lag grid.
-    /// # Errors
-    /// Returns an error if the lag grid is invalid.
     pub fn validate(&self) -> Result<(), EstimateError> {
         if self.lags_ms.is_empty()
             || self
@@ -44,7 +37,6 @@ impl LagGrid {
 pub struct Report {
     pub grid: LagGrid,
     pub trials: Vec<Trial>,
-    /// All exact ties at the nonzero maximum absolute score, in grid order.
     pub best_lags_ms: Vec<i64>,
 }
 
@@ -60,8 +52,6 @@ pub struct Trial {
 pub enum TrialOutcome {
     Measured {
         covariance: f64,
-        /// Covariation divided by the geometric mean of full-stream realized
-        /// variations. Asynchronous overlaps can give magnitudes above one.
         normalized_score: f64,
         overlap_pairs: usize,
     },
@@ -118,8 +108,6 @@ fn scan(x: &[Increment], y: &[Increment], lag: i64, norms: (f64, f64)) -> TrialO
             covariance += a.change * b.change;
             overlap_pairs += 1;
         }
-        // An interval can still overlap another interval on the opposite side.
-        // Advance only the side ending first, or both when their ends coincide.
         if a.end <= shifted_end {
             i += 1;
         }
@@ -149,12 +137,6 @@ fn scan(x: &[Increment], y: &[Increment], lag: i64, norms: (f64, f64)) -> TrialO
     }
 }
 
-/// Evaluate every lag using the overlap contrast of Hoffmann, Rosenbaum and
-/// Yoshida (2013), section 3.2, on the full supplied series for both signs.
-/// Callers must partition discontinuous recordings before calling this function.
-///
-/// # Errors
-/// Returns an error for an invalid grid or malformed series.
 pub fn estimate(
     grid: &LagGrid,
     leader: &[Sample],

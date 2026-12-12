@@ -1,5 +1,3 @@
-//! Offline replay of versioned, synthetic golden fixtures.
-
 use std::{io, path::Path};
 
 use glitch_canon::{Jcs, Strict, sha256_hex};
@@ -101,7 +99,6 @@ fn canonical_digest(value: &Value) -> Result<String> {
 }
 
 fn build(pipeline: Pipeline) -> Result<Inputs> {
-    // Monday 2024-01-01 at 00:00 UTC. Keep generator inputs integral.
     const START: u64 = 1_704_067_200_000;
     let mut state = pipeline.seed;
     let mut inputs = Inputs {
@@ -257,7 +254,6 @@ fn is_hex(value: &str, width: usize) -> bool {
             .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-/// Replay the hourly snapshots in a checked-out golden archive.
 pub fn check(root: &Path) -> Result<Vec<String>> {
     let entries: Vec<ManifestEntry> = Strict::decode(&std::fs::read(root.join("MANIFEST.json"))?)?;
     let mut output = Vec::new();

@@ -1,5 +1,3 @@
-"""Offline lookahead checks for deterministic, row-aligned feature functions."""
-
 from collections.abc import Callable, Sequence
 from random import Random
 
@@ -11,13 +9,6 @@ def assert_causal[Row, Feature](
     rows: Sequence[Row],
     perturb: Callable[[Row], Row],
 ) -> None:
-    """Compare every prefix after truncation and after perturbing its future.
-
-    Provide immutable rows in strictly increasing availability order, grouping
-    simultaneous observations into one row. Outputs must be row-aligned and
-    equality-comparable. Use several fixtures and perturbations to exercise
-    conditional behavior.
-    """
     if len(rows) < 2:
         raise ValueError("lookahead checks require at least two rows")
     fixture = tuple(rows)
@@ -50,14 +41,6 @@ def perturb_future[Row](
     available_ms: Callable[[Row], int],
     replace: Callable[[Row, Random], Row],
 ) -> tuple[Row, ...]:
-    """Change every future record while sharing the unchanged immutable prefix.
-
-    The caller supplies replacements appropriate to the input schema. Preserve
-    timestamps and stream keys so the same decisions can be compared. For
-    candles, preserve the interval boundaries and OHLC ordering. For funding,
-    preserve the hourly slots. For books, preserve the receipt timestamp and
-    keep the replacement uncrossed.
-    """
     result = []
     for row in data:
         available = available_ms(row)
@@ -79,10 +62,6 @@ def check_warmup[Output](
     *,
     is_flat: Callable[[Output], bool] = lambda output: output is None or output == 0,
 ) -> None:
-    """Reject active output in the declared number of warm-up decisions.
-
-    Supply a flat predicate for structured outputs such as Forecast.
-    """
     if not 0 <= warmup <= len(decisions) or len(decisions) != len(outputs):
         raise ValueError("invalid warm-up or unaligned output")
     for index in range(warmup):
@@ -102,15 +81,6 @@ def check_causal[Row, Output](
     probes: int,
     seed: int,
 ) -> tuple[int, ...]:
-    """Test deterministic, row-aligned output on full, perturbed and truncated data.
-
-    Evaluate must return immutable values aligned with the decisions available
-    in its input. The first, last and both sides of the warm-up boundary are
-    always checked. Use close availability for candles and receipt availability
-    for books, including any declared delay. When the next open coincides with
-    a close, funding timestamped at that open is still hidden for that decision.
-    A pass is evidence for the supplied fixture and probes.
-    """
     times = list(decisions)
     if len(times) < 2 or not 0 <= warmup < len(times):
         raise ValueError("require two decisions and at least one decision after warm-up")

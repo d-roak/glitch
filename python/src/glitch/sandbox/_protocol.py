@@ -1,5 +1,3 @@
-"""Bounded framing for the private single-evaluation runner connection."""
-
 import os
 import select
 import socket

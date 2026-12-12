@@ -1,5 +1,3 @@
-//! Offline replay of public depth and trade payloads from one market and symbol.
-
 use std::{io::Read, path::Path};
 
 use glitch_collect::binance::{

@@ -1,5 +1,3 @@
-//! Research metrics and statistical diagnostics.
-
 pub mod adaptive_replay;
 pub mod adaptive_scoring;
 pub mod adaptive_trials;

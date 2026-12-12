@@ -280,7 +280,7 @@ fn corrupt_development_fails_without_burning_holdout() {
     assert_eq!(result["gates"]["beats-ladder"]["value"], Value::Null);
     let registry = root.path().join("registry.sqlite3");
     let inspection = InspectionLedger::open(&registry, "owner").unwrap();
-    assert_eq!(inspection.events().unwrap().len(), 3); // seal, unseal, development read
+    assert_eq!(inspection.events().unwrap().len(), 3);
 }
 
 #[test]

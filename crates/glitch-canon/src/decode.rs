@@ -5,18 +5,14 @@ use serde_json::value::RawValue;
 use std::collections::HashSet;
 use std::fmt;
 
-/// Validates the entire input before Serde schema deserialization, including ignored fields.
 pub struct Strict;
 
 impl Strict {
-    /// Callers opt into unknown-field rejection with `#[serde(deny_unknown_fields)]`.
     pub fn decode<T: DeserializeOwned>(input: &[u8]) -> serde_json::Result<T> {
         Self::value(input)?;
         serde_json::from_slice(input)
     }
 
-    /// Preserves object order and rejects integers outside i64, unpaired surrogates,
-    /// non-finite floats and containers nested more than 128 levels deep.
     pub fn value(input: &[u8]) -> serde_json::Result<Value> {
         parse(serde_json::from_slice(input)?, 0)
     }
@@ -60,7 +56,6 @@ impl<'de> Visitor<'de> for ObjectVisitor {
     }
 
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Value, A::Error> {
-        // Scan small objects directly. Promote once to keep large objects linear.
         const INLINE_KEY_LIMIT: usize = 8;
         let mut keys = None;
         let mut entries: Vec<(String, Value)> = Vec::new();
@@ -89,8 +84,6 @@ impl<'de> Visitor<'de> for ObjectVisitor {
     }
 }
 
-/// A finite decimal wire string. Preserves its spelling, scale and signed zero.
-/// Numeric limits and arithmetic belong to the consuming schema.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "String")]
 pub struct DecimalString(String);

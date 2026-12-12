@@ -62,12 +62,10 @@ impl Venue {
     }
 }
 
-/// Company profiles can refer to crypto venue pages in the market catalog.
 pub(crate) fn company_market(pair: &str, venue: &str) -> bool {
     pair == "BTC-USD" && VENUES.iter().any(|entry| entry.id() == venue)
 }
 
-/// Market sources are configured before the server starts.
 pub(crate) enum MarketData {
     Mock(Box<MockMarkets>),
     Real {
@@ -171,7 +169,6 @@ impl MarketData {
     }
 }
 
-/// Advertise registry-backed markets separately from configured quote providers.
 pub(crate) fn with_rwa_archives(api: &Api, (code, mut response): Response) -> Result<Response> {
     let Some(markets) = response.get_mut("markets").and_then(Value::as_array_mut) else {
         return Ok((code, response));

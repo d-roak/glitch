@@ -335,8 +335,6 @@ fn eth_market_exposes_pool_history_and_marginal_depth() -> Result<()> {
         quotes["venues"][3]["points"][4]["ask"],
         v3_book["quotes"][1]["ask"]
     );
-    // Independent rational integration of the fixture's liquidity ranges.
-    // 500 WETH crosses an initialized tick in each direction.
     let (_, crossing) = market.route(&format!("{path}/quotes"), "size=500&window=5m", NOW)?;
     assert_eq!(
         crossing["venues"][3]["points"][4]["bid"],

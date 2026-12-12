@@ -1,22 +1,10 @@
-//! Offline cash accounting for long Polymarket outcome tokens.
-//!
-//! Cash amounts are exact millionths of USDC. Quantities are millionths of a
-//! share. One USDC per share makes the maximum payout numerically equal to the
-//! share quantity in these units. Callers supply validated purchase amounts,
-//! conservative fees, and independently verified finality.
-
 use std::{collections::BTreeMap, collections::btree_map::Entry};
 
-/// The loss on a long outcome if it pays zero is the acquisition cost plus fees.
-/// This follows from the zero-or-one payoff in <https://arxiv.org/html/2605.10400v2>,
-/// with acquisition fees included as an additional cash outflow.
-///
 /// ```compile_fail,E0609
 /// use glitch_risk::binary::BinaryExposure;
 /// let mut position = BinaryExposure::new(1_000_000, 500_000, 1_000).unwrap();
 /// position.leverage = 2;
 /// ```
-///
 /// ```compile_fail,E0609
 /// use glitch_risk::binary::BinaryExposure;
 /// let mut position = BinaryExposure::new(1_000_000, 500_000, 1_000).unwrap();
@@ -51,10 +39,6 @@ impl BinaryExposure {
     }
 }
 
-/// A Polymarket-only, in-memory cash ledger. The caller attests that the
-/// starting amount is uncommitted Polymarket cash and supplies stable,
-/// ledger-unique IDs for legs.
-///
 /// ```compile_fail,E0308
 /// use glitch_risk::{account::AccountSnapshot, binary::{assert_fully_collateralised, BinaryExposure}};
 /// fn wrong_venue(exposure: BinaryExposure, native_perpetuals: &AccountSnapshot) {
@@ -67,15 +51,10 @@ pub struct PolymarketCollateral {
     legs: BTreeMap<u64, Option<BinaryExposure>>,
 }
 
-/// Final evidence for the entire reserved leg. The caller must verify the
-/// specific leg and its outcome before constructing this value.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum VerifiedFinality {
-    /// Confirmed terminal order with no fills and no charges.
     Unfilled,
-    /// Confirmed final resolution with zero payout.
     ZeroPayout,
-    /// Actual collateral received after redemption, bounded by the reserved shares.
     Redeemed { proceeds_atoms: u128 },
 }
 
@@ -91,7 +70,6 @@ impl PolymarketCollateral {
         self.available_atoms
     }
 
-    /// Charge the full worst-case cost for acquired, pending and unknown legs.
     pub fn reserve(
         &mut self,
         leg_id: u64,
@@ -108,9 +86,6 @@ impl PolymarketCollateral {
         Ok(())
     }
 
-    /// Finalize once. A filled leg's acquisition cost remains spent. Only
-    /// confirmed redemption proceeds or a confirmed no-cost cancellation
-    /// increase available cash. Match and timeout are insufficient evidence.
     pub fn finalize(
         &mut self,
         leg_id: u64,
@@ -150,8 +125,6 @@ pub enum BinaryRiskError {
     UnknownOrFinalizedLeg,
 }
 
-/// Check one exposure against the remaining budget without reserving it.
-/// Use [PolymarketCollateral::reserve] when admitting a leg.
 pub fn assert_fully_collateralised(
     position: BinaryExposure,
     collateral: &PolymarketCollateral,

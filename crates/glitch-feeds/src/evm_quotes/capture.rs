@@ -1,5 +1,3 @@
-//! Collect a bounded, block-pinned input for the constant-product pool replay.
-
 use std::{collections::HashSet, path::Path};
 
 use super::{Failure, Read, RpcResult, Value, json, quantity, read, read_config, rpc::Transport};

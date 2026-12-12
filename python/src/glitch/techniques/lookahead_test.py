@@ -132,7 +132,6 @@ type Row = Bar | Funding
 def available(row: Row) -> int:
     if isinstance(row, Bar):
         return row.end_ms
-    # The next open is at the candle close. Funding at that instant is still hidden.
     return row.time_ms + 1
 
 

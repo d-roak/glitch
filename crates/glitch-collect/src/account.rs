@@ -1,5 +1,3 @@
-//! Public Hyperliquid account reads with a caller-provided HTTP boundary.
-
 mod decode;
 
 use glitch_num::Dec;
@@ -11,8 +9,6 @@ use serde_json::{Value, json};
 
 use self::decode::{NativeState, decimal, orders, state};
 
-/// The reader supplies only public info requests. Implementations should bound
-/// their own request timeouts and return failures without retrying the snapshot.
 pub trait PublicInfo {
     fn post(&mut self, network: Network, payload: &Value) -> Result<Value, ReadError>;
 }
@@ -43,7 +39,6 @@ impl<'a, T: PublicInfo, C: FnMut() -> ClockSample> AccountReader<'a, T, C> {
         Ok(snapshot)
     }
 
-    /// Validated account state remains available while the daily opening is unverified.
     pub fn snapshot_without_baseline(
         &mut self,
         binding: Binding,

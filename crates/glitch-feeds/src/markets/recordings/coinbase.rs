@@ -1,5 +1,3 @@
-//! Offline normalization of one product's public Exchange WebSocket frames.
-
 use std::{cmp::Ordering, collections::BTreeMap, io::Read, path::Path};
 
 use glitch_num::Dec;

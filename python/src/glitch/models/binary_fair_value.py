@@ -1,5 +1,3 @@
-"""Offline fair-value techniques for binary payoff research."""
-
 from __future__ import annotations
 
 import math
@@ -15,8 +13,6 @@ ONE = Decimal(1)
 
 
 class ScenarioMarket(Protocol):
-    """Payoff inputs from a validated market definition."""
-
     @property
     def condition_id(self) -> str: ...
     @property
@@ -109,12 +105,6 @@ def scenario_up(
     twap_uncertainty: Decimal,
     probability_uncertainty: Decimal,
 ) -> ProbabilityBounds:
-    """Uncalibrated normal-price scenario, with explicit uncertainty deductions.
-
-    Volatility is in underlying-price units per square-root second. Basis and
-    TWAP uncertainties are price-unit allowances, not measured confidence bounds.
-    This cannot reproduce Chainlink's unpublished TWAP calculation or hedge a binary.
-    """
     _open(market, now_ms)
     _fresh(futures_source_ms, now_ms, 2000)
     _fresh(oracle_source_ms, now_ms, 2000)
@@ -143,7 +133,6 @@ def scenario_up(
     normal = NormalDist()
     lower_cdf = normal.cdf(_estimator_input(displacement - allowance) / scale)
     upper_cdf = normal.cdf(_estimator_input(displacement + allowance) / scale)
-    # The shortest decimal representation preserves each float on conversion back.
     lower = max(ZERO, Decimal(str(lower_cdf)) - probability_uncertainty)
     upper = min(ONE, Decimal(str(upper_cdf)) + probability_uncertainty)
     return ProbabilityBounds(

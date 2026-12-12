@@ -1,5 +1,3 @@
-//! Durable local registrations in the append-only research registry.
-
 use std::{
     collections::BTreeMap,
     fs::{self, File},
@@ -97,7 +95,6 @@ impl ArchiveMetadata {
             .any(|regime| regime.twap == TwapCoverage::PreTwap)
     }
 
-    /// Local v1 archives cannot establish when all evaluated records were received.
     pub fn evidence(&self) -> DatasetEvidence {
         if self.pre_twap() {
             DatasetEvidence::PreTwapArchive
@@ -164,7 +161,6 @@ impl Entry {
         self.pre_framework_inspected
     }
 
-    /// Missing gap evidence is distinct from a measured absence of gaps.
     pub fn gaps(&self) -> Option<&[Range<u64>]> {
         self.gaps.as_deref()
     }
@@ -213,8 +209,6 @@ impl<'a> Catalog<'a> {
         Self { registry }
     }
 
-    /// Register opaque local bytes and caller-declared coverage. The first
-    /// registration for a content digest retains its provenance and path hints.
     pub fn register(
         registry: &mut Registry,
         registered_ms: i64,
@@ -257,7 +251,6 @@ impl<'a> Catalog<'a> {
         Self::append(registry, &entry)
     }
 
-    /// Register the verified manifest and the exact payload it pins.
     pub fn register_archive(
         registry: &mut Registry,
         registered_ms: i64,
@@ -330,8 +323,6 @@ impl<'a> Catalog<'a> {
             .ok_or_else(|| CatalogError::UnknownId(id.into()).into())
     }
 
-    /// Recheck both local files before producing the existing version 1
-    /// manifest. Paths and registration time do not enter snapshot identity.
     pub fn verified_snapshot<'id>(
         &self,
         ids: impl IntoIterator<Item = &'id str>,

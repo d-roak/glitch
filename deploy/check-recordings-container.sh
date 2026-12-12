@@ -23,8 +23,6 @@ else
 fi
 docker volume rm "$GLITCH_RECORDINGS_VOLUME" >/dev/null
 
-# One mount and one process per venue so database overhead and peak memory
-# can be compared on the same synthetic load. A tmpfs mount disappears on stop.
 for stream in 'hyperliquid BTC' 'coinbase BTC-USD' 'binance BTCUSDC'; do
     read -r venue instrument <<< "$stream"
     create_volume 256m

@@ -118,8 +118,6 @@ fn paired_loss_and_overlap_accounting() {
 
 #[test]
 fn seeded_null_and_two_point_edge() {
-    // At 2%, model and baseline are equidistant from the true probability.
-    // At 1%, the model is truthful and the baseline has a 2 percentage point error.
     let mut rng = ChaCha20Rng::seed_from_u64(67);
     let declaration = plan(128);
     for (truth, accepted) in [(0.02, 4..=18), (0.01, 144..=160)] {

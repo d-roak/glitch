@@ -688,7 +688,6 @@ impl Queue {
     ) -> Result<Mutation> {
         let mut db = self.db()?;
         let tx = db.transaction()?;
-        // Never change a source identity once sync might have produced evidence.
         let changed = tx.execute(
             "UPDATE user_feeds SET endpoint=?2, auth_ref=?3 WHERE id=?1 AND deleted=0 AND endpoint IS NOT NULL
              AND (NOT ?4 OR connector=?5)

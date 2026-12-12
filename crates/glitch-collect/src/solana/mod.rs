@@ -1,5 +1,3 @@
-//! Bounded DEX Screener snapshots of a fixed Solana pool cohort.
-
 use std::{
     collections::BTreeSet,
     fs::{self, File},
@@ -251,14 +249,11 @@ fn elapsed(started: Instant, wall_start: u64) -> Result<Duration, Error> {
     Ok(started.elapsed().max(Duration::from_millis(wall_ms)))
 }
 
-/// Capture each declared pool on a fixed five-minute grid for 24 hours.
-/// The output directory must be new. A stopped run retains its archive.
 pub fn capture(output: &Path, pools: &[String], max_requests: u16) -> Result<(), Error> {
     validate(pools, max_requests)?;
     run_capture(output, pools, max_requests)
 }
 
-/// Select a cohort from latest Solana token profiles before snapshot collection.
 pub fn capture_discovered(output: &Path, max_requests: u16) -> Result<(), Error> {
     run_capture(output, &[], max_requests)
 }

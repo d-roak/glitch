@@ -50,7 +50,6 @@ function request(method, path, body, upgrade = false) {
         reject(new Error('Docker refused stream upgrade'))
         return
       }
-      // The upgraded socket is private until a session adopts it.
       socket.on('error', () => socket.destroy())
       socket.pause()
       if (head.length) socket.unshift(head)
@@ -134,7 +133,6 @@ export const docker = {
   },
   async open(id) {
     if (!idPattern.test(id)) throw new Error('Invalid container ID')
-    // Command, privilege and attachment options are owned entirely by the broker.
     const exec = await request('POST', `/containers/${id}/exec`, {
       Cmd: ['/bin/sh'], Privileged: false, Tty: true,
       AttachStdin: true, AttachStdout: true, AttachStderr: true,

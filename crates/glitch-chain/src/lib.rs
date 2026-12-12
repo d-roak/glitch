@@ -1,5 +1,3 @@
-//! Offline validation and block-specific selection of EVM execution profiles.
-
 pub mod lanes;
 mod model;
 mod validation;
@@ -36,7 +34,6 @@ pub enum ProfileError {
     Encode(#[from] serde_json::Error),
 }
 
-/// Validated rules and identity, bound to the digest computed at load time.
 #[derive(Debug)]
 pub struct ChainProfile {
     chain_id: u64,
@@ -68,8 +65,6 @@ impl ChainProfile {
     }
 }
 
-/// A catalog is built atomically from the contents of one TOML file per chain.
-/// The caller controls file discovery and I/O.
 #[derive(Debug)]
 pub struct ChainCatalog(BTreeMap<u64, Vec<ChainProfile>>);
 

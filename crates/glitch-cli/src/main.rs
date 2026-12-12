@@ -1,5 +1,3 @@
-//! Offline operator commands implemented by the Rust workspace.
-
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -23,15 +21,11 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum OperatorCommand {
-    /// List single-instrument signal rules.
     Strategies,
-    /// Verify a finalized tick archive and print its integrity summary as JSON.
     SummarizeTicks {
-        /// Directory containing the capture declaration, summary, source and chunks.
         #[arg(long)]
         capture: PathBuf,
     },
-    /// Evaluate declared queue-imbalance variants and record Lab trial evidence.
     QueueImbalance {
         #[arg(long)]
         plan: PathBuf,
@@ -42,7 +36,6 @@ enum OperatorCommand {
         #[arg(long)]
         artifacts: PathBuf,
     },
-    /// Plan a dry-run BTC EMA/VWAP decision from an offline recording.
     ReplayBtcEmaVwap {
         #[arg(long)]
         record: PathBuf,

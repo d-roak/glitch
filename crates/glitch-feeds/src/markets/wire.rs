@@ -1,7 +1,3 @@
-//! Decoders for full snapshots and trades, with socket metadata supplied separately
-//! for feeds whose messages have no instrument or timestamp. Mock fixtures exercise
-//! these same decoders. This module does not open a connection.
-
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -72,7 +68,6 @@ fn decode_book(venue: Venue, raw: Value, received_at: i64) -> Result<Book> {
             Book::new(frame.data.time, "exchange", parse(bids)?, parse(asks)?)
         }
         Venue::Binance => {
-            // The symbol comes from the stream subscription and there is no exchange time.
             let frame: BinanceBook = serde_json::from_value(raw)?;
             if frame.last_update_id < 0 {
                 return Err("invalid Binance update id".into());

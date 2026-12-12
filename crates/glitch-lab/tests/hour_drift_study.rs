@@ -77,8 +77,6 @@ fn ledger(rows: &[Value]) -> (Value, Vec<Value>) {
 #[allow(clippy::disallowed_types)]
 fn declares_both_signs_and_scores_the_same_hourly_labels_after_purge() {
     let mut data = rows();
-    // This return becomes available at the first test decision. Purging
-    // must keep its large value out of the estimator.
     data[47]["log_return"] = 4.0.into();
     let (declaration, events) = ledger(&data);
     let cells = declaration["cells"].as_array().unwrap();

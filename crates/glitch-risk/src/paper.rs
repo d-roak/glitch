@@ -1,5 +1,3 @@
-//! Decimal sizing and market impact for offline research and paper studies.
-
 use std::cmp::Ordering;
 
 use glitch_num::{Dec, NumError, RoundingMode};
@@ -8,8 +6,6 @@ const QUANTUM: i32 = -24;
 const UP: RoundingMode = RoundingMode::Ceiling;
 const DOWN: RoundingMode = RoundingMode::Floor;
 
-/// Long-only sizing from pre-decision evidence. Rates are fractions, and the
-/// target and excess return use the same annualization.
 #[derive(Debug, Clone)]
 pub struct VolatilityTarget {
     target: Dec,
@@ -35,8 +31,6 @@ impl VolatilityTarget {
         })
     }
 
-    /// EWMA of squared returns with a declared zero mean and a nonnegative
-    /// pre-sample period variance. Supply completed returns oldest first.
     pub fn period_variance(&self, seed_variance: Dec, returns: &[Dec]) -> Result<Dec, NumError> {
         if seed_variance.compare(&Dec::parse("0")?).is_lt() {
             return Err(NumError::InvalidFinancialValue);
@@ -49,9 +43,6 @@ impl VolatilityTarget {
         })
     }
 
-    /// Smallest of target volatility / estimated volatility, quarter Kelly,
-    /// and the strategy cap. Zero or negative expected excess return sizes to
-    /// zero. Annualization assumes equally spaced returns.
     pub fn weight(
         &self,
         seed_variance: Dec,
@@ -79,8 +70,6 @@ impl VolatilityTarget {
     }
 }
 
-/// Square-root impact law with pre-decision daily volatility and volume.
-/// Volume, planned order size, cost, and capacity share a quote currency.
 #[derive(Debug, Clone)]
 pub struct ImpactModel {
     coefficient: Dec,
@@ -105,8 +94,6 @@ impl ImpactModel {
         })
     }
 
-    /// Estimate the cost of one side of an order and the capacity at the
-    /// declared maximum impact fraction. Fees and funding are separate.
     pub fn estimate(
         &self,
         planned_notional: Dec,
@@ -122,8 +109,6 @@ impl ImpactModel {
             .mul_round(&ratio.sqrt_ceil(QUANTUM)?, QUANTUM, UP)?;
         let impact_cost = planned_notional.mul_round(&impact_rate, QUANTUM, UP)?;
 
-        // Invert the same model with matching downward rounding so a
-        // re-estimate at capacity cannot exceed the declared budget.
         let root_limit =
             max_impact
                 .quantize(QUANTUM, DOWN)?

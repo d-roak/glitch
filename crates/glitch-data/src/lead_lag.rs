@@ -1,5 +1,3 @@
-//! Offline paired quote inputs and capture provenance.
-
 use bigdecimal::ParseBigDecimalError;
 use serde::{Deserialize, Serialize};
 
@@ -51,9 +49,7 @@ pub struct PairRequest {
 pub struct Quote {
     pub receipt_ms: u64,
     pub source_ms: u64,
-    /// Exact decimal midpoint, encoded as a string.
     pub midpoint: String,
-    /// Absent in older midpoint-only exports.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bbo: Option<BestBook>,
 }
@@ -68,10 +64,6 @@ pub struct BestBook {
 }
 
 impl BestBook {
-    /// Decode exact decimal strings into the shared BBO input.
-    ///
-    /// # Errors
-    /// Returns an error if any price or size cannot be parsed.
     pub fn snapshot(&self, receipt_ms: u64) -> Result<Snapshot<1>, ParseBigDecimalError> {
         Ok(Snapshot {
             receipt_ms,
@@ -94,9 +86,7 @@ impl BestBook {
 pub struct PairedQuotes {
     pub btc: Vec<Quote>,
     pub follower: Vec<Quote>,
-    /// Maximum receipt minus exchange timestamp among accepted quotes.
     pub max_receipt_age_ms: u64,
-    /// Maximum elapsed wall/monotonic difference since the connection anchor.
     pub max_clock_divergence_ms: u64,
 }
 
@@ -105,6 +95,5 @@ pub struct PairedQuotes {
 pub struct PairReplay {
     pub archive: VerifiedArchive,
     pub request: PairRequest,
-    /// Unavailable if either stream lacks coverage or continuity.
     pub quotes: Option<PairedQuotes>,
 }

@@ -1,5 +1,3 @@
-"""Regression coverage for registry ownership at the Python binding boundary."""
-
 from pathlib import Path
 
 from hypothesis import given, settings

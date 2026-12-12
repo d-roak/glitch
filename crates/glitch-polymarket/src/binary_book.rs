@@ -1,5 +1,3 @@
-//! Receipt-clock replay for one validated binary market and fee regime.
-
 use super::{
     Book, Decimal, Error, Level, MAX_AGE_MS, MAX_TIME, Market, QuoteTime, Result, Side, aligned,
     context, fee_for, literal, round_up, validate_book, validate_decimal,
@@ -11,10 +9,7 @@ pub const ENGINE_ID: &str = "binary_book_v1";
 pub struct Config {
     pub taker_delay_ms: u64,
     pub max_book_age_ms: u64,
-    /// Strictly increasing fractions of eligible sell prints, in basis points.
-    /// The grid must start at zero to include the no-passive-fill scenario.
     pub through_bps: Vec<u16>,
-    /// Explicit assumption for this slice. Other maker fee models are rejected.
     pub maker_fee_rate: Decimal,
 }
 
@@ -34,7 +29,6 @@ pub enum EventData {
         price: Decimal,
         shares: Decimal,
     },
-    /// Contract-rule input (the close candle or final TWAP), sourced by the caller.
     Settlement {
         rule_hash: String,
         value: Decimal,
@@ -58,7 +52,6 @@ pub enum Order {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Fill {
-    /// Receipt-stream index of the book walked by a simulated taker.
     pub book_event_index: Option<usize>,
     pub received_ms: u64,
     pub price: Decimal,
@@ -74,7 +67,6 @@ pub struct Row {
     pub unavailable: bool,
     pub fills: Vec<Fill>,
     pub right_censored: bool,
-    /// Rule-based payout entitlement, independent of redemption.
     pub entitlement: Option<Decimal>,
 }
 
@@ -331,8 +323,6 @@ impl Scenario<'_> {
             }
             return Ok(());
         }
-        // A simulated taker cannot consume historical depth already used by another
-        // simulated taker in this scenario, until a fresh snapshot replaces it.
         let mut remaining = shares;
         let mut arithmetic = context(60);
         for level in &mut book.asks {
@@ -381,10 +371,6 @@ fn fill(
     }
 }
 
-/// Replays a single market using caller-ordered receipt events, preserving file order
-/// within a receipt timestamp. Decisions receive only the delayed prefix. Callers must
-/// supply a deterministic callback that derives orders solely from its arguments.
-/// The same frozen decisions are evaluated against every declared passive-fill bound.
 pub fn replay(
     market: &Market,
     config: &Config,

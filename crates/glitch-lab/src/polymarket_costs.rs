@@ -43,7 +43,6 @@ pub fn run(args: &[PathBuf]) -> Result<(), Box<dyn std::error::Error>> {
         let ledger = study.evaluate()?;
         let ledger_bytes = serde_json::to_vec(&ledger)?;
         let store = ArtifactStore::new(artifacts);
-        // Make both blobs durable before committing the reference in SQLite.
         let declaration_sha256 = store.put(&declaration)?;
         let ledger_sha256 = store.put(&ledger_bytes)?;
         let engine_id = ledger.engine_id();

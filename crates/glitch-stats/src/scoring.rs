@@ -1,4 +1,3 @@
-//! Offline binary forecast diagnostics. Inputs are probabilities, never prices or sizes.
 #![allow(clippy::disallowed_types, clippy::float_arithmetic)]
 
 use std::{collections::BTreeMap, num::NonZeroUsize};
@@ -37,7 +36,6 @@ pub struct Dataset {
 #[serde(deny_unknown_fields)]
 pub struct Row {
     pub label_source: LabelSource,
-    /// Storage time of the forecast and all supplied baseline probabilities.
     pub forecast_at_ms: i64,
     pub settles_at_ms: i64,
     pub outcome: bool,
@@ -87,7 +85,6 @@ pub struct Report {
     pub isotonic: Vec<IsotonicBlock>,
 }
 
-/// All numeric report fields except counts and bin indices use IEEE-754 binary64.
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum NumericFormat {
@@ -106,7 +103,6 @@ pub struct Losses {
 pub struct Comparison {
     pub brier: f64,
     pub log_loss: f64,
-    /// Absent when the baseline Brier score is zero or the ratio overflows binary64.
     pub brier_skill: Option<f64>,
 }
 
@@ -146,7 +142,6 @@ pub struct ReliabilityUncertainty {
     pub hac_lags: NonZeroUsize,
     pub observed_days: usize,
     pub span_days: u64,
-    /// Absent if bin coverage or variance is insufficient.
     pub interval_95: Option<Interval>,
 }
 
@@ -277,9 +272,6 @@ fn square(x: f64) -> f64 {
     x * x
 }
 
-// Range reduction into [2/3, 4/3), followed by the convergent atanh series for ln.
-// Clipping bounds the number of reductions (at most 20), and |z| <= 1/5.
-// Fixed operation order avoids platform-specific system libm implementations.
 fn negative_log(mut p: f64) -> f64 {
     let mut shifts = 0;
     while p < 2.0 / 3.0 {
@@ -338,7 +330,6 @@ fn binned(
 ) -> (Murphy, f64, Vec<ReliabilityBin>) {
     let mut bins = BTreeMap::<u16, Bin>::new();
     for row in rows {
-        // Right-closed equal-width bins, with probability zero in the first bin.
         let index = ((row.model * f64::from(bin_count)).ceil() as u16).saturating_sub(1);
         let bin = bins.entry(index).or_default();
         bin.forecasts += row.model;

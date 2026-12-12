@@ -313,7 +313,6 @@ fn ev_threshold_is_strict_and_profit_floor_is_inclusive() -> Result<(), Box<dyn 
     };
     let table = ObservationSet::<PriorityFee>::default();
     let fit = FitConfig::new(probability(500_000), 2)?;
-    // Base and tip cost 1,100 wei in both outcomes. The gross expected profit is 500,000.
     let at_ev_limit = BidConfig::new(probability(10_000), 498_900, 0)?;
     assert_eq!(
         table.evaluate(&request, &fit, &at_ev_limit, &[1]).decision,

@@ -9,7 +9,6 @@ import { checkMarketBrowser } from "./check-markets-browser.mjs"
 const token = (await readFile(process.env.GLITCH_FEEDS_PROXY_TOKEN_FILE, "utf8")).trim()
 const host = "glitch.test"
 const proxy = createServer((incoming, outgoing) => {
-  // Emulate the authenticated TLS proxy using the CI container's private IP.
   const upstream = request({
     host: process.env.GLITCH_FEEDS_TEST_IP, port: 8080,
     path: incoming.url, method: incoming.method,
@@ -32,7 +31,6 @@ proxy.listen(0, "127.0.0.1")
 await once(proxy, "listening")
 const base = `http://127.0.0.1:${proxy.address().port}`
 
-// Ubuntu's hosted runner supplies a matched Chrome and ChromeDriver.
 const executable = process.env.CHROMEWEBDRIVER
   ? `${process.env.CHROMEWEBDRIVER}/chromedriver` : "chromedriver"
 const driver = spawn(executable, ["--port=9515"], { stdio: "inherit" })
@@ -229,7 +227,6 @@ try {
     params: { width: 390, height: 830, deviceScaleFactor: 1, mobile: false },
   })
   await until(() => execute(`
-    // Recharts renders tick labels in a separate SVG layer from the axes.
     const axes = [...document.querySelectorAll('[role="dialog"] .recharts-yAxis-tick-labels')];
     return axes.length === 2 && axes.every(axis => {
       const bounds = axis.ownerSVGElement.getBoundingClientRect();
@@ -374,26 +371,6 @@ try {
   assert.equal(await submitResearchForm("Save draft", { hypothesis: "Breakout persistence after fees" }), true)
   await until(() => execute('return document.body.innerText.includes("Breakout persistence after fees")'),
     5000, "The revised hypothesis was not displayed")
-
-  await until(() => execute(`
-    const link = [...document.links].find(
-      item => item.pathname === "/docs/" && item.textContent.trim() === "Docs"
-    );
-    link?.click();
-    return Boolean(link);
-  `), 5000, "Docs link did not open the guide")
-  await until(() => execute(`return document.querySelector("h1")?.textContent === "glitch guide"`),
-    5000, "The guide did not render")
-  assert.equal(await execute(`
-    const input = document.querySelector("#search");
-    input.value = "front matter";
-    input.dispatchEvent(new Event("input"));
-    return getComputedStyle(document.documentElement).colorScheme;
-  `), "dark")
-  await until(() => execute(`
-    return [...document.querySelectorAll("#results a")]
-      .some(link => link.pathname === "/docs/contributing/docs-style.html");
-  `), 5000, "Local guide search did not return the style page")
 
 } finally {
   try {

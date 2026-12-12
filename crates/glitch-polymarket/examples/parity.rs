@@ -1,4 +1,3 @@
-//! Test driver for the Python Decimal oracle. Reads tab-separated synthetic cases.
 #![allow(clippy::unwrap_used, clippy::panic)]
 use glitch_polymarket::{
     Book, Decimal, Level, Market, MarketSpec, QuoteTime, complete_set, estimate_buy, fee_for,

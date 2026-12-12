@@ -1,5 +1,3 @@
-"""Run from the repository root with its Python environment."""
-
 from __future__ import annotations
 
 import argparse
@@ -300,7 +298,7 @@ def scenario_sensitivity(directory: Path) -> int:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description="Run from the repository root with its Python environment.")
     modes = parser.add_subparsers(dest="mode", required=True)
     modes.add_parser("inexact")
     modes.add_parser("paper-sensitivity")

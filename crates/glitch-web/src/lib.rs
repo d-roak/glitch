@@ -1,7 +1,5 @@
 use std::{collections::BTreeMap, fs, io, path::Path};
 
-/// Load the trusted build output once at startup. Request paths only select keys
-/// from this snapshot and are never interpreted as filesystem paths.
 pub struct WebBundle {
     index: File,
     files: BTreeMap<String, File>,
@@ -319,7 +317,6 @@ pub fn allowed_ip(address: std::net::IpAddr) -> bool {
         }
 }
 
-/// Return the authority browsers send for a plain HTTP listener.
 pub fn http_authority(addr: std::net::SocketAddr) -> String {
     let authority = addr.to_string();
     authority

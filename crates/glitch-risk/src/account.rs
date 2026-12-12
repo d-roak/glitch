@@ -1,5 +1,3 @@
-//! Native perpetual account exposure and operator-attested daily accounting.
-
 use std::{cmp::Ordering, collections::BTreeMap, fmt};
 
 use glitch_num::{Dec, NumError, py_context::PyContext};
@@ -183,7 +181,6 @@ impl ClockEvidence {
 pub struct DailyBaseline {
     pub binding: Binding,
     pub venue: Venue,
-    /// UTC calendar day as days since the Unix epoch.
     pub utc_day: i64,
     pub opening_equity: Dec,
     pub net_transfers: Dec,
@@ -252,7 +249,6 @@ pub struct AccountSnapshot {
 }
 
 impl AccountSnapshot {
-    /// This gate leaves reconciliation and separately validated reduce-only orders available.
     pub fn daily_baseline_block(&self, reduce_only: bool) -> Option<&'static str> {
         (!reduce_only && (self.daily_pnl.is_none() || self.opening_equity.is_none()))
             .then_some("awaiting_daily_baseline")

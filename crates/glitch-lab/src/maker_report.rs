@@ -1,5 +1,3 @@
-//! Shared input and provenance for offline maker competition reports.
-
 use std::{fs, io, path::Path};
 
 use glitch_engine::maker_competition::{self, Report, Study};

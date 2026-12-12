@@ -1,5 +1,3 @@
-//! Offline top-of-book features and a finite-horizon conditional mean.
-
 use std::collections::BTreeMap;
 
 use glitch_data::tick::schema::{self, ParsedMessage, parse_message};
@@ -31,8 +29,6 @@ pub enum Error {
     Study,
 }
 
-/// Times share the capture wall-clock domain. The caller must assign distinct
-/// continuous segments across gaps and pass None for uncovered instants.
 #[derive(Clone, Copy, Debug)]
 pub struct QuoteTiming {
     pub received_ms: u64,
@@ -62,7 +58,6 @@ fn level_decimal(level: &Value, field: &str) -> Result<Dec, Error> {
 }
 
 impl BookSample {
-    /// Apply the capture schema, then qualify the quote at the sampling instant.
     pub fn from_frame(raw: &str, coin: &str, timing: QuoteTiming) -> Result<Self, Error> {
         Self::from_parsed(parse_message(raw, &[coin])?, coin, timing)
     }
@@ -167,7 +162,6 @@ impl HorizonPair {
         self.change
     }
 
-    /// Use as-of quotes at the start and end instants in a single capture.
     pub fn new(start: BookSample, end: BookSample, horizon_ms: u64) -> Result<Self, Error> {
         if !valid_horizon(horizon_ms)
             || end.at_ms.checked_sub(start.at_ms) != Some(horizon_ms)
@@ -203,8 +197,6 @@ pub struct Estimate {
 }
 
 impl BinnedMicroprice {
-    /// Use only labels ending strictly before cutoff_ms. Pairs must be ordered
-    /// by distinct start times. Edges are lower bounds for the next bin.
     pub fn fit(
         coin: &str,
         channel: &str,

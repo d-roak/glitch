@@ -22,22 +22,11 @@ RUN cargo build --locked --release -p glitch-lab --bin glitch-lab \
 
 FROM docker.io/library/node:24.22.3-bookworm@sha256:49f7adaf9f1574bc45c20ea317139b39a59d7e758d0e93745e112fd85cb42623 AS web-build
 WORKDIR /src/web
-# The dashboard is the glitch-web repository, passed as the named build context "web"
-# (compose sets it from GLITCH_WEB_DIR, default ../glitch-web).
 COPY --from=web package.json pnpm-lock.yaml ./
 RUN npm install --global pnpm@12.26.0 \
     && pnpm install --frozen-lockfile --ignore-scripts
 COPY --from=web . ./
 RUN pnpm run build
-COPY AGENTS.md Cargo.toml compose.yaml justfile rust-toolchain.toml /src/
-COPY crates /src/crates
-COPY config /src/config
-COPY deploy /src/deploy
-COPY docs /src/docs
-COPY python /src/python
-COPY .github/docs-content.json /src/.github/docs-content.json
-COPY .github/workflows/ci.yml /src/.github/workflows/ci.yml
-RUN --network=none GLITCH_CORE_DIR=/src pnpm run docs:build
 
 FROM docker.io/library/debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS runtime
 RUN apt-get update \

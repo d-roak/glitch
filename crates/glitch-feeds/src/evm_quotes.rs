@@ -1,6 +1,3 @@
-//! Bounded, exact-input quote sampling through an allowlisted EVM ABI.
-//! The HTTP route uses only the offline transport.
-
 mod capture;
 pub(crate) use capture::capture_amm;
 
@@ -129,7 +126,6 @@ fn calldata(abi: Abi, token_in: &str, token_out: &str, amount: u128) -> RpcResul
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
 struct Quote {
-    // Canonical hex quantities preserve full ABI uint256 values in JSON.
     amount_out: String,
     quoter_gas_units: String,
     estimated_base_fee_wei: Option<String>,
@@ -507,7 +503,6 @@ pub(crate) fn market_ladder(id: &str, now: i64) -> crate::Result<Value> {
     }))
 }
 
-/// Project validated block logs into the dashboard trade schema.
 pub(crate) fn market_trades(id: &str, now: i64) -> crate::Result<Value> {
     let batch = mock_batch().map_err(|_| "invalid EVM mock quote fixture")?;
     let logs = batch

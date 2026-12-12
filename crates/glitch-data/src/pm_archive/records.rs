@@ -52,7 +52,6 @@ pub enum StrikeSource {
     Proxy,
 }
 
-/// Explicit null is allowed for missing receipts or redemptions.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct OptionalTime(pub Option<u64>);
@@ -158,7 +157,6 @@ pub struct OutcomeRecord {
 pub struct TwapRecord {
     pub asset: Asset,
     pub source_ms: u64,
-    /// Positive integer coefficient at scale 18, encoded as a string.
     pub value_e18: String,
 }
 

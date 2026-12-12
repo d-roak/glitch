@@ -1,5 +1,3 @@
-//! Offline lab storage for new records and content-addressed artifacts.
-
 mod artifact;
 mod registry;
 

@@ -1,6 +1,5 @@
 use pyo3::{exceptions::PyValueError, prelude::*};
 
-/// Run whole-series Python evaluators while keeping cutoff and output alignment in the host.
 #[pyfunction]
 pub(crate) fn causal_difference(
     decisions: Vec<u64>,

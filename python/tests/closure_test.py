@@ -1,5 +1,3 @@
-"""Offline regression tests for technique source provenance."""
-
 from pathlib import Path
 
 import pytest

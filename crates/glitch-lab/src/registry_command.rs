@@ -1,5 +1,3 @@
-//! Offline commands for creating and inspecting a local research registry.
-
 use std::{error::Error, fs, io::Write, path::Path, time::SystemTime};
 
 use glitch_store::{ArtifactStore, Registry};

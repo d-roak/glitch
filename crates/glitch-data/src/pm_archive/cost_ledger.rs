@@ -1,5 +1,3 @@
-//! Strict, replayable cost ledgers for one contract in a pinned local archive.
-
 use super::{Archive, Error, RegimeTag, Result, decimal, market, require};
 use glitch_canon::{DecimalString, Strict, sha256_hex};
 use glitch_polymarket::{COST_GRID_ENGINE_ID, CostGrid, CostRole, Decimal, Market};
@@ -30,7 +28,6 @@ enum Role {
     },
 }
 
-/// A grid whose exact declaration bytes and archive manifest are pinned before evaluation.
 pub struct CostStudy {
     declaration: Declaration,
     declaration_sha256: String,
@@ -86,7 +83,6 @@ enum Outcome {
     },
 }
 
-/// A decile view of the same single-condition grid as the full ledger.
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CostSummary {
@@ -223,7 +219,6 @@ impl CostStudy {
         .map_err(Error::Market)
     }
 
-    /// Keep every expiry/tick and its outcome, including arithmetic failures.
     pub fn evaluate(&self) -> Result<CostLedger> {
         let grid = self.grid()?.evaluate();
         let rows = grid
@@ -258,8 +253,6 @@ impl CostStudy {
         })
     }
 
-    /// Summarize each expiry with fixed, lower-inclusive price deciles.
-    /// Failed ticks count toward coverage and contribute no metrics.
     pub fn summarize(&self) -> Result<CostSummary> {
         const BOUNDARIES: [&str; 11] = [
             "0", "0.1", "0.2", "0.3", "0.4", "0.5", "0.6", "0.7", "0.8", "0.9", "1",
@@ -313,7 +306,6 @@ impl CostStudy {
         })
     }
 
-    /// Reject unknown fields and verify every band against the pinned declaration.
     pub fn verify_summary(&self, bytes: &[u8]) -> Result<()> {
         let summary: CostSummary = Strict::decode(bytes).map_err(Error::Json)?;
         require(
@@ -322,7 +314,6 @@ impl CostStudy {
         )
     }
 
-    /// Reject schema violations or any discrepancy with a fresh deterministic evaluation.
     pub fn verify_report(&self, bytes: &[u8]) -> Result<()> {
         let ledger: CostLedger = Strict::decode(bytes).map_err(Error::Json)?;
         require(

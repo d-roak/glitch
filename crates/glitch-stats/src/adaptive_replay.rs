@@ -1,8 +1,5 @@
-//! Offline predict-then-update replay for overlapping decision horizons.
-
 use serde::{Deserialize, Serialize};
 
-/// One decision and an optional later label, as seen in the archived record.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Observation<F, L> {
@@ -11,7 +8,6 @@ pub struct Observation<F, L> {
     pub released: Option<Released<L>>,
 }
 
-/// The label and the time it became available to the learner.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Released<L> {
@@ -37,16 +33,6 @@ pub enum Error<E> {
     Update { row: usize, error: E },
 }
 
-/// Return one prediction per decision, in input order.
-///
-/// Decision and label availability timestamps are nonnegative Unix milliseconds.
-/// The caller supplies point-in-time features in nondecreasing decision order.
-/// Each label must become available strictly after its own decision. All decisions
-/// at a timestamp run before any updates at that timestamp. Updates with equal
-/// availability times run in input row order. Labels at or after the last decision
-/// and unresolved labels have no effect on the predictions.
-///
-/// The entire timeline is validated before invoking the learner.
 pub fn replay<F, L, M: Learner<F, L>>(
     learner: M,
     rows: &[Observation<F, L>],

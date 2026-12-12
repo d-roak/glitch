@@ -1,5 +1,3 @@
-"""Trusted sandbox entry point. Never run this script directly on the host."""
-
 from __future__ import annotations
 
 import ctypes
@@ -14,6 +12,15 @@ from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
 from types import ModuleType
+
+SCMP_ACT_ERRNO = 0x00050000
+SCMP_ACT_ALLOW = 0x7FFF0000
+SCMP_CMP_EQ = 4
+LANDLOCK_CREATE_RULESET_VERSION = 1
+LANDLOCK_RULE_PATH_BENEATH = 1
+LANDLOCK_ACCESS_FS_READ_FILE = 1 << 2
+LANDLOCK_ACCESS_FS_READ_DIR = 1 << 3
+LANDLOCK_ABI3_ACCESS_FS_ALL = (1 << 15) - 1
 
 
 @dataclass(frozen=True, slots=True)
@@ -42,7 +49,7 @@ class _ArgCompare(ctypes.Structure):
 
 
 class _PathBeneath(ctypes.Structure):
-    _pack_ = 1  # Linux UAPI struct landlock_path_beneath_attr is packed.
+    _pack_ = 1
     _fields_ = [("allowed_access", ctypes.c_uint64), ("parent_fd", ctypes.c_int32)]
 
 
@@ -59,24 +66,21 @@ def _restrict_filesystem(seccomp: ctypes.CDLL) -> None:
     create = syscall(b"landlock_create_ruleset")
     add_rule = syscall(b"landlock_add_rule")
     restrict_self = syscall(b"landlock_restrict_self")
-    if libc.syscall(create, None, 0, 1) < 3:  # LANDLOCK_CREATE_RULESET_VERSION
+    if libc.syscall(create, None, 0, LANDLOCK_CREATE_RULESET_VERSION) < 3:
         raise RuntimeError("Strategy worker requires Landlock ABI 3 or later")
 
-    # Handle every ABI 3 filesystem right and grant only file and directory
-    # reads. The worker's already-open stdio descriptors are its only I/O pipes.
-    read_access = (1 << 2) | (1 << 3)
-    handled = ctypes.c_uint64((1 << 15) - 1)
+    read_access = LANDLOCK_ACCESS_FS_READ_FILE | LANDLOCK_ACCESS_FS_READ_DIR
+    handled = ctypes.c_uint64(LANDLOCK_ABI3_ACCESS_FS_ALL)
     ruleset = libc.syscall(create, ctypes.byref(handled), ctypes.sizeof(handled), 0)
     if ruleset < 0:
         raise OSError(ctypes.get_errno(), "Could not create the strategy filesystem ruleset")
     try:
-        # Resolve the system library directory aliases before installing the policy.
         paths = {Path(path).resolve(strict=True) for path in ("/app", "/usr/local/lib", "/lib", "/usr/lib")}
         for path in sorted(paths):
             directory = os.open(path, os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW)
             try:
                 rule = _PathBeneath(read_access, directory)
-                if libc.syscall(add_rule, ruleset, 1, ctypes.byref(rule), 0) != 0:  # LANDLOCK_RULE_PATH_BENEATH
+                if libc.syscall(add_rule, ruleset, LANDLOCK_RULE_PATH_BENEATH, ctypes.byref(rule), 0) != 0:
                     raise OSError(ctypes.get_errno(), "Could not authorize the strategy runtime files")
             finally:
                 os.close(directory)
@@ -115,13 +119,11 @@ def _restrict() -> None:
     seccomp.seccomp_load.argtypes = [ctypes.c_void_p]
     seccomp.seccomp_release.argtypes = [ctypes.c_void_p]
     seccomp.seccomp_release.restype = None
-    context = seccomp.seccomp_init(0x00050000 | errno.EPERM)  # SCMP_ACT_ERRNO
+    context = seccomp.seccomp_init(SCMP_ACT_ERRNO | errno.EPERM)
     if not context:
         raise RuntimeError("Could not initialize sandbox syscall filter")
     try:
-        allow = 0x7FFF0000  # SCMP_ACT_ALLOW
-        # CPython, read-only module imports, and stdio pipes.
-        # File mutation, IPC objects, process creation and sockets are denied.
+        allow = SCMP_ACT_ALLOW
         for name in b"""
             read write readv writev close lseek pread64 pwrite64
             fstat newfstatat statx stat lstat getdents64 openat access faccessat faccessat2
@@ -142,7 +144,7 @@ def _restrict() -> None:
         if number < 0:
             raise RuntimeError("Could not resolve fcntl for the sandbox syscall filter")
         for command in (fcntl.F_GETFD, fcntl.F_GETFL):
-            condition = _ArgCompare(1, 4, command, 0)  # SCMP_CMP_EQ
+            condition = _ArgCompare(1, SCMP_CMP_EQ, command, 0)
             if seccomp.seccomp_rule_add_array(context, allow, number, 1, ctypes.byref(condition)):
                 raise RuntimeError("Could not configure sandbox fcntl restrictions")
         if seccomp.seccomp_load(context):
@@ -153,7 +155,6 @@ def _restrict() -> None:
 
 def _main() -> None:
     _restrict()
-    # CPython may initialize LC_CTYPE even with an empty inherited environment.
     os.environ.clear()
     sys.path.insert(0, "/app")
     from glitch.techniques._inputs import Batch

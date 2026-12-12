@@ -1,4 +1,3 @@
-//! JSON codecs and hashing for glitch research records.
 mod decode;
 mod encode;
 pub mod manifest;
@@ -11,13 +10,12 @@ use std::fs::File;
 use std::io::{self, Read, Write};
 use std::path::Path;
 
-/// JSON values with distinct integer and binary64 representations and ordered object entries.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Value {
     Null,
     Bool(bool),
     Integer(i64),
-    #[allow(clippy::disallowed_types)] // Python and ECMAScript JSON represent floats as binary64.
+    #[allow(clippy::disallowed_types)]
     Float(f64),
     String(String),
     Array(Vec<Value>),
@@ -28,7 +26,6 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
 }
 
-/// Hash byte slices in sequence without allocating a contiguous buffer.
 pub fn sha256_parts<'a>(parts: impl IntoIterator<Item = &'a [u8]>) -> String {
     let mut digest = Sha256::new();
     for part in parts {
@@ -41,7 +38,6 @@ pub fn sha256_file(path: impl AsRef<Path>) -> io::Result<String> {
     sha256_reader(File::open(path)?).map(|(hash, _)| hash)
 }
 
-/// Hash an existing reader and return the digest and number of bytes read.
 pub fn sha256_reader(mut reader: impl Read) -> io::Result<(String, u64)> {
     let mut digest = Sha256::new();
     let bytes = io::copy(&mut reader, &mut DigestWriter(&mut digest))?;
@@ -62,10 +58,8 @@ impl Write for DigestWriter<'_> {
 }
 
 pub trait Clock {
-    /// Milliseconds since the Unix epoch.
     fn wall_ms(&self) -> u64;
 
-    /// Milliseconds from a clock-specific monotonic origin.
     fn monotonic_ms(&self) -> u64;
 }
 

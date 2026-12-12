@@ -13,7 +13,6 @@ export GLITCH_FEEDS_PROXY_TOKEN_FILE="$token_directory/token"
 export GLITCH_LAB_PROXY_TOKEN_FILE="$token_directory/lab-token"
 cleanup() {
     local status=$?
-    # Caddy can include injected proxy tokens in upstream error logs.
     if (( status != 0 )); then docker compose logs --tail 100 feeds lab || true; fi
     docker compose down --volumes || status=$?
     if "$proxy_network_created"; then docker network rm "$GLITCH_PROXY_NETWORK" || status=$?; fi
@@ -140,13 +139,6 @@ assert json.loads(request("/api/health", 200))["mock"] is True
 proxy = {"through_proxy": True, "credential": "untrusted-client-value"}
 assert json.loads(request("/api/health", 200, **proxy))["mock"] is True
 assert json.loads(request("/api/lab/studies", 200, host="lab.test", **proxy))["mock"] is True
-for path in ("/docs", "/docs/", "/docs/contributing/docs-style.html"):
-    assert "<main" in request(path, 200, **proxy)
-assert "<h1>glitch guide</h1>" in request("/docs/", 200, host="lab.test", **proxy)
-assert "Documentation style" in request("/docs/search.json", 200, **proxy)
-assert "/docs/contributing/docs-style.html" in request("/docs/llms.txt", 200, **proxy)
-assert "const samples = [2, 4, 6]" in request("/docs/llms-full.txt", 200, **proxy)
-request("/docs/missing.html", 404, **proxy)
 request("/docs", 403, credential=None)
 request("/docs", 404, method="POST", **proxy)
 request("/api/health", 403, host="unexpected.test")
@@ -395,8 +387,6 @@ return array('b', [0] * len(batch.candles))
 """)
 assert result["state"] == "done", result
 
-# Use a biased full-window signal and attempt to communicate it with a
-# metadata-only lookup in each kernel filesystem. The gate must reject it.
 result = run_source("Kernel metadata cannot carry a lookahead signal", """
 import os, time
 pairs = [
@@ -469,7 +459,6 @@ subprocess.run(["docker", "compose", "stop", "strategy-runner"], check=True)
 result = run_trial(draft)
 assert result["state"] == "failed" and "no container connected" in result["error"], result
 assert result["summary"] is None, result
-# Reproduce a supervisor exiting abruptly after binding and before accepting.
 subprocess.run(
     ["docker", "compose", "exec", "-T", "feeds", "python3", "-I", "-B", "-"],
     input="""
@@ -501,8 +490,6 @@ lab_token = Path(os.environ["GLITCH_LAB_PROXY_TOKEN_FILE"]).read_text().strip()
 lab = {"service": "lab", "host": "lab.test", "credential": lab_token}
 assert 'id="root"' in request("/studies", 200, **lab)
 studies = "/api/lab/studies"
-# Match the documented same-origin split: dashboard pages go to feeds and
-# only /api/lab/* goes to Lab.
 def dashboard_request(path):
     return request(path, 200, **(lab if path.startswith("/api/lab/") else {}))
 

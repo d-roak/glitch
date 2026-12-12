@@ -193,9 +193,6 @@ fn frame(input: &mut impl Read, remaining: &mut usize, allow_body: bool) -> io::
     Ok(Frame::Record(Record { stream, body }))
 }
 
-// Context is a separate upstream range and budget. Its records are never
-// emitted or searched. Even incomplete context cannot expose source text,
-// because the page only projects fixed summaries.
 pub fn read_context(mut input: impl Read, start: Stamp, end: Stamp) -> Context {
     let deadline = Instant::now() + CONTEXT_TIME;
     let mut remaining = CONTEXT_BYTES;
@@ -316,8 +313,6 @@ mod tests {
         parse(suffix).ok_or_else(|| io::Error::other("invalid test query"))
     }
 
-    // Simulate the Docker edge: the context and page responses contain
-    // disjoint ranges. Keep malformed bytes in the page for parser tests.
     fn read(mut bytes: &[u8], query: &Query) -> io::Result<Page> {
         let mut prefix = Vec::new();
         let mut page = Vec::new();

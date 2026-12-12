@@ -9,7 +9,6 @@ use crate::{
     study::{Cell, FeatureKind, StudyDeclaration, StudyError},
 };
 
-/// Exact features for one scheduled decision. The caller verifies replay provenance.
 #[derive(Clone, Copy, Debug)]
 pub struct OrderFlowInput<'a> {
     pub decision_ms: u64,
@@ -41,8 +40,6 @@ type FeatureSlot = Result<Option<Feature>, OrderFlowRowError>;
 #[derive(Debug)]
 pub struct OrderFlowFoldFeatures {
     pub fold: Fold,
-    /// An error at the fold level indicates that the PCA fit failed. Otherwise
-    /// slots align with test indices, including missing coverage and row errors.
     pub features: Result<Vec<FeatureSlot>, integrated_ofi::Error>,
 }
 
@@ -53,8 +50,6 @@ impl OrderFlowFoldFeatures {
 }
 
 impl StudyDeclaration {
-    /// Prepare test features for one frozen cell using the full decision census.
-    /// No label or probability inputs participate in feature preparation.
     pub fn order_flow_features(
         &self,
         cell: &Cell,
@@ -98,7 +93,7 @@ impl<'a> OrderFlowInput<'a> {
     }
 }
 
-#[allow(clippy::indexing_slicing)] // Folds are computed internally on the matched schedule.
+#[allow(clippy::indexing_slicing)]
 fn prepare_fold(
     kind: FeatureKind,
     fold: &Fold,
@@ -125,7 +120,6 @@ fn prepare_fold(
                 .flatten()
                 .filter_map(|index| inputs[index].observation())
                 .collect();
-            // The order-flow planner always supplies a nonempty test group.
             let boundary = inputs[fold.test[0].start].decision_ms;
             let fit = IntegratedOfi::fit(&train, boundary)?;
             Ok(test

@@ -45,8 +45,6 @@ fn terminal_responses_are_never_retried() -> Result<(), Error> {
             PublicClient::with_endpoint(endpoint, Pacer::at(dir.path().join("state")))?;
         let mut budget = RequestBudget::default();
         let request = InfoRequest::Meta { dex: Some("xyz") };
-        // In the event of a regression, close the listening socket once the fixture
-        // responds so a second attempt cannot hide behind a read timeout.
         drop(listener);
         let result = client.post(&request, &mut budget.scope());
         server

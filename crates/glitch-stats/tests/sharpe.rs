@@ -8,7 +8,6 @@ use glitch_stats::{SharpeSample, deflation_benchmark};
 
 #[test]
 fn reproduces_the_deflated_sharpe_paper_example() {
-    // Bailey and López de Prado (2014), pp. 9–10.
     let sample = SharpeSample::new(1250, 2.5 / 250.0_f64.sqrt(), -3.0, 10.0).expect("paper sample");
     let benchmark = deflation_benchmark(0.002, 100.0).expect("benchmark");
     assert!((benchmark - 0.1132).abs() < 0.00005);
@@ -28,9 +27,6 @@ fn rejects_degenerate_inputs() {
 
 #[test]
 fn seeded_best_of_noise_diagnostic_and_planted_signal_regression() {
-    // Predeclared offline diagnostic: 256 families, 24 trials, 128 days.
-    // The DSR benchmark estimates the *mean* maximum, so use a majority
-    // criterion rather than expecting rejection at 0.5 in nearly every run.
     fn normal(seed: &mut u64) -> f64 {
         fn uniform(seed: &mut u64) -> f64 {
             *seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
@@ -77,7 +73,5 @@ fn seeded_best_of_noise_diagnostic_and_planted_signal_regression() {
         high_signal += usize::from(best_dsr(&family) > 0.95);
     }
     eprintln!("Noise below 0.5: {low_noise}/256. Signal above 0.95: {high_signal}/256.");
-    // The predeclared majority target (129/256) was missed. Preserve the
-    // observed diagnostic without making it an admission or regression gate.
     assert!(high_signal >= 243, "signal {high_signal}/256");
 }

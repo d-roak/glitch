@@ -149,7 +149,6 @@ test('broker gates upgrades, binds sessions to inspected IDs and validates resiz
   await denied('container=sandbox&privileged=true', { origin, headers }, 400)
   await denied('container=sandbox&user=root&cmd=sh', { origin, headers }, 400)
   assert.deepEqual(calls, [])
-  // The TCP peer can reset immediately after sending an unauthorized upgrade.
   const rejected = connect(server.address().port, '127.0.0.1')
   rejected.on('error', () => rejected.destroy())
   await once(rejected, 'connect')

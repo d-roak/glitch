@@ -1,5 +1,3 @@
-"""CI verifies exact accounting through the real strategy runner."""
-
 import json
 from decimal import Decimal
 from threading import Event

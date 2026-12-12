@@ -26,9 +26,6 @@ impl Badge {
     }
 }
 
-/// Evidence for each evaluated dataset. Unknown provenance must use
-/// `Unverified`. A minimum receipt time is valid only when receipt times are
-/// present for every evaluated record and at least one record was evaluated.
 pub enum DatasetEvidence {
     Synthetic,
     Unverified,
@@ -105,8 +102,6 @@ impl Evidence {
     }
 }
 
-/// Classify against the frozen declaration, then overlay changes in the
-/// current checkout. The caller supplies verified dataset provenance.
 pub fn classify(run: &RunEvidence<'_>, current_code: &CodeManifest) -> Evidence {
     let exploratory = |reason| Evidence::new(Badge::Exploratory, reason);
     let mut evidence = if run
@@ -165,7 +160,6 @@ pub fn classify(run: &RunEvidence<'_>, current_code: &CodeManifest) -> Evidence 
     evidence
 }
 
-/// Existing digest-only records have no receipt or file-level evidence.
 pub(crate) fn unverified(stale: bool, synthetic: bool) -> Evidence {
     let mut result = if synthetic {
         Evidence::new(

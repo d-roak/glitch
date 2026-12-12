@@ -6,7 +6,7 @@ glitch is crypto-first. Market data and research include RWAs on crypto venues, 
 
 ## Contributor guide
 
-See the [contributor guide](docs/guide/contributing/index.md) for the repository
+See the [contributor guide](https://github.com/glitch-trading/glitch-docs/blob/main/guide/contributing/index.md) for the repository
 map, setup and verification commands, review flow, and change checklists.
 
 ## Workflow
@@ -16,9 +16,9 @@ map, setup and verification commands, review flow, and change checklists.
 3. Write rejection and accounting regression tests before financial behavior changes.
 4. Review signing, orders, risk and credentials with the audit skill.
 5. Update regression tests and relevant golden fixtures in the same PR as Rust accounting or risk changes. Assign a new engine ID for an accounting behavior change.
-6. Follow the [verification and review workflow](docs/guide/contributing/review.md). Commit, push, deploy and remote repository changes require explicit instructions.
+6. Follow the [verification and review workflow](https://github.com/glitch-trading/glitch-docs/blob/main/guide/contributing/review.md). Commit, push, deploy and remote repository changes require explicit instructions.
 
-Any behavior or interface change must update the matching page in `docs/guide/` in the same PR.
+Any behavior or interface change must update the matching page under `guide/` in [glitch-docs](https://github.com/glitch-trading/glitch-docs) in a paired PR.
 
 ### Direct-to-main exception
 
@@ -26,7 +26,7 @@ For `glitch-trading/glitch-core`, direct commits and non-force pushes to `main` 
 
 ## Trading invariants
 
-- Hyperliquid execution remains native perpetuals only. Polymarket is separately scoped to verified BTC/ETH/SOL up/down contracts. [EVM MEV research](docs/adr/mev-execution-scope.md) covers atomic on-chain transactions within one chain at a time. Paper and unsigned shadow are the ceiling until separate per-chain, per-strategy approval under the phased execution ADR.
+- Hyperliquid execution remains native perpetuals only. Polymarket is separately scoped to verified BTC/ETH/SOL up/down contracts. [EVM MEV research](https://github.com/glitch-trading/glitch-docs/blob/main/guide/adr/mev-execution-scope.md) covers atomic on-chain transactions within one chain at a time. Paper and unsigned shadow are the ceiling until separate per-chain, per-strategy approval under the phased execution ADR.
 - Reject any EVM chain without a validated profile and any block outside its validity window. Never apply Ethereum defaults to an unknown chain. Every simulated, submitted and landed record carries the profile hash used to price it.
 - EVM wei amounts use checked `U256` or `u128` arithmetic. Never use floats on bid, gas or profit paths. Keep simulated profit, bid, gas billed and realized profit in separate fields. Never sum simulated and realized profit.
 - An unknown EVM send locks its lane until reconciled. Never resend blindly. A fork switch atomically closes the chain's submission gate. Reopen only after pinned recovery.
@@ -66,7 +66,7 @@ For `glitch-trading/glitch-core`, direct commits and non-force pushes to `main` 
 
 ## Code and tests
 
-Use Rust for the deterministic core, accounting, risk, data, evidence storage, runner, public collection, operator CLI, and execution. Use Python for strategy testing, research techniques, notebooks, plotting, and thin bindings. Use the rustup pin in `rust-toolchain.toml` and Python 3.12+ with the CI-pinned `uv`, Ruff, strict mypy, and pytest. Prefer the standard libraries and workspace crates. Follow the [approved dependency allowlist](docs/rust.md#dependency-allowlist-v1) and record an owner decision in an issue before adding an unlisted dependency or a new dependency to a money-path crate.
+Use Rust for the deterministic core, accounting, risk, data, evidence storage, runner, public collection, operator CLI, and execution. Use Python for strategy testing, research techniques, notebooks, plotting, and thin bindings. Use the rustup pin in `rust-toolchain.toml` and Python 3.12+ with the CI-pinned `uv`, Ruff, strict mypy, and pytest. Prefer the standard libraries and workspace crates. Follow the [approved dependency allowlist](https://github.com/glitch-trading/glitch-docs/blob/main/guide/contributing/rust.md#dependency-allowlist-v1) and record an owner decision in an issue before adding an unlisted dependency or a new dependency to a money-path crate.
 
 Use typed Python signatures and small dataclasses. Co-locate Python tests as `*_test.py`. Mock only network edges. JSON/config schemas reject unknown fields. No silent exception handlers or implicit financial defaults.
 
@@ -80,7 +80,7 @@ Research results viewer: the owner allows a local, read-only viewer and static r
 
 ## Nightly research loop
 
-- Follow the [research loop](docs/research-loop.md) and [agent constitution](https://github.com/glitch-trading/glitch-research/blob/main/agents/constitution.md). This loop is paper only and live eligibility stays `false`.
+- Follow the [research loop](https://github.com/glitch-trading/glitch-docs/blob/main/guide/research/loop.md) and [agent constitution](https://github.com/glitch-trading/glitch-research/blob/main/agents/constitution.md). This loop is paper only and live eligibility stays `false`.
 - N counts every attempt, including failures and dead ends. Keep the complete append-only record, and retain every survivor with its whole record in the shared registry.
 - A zero-approval night is success. Only the owner can promote a survivor to paper-forward.
 - Never inspect the sealed holdout outside the gate. Only the owner can authorize unsealing.

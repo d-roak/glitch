@@ -1,5 +1,3 @@
-//! Offline validation of single-order exchange acknowledgments.
-
 use std::{fmt, marker::PhantomData};
 
 use glitch_num::{Dec, Price, Qty};
@@ -45,10 +43,6 @@ impl fmt::Display for OrderResponseError {
 
 impl std::error::Error for OrderResponseError {}
 
-/// Parse one limit-order acknowledgment against the submitted order.
-/// The caller supplies the canonical lowercase client order ID and exact intent
-/// quantity and limit. A fill may account for only part of the intent quantity.
-/// Unknown outcomes require reconciliation before taking further action.
 pub fn parse_order_response(
     body: &[u8],
     client_id: &str,
@@ -172,7 +166,6 @@ fn discard_error<'de, D: Deserializer<'de>>(deserializer: D) -> Result<(), D::Er
     String::deserialize(deserializer).map(drop)
 }
 
-// JSON arrays must never stand in for objects through Serde's positional struct decoding.
 fn object<'de, D: Deserializer<'de>, T: Deserialize<'de>>(deserializer: D) -> Result<T, D::Error> {
     struct Object<T>(PhantomData<T>);
 

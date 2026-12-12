@@ -1,5 +1,3 @@
-"""Emit a synthetic reporting omission from the fixed tick summarizer."""
-
 import argparse
 import sys
 
@@ -7,7 +5,7 @@ FIELDS = ("max_receipt_gap_ms", "max_source_gap_ms")
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description="Emit a synthetic reporting omission from the fixed tick summarizer.")
     parser.add_argument("omitted_counter", choices=FIELDS)
     args = parser.parse_args()
     source = sys.stdin.read()

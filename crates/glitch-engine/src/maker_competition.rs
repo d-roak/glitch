@@ -1,5 +1,3 @@
-//! Offline sensitivity for independent, predeclared resting-order episodes.
-
 use std::{cmp::Ordering, collections::BTreeSet};
 
 use glitch_canon::sha256_parts;
@@ -64,7 +62,6 @@ pub struct StrategyReport<'a> {
 #[derive(Debug, Serialize)]
 pub struct Level {
     pub relative_intensity: &'static str,
-    // Twice the effective bps, so half of an odd declared intensity stays exact.
     pub intensity_half_bps: u32,
     pub net_profit: String,
     pub fill_count: u64,
@@ -171,7 +168,6 @@ fn evaluate_strategy<'a>(
                     .ok_or(Error::FillCount)?;
                 total.net_profit = total.net_profit.checked_add(&net)?;
             } else if net.compare(&zero) == Ordering::Less {
-                // Keep losses from blocked baseline fills in the conservative profit.
                 total.reserve = total.reserve.checked_sub(&net)?;
                 total.net_profit = total.net_profit.checked_add(&net)?;
             }
@@ -224,8 +220,6 @@ fn arrival_draw(seed: u64, strategy: &str, opportunity: &str) -> u32 {
 }
 
 fn competitor_arrives(model: &Model, rested_ms: u64, intensity: u32, draw: u32) -> bool {
-    // At most one arrival. Linear exposure, capped at probability one before
-    // scaling by intensity. A shared draw gives nested arrivals at 0x/0.5x/1x.
     const PPM_MS: u128 = 1_000_000_000;
     const FULL_HALF_BPS: u128 = 20_000;
     let exposure =

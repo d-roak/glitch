@@ -1,4 +1,3 @@
-//! Offline bar-return and relative-volume logistic challengers.
 #![allow(clippy::disallowed_types, clippy::float_arithmetic)]
 
 use crate::{calibration::logistic_residual, relative_drift::ReturnWindow};
@@ -19,7 +18,6 @@ pub enum Trial {
     Bar12Negative,
 }
 
-/// Fixed grid for a study to register before evaluation.
 pub const TRIALS: [Trial; 8] = [
     Trial::Bar1Positive,
     Trial::Bar1Negative,
@@ -57,10 +55,7 @@ impl Trial {
 #[serde(deny_unknown_fields)]
 pub struct BarFeatures {
     pub window: ReturnWindow,
-    /// When both the latest completed bar's volume and its reference were observable.
     pub volume_available_ms: u64,
-    /// Latest completed bar's volume divided by the positive mean volume of the
-    /// preceding 12 bars, excluding the latest bar. All bars use one asset and source.
     pub relative_volume: f64,
 }
 
@@ -69,7 +64,6 @@ pub struct BarFeatures {
 pub struct Sample {
     pub decision_ms: u64,
     pub features: BarFeatures,
-    /// Baseline log odds observable at decision time.
     pub baseline_logit: f64,
     pub outcome: bool,
     pub label_available_ms: u64,
@@ -85,8 +79,6 @@ pub enum DriftError {
     InvalidForecast,
 }
 
-/// The caller must attest that all underlying bars are contiguous and that the
-/// volume numerator belongs to the last bar in the return window.
 pub fn features(
     decision_ms: u64,
     trial: Trial,
@@ -127,9 +119,6 @@ pub struct Model {
 }
 
 impl Model {
-    /// Fit one asset/source pair on a caller-selected purged training fold.
-    /// This API checks availability. The caller must establish the purge,
-    /// label rules and provenance of the fold's predictors and baseline.
     pub fn fit(trial: Trial, cutoff_ms: u64, rows: &[Sample]) -> Result<Self, DriftError> {
         if rows
             .iter()
@@ -155,8 +144,6 @@ impl Model {
             })
             .collect::<Result<Vec<_>, _>>()?;
 
-        // Mean logistic loss plus half the squared weight norm. Each predictor
-        // is bounded by one, so the gradient has Lipschitz bound 1 + 3/4.
         let mut weights = [0.0; 3];
         #[allow(clippy::cast_precision_loss)]
         let count = design.len() as f64;
@@ -180,7 +167,6 @@ impl Model {
         })
     }
 
-    /// Return baseline log odds plus the fitted drift offset.
     pub fn logit(
         &self,
         decision_ms: u64,

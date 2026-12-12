@@ -1,5 +1,3 @@
-//! Exact share accounting over one condition in a pinned offline archive.
-
 use super::{
     Archive, Error, FillRecord, MatchKind, Result, TakerSide, decimal, prefixed_hex, require,
 };
@@ -122,8 +120,6 @@ pub struct Turnover {
     pub exchange_equivalent_shares: String,
 }
 
-/// Exact ratios: agreement / matched count, agreeing / matched shares, and
-/// unmatched / all prints. A zero denominator leaves that ratio undefined.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SignAccuracy {
@@ -214,9 +210,6 @@ fn accuracy(
     })
 }
 
-/// Evaluate a versioned, hash-pinned sidecar containing standalone inventory
-/// movements and explicit print matches. Archive fills must be paired matches,
-/// with one maker per row and mint/merge complementary legs of equal size.
 pub fn evaluate(archive: &Archive, bytes: &[u8], input_sha256: &str) -> Result<Report> {
     require(
         bytes.len() as u64 <= super::MAX_PAYLOAD_BYTES,
@@ -348,7 +341,6 @@ pub fn evaluate(archive: &Archive, bytes: &[u8], input_sha256: &str) -> Result<R
             down_delta: display(&balance.down),
         })
         .collect();
-    // Per outcome, offset mint/merge volumes within this condition's archive window.
     let equivalent = &direct + minted.clone().min(merged.clone()) * 2;
     let naive = (&direct + &minted + &merged) * 2;
     Ok(Report {

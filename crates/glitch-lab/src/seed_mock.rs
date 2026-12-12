@@ -8,7 +8,6 @@ pub(crate) const REGISTRY: &str = "registry.sqlite3";
 
 pub const USAGE: &str = "glitch-lab seed-mock <directory>";
 
-/// Create a separate mock registry and report inputs without opening an existing registry.
 pub fn seed(root: &Path) -> Result<(), crate::viewer::ViewerError> {
     fs::create_dir_all(root)?;
     if root.symlink_metadata()?.is_symlink() || fs::read_dir(root)?.next().is_some() {
@@ -25,7 +24,6 @@ pub fn seed(root: &Path) -> Result<(), crate::viewer::ViewerError> {
     marker.write_all(VERSION)?;
     crate::mock_reports::write(root)?;
 
-    // Reserve the path first so an existing file can never be opened for writes.
     fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -46,7 +44,6 @@ pub(crate) fn require_marker(root: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Identify a seeded mock registry through its directory marker.
 pub fn is_marked_registry(path: &Path) -> io::Result<bool> {
     let path = path.canonicalize()?;
     if path.file_name().is_none_or(|name| name != REGISTRY) {

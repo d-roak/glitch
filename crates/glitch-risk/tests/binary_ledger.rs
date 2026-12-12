@@ -15,7 +15,6 @@ proptest! {
     ) {
         let share_atoms = cost_atoms + extra_share_atoms;
         let reserved_atoms = cost_atoms + fee_atoms;
-        // Fund a second debit so insufficient cash cannot mask a duplicate charge.
         let remaining_atoms = reserved_atoms + cash_buffer_atoms;
         let initial_atoms = reserved_atoms + remaining_atoms;
         let mut cash = PolymarketCollateral::from_atoms(initial_atoms);

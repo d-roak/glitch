@@ -7,7 +7,6 @@ use super::{
 
 const YEAR_MS: u64 = 365 * 24 * 60 * 60 * 1_000;
 
-/// All assumptions are required for each contract family, including explicit zeros.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SettlementTerms {
     pub annual_rate: Decimal,
@@ -65,7 +64,6 @@ impl SettlementPolicy {
         })
     }
 
-    /// Score a conservative side probability against all-in cost per share.
     pub fn score(
         self,
         market: &Market,
@@ -117,7 +115,6 @@ impl SettlementPolicy {
     }
 }
 
-/// Cumulative redemption cash must refer solely to shares held by this paper portfolio.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum SettlementEvent {
     Proposed,

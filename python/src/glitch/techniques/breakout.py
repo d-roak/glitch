@@ -1,5 +1,3 @@
-"""Fixed 24-hour entry and 12-hour exit channels for hourly closes."""
-
 from __future__ import annotations
 
 from array import array

@@ -1,4 +1,3 @@
-//! Offline paired forecast inference. Input values are dimensionless probabilities.
 #![allow(clippy::disallowed_types, clippy::float_arithmetic)]
 
 use std::collections::BTreeMap;
@@ -27,7 +26,6 @@ pub struct Plan {
     pub trial_id: String,
     pub primary_loss: PrimaryLoss,
     pub label_source: LabelSource,
-    /// Latest availability time of any information used for fitting.
     pub fit_ended_at_ms: u64,
     pub evaluation_start_ms: u64,
     pub evaluation_end_ms: u64,
@@ -47,7 +45,6 @@ pub struct Row {
     pub slot_start_ms: u64,
     pub slot_end_ms: u64,
     pub model: f64,
-    /// Caller-supplied executable ask-implied probability, including fees.
     pub executable_baseline: f64,
     pub outcome: bool,
 }
@@ -61,7 +58,6 @@ pub struct Report {
     pub utc_day_clusters: usize,
     pub overlap_clusters: usize,
     pub bootstrap_blocks: usize,
-    /// Kish count of overlap components, assuming perfect within-component dependence.
     pub effective_sample_size: f64,
     pub mean_difference: f64,
     pub event_cluster_se: f64,
@@ -159,9 +155,6 @@ impl Plan {
     }
 }
 
-/// One-sided 95% upper bounds. The gate requires both bounds below zero and
-/// a nondegenerate HAC standard error. All floating report fields are binary64.
-/// Callers are responsible for provenance, freezing the plan, and ledger writes.
 pub fn evaluate(plan: &Plan, rows: &[Row]) -> Result<Report, GateError> {
     let day_count = plan.days()?;
     if day_count > rows.len() {
@@ -172,7 +165,6 @@ pub fn evaluate(plan: &Plan, rows: &[Row]) -> Result<Report, GateError> {
     let mut previous_decision = None;
     let mut intervals = Vec::with_capacity(rows.len());
     let mut total = Totals::default();
-    // Fix summation order even when the caller provides unordered observations.
     let mut ordered: Vec<_> = rows.iter().collect();
     ordered.sort_unstable_by_key(|row| (row.decision_at_ms, row.event_id.as_str()));
     for row in ordered {
@@ -206,7 +198,6 @@ pub fn evaluate(plan: &Plan, rows: &[Row]) -> Result<Report, GateError> {
     let n = total.count as f64;
     let centered: Vec<_> = days.iter().map(|day| day.centered(mean)).collect();
     let hac_se = hac_variance(&centered, plan.hac_lags).max(0.0).sqrt() / n;
-    // Summation roundoff alone must not make a constant-loss sample pass.
     let has_variation = days.iter().any(|day| {
         let day_mean = day.mean();
         (day_mean - mean).abs() > 8.0 * f64::EPSILON * day_mean.abs().max(mean.abs())

@@ -2,13 +2,11 @@ use super::{
     Decimal, Error, Market, MarketSpec, Result, context, fee_for, literal, one, validate_decimal,
 };
 
-/// Identifies the accounting convention used by this research grid.
 pub const COST_GRID_ENGINE_ID: &str = "polymarket-cost-grid-v1";
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum CostRole {
     Taker,
-    /// Explicit collateral amounts per share, conditional on a maker fill.
     MakerAssumption {
         fee_per_share: Decimal,
         adverse_selection: Decimal,
@@ -24,8 +22,6 @@ impl CostRole {
     }
 }
 
-/// A single-regime declaration covering every interior market tick at each expiry.
-/// The caller supplies the identifier from its regime evidence.
 #[derive(Debug)]
 pub struct CostGrid<'a> {
     market: &'a Market,
@@ -63,8 +59,6 @@ pub struct CostReport<'a> {
 }
 
 impl<'a> CostGrid<'a> {
-    /// Expiries are in ascending milliseconds remaining, within the contract duration.
-    /// The reference price is the hypothetical execution price on either path.
     pub fn new(
         market: &'a Market,
         regime_tag: &'a str,

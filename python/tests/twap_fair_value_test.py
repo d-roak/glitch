@@ -94,7 +94,6 @@ def test_shared_close_probabilities_match_seeded_brownian_paths(seconds_left: in
     hits = [0, 0, 0]
     paths = 12_000
     for _ in range(paths):
-        # Use the exact independent increment up to the averaging window.
         gap = max(seconds_left - 60, 0)
         price = 101 + (rng.gauss(0, sqrt(gap)) if gap else 0)
         total = float(prefix or 0) * max(60 - seconds_left, 0)

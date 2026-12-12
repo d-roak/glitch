@@ -1,6 +1,3 @@
-# Curated crypto profiles. Dates record manual source review in UTC.
-# For an unknown value, the source is the document reviewed without establishing the fact.
-
 [[companies]]
 id = "coinbase"
 class = "crypto"

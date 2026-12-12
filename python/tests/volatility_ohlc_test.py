@@ -102,7 +102,6 @@ def test_rogers_satchell_scores_the_next_close() -> None:
     tape = bars(62)
     target = replace(tape[-1], high=D(1000), price=D(290))
     fixture = (*tape[:-1], target)
-    # (102 - 100) * (102 - 99) + (98 - 100) * (98 - 99)
     control, candidate = rogers_satchell_forecasts(fixture)[0]
     assert control.variance == 9
     assert candidate.estimator.value == "rogers_satchell_arithmetic_60@1"
@@ -123,7 +122,6 @@ def test_rogers_satchell_scores_the_next_close() -> None:
 
 def test_rogers_satchell_retains_zero_variance_after_first_bar_rolls_out() -> None:
     tape = tuple(replace(bar, open=bar.low, high=bar.price) for bar in bars(63))
-    # A monotone low-to-high path contributes zero even with a nonzero range.
     anchor = replace(tape[0], high=D(200))
     wide = replace(tape[1], high=tape[1].price + D(6))
     report = benchmark_rogers_satchell(Asset.SOL, Source.SYNTHETIC, (anchor, wide, *tape[2:]))

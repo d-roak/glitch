@@ -353,7 +353,6 @@ fn main() -> Result<()> {
         let (month_start, _) = current.bounds();
         let jobs = queue.list()?;
         let periods = [current, Period::containing(month_start - 1)?];
-        // Early in a month, seed the previous month for a full warm-up window.
         let count = if now / freshness::MINUTE_MS - month_start < 3 * coverage::DAY {
             2
         } else {
@@ -508,7 +507,6 @@ impl Api {
                 break;
             }
             if let Some(job) = self.queue.claim_scheduled(&feed.id, period, close, due)? {
-                // Scheduled workers use noop or the explicit offline transport.
                 self.run_job(
                     &job,
                     |_| Err(CollectError::InvalidCoinbaseRequest),

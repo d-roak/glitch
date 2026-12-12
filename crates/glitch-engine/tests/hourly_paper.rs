@@ -134,9 +134,6 @@ fn closed_session_gap_is_rejected() -> Result<(), Error> {
 
 #[test]
 fn literal_entry_exit_fees_and_signed_funding() -> Result<(), Error> {
-    // At 100 with 1% slippage, buy 0.24 at 101 and sell it at 99.
-    // Fees are 0.02424 and 0.02376. At the final open, funding is
-    // quantity 0.24 × mark 100 × signed rate ±0.01.
     let bars = bars()?;
     for (rate, paid, final_equity) in [("0.01", "0.24", "99.232"), ("-0.01", "-0.24", "99.712")] {
         let replay = simulate(

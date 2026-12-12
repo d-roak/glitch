@@ -1,5 +1,3 @@
-"""Wrap generated Binance CSV in a deterministic single-member ZIP."""
-
 import sys
 import zipfile
 

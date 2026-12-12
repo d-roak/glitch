@@ -1,5 +1,3 @@
-//! An offline fixture registry for the Lab dashboard.
-
 use std::{collections::BTreeMap, fs, io::Write, path::Path};
 
 use glitch_canon::sha256_hex;

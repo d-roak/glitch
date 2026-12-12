@@ -85,9 +85,6 @@ def test_python_wheel_source_boundary() -> None:
 
 
 def test_lab_console_dependency_boundary() -> None:
-    # Build dependencies are included, and Cargo must use the existing local cache.
-    # glitch-stats uses rand_chacha for deterministic permutation tests.
-    # The series viewer uses glitch-data and its existing offline decimal and base64 dependencies.
     allowed = set(
         """
         glitch-py glitch-lab glitch-num glitch-canon glitch-store

@@ -4,8 +4,6 @@ use super::{
     one, round_up, validate_decimal,
 };
 
-/// An archived Up and Down ask snapshot and the caller's fee evidence.
-/// The market's fee parameters must come from the cited evidence.
 #[derive(Debug, Clone, Copy)]
 pub struct DatedHorizonBooks<'a> {
     pub market: &'a Market,
@@ -36,7 +34,6 @@ pub enum TwapForecastSource {
     CallerVerifiedChainlink,
 }
 
-/// A point estimate supplied by the offline TWAP benchmark.
 #[derive(Debug, Clone, Copy)]
 pub struct TwapForecast<'a> {
     pub market: &'a Market,
@@ -60,9 +57,6 @@ pub struct TwapModelBookDiagnostic<'a> {
     pub diagnostic: HorizonCoherenceDiagnostic,
 }
 
-/// Compare a conditional TWAP point estimate with a synchronized archived book interval.
-/// The caller verifies the forecast and books share a clock and binds their original evidence
-/// to the supplied markets. The difference is descriptive and implies no executable price.
 pub fn horizon_model_book_gap<'a>(
     books: DatedHorizonBooks<'a>,
     forecast: TwapForecast<'a>,
@@ -138,9 +132,6 @@ pub fn horizon_model_book_gap<'a>(
     })
 }
 
-/// Compare two same-close horizons at a common clip using archived ask depth.
-/// The caller verifies settlement rules, opening strikes, synchronization and fee provenance.
-/// Additional cost covers separately declared friction beyond observed depth and taker fees.
 pub fn horizon_book_coherence<'a>(
     left: DatedHorizonBooks<'a>,
     right: DatedHorizonBooks<'a>,

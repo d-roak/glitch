@@ -1,10 +1,3 @@
-//! Frame processing for one Hyperliquid WebSocket connection.
-//!
-//! The transport must give each socket its own session and discard its queued
-//! frames on loss. Correlation is scoped to the socket, not to the account.
-//! An info event carries wire data that still needs account-level validation
-//! and reconciliation before use in an execution decision.
-
 use std::{
     collections::{BTreeMap, VecDeque},
     fmt,
@@ -83,14 +76,8 @@ pub struct Book {
 pub enum Event {
     Control,
     Book(Book),
-    /// Updates can include the current, still forming three-minute bar.
     Candles(Vec<Candle>),
-    /// Correlated wire data. Account meaning, freshness and identity still
-    /// require separate validation.
-    Info {
-        id: u64,
-        data: Box<RawValue>,
-    },
+    Info { id: u64, data: Box<RawValue> },
 }
 
 struct Pending {
@@ -117,7 +104,6 @@ pub struct Session {
 }
 
 impl Session {
-    /// Bind one socket to a public account address and response timeout.
     pub fn new(user: &str, timeout: Duration) -> Result<Self, SessionError> {
         if !hex_id(user, 40) || timeout.is_zero() {
             return Err(SessionError::InvalidRequest);
@@ -133,7 +119,6 @@ impl Session {
         })
     }
 
-    /// The caller verifies the instrument exists and sends the returned text as-is.
     pub fn subscribe(
         &mut self,
         kind: Subscription,
@@ -163,13 +148,11 @@ impl Session {
         Ok(frame)
     }
 
-    /// The transport schedules heartbeats. Pings share the connection send budget.
     pub fn ping(&mut self, now: Instant) -> Result<String, SessionError> {
         self.check_deadlines(now)?;
         self.send(json!({"method":"ping"}), now)
     }
 
-    /// The caller sends the returned text as-is and retires the session on send loss.
     pub fn post(&mut self, request: Info<'_>, now: Instant) -> Result<String, SessionError> {
         self.check_deadlines(now)?;
         let deadline = self.response_deadline(now)?;
@@ -228,7 +211,6 @@ impl Session {
         Err(SessionError::Limit)
     }
 
-    /// The driver also calls this on its timer, including during frame silence.
     pub fn check_deadlines(&mut self, now: Instant) -> Result<(), SessionError> {
         if self.pending.values().any(|request| now >= request.deadline)
             || self
@@ -250,8 +232,6 @@ impl Session {
         self.pending.len() + self.subscriptions.values().flatten().count()
     }
 
-    /// Validate at receipt. Consumers must recheck freshness at decision time.
-    /// Supply UTC Unix milliseconds and a monotonic time from the same receipt.
     pub fn receive(
         &mut self,
         text: &str,
@@ -379,8 +359,6 @@ impl Session {
     }
 }
 
-// Account schemas belong to the account validator. Check JSON keys and
-// numeric syntax here while preserving the original payload for that validator.
 fn validate_info_json(text: &str, depth: u8) -> Result<(), SessionError> {
     use SessionError::Protocol;
 
@@ -407,8 +385,6 @@ fn validate_info_json(text: &str, depth: u8) -> Result<(), SessionError> {
     Ok(())
 }
 
-// Serde's derived struct decoder also accepts positional arrays. Wire
-// records must be JSON objects even when all array elements have valid types.
 struct Object<T>(T);
 
 impl<'de, T: Deserialize<'de>> Deserialize<'de> for Object<T> {
@@ -700,7 +676,6 @@ mod tests {
         )
         .unwrap();
         for bytes in [MAX_OUTBOUND_BYTES, MAX_OUTBOUND_BYTES + 1] {
-            // Four UTF-8 bytes per symbol, plus a pair of enclosing quotes.
             let frame = json!(format!(
                 "{}{}",
                 "🦊".repeat((bytes - 2) / 4),

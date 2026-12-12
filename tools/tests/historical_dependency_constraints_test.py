@@ -1,5 +1,3 @@
-"""Regression coverage for lock and manifest repairs in historical CI."""
-
 import tomllib
 from pathlib import Path
 

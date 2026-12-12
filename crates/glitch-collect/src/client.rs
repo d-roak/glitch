@@ -62,8 +62,6 @@ enum Halt {
     GeoBlocked,
 }
 
-/// A synchronous public collection run. HTTP 429 or 451 latches the run shut.
-/// Create one client per run, sharing it between nested budget scopes.
 pub struct PublicClient {
     http: Client,
     endpoint: String,
@@ -122,7 +120,6 @@ impl PublicClient {
         &self.endpoint
     }
 
-    /// Fetch the public mainnet leaderboard with the same shared allowance.
     pub fn leaderboard(&mut self, scope: &mut BudgetScope<'_>) -> Result<Value, Error> {
         self.send(self.http.get(LEADERBOARD), 20, scope)
     }

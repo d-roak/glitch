@@ -16,8 +16,6 @@ impl Volume {
             return Ok(Self::Unsupported);
         }
         let end = history.last().ok_or("empty market replay")?.time;
-        // The last block at or before the lower bound anchors a continuous
-        // chain. Its swaps are outside the trailing window.
         let first = history.partition_point(|row| row.time <= end - RETENTION);
         let Some(anchor) = first.checked_sub(1) else {
             return Ok(Self::Missing);

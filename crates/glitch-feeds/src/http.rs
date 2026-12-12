@@ -215,8 +215,6 @@ impl Api {
     }
 
     fn company_news(&self, id: &str) -> Value {
-        // Use the same read-only interface as the Markets News page. Older builds
-        // without the News slice return an unavailable section.
         let target = format!("/api/news?company={id}");
         let (status, news) = self.route_inner(
             &Header {
@@ -991,7 +989,6 @@ fn rate_limited<'a>(mut jobs: impl Iterator<Item = &'a Job>) -> bool {
 }
 
 fn dataset_row(mut row: Value, id: &str, label: Option<&str>) -> Value {
-    // Keep the existing archive series key so the runner can continue using feed_id.
     if let Value::Object(fields) = &mut row {
         fields.insert("dataset_id".into(), json!(id));
         fields.insert("label".into(), json!(label));
@@ -1009,7 +1006,6 @@ fn ledger_coverage(
     let mut spans: Vec<_> = windows
         .iter()
         .filter(|window| {
-            // Funding windows are validated archive spans without candle closes.
             feed.monthly_sync()
                 || window.last_candle_end_ms.is_some_and(|end| {
                     end > 0 || !feed.fetcher.is_some_and(FetcherName::is_mock_hyperliquid)

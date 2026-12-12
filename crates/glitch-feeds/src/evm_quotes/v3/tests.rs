@@ -2,7 +2,6 @@ use super::*;
 
 #[test]
 fn matches_published_swap_math_exact_input_vectors() {
-    // Uniswap v3-core v1.0.0, test/SwapMath.spec.ts, exact-input one-for-zero vectors.
     let start = BigUint::from(1u128 << 96);
     let amount = BigUint::from(10u128.pow(18));
     for (price, input, output, fee) in [
@@ -35,7 +34,6 @@ fn matches_published_swap_math_exact_input_vectors() {
 
 #[test]
 fn crosses_liquidity_and_stops_at_the_window_in_both_directions() -> RpcResult<()> {
-    // Independently calculated from rational amount deltas at Q96 multiples.
     let q96 = BigUint::from(1u128 << 96);
     for (direction, first, last, expected_input, expected_output) in [
         (Direction::ZeroForOne, 2u32, 1u32, "102", "360"),
@@ -133,10 +131,6 @@ fn empty_range_can_lead_to_liquidity_without_charging_input() -> RpcResult<()> {
 
 #[test]
 fn exact_base_output_crosses_tick_and_rounds_quote_and_fee_up() -> RpcResult<()> {
-    // At 3Q96 -> 2Q96: floor(240*(3-2)) = 240 base out and
-    // ceil(240*(1/2-1/3)) = 40 quote in. The crossing leaves L=120.
-    // The last 10 base moves the price to about 23Q96/12 and takes
-    // ceil(120*(12/23-1/2)) = 3 quote. Each step charges one atomic fee.
     let q96 = BigUint::from(1u128 << 96);
     let path = Path {
         start: &q96 * 3u32,

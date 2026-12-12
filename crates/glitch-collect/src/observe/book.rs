@@ -6,7 +6,6 @@ use glitch_num::{Dec, py_context::PyContext};
 const MAX_BOOK_AGE_MS: u64 = 30_000;
 const MAX_FUTURE_SKEW_MS: u64 = 2_000;
 
-/// Rejection reason for a public order-book component.
 #[derive(Debug)]
 pub struct BookError(String);
 
@@ -22,11 +21,6 @@ fn reject(message: impl Into<String>) -> BookError {
     BookError(message.into())
 }
 
-/// Decode and validate a public L2 response against the exact market and receipt time.
-///
-/// Returns the legacy book component payload (raw response and spread in basis
-/// points), suitable for encoding with `PyJson::legacy`. The caller supplies
-/// the receipt timestamp in epoch milliseconds and owns transport and persistence.
 pub fn validate_book(response: &[u8], coin: &str, received_ms: u64) -> Result<Value, BookError> {
     let raw = Strict::value(response).map_err(|error| reject(error.to_string()))?;
     let [symbol, time, levels] = fields(&raw, ["coin", "time", "levels"])?;
@@ -139,7 +133,6 @@ fn level_price(value: &Value, zero: &Dec) -> Result<Dec, BookError> {
 
 fn spread_bps(bid: &Dec, ask: &Dec, zero: &Dec) -> Result<String, glitch_num::NumError> {
     let context = PyContext::default28();
-    // Preserve the Python Decimal operation order, including sum's initial zero.
     let sum = context.add(&context.add(zero, bid)?, ask)?;
     let midpoint = context.div(&sum, &Dec::parse("2")?)?;
     let fraction = context.div(&context.sub(ask, bid)?, &midpoint)?;

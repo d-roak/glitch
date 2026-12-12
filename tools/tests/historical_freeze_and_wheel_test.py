@@ -1,5 +1,3 @@
-"""Regression coverage for frozen source and standalone wheel ownership."""
-
 import ast
 import json
 from pathlib import Path
@@ -7,17 +5,12 @@ from pathlib import Path
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from tools.check_provenance import read_manifest
-
 ROOT = Path(__file__).resolve().parents[2]
 
 
-@settings(derandomize=True, database=None)
-@given(module=st.sampled_from(("batch.py", "data.py")))
-def test_worked_study_preserves_historical_input_source_hashes(module: str) -> None:
-    provenance = ROOT / "docs/experiments/replication-001-provenance.json"
-    hashes = json.loads(provenance.read_text(encoding="utf-8"))["code_sha256"]
-    assert read_manifest(ROOT)[f"quant/{module}"] == hashes[module]
+def read_manifest() -> dict[str, str]:
+    lines = (ROOT / "provenance/python-final.sha256").read_text(encoding="utf-8").splitlines()
+    return {path: digest for digest, path in (line.split("  ", 1) for line in lines)}
 
 
 @settings(derandomize=True, database=None)
@@ -33,6 +26,6 @@ def test_wheel_cli_has_no_direct_import_of_checkout_only_module(checkout_module:
 def test_forward_declaration_preserves_historical_input_source_hashes() -> None:
     declaration = ROOT / "crates/glitch-engine/tests/fixtures/forward-declaration.json"
     hashes = json.loads(declaration.read_bytes())["code_sha256"]
-    manifest = read_manifest(ROOT)
+    manifest = read_manifest()
     assert hashes
     assert hashes == {name: manifest[f"quant/{name}"] for name in hashes}

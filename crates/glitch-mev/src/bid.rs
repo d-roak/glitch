@@ -1,5 +1,3 @@
-//! Typed offline bid evaluation and shadow evidence.
-
 use std::{collections::BTreeMap, marker::PhantomData};
 
 use glitch_chain::{ChainProfile, Ordering, ProfileHash};
@@ -43,22 +41,18 @@ impl Probability {
     }
 }
 
-/// All three limits are required, in parts per million or wei as appropriate.
-///
 /// ```compile_fail
 /// use glitch_mev::bid::BidConfig;
-/// let config = BidConfig::new(0, 0); // Missing the bid cap.
+/// let config = BidConfig::new(0, 0);
 /// ```
-///
 /// ```compile_fail
 /// use glitch_mev::bid::{BidConfig, Probability};
-/// let config = BidConfig::new(Probability::new(10_000)?, 0); // Missing minimum EV.
+/// let config = BidConfig::new(Probability::new(10_000)?, 0);
 /// # Ok::<(), glitch_mev::bid::BidError>(())
 /// ```
-///
 /// ```compile_fail
 /// use glitch_mev::bid::{BidConfig, Probability};
-/// let config = BidConfig::new(Probability::new(10_000)?, 0); // Missing minimum profit.
+/// let config = BidConfig::new(Probability::new(10_000)?, 0);
 /// # Ok::<(), glitch_mev::bid::BidError>(())
 /// ```
 pub struct BidConfig {
@@ -84,7 +78,6 @@ impl BidConfig {
     }
 }
 
-/// Explicit conservative win prior and its sample weight per distinct observed bid.
 pub struct FitConfig {
     prior: Probability,
     prior_weight: u32,
@@ -118,7 +111,6 @@ pub enum Placement {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Outcome {
-    /// Actual bid under this mechanism, in the same units as its grid.
     pub our_bid: u128,
     pub won: bool,
     pub placement: Option<Placement>,
@@ -131,12 +123,9 @@ pub struct ShadowRow<M: Mechanism> {
     pub profile_hash: ProfileHash,
     pub decision: Result<Option<Bid<M>>, BidError>,
     pub winning_bid: Option<u128>,
-    /// Leave absent when the shadow decision has no independently observed outcome.
     pub outcome: Option<Outcome>,
 }
 
-/// Append opportunities by chain, actor and block, partitioned by mechanism.
-///
 /// ```compile_fail
 /// use glitch_mev::bid::{ObservationSet, OnchainAuction, PriorityFee};
 /// let priority = ObservationSet::<PriorityFee>::default();
@@ -250,7 +239,6 @@ impl Pool {
     }
 
     fn probability(&self) -> Probability {
-        // The numerator is a weighted sum of values at most SCALE.
         Probability((self.numerator / self.weight) as u32)
     }
 }
@@ -295,7 +283,6 @@ pub enum MechanismId {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Bid<M: Mechanism> {
-    /// Wei per gas for priority fees, total wei for bundles and auctions.
     pub amount: u128,
     pub total_bid_wei: u128,
     pub ev_numerator: u128,
@@ -318,7 +305,6 @@ pub struct Value {
 }
 
 impl Value {
-    /// Signed diagnostic value in units of 1/EV_DENOMINATOR wei.
     pub fn ev_numerator(self) -> num_bigint::BigInt {
         num_bigint::BigInt::from(self.revenue) - num_bigint::BigInt::from(self.cost)
     }
@@ -507,13 +493,10 @@ pub struct AuctionTerms {
     pub floor_tip: u128,
     pub pay_on_fail: bool,
     pub min_out: u128,
-    /// Expected enforced surplus after bid, before gas. The caller verifies the callback.
     pub callback_min_profit: u128,
 }
 
 impl<'a> Request<'a, OnchainAuction> {
-    /// Weight the conditional sorted-placement probability by the leader's recent
-    /// finalized sorting rate. With no observed sorting, use the priority model.
     pub fn with_observed_leader(
         mut self,
         history: &crate::placement::LeaderHistory,

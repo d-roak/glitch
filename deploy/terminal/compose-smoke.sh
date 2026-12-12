@@ -14,7 +14,6 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# Disposable test values. The hashed password and CA are generated on the runner.
 export TERMINAL_HOST=localhost TERMINAL_ORIGIN=https://localhost:8443 TERMINAL_WS_ORIGIN=wss://localhost:8443
 export TERMINAL_SHARED_KEY
 TERMINAL_SHARED_KEY=$(openssl rand -hex 32)

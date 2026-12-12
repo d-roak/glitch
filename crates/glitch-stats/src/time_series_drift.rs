@@ -1,4 +1,3 @@
-//! Offline, fixed-sign time-series drift adjustments.
 #![allow(clippy::disallowed_types, clippy::float_arithmetic)]
 
 use crate::relative_drift::ReturnWindow;
@@ -19,7 +18,6 @@ pub enum Trial {
     Hours4Negative,
 }
 
-/// Fixed grid for a study to register before evaluation.
 pub const TRIALS: [Trial; 4] = [
     Trial::Hours1Positive,
     Trial::Hours1Negative,
@@ -43,14 +41,11 @@ impl Trial {
     }
 }
 
-/// Caller-supplied log-return standard deviation for the same asset, source and horizon.
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Scale {
     pub lookback_ms: u64,
-    /// Latest observation end used to estimate sigma.
     pub through_ms: u64,
-    /// Time at which the estimate was observable.
     pub available_ms: u64,
     pub sigma: f64,
 }
@@ -65,7 +60,6 @@ pub enum DriftError {
     NonFiniteAdjustment,
 }
 
-/// Validate and return a completed, causal log-return window for this trial.
 pub fn window_return(
     decision_ms: u64,
     trial: Trial,
@@ -86,9 +80,6 @@ pub fn window_return(
     Ok(window.log_return)
 }
 
-/// Compute the additive log-odds adjustment. The caller must attest that the
-/// window uses contiguous completed bars and that the scale uses causal inputs
-/// from the same series. A frozen training-fold scale may predate the window.
 pub fn feature(
     decision_ms: u64,
     trial: Trial,

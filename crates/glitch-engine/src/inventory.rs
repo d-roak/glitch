@@ -1,8 +1,3 @@
-//! Offline reconstruction of normalized public-wallet records.
-//!
-//! Trade identifiers provide a stable presentation order within a timestamp.
-//! Episodes affected by that order are excluded from descriptive statistics.
-
 use std::{
     collections::{BTreeMap, BTreeSet},
     ops::RangeInclusive,
@@ -157,7 +152,6 @@ pub struct Reconstruction<'a> {
     pub coins: BTreeMap<&'a str, Coin>,
     pub excluded_fills: Vec<(Fill<'a>, Exclusion)>,
     pub excluded_funding: Vec<(Funding<'a>, Exclusion)>,
-    /// Inclusive extents of all returned records, including excluded records.
     pub fill_extent: Option<RangeInclusive<u64>>,
     pub funding_extent: Option<RangeInclusive<u64>>,
     pub possible_fill_truncation: bool,
@@ -310,9 +304,6 @@ fn extent(times: impl Iterator<Item = u64>) -> Option<RangeInclusive<u64>> {
         .map(|(first, last)| first..=last)
 }
 
-/// Reconstruct native perpetual inventory over an inclusive archive window.
-/// DTOs contain normalized decimal values. Raw JSON shape and source provenance
-/// belong to the archive reader. An empty funding slice carries no coverage claim.
 pub fn reconstruct<'a>(
     window: RangeInclusive<u64>,
     fills: &[Fill<'a>],

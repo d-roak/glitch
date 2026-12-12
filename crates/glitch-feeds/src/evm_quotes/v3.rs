@@ -1,5 +1,3 @@
-//! Exact-input replay over a bounded, predecoded v3 swap path.
-
 use num_bigint::BigUint;
 use serde_json::{Value, json};
 
@@ -19,8 +17,6 @@ impl Direction {
     }
 }
 
-/// A swap-loop boundary, including uninitialized bitmap-word boundaries.
-/// Liquidity delta uses the pool's increasing-price convention.
 #[derive(Clone)]
 pub(crate) struct Boundary {
     pub(crate) sqrt_price: BigUint,
@@ -66,7 +62,6 @@ fn next_price(
         if denominator.bits() <= 256 {
             ceil_div(&scaled_liquidity * start, &denominator)
         } else {
-            // SqrtPriceMath uses this rounding path when either uint256 operation overflows.
             ceil_div(
                 scaled_liquidity.clone(),
                 &(scaled_liquidity / start + input),
@@ -110,7 +105,6 @@ fn step(
     }
 }
 
-// Exact output of token1 (WETH) in the zero-for-one direction.
 fn exact_token1_out_step(
     start: &BigUint,
     target: &BigUint,
@@ -228,20 +222,16 @@ impl Path {
         .ok_or(Failure::InvalidConfiguration)
     }
 
-    /// Trace exact-base swaps for the WETH (token1) market.
     pub(crate) fn trace(&self, limit: Option<u128>) -> RpcResult<Vec<(Amounts, BigUint)>> {
         self.swap(limit, self.direction.zero_for_one())
     }
 
-    /// Collect every boundary for depth, or return the single terminal quote
-    /// after filling the entire specified amount. An exhausted path has no quote.
     fn swap(&self, limit: Option<u128>, exact_out: bool) -> RpcResult<Vec<(Amounts, BigUint)>> {
         self.validate()?;
         let mut liquidity = self.liquidity;
         let mut start = &self.start;
         let mut amounts = Amounts::default();
         let mut points = Vec::new();
-        // Larger than any amount required by a single step in a validated path.
         let unlimited = (BigUint::from(1u32) << 255usize) - 1u32;
         let mut remaining = limit.map_or(unlimited, BigUint::from);
         for boundary in &self.boundaries {

@@ -191,7 +191,6 @@ impl RestSettings {
         candles: usize,
         mut fetch: impl FnMut(&Url) -> Result<Vec<u8>>,
     ) -> Result<Value> {
-        // Leave room for an empty terminal page when the window fills the last page.
         if !(1..=PAGE_SIZE * (MAX_PAGES - 1)).contains(&candles) {
             return Err("REST collection requires 1 to 750 candles".into());
         }
@@ -344,7 +343,6 @@ impl RestSettings {
     }
 }
 
-// Build the mock provider envelope from the configured JSON pointers.
 fn insert(target: &mut Value, path: &str, value: Value) -> Result<()> {
     let Some(path) = path.strip_prefix('/') else {
         if !target.is_null() {

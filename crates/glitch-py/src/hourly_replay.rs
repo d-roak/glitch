@@ -1,5 +1,3 @@
-//! Offline bridge from completed-bar directions to native paper accounting.
-
 use glitch_engine::hourly_paper::{Bar, Config, ENGINE_ID, Funding, Replay, simulate};
 use glitch_num::{Dec, NumError, RoundingMode};
 use pyo3::{exceptions::PyValueError, prelude::*};

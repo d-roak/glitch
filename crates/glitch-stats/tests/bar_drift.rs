@@ -120,8 +120,6 @@ fn fit_preserves_baseline_when_signed_signal_has_no_support() {
         baseline_logit
     );
 
-    // All predictors are proportional on this symmetric fixture. The ridge
-    // optimum has weights proportional to x. Check its scalar score equation.
     let x = features(cutoff, TRIALS[0], forecast).unwrap();
     let norm_squared: f64 = x.iter().map(|value| value * value).sum();
     let offset = predicted - baseline_logit;

@@ -21,7 +21,6 @@ pub(super) struct FundingArchive {
 }
 
 impl Unit {
-    /// Read the verified local funding payload as carry research inputs.
     pub fn load_funding(&self, directory: &Path) -> Result<Vec<Funding>, Failure> {
         if self.feed.usd_m != Some(UsdM::FundingRate) {
             return Err(Failure::Declaration);
@@ -86,7 +85,6 @@ fn validate_funding(rows: &[FundingRow], unit: &Unit, hash: &str) -> Result<Vec<
         let rate = decimal(row.rate.strip_prefix('-').unwrap_or(&row.rate))
             .and_then(|_| Dec::parse(&row.rate).ok())
             .ok_or_else(|| reject(Reason::InvalidEvent))?;
-        // Binance calculation times can trail the settlement hour by milliseconds.
         let hour = row.time_ms / HOUR_MS;
         if let Some((prior_hour, prior_interval)) = previous {
             if hour <= prior_hour {

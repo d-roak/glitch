@@ -8,7 +8,6 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 
-// Generated offline by quant.observe._declaration for mainnet at START.
 const DECLARATION: &[u8] = include_bytes!("fixtures/forward-declaration.json");
 const START: i64 = 7_200_123_456;
 const HOUR: i64 = 3_600_000;

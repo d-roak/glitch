@@ -97,7 +97,6 @@ pub(crate) fn catalog(api: &Api) -> Result<Response> {
                     .windows(&feed.id)?
                     .into_iter()
                     .filter_map(|window| {
-                        // A successfully retrieved empty page has no replayable candles.
                         (window.last_candle_end_ms? > 0).then_some((window.start, window.end))
                     }),
             )
@@ -132,7 +131,6 @@ pub(crate) fn catalog(api: &Api) -> Result<Response> {
         });
     }
     archives.sort_by(|a, b| {
-        // Prefer a complete warm-up with recent data, then sort by stable dataset ID.
         let key = |entry: &CatalogEntry<'_>| {
             (
                 entry.end - entry.start == DEFAULT_HOURS * HOUR_MS,
@@ -265,8 +263,6 @@ fn read_page(root: &Path, path: &Path, provider: &str, instrument: &str) -> Resu
     Ok(serde_json::from_value(rows)?)
 }
 
-/// Read the same captured pages represented by the Archive coverage ledger.
-/// Keep the first published candle on overlapping syncs and reject missing hours.
 pub(crate) fn mock_bars(work: &Work<'_>) -> Result<Vec<Bar>> {
     let mut parts = work.archive.path.iter();
     if parts.next().and_then(|part| part.to_str()) != Some("feeds") {
@@ -310,7 +306,6 @@ pub(crate) fn mock_bars(work: &Work<'_>) -> Result<Vec<Bar>> {
             return Err("backtest cancelled".into());
         }
         let (page_start, page_end) = if provider == "rest" {
-            // REST publishes one archive per sync, with one ledger row per candle.
             if !rest_jobs.insert(job) {
                 continue;
             }

@@ -82,8 +82,6 @@ pub struct TrialLedger<'a> {
 }
 
 impl<'a> TrialLedger<'a> {
-    /// Store the exact canonical declaration in the registry's artifact store
-    /// before recording any results.
     pub fn open(
         path: &Path,
         artifacts: &ArtifactStore,
@@ -103,9 +101,6 @@ impl<'a> TrialLedger<'a> {
         self.record_result(cell, outcome, None, None, at_ms)
     }
 
-    /// Append the outcome and its exact, contiguous UTC-day net returns together.
-    /// The first day is an integer offset from 1970-01-01. Use a single declared
-    /// return window and cost case for the whole family.
     pub fn record_daily_returns(
         &mut self,
         cell: &Cell,
@@ -118,7 +113,6 @@ impl<'a> TrialLedger<'a> {
         self.record_result(cell, outcome, Some(series), None, at_ms)
     }
 
-    /// Append a terminal outcome linked to an artifact already stored by the caller.
     pub fn record_artifact(
         &mut self,
         cell: &Cell,
@@ -162,7 +156,6 @@ impl<'a> TrialLedger<'a> {
         }
     }
 
-    /// Final exports require a result (including negative outcomes) for every cell.
     pub fn export_snapshot(&mut self, at_ms: i64) -> Result<String, EvidenceError> {
         let event = self.append(at_ms, |entries| {
             let outcomes = outcomes(entries);
@@ -185,7 +178,6 @@ impl<'a> TrialLedger<'a> {
         self.audit_snapshot()
     }
 
-    /// Also available after a rejected export, including pending cells and denials.
     pub fn audit_snapshot(&self) -> Result<String, EvidenceError> {
         #[derive(Serialize)]
         struct Row<'a> {
@@ -254,7 +246,6 @@ impl<'a> TrialLedger<'a> {
         })?)
     }
 
-    /// Compute diagnostics from all declared cells, preserving all outcomes.
     pub fn sharpe_report(&self) -> Result<String, EvidenceError> {
         let entries = entries(
             self.registry.records(Table::LedgerEntries)?,
@@ -276,7 +267,6 @@ impl<'a> TrialLedger<'a> {
         report(self.study, results)
     }
 
-    /// Open an existing registry without changing its ledger or artifacts.
     pub fn read_only(path: &Path, study: &'a StudyDeclaration) -> Result<Self, EvidenceError> {
         Ok(Self {
             study,
@@ -284,7 +274,6 @@ impl<'a> TrialLedger<'a> {
         })
     }
 
-    /// Read the recorded outcome for each completed cell, including failures.
     pub fn recorded_outcomes(&self) -> Result<BTreeMap<Cell, TrialOutcome>, EvidenceError> {
         let entries = entries(
             self.registry.records(Table::LedgerEntries)?,
@@ -376,7 +365,6 @@ pub(super) fn tested(event: &Event) -> bool {
     )
 }
 
-/// Reserve and count the trial before consuming any archive or holdout access.
 pub(crate) fn reserve_gate(
     registry: &mut Registry,
     declaration_sha256: &str,

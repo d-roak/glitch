@@ -14,7 +14,6 @@ fn transition_table() {
         Reconciled(Canceled),
         Reconciled(VenueStatus::Rejected),
     ];
-    // Each row lists the permitted next states for the corresponding state above.
     let allowed: [&[State]; 8] = [
         &[
             Accepted,
@@ -72,7 +71,7 @@ fn full_sync_and_permit_follow_a_durable_commit() -> Result<(), Error> {
             .db
             .pragma_query_value(None, "synchronous", |row| row.get::<_, i64>(0))
     };
-    assert_eq!(synchronous(&journal)?, 2); // SQLite FULL
+    assert_eq!(synchronous(&journal)?, 2);
     let mut reader = Connection::open(&path)?;
     let read = reader.transaction()?;
     assert_eq!(

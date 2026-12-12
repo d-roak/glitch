@@ -1,5 +1,3 @@
-//! Publish frozen declarations without starting a run or reading market data.
-
 use std::{num::TryFromIntError, path::Path, time::SystemTime};
 
 use glitch_canon::{Clock, FixedClock, Strict};
@@ -35,8 +33,6 @@ struct Publication {
     declaration_sha256: String,
 }
 
-/// Return the original publication timestamp on an identical retry. The artifact
-/// is written first so every committed registry reference has durable bytes.
 pub fn publish(
     registry: &Path,
     artifacts: &ArtifactStore,
@@ -62,8 +58,6 @@ pub fn publish(
     Ok(row.created_at_ms)
 }
 
-/// Read or verify declarations published through this module. The artifact table
-/// also holds records belonging to other Lab subsystems.
 pub(crate) fn load_published(
     registry: &Registry,
     artifacts: &ArtifactStore,

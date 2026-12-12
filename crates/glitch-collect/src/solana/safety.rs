@@ -1,5 +1,3 @@
-//! Finalized public RPC collection for offline Solana token-safety replay.
-
 use super::epoch_ms;
 use crate::pacing::Pacer;
 use crate::{BudgetScope, Error, PublicClient};
@@ -10,8 +8,6 @@ use serde_json::{Value, json};
 use std::io::Write;
 use std::time::{Duration, Instant};
 
-// The independent Solana pacer permits at most 40 attempts in 60 seconds
-// across glitch processes (shared limit 240, each request costs six).
 const REQUEST_WEIGHT: u64 = 6;
 
 #[derive(Clone, Copy)]
@@ -54,9 +50,6 @@ struct Record<'a> {
     response: &'a str,
 }
 
-/// One bounded collection run. Each UTF-8 HTTP success response is flushed
-/// to the caller's JSONL archive with its request and receipt time before
-/// JSON-RPC validation. The caller retains the archive and any terminal error.
 pub struct SolanaRecorder {
     transport: PublicClient,
     endpoint: String,
@@ -66,9 +59,6 @@ pub struct SolanaRecorder {
 }
 
 impl SolanaRecorder {
-    /// Select a free public HTTPS endpoint with support for all three reads.
-    /// Use the provider's published limits to set the minimum attempt interval.
-    /// The public Solana cluster endpoints may disable largest-accounts reads.
     pub fn new(endpoint: &str, interval: Duration) -> Result<Self, Error> {
         let url = Url::parse(endpoint).map_err(|_| Error::InvalidSolanaRequest)?;
         if url.scheme() != "https"
@@ -95,8 +85,6 @@ impl SolanaRecorder {
         })
     }
 
-    /// Append the three responses for a mint. No arbitrary method names or
-    /// request bodies enter through this API.
     pub fn record(
         &mut self,
         mint: &str,

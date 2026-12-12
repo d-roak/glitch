@@ -18,8 +18,6 @@ fn samples(times: &[i64], levels: &[f64]) -> Vec<Sample> {
 
 #[test]
 fn asynchronous_pair_recovers_known_positive_and_negative_lags() {
-    // The second stream observes the same changes 20 ms later, with irregular
-    // sampling around each change and an extra unchanged observation.
     let x = samples(&[0, 10, 21, 30, 43, 50], &[0., 1., -1., 2., -2., 3.]);
     let y = samples(
         &[20, 29, 41, 52, 62, 70, 72],

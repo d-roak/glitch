@@ -1,5 +1,3 @@
-/// Synthetic OHLC with a repeating trend and reversal for hourly replay.
-/// Leave the established fixture prices for all other intervals.
 pub fn prices(start_ms: u64, step_ms: u64) -> [u64; 4] {
     const HOUR_MS: u64 = 3_600_000;
     if step_ms != HOUR_MS {

@@ -1,5 +1,3 @@
-"""Trusted subprocess entry point for the feeds backtest worker."""
-
 import json
 import os
 import sys
@@ -109,7 +107,6 @@ def _main(path: Path) -> None:
         funding: list[Funding]
         if job.get("mock_bars") is not None and job["archive"]["mock"] is True:
             bars = [(t, open_, high, low, close) for t, open_, high, low, close in job["mock_bars"]]
-            # The dashboard's mock candle replay assumes zero funding.
             funding = [(bar[0], "0") for bar in bars]
         else:
             bars, funding = _load(Path(job["root"]), job["archive"], request["start"], request["end"])
@@ -135,7 +132,6 @@ def _main(path: Path) -> None:
     except SandboxError as error:
         report = {"data_sha256": digest, "error": str(error)}
     except Exception:
-        # Do not expose host paths or native exception details in the dashboard.
         message = "Native hourly replay or result processing failed" if digest else "Hourly archive missing or invalid"
         report = {"data_sha256": digest, "error": message}
     print(json.dumps(report, separators=(",", ":"), allow_nan=False), flush=True)

@@ -1,5 +1,3 @@
-"""Generate deterministic, offline CPython JSON parity cases in bounded batches."""
-
 import hashlib
 import json
 import math

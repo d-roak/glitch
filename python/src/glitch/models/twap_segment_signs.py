@@ -1,5 +1,3 @@
-"""Synthetic 15m TWAP benchmark conditioned on completed 5m outcome signs."""
-
 from dataclasses import dataclass, field
 from decimal import Context, Decimal, localcontext
 from itertools import product
@@ -16,13 +14,6 @@ HISTORIES = tuple(history for length in range(3) for history in product((False, 
 
 @dataclass(frozen=True)
 class SegmentSignScenario:
-    """Fixed 15m target and consecutive 5m segments sharing 60-second windows.
-
-    The first segment and target share the opening strike. Each later segment
-    opens at the previous segment's closing average. This is a synthetic
-    payoff definition with Up on equality.
-    """
-
     opening_point: Decimal
     shared_strike: Decimal
     volatility_per_sqrt_second: Decimal
@@ -50,7 +41,6 @@ class SegmentSignReport:
 
 
 def segment_sign_diagnostic(scenario: SegmentSignScenario) -> SegmentSignReport:
-    """Estimate every prefix on one seeded population without fitting or selecting histories."""
     _decimal(scenario.opening_point, "opening point", positive=True)
     _decimal(scenario.shared_strike, "shared strike", positive=True)
     _decimal(scenario.volatility_per_sqrt_second, "volatility", positive=True)
@@ -58,9 +48,6 @@ def segment_sign_diagnostic(scenario: SegmentSignScenario) -> SegmentSignReport:
         opening_displacement = _estimator_input(scenario.opening_point - scenario.shared_strike)
     volatility = _estimator_input(scenario.volatility_per_sqrt_second)
 
-    # Work in price offsets from the shared strike. In the 60-second window,
-    # the average increment is half the endpoint increment plus an independent
-    # Gaussian residual, with variance 60/12 times volatility squared.
     gap_scale = volatility * sqrt(240)
     endpoint_scale = volatility * sqrt(60)
     residual_scale = volatility * sqrt(5)
@@ -69,8 +56,6 @@ def segment_sign_diagnostic(scenario: SegmentSignScenario) -> SegmentSignReport:
     target_ups = dict.fromkeys(HISTORIES, 0)
     for _ in range(PATHS):
         point = opening_displacement
-        # Measure the second sign from the first close rather than subtracting
-        # two simulated prices that may share a much larger starting offset.
         distance_from_previous_average = opening_displacement
         completed_signs = []
         for _ in range(2):

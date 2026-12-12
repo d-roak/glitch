@@ -1,5 +1,3 @@
-//! Fixed synthetic fee and liquidity checks for the lab launcher.
-
 use glitch_polymarket::{
     Book, Decimal, Error, Level, Market, MarketSpec, QuoteTime, Side, complete_set, estimate_buy,
 };

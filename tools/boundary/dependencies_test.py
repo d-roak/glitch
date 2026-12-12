@@ -1,5 +1,3 @@
-"""Keep execution and outbound dependencies out of offline Rust crates."""
-
 import json
 import subprocess
 import tomllib
@@ -48,7 +46,6 @@ def violations(metadata: Metadata) -> list[str]:
     graph = {node["id"]: node["dependencies"] for node in metadata["resolve"]["nodes"]}
     failures: list[str] = []
     for member in metadata["workspace_members"]:
-        # The operator CLI also owns the execution entry points. The viewer lives in glitch-lab.
         member_name = names[member]
         if member_name in {"glitch-cli", "glitch-journal"}:
             continue
@@ -84,7 +81,6 @@ def violations(metadata: Metadata) -> list[str]:
 
 
 def test_workspace_execution_dependency_boundary() -> None:
-    # All features include optional dependencies. Omitting a platform filter checks every target.
     result = subprocess.run(
         ["cargo", "metadata", "--locked", "--offline", "--all-features", "--format-version", "1"],
         cwd=ROOT,
@@ -192,7 +188,6 @@ def test_mev_dependency_boundary(member: str, edges: dict[str, list[str]], expec
 def test_lab_invariants_approved_python_runtime_dependencies() -> None:
     with (ROOT / "python" / "pyproject.toml").open("rb") as manifest:
         project = tomllib.load(manifest)["project"]
-    # Review changes to this list alongside the dependency decision.
     assert sorted(project.get("dependencies", [])) == []
     assert {name: sorted(requirements) for name, requirements in project["optional-dependencies"].items()} == {
         "research": ["pyarrow==24.0.0"],

@@ -1,5 +1,3 @@
-//! Seed inputs consumed by the ordinary Lab report parsers.
-
 use std::{fs::OpenOptions, io, io::Write, path::Path};
 
 pub(crate) const COMPARISON: &str = "comparison.json";

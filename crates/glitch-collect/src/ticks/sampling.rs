@@ -1,5 +1,3 @@
-//! Receipt-time sampling for offline queue-imbalance studies.
-
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -10,7 +8,6 @@ use super::{
     imbalance::{self, BookSample, HorizonPair, QuoteTiming},
 };
 
-/// Base receipt delay from the frozen queue-imbalance probe and #79.
 pub const PROBE_DELAY_MS: u64 = 1000;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -194,8 +191,6 @@ impl Sampler<'_> {
     }
 }
 
-/// Read the verified capture in archive order. Sampling results are returned
-/// only after the verifier has checked every chunk and the summary totals.
 pub fn sample_archive(capture: &Path, plan: &SamplingPlan) -> Result<SampledArchive, ArchiveError> {
     plan.validate()?;
     let mut sampler = Sampler {
@@ -205,8 +200,6 @@ pub fn sample_archive(capture: &Path, plan: &SamplingPlan) -> Result<SampledArch
         receipt_ms: 0,
         connection: None,
     };
-    // A zero cutoff: sampling only needs the coin declared. Endpoints past the
-    // capture end stay visible as missing pairs.
     let coins = [plan.coin.as_str()];
     let archive = scan_archive(capture, Some((&coins, 0)), &mut |event| {
         sampler.observe(event)

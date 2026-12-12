@@ -10,7 +10,6 @@ pub(crate) struct FetchedWindow {
     pub end: i64,
     pub retrieved_at_ms: i64,
     pub source_rtt_ms: i64,
-    // None is legacy dense evidence. Zero means no candle was observed.
     pub last_candle_end_ms: Option<i64>,
 }
 
@@ -77,7 +76,6 @@ pub(crate) fn calculate(
         "lagging"
     };
     let latest = valid.iter().max_by_key(|sample| sample.retrieved_at_ms);
-    // Keep at most N distinct close times, with the earliest measured retrieval per close.
     let mut observations = std::collections::BTreeMap::new();
     for window in valid.iter() {
         let close = match window.last_candle_end_ms {
@@ -158,7 +156,6 @@ pub(crate) fn history(now: i64, windows: &[FetchedWindow]) -> Vec<HistoryPoint> 
     for window in windows {
         let window_close = window.end * MINUTE_MS;
         let at = window.retrieved_at_ms;
-        // Same evidence rule as `calculate`: zero means no candle was observed.
         let close = window.last_candle_end_ms.unwrap_or(window_close);
         if at < window_close || at > now || close <= 0 || close > at {
             continue;
@@ -169,7 +166,6 @@ pub(crate) fn history(now: i64, windows: &[FetchedWindow]) -> Vec<HistoryPoint> 
             advances.push((at, std::cmp::Reverse(close)));
         }
     }
-    // Process the newest close first when several windows share a timestamp.
     advances.sort_unstable();
     let mut points = Vec::new();
     for (at, std::cmp::Reverse(close)) in advances {

@@ -77,7 +77,6 @@ pub(super) fn read<T: DeserializeOwned>(directory: &File, name: &OsStr) -> Resul
     Ok(Some(serde_json::from_slice(&bytes)?))
 }
 
-/// Returns false when an immutable target already exists.
 pub(super) fn write<T: serde::Serialize>(
     directory: &File,
     name: &OsStr,

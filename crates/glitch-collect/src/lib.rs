@@ -1,5 +1,3 @@
-//! Bounded, read-only public market data collection.
-
 #![forbid(unsafe_code)]
 
 pub mod account;

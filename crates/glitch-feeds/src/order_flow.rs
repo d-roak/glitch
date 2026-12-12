@@ -1,5 +1,3 @@
-//! Bind verified archive replay to a frozen study schedule.
-
 use std::path::Path;
 
 use glitch_collect::ticks::{
@@ -26,8 +24,6 @@ fn queue_probe_from_bbo(features: &Features<1>) -> QueueProbe {
     let snapshot = &features.cutoff_snapshot;
     let [bid] = &snapshot.book.bids;
     let [ask] = &snapshot.book.asks;
-    // For positive sizes, (bid - ask) / (bid + ask) >= 0.6 iff bid >= 4 ask.
-    // The symmetric down condition also includes its threshold.
     let call = if bid.size >= &ask.size * 4u64 {
         Some(true)
     } else if ask.size >= &bid.size * 4u64 {
@@ -45,13 +41,11 @@ fn queue_probe_from_bbo(features: &Features<1>) -> QueueProbe {
 pub struct OrderFlowReplayRow {
     pub decision_ms: u64,
     pub bbo: Option<Features<1>>,
-    /// Absent when BBO replay cannot cover this decision.
     pub queue_probe: Option<QueueProbe>,
     pub fast_book: Option<Features<5>>,
 }
 
 impl OrderFlowReplayRow {
-    /// Attach an optional caller-verified label and executable baseline to the replay row.
     pub fn forecast_input(&self, target: Option<OrderFlowTarget>) -> OrderFlowForecastInput<'_> {
         OrderFlowForecastInput {
             flow: self.feature_input(),
@@ -60,7 +54,6 @@ impl OrderFlowReplayRow {
         }
     }
 
-    /// Borrow the exact inputs used by the Lab fold feature preparer.
     pub fn feature_input(&self) -> OrderFlowInput<'_> {
         OrderFlowInput {
             decision_ms: self.decision_ms,
@@ -75,14 +68,10 @@ impl OrderFlowReplayRow {
 pub struct OrderFlowArchiveReplay {
     pub study_sha256: String,
     pub archive: VerifiedArchive,
-    /// False when the declaration contains no integrated OFI cell.
     pub fast_book_requested: bool,
     pub rows: Vec<OrderFlowReplayRow>,
 }
 
-/// Replay the declared decisions for one pinned archive. The path only locates
-/// the bytes. Both scans must verify the declared summary digest before any
-/// features are returned. This API makes no claim about prospective provenance.
 pub fn replay_order_flow_archive(
     declaration: &StudyDeclaration,
     summary_sha256: &str,
@@ -128,7 +117,6 @@ pub fn replay_order_flow_archive(
     if fast_book_requested {
         let fast_book = replay_order_flow_batch::<5>(capture, &requests)?;
         check_digest(summary_sha256, &fast_book.archive)?;
-        // The batch API returns one row per request in the same order.
         for (row, fast) in rows.iter_mut().zip(fast_book.rows) {
             row.fast_book = fast.features;
         }

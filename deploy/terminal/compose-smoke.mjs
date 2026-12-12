@@ -105,7 +105,6 @@ await closed
 execFileSync('docker', ['exec', target, 'test', '-f', '/tmp/terminal-smoke'])
 for (const mode of ['disconnect', 'idle', 'max', 'shutdown']) await teardown(mode)
 
-// Force an upstream failure and verify the sensitive request field is redacted in logs.
 assert.equal((await request('/api/containers', {
   authorization, 'x-terminal-key': 'smoke-redaction-canary',
 }))[0], 502)

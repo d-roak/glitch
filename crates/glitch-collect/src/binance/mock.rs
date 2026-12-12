@@ -1,10 +1,6 @@
-//! Offline Binance wire responses. Validation and persistence use the standard collector.
-
 use super::*;
 
 impl Unit {
-    /// Collect synthetic records through the archive/checksum and REST parsers.
-    /// The caller owns the isolated output directory.
     pub fn collect_mock(
         &self,
         directory: &Path,
@@ -103,7 +99,6 @@ impl Unit {
         Ok(csv)
     }
 
-    /// Parse simulated wire data through the production parser.
     pub fn mock_sample(&self) -> Result<Value, Failure> {
         if self.feed.usd_m == Some(UsdM::FundingRate) {
             let csv = self.mock_funding_csv().map_err(Error::from)?;

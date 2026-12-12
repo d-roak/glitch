@@ -1,5 +1,3 @@
-//! Versioned offline metrics over a checked engine ledger.
-
 use std::collections::{BTreeMap, BTreeSet};
 
 use glitch_engine::contract::{CANDLE_PERP_V1, EngineResult, Event, FillSource};
@@ -58,7 +56,6 @@ pub struct MetricRecord {
 pub struct PeriodReturn {
     pub start_ms: u64,
     pub end_ms: u64,
-    /// Undefined when the starting equity is zero.
     pub value: Option<String>,
 }
 
@@ -71,7 +68,6 @@ pub struct MetricReport {
 }
 
 pub struct MetricContext<'a> {
-    /// Explicit denomination of the ledger's equity, PnL and costs.
     pub equity_unit: &'a str,
 }
 
@@ -142,7 +138,6 @@ impl MetricRegistry {
         self.providers.keys().cloned().collect()
     }
 
-    /// Validate the complete frozen selection before calling any provider.
     pub fn validate(&self, specs: &[ProviderSpec]) -> Result<(), MetricError> {
         let mut selected = BTreeSet::new();
         for spec in specs {

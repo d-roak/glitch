@@ -15,7 +15,6 @@ cp "$harness"/{Cargo.toml,Cargo.lock,replay.rs} "$snapshot"
 cp "$root/rust-toolchain.toml" "$snapshot"
 cd "$snapshot"
 
-# The historical reqwest client honors proxy environment variables.
 unset HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$root/target/retired-waitlist}"
 cargo test --locked --offline "properties::${2-}"

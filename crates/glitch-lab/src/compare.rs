@@ -1,5 +1,3 @@
-//! Descriptive comparisons of archived results with an explicit sample count.
-
 pub mod leaderboard;
 
 use std::{cmp::Ordering, collections::BTreeSet};
@@ -53,8 +51,6 @@ pub struct Comparison {
 }
 
 impl Comparison {
-    /// Read archived results for one study and metric. Higher scores rank first.
-    /// Ties and unscored rows are ordered by ID. All supplied rows are retained.
     pub fn from_json(bytes: &[u8]) -> Result<Self, ComparisonError> {
         let input: Input = serde_json::from_slice(bytes)?;
         if input.rows.is_empty() {

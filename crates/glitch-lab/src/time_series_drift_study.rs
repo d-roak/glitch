@@ -1,5 +1,4 @@
-//! Ledger-backed time-series drift diagnostic for one synthetic binary series.
-#![allow(clippy::disallowed_types, clippy::float_arithmetic)] // Dimensionless forecast statistics.
+#![allow(clippy::disallowed_types, clippy::float_arithmetic)]
 
 use std::{collections::BTreeMap, ops::Range, path::Path};
 
@@ -74,7 +73,6 @@ pub struct FoldReport {
     pub daily_null: Option<PermutationReport>,
 }
 
-/// Declare both signs of both horizons before fitting on the verified fixture.
 pub fn run(
     registry_path: &Path,
     declared_at_ms: i64,
@@ -94,7 +92,6 @@ pub fn run(
     )
 }
 
-/// Declare the signed grid with a within-fold, whole-UTC-day label null.
 pub fn run_daily_null(
     registry_path: &Path,
     declared_at_ms: i64,
@@ -187,7 +184,7 @@ fn evaluate(input: CellInput<'_>) -> Result<Report, String> {
     })
 }
 
-#[allow(clippy::indexing_slicing, clippy::cast_precision_loss)] // Validated splitter indices and bounded row counts.
+#[allow(clippy::indexing_slicing, clippy::cast_precision_loss)]
 fn evaluate_fold(
     rows: &[Row],
     fold: &validation::Split,

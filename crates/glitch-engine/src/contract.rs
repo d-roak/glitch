@@ -1,4 +1,3 @@
-//! Shared offline engine contract. See `docs/engine-contract.md`.
 use std::collections::BTreeMap;
 
 use glitch_canon::{Jcs, Strict};
@@ -9,10 +8,8 @@ pub const CANDLE_PERP_V1: &str = "candle_perp_v1";
 pub const BINARY_BOOK_V1: &str = "binary_book_v1";
 pub const TICK_REPLAY_V1: &str = "tick_replay_v1";
 
-// Integer JSON values must survive the workspace JCS codec losslessly.
 const MAX_JSON_INTEGER: u64 = (1 << 53) - 1;
 
-/// Funding is signed: a debit is positive and a receipt is negative.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FundingPolicy {
@@ -233,7 +230,6 @@ pub struct Reconciliation {
     pub ledger_change: Dec,
 }
 
-/// A successful offline report. Constructed only after validation.
 #[derive(Clone, Debug, Serialize)]
 pub struct EngineResult {
     spec: EngineSpec,
@@ -259,7 +255,6 @@ impl EngineResult {
         Ok(Jcs::encode(&Strict::value(&wire)?)?.into_bytes())
     }
 
-    /// Check schema and ledger arithmetic. Checking source depth requires the original feed.
     pub fn from_json(json: &[u8]) -> Result<Self, EngineError> {
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
@@ -284,8 +279,6 @@ impl EngineResult {
     }
 }
 
-/// One executable price level in a feed observation. IDs must identify a unique
-/// allotment of liquidity, including when several fills consume the same level.
 #[derive(Clone, Debug)]
 pub struct Depth {
     pub regime_tag: Option<String>,
@@ -299,17 +292,12 @@ pub struct Depth {
     pub quantity: Dec,
 }
 
-/// Venue adapters expose their point-in-time decision views on the concrete feed
-/// type. Implementations must record inspected windows in their research ledger.
 pub trait PitFeed {
     fn depth(&self, id: &str) -> Option<Depth>;
 
-    /// Find a covered candle boundary for an instrument and decision at bar end.
     fn next_open_ms(&self, instrument: &str, decision_ms: u64) -> Option<u64>;
 }
 
-/// Engine adapters evaluate offline using only the supplied feed and bound
-/// pipeline. Consumers enter through the free function [run].
 pub trait Engine {
     type Feed: PitFeed;
     type Pipeline;
@@ -358,8 +346,6 @@ pub fn run<E: Engine>(
     })
 }
 
-/// Run any adapter twice with freshly initialized equivalent inputs and compare
-/// canonical bytes. The engine is reused to detect state leaking across runs.
 pub fn check_conformance<E: Engine>(
     engine: &E,
     spec: &EngineSpec,

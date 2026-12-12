@@ -1,5 +1,4 @@
-//! Ledger-backed UTC-hour drift scores for a single synthetic return series.
-#![allow(clippy::disallowed_types, clippy::float_arithmetic)] // Dimensionless forecast statistics.
+#![allow(clippy::disallowed_types, clippy::float_arithmetic)]
 
 use std::{collections::BTreeMap, ops::Range, path::Path};
 
@@ -44,9 +43,6 @@ pub struct FoldReport {
     pub result: Scores,
 }
 
-/// Declare both UTC-hour orientations before scoring a verified local fixture.
-/// Rows represent completed synthetic UTC hours, and up means a strictly
-/// positive log return for that hour.
 pub fn run(
     registry_path: &Path,
     declared_at_ms: i64,
@@ -144,7 +140,7 @@ fn fixture_intervals(rows: &[HourReturn], coverage: &Range<u64>) -> Result<Vec<I
         .collect()
 }
 
-#[allow(clippy::indexing_slicing, clippy::cast_precision_loss)] // Validated splitter ranges and bounded row counts.
+#[allow(clippy::indexing_slicing, clippy::cast_precision_loss)]
 fn evaluate_fold(
     rows: &[HourReturn],
     fold: &validation::Split,

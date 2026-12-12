@@ -26,7 +26,6 @@ impl ReplaySource {
         let file = Replay::open_capture(root, name)?;
         let current = Arc::new(RwLock::new(Arc::new(Replay::read_capture(&file, now)?)));
         if reload {
-            // Keep the accepted file open so its inode cannot be reused.
             let mut accepted = file;
             let root = root.to_path_buf();
             let name = name.to_os_string();

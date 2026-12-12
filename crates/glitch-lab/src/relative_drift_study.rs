@@ -1,5 +1,4 @@
-//! Ledger-backed relative-return diagnostics for a synthetic binary series.
-#![allow(clippy::disallowed_types, clippy::float_arithmetic)] // Dimensionless forecast statistics.
+#![allow(clippy::disallowed_types, clippy::float_arithmetic)]
 
 use std::{collections::BTreeMap, ops::Range, path::Path};
 
@@ -98,9 +97,6 @@ pub struct FoldReport {
     pub daily_null: PermutationReport,
 }
 
-/// Register both signs at each frozen horizon for the declared fixture target.
-/// The fixture supplies synthetic labels for that asset and completed panels
-/// from one synthetic source. The fixed unit-slope mapping requires no fit.
 pub fn run(
     registry_path: &Path,
     declared_at_ms: i64,
@@ -181,7 +177,7 @@ fn evaluate(input: CellInput<'_>) -> Result<Report, String> {
     })
 }
 
-#[allow(clippy::indexing_slicing, clippy::cast_precision_loss)] // Validated splitter ranges and bounded row counts.
+#[allow(clippy::indexing_slicing, clippy::cast_precision_loss)]
 fn evaluate_fold(
     rows: &[Row],
     fold: &validation::Split,

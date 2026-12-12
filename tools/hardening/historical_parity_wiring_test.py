@@ -1,5 +1,3 @@
-"""Historical checks for the parity workspace and its retired Python runner."""
-
 import os
 import subprocess
 import sys

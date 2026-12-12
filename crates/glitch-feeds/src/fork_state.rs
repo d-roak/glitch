@@ -1,8 +1,3 @@
-//! Fork selection for normalized paper and unsigned shadow consumers.
-//!
-//! The stream adapter supplies permanent proposal IDs and block-end hashes.
-//! The caller owns transport, snapshot freshness and canonical recovery reads.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -52,7 +47,6 @@ pub struct ForkState<S> {
 }
 
 impl<S> ForkState<S> {
-    /// Initialize from a trusted finalized snapshot and validated profile limits.
     pub fn new(id: Word, block: BlockId, state: S, max_depth: usize, capacity: usize) -> Self {
         Self {
             staged: BTreeMap::new(),
@@ -70,7 +64,6 @@ impl<S> ForkState<S> {
         self.finalized.1
     }
 
-    /// Return the exact basis to record alongside an intent derived from this state.
     pub fn state(&self) -> Option<(Word, &S)> {
         self.active
             .last()
@@ -83,8 +76,6 @@ impl<S> ForkState<S> {
         self.gate.store(false, Ordering::Release);
     }
 
-    /// Check before using an unsigned intent. Keep the check and handoff within
-    /// the same owner of the stream state so a fork update cannot interleave.
     pub fn check_basis(&self, basis: Word) -> Result<(), ForkError> {
         if !self.gate.load(Ordering::Acquire) {
             return Err(ForkError::GateClosed);
@@ -127,8 +118,6 @@ impl<S> ForkState<S> {
         Ok(())
     }
 
-    /// Apply a completed proposal only when it extends the active tip and the
-    /// gate is open. Siblings retain metadata for recovery by block hash.
     pub fn complete(
         &mut self,
         id: Word,
@@ -152,8 +141,6 @@ impl<S> ForkState<S> {
         Ok(())
     }
 
-    /// Rebuild the entire state at the selected block before publishing it.
-    /// Returning None leaves the gate closed. The adapter supplies the pin reader.
     pub fn select(
         &mut self,
         id: Word,
@@ -181,7 +168,6 @@ impl<S> ForkState<S> {
         Ok(())
     }
 
-    /// An inactive winner closes the gate and must be recovered before retrying.
     pub fn finalize(&mut self, id: Word) -> Result<(), ForkError> {
         self.check_halt()?;
         if !self.gate.load(Ordering::Acquire) {

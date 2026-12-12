@@ -1,5 +1,3 @@
-//! Offline replay of Raydium CPMM mainnet pool and LP mint state.
-
 use super::{Account, Error, TOKEN, pubkey_bytes, read_mint, response};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -12,11 +10,8 @@ pub struct CpmmLpSupply {
     pub slot: u64,
     pub received_unix_ms: u64,
     pub decimals: u8,
-    /// PoolState's denominator for pro-rata withdrawals, in raw LP units.
     pub pool_supply: u64,
-    /// Outstanding SPL mint supply in raw LP units, including any escrow.
     pub minted_supply: u64,
-    /// Supply difference, including any units never issued at initialization.
     pub unissued_or_burned: u64,
 }
 
@@ -30,10 +25,6 @@ struct Archive {
     response: String,
 }
 
-/// Validate a trusted archive of one finalized base64 getMultipleAccounts
-/// read, with the selected pool first and the expected LP mint second.
-/// The research caller checks receipt time and slot against its decision
-/// time and freshness bounds. This feature does not establish lock coverage.
 pub fn cpmm_lp_supply(
     pool: &str,
     token: &str,
@@ -66,7 +57,6 @@ pub fn cpmm_lp_supply(
     }
     let (slot, [pool, mint]): (_, [Account; 2]) = response(archive.response.as_bytes(), 1)?;
 
-    // Raydium PoolState layout, including the eight-byte Anchor discriminator.
     let bytes: [u8; 637] = pool
         .bytes()
         .and_then(|bytes| bytes.try_into().ok())

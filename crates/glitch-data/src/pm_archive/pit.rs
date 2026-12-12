@@ -1,5 +1,3 @@
-//! Receipt-ordered events from verified local archive bytes.
-
 use super::{Archive, BookRecord, BookResolution, Error, PoolingDeclaration, Sequence};
 
 #[derive(Debug)]
@@ -18,7 +16,6 @@ impl<'a> PitFeed<'a> {
         &self.events
     }
 
-    /// Includes v1 fills and outcomes, which have source timestamps only.
     pub fn unavailable_receipts(&self) -> usize {
         self.unavailable_receipts
     }

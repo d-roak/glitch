@@ -15,7 +15,6 @@ case "${1:-}" in
     *) echo 'usage: normalized VENUE INSTRUMENT | hyperliquid-wire INSTRUMENT | coinbase-wire INSTRUMENT' >&2; exit 64 ;;
 esac
 
-# Check filesystem capacity, including space for SQLite journals and indexes.
 capacity=$(stat -f -c '%S %b' "$archive")
 read -r block_size blocks <<EOF_STAT
 $capacity

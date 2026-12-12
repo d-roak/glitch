@@ -139,7 +139,6 @@ fn serially_dependent_null_calibrates_and_planted_signal_rejects() {
     };
     let mut rejections = 0;
     for _ in 0..400 {
-        // Independent, exchangeable blocks with a shared shock across four consecutive bars.
         let labels: Vec<_> = (0..BLOCKS)
             .flat_map(|_| {
                 let shock = next() * 10;
@@ -168,7 +167,6 @@ fn serially_dependent_null_calibrates_and_planted_signal_rejects() {
             blocked_permutation(&plan, labels.len(), |order| score(order, &labels)).unwrap();
         assert!(planted.reject_null);
     }
-    // A prespecified binomial sampling band around 20 expected rejections.
     eprintln!("synthetic null: {rejections}/400 rejections at nominal 5%");
     assert!((10..=30).contains(&rejections), "{rejections}/400");
 }

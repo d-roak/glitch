@@ -1,5 +1,3 @@
-//! ABI fixtures and decoding for the two offline WETH/USDC pools.
-
 use std::ops::RangeInclusive;
 
 use num_bigint::BigUint;
@@ -196,8 +194,6 @@ fn decode_concentrated(
         for bit in 0..256 {
             let index = (word * 256 + i32::try_from(bit)?) * spacing;
             let initialized = bitmap.bit(bit);
-            // The on-chain loop rounds at bitmap edges even if they have no
-            // initialized tick. Retain the directional edge within each word.
             let below = index <= tick;
             if !initialized && bit != if below { 0 } else { 255 } {
                 continue;
@@ -257,8 +253,6 @@ fn tick_liquidity(
     Ok(net)
 }
 
-// Q128.128 factors for inverse square roots of successive powers of 1.0001,
-// matching the v3 TickMath fixed-point constants and final rounding.
 fn sqrt_at_tick(tick: i32) -> BigUint {
     const FACTORS: [u128; 20] = [
         0xfffcb933bd6fad37aa2d162d1a594001,

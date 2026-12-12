@@ -117,7 +117,6 @@ fn freezes_inputs_and_accounts_for_every_variant_before_scoring() {
         let report: Report = serde_json::from_value(metrics.clone()).unwrap();
         assert_eq!(report.released_at_or_after_cutoff, 1);
         assert_eq!(report.scoring.row_count, 2);
-        // The second prediction precedes the first release at the same timestamp.
         assert_eq!(report.scoring.model.brier.to_bits(), 0.3125_f64.to_bits());
         let mut malformed_report = metrics.clone();
         malformed_report["extra"] = true.into();
@@ -226,7 +225,6 @@ fn freezes_archive_source_and_all_variants_before_initialization() {
         assert_eq!(report.scoring.label_source, LabelSource::HyperliquidProxy);
         assert_eq!(report.unresolved, 1);
         assert_eq!(report.scoring.row_count, 2);
-        // Settlement precedes the second decision, but availability follows it.
         assert_eq!(report.scoring.model.brier.to_bits(), 0.3125_f64.to_bits());
         assert_eq!(events[1]["cell_id"], "invalid");
         assert_eq!(

@@ -1,5 +1,3 @@
-"""A rebased crate manifest must still contain unique dependency keys."""
-
 import tomllib
 from pathlib import Path
 

@@ -1,4 +1,3 @@
-//! Binary64 is confined to the report-only statistical boundary here.
 #![allow(clippy::disallowed_types, clippy::float_arithmetic)]
 
 use std::collections::BTreeMap;

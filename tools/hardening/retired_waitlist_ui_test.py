@@ -1,5 +1,3 @@
-"""Generated offline replays of the archived WaitlistFlow component."""
-
 import json
 import os
 import subprocess
