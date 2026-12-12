@@ -93,7 +93,7 @@ def test_lab_console_dependency_boundary() -> None:
         glitch-py glitch-lab glitch-num glitch-canon glitch-store
         glitch-polymarket glitch-stats glitch-engine glitch-data glitch-web
         autocfg base64 bigdecimal bitflags block-buffer cc cfg-if const-oid cpufeatures crypto-common dec
-        decnumber-sys digest fallible-iterator fallible-streaming-iterator fastrand
+        decnumber-sys digest errno fallible-iterator fallible-streaming-iterator fastrand
         find-msvc-tools getrandom heck hex hybrid-array itoa libc libsqlite3-sys
         libm linux-raw-sys memchr num-bigint num-integer num-traits
         once_cell paste percent-encoding pkg-config ppv-lite86 proc-macro2
@@ -125,7 +125,7 @@ def test_lab_console_dependency_boundary() -> None:
         stdout=subprocess.PIPE,
     )
     packages = {line.split(maxsplit=1)[0] for line in tree.stdout.splitlines() if line}
-    assert not packages - allowed
+    assert packages <= allowed, sorted(packages - allowed)
 
 
 def test_lab_viewer_transport_only_accepts_inbound_connections() -> None:

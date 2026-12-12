@@ -72,7 +72,9 @@ def test_reject_gap_and_outside_path(archive: tuple[Path, dict[str, Any]]) -> No
     path.write_text(json.dumps(dataset))
     with pytest.raises(SandboxError, match="gap"):
         _load(path.parent, selection, 0, 4 * HOUR_MS)
-    (path.parent / "escape").symlink_to("/etc/os-release")
+    outside = path.parent.parent / "outside.json"
+    outside.write_bytes(path.read_bytes())
+    (path.parent / "escape").symlink_to(outside)
     with pytest.raises(SandboxError, match="inside the archive root"):
         _load(path.parent, selection | {"path": "escape"}, 0, 4 * HOUR_MS)
 

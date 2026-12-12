@@ -6,6 +6,7 @@ use glitch_engine::forward::inspect_study;
 use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use tempfile::TempDir;
 
 // Generated offline by quant.observe._declaration for mainnet at START.
@@ -301,6 +302,13 @@ fn rejects_symlink_and_fifo_without_following_or_waiting() {
     std::os::unix::fs::symlink(&saved, &path).unwrap();
     assert_rejected(study.path(), "regular local declaration or snapshot file");
     fs::remove_file(&path).unwrap();
-    rustix::fs::mkfifoat(rustix::fs::CWD, &path, rustix::fs::Mode::RUSR).unwrap();
+    assert!(
+        Command::new("mkfifo")
+            .args(["-m", "400"])
+            .arg(&path)
+            .status()
+            .unwrap()
+            .success()
+    );
     assert_rejected(study.path(), "regular local declaration or snapshot file");
 }
