@@ -81,6 +81,10 @@ impl Registry {
         Ok(Self { db, writable: true })
     }
 
+    pub fn path(&self) -> Result<&Path, Error> {
+        self.db.path().map(Path::new).ok_or(Error::InvalidPath)
+    }
+
     // The lock must not sit on the database inode: on macOS `flock` and
     // SQLite's `fcntl` locks share one lock table, so SQLite would report
     // "database is locked" to the lock holder's own writes.
@@ -91,7 +95,7 @@ impl Registry {
         if !self.writable {
             return Err(Error::ReadOnly.into());
         }
-        let path = Path::new(self.db.path().ok_or(Error::InvalidPath)?);
+        let path = self.path()?;
         let mut lock_path = path.as_os_str().to_os_string();
         lock_path.push(".writer-lock");
         let file = OpenOptions::new()

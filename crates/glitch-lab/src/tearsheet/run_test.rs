@@ -51,10 +51,9 @@ fn pending_export_preserves_the_denominator_and_escapes_text() {
     command(&args).unwrap();
     assert_eq!(fs::read_to_string(html).unwrap(), first);
     assert_eq!(fs::read_to_string(md).unwrap(), markdown);
-    assert_eq!(
-        glitch_canon::sha256_hex(first.as_bytes()),
-        "ddf37209783731af37ed73b7b4b1e279e531740355ff09bd2ba083dfac7516ba"
-    );
+    let digest = crate::code_manifest::BUILD_MANIFEST_SHA256;
+    assert!(first.contains(digest));
+    assert!(markdown.contains(digest));
 }
 
 #[test]

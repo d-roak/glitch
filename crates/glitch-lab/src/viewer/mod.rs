@@ -196,7 +196,7 @@ impl Viewer {
                 continue;
             };
             let outcomes = read_outcomes(&row, &declaration, &events)?;
-            let stale = current_code_hash != Some(declaration.evaluator_sha256.as_str());
+            let stale = declaration.is_stale(current_code_hash);
             let mut archives = declaration
                 .cells
                 .iter()
@@ -258,6 +258,7 @@ impl Viewer {
                     "created_at_ms": row.created_at_ms.to_string(),
                     "declaration_sha256": row.payload_sha256,
                     "evaluator_sha256": declaration.evaluator_sha256,
+                    "code_manifest_sha256": declaration.code_manifest_sha256,
                     "cells": cells,
                 }))?,
             );

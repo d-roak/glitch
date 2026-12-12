@@ -89,14 +89,14 @@ def test_lab_console_dependency_boundary() -> None:
         """
         glitch-py glitch-lab glitch-num glitch-canon glitch-store
         glitch-polymarket glitch-stats glitch-engine glitch-data glitch-web
-        autocfg base64 bigdecimal bitflags block-buffer cc cfg-if const-oid cpufeatures crypto-common dec
-        decnumber-sys digest errno fallible-iterator fallible-streaming-iterator fastrand
-        find-msvc-tools getrandom heck hex hybrid-array itoa libc libsqlite3-sys
-        libm linux-raw-sys memchr num-bigint num-integer num-traits
+        adler2 autocfg base64 bigdecimal bitflags block-buffer cc cfg-if const-oid cpufeatures crypto-common
+        crc32fast dec decnumber-sys digest errno fallible-iterator fallible-streaming-iterator fastrand
+        find-msvc-tools flate2 getrandom heck hex hybrid-array itoa libc libsqlite3-sys
+        libm linux-raw-sys memchr miniz_oxide num-bigint num-integer num-traits
         once_cell paste percent-encoding pkg-config ppv-lite86 proc-macro2
         pyo3 pyo3-build-config pyo3-ffi pyo3-macros pyo3-macros-backend quote
         rand_chacha rand_core rusqlite rustix ryu ryu-js serde serde_core serde_derive serde_json
-        serde_json_canonicalizer serde_spanned sha2 shlex smallvec static_assertions
+        serde_json_canonicalizer serde_spanned sha2 shlex simd-adler32 smallvec static_assertions
         syn target-lexicon tempfile thiserror thiserror-impl toml toml_datetime
         toml_parser typenum unicode-ident vcpkg winnow zerocopy zmij
         """.split()
