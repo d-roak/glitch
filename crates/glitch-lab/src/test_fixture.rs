@@ -142,9 +142,7 @@ fn populate(dir: &Path, db: &Path, registry: &mut Registry) -> Result<(), Viewer
             "unseen_data": {"status": "UNTESTABLE", "reason": "Synthetic holdout only"}
         }}),
     )?;
-    let artifact_dir = dir.join("artifacts");
-    fs::create_dir(&artifact_dir)?;
-    let artifacts = ArtifactStore::new(artifact_dir);
+    let artifacts = ArtifactStore::new(dir.join("artifacts"));
     let mut ledger = TrialLedger::open(db, &artifacts, &study)?;
     for (cell, outcome) in study
         .cells()
