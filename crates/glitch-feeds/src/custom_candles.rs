@@ -3,7 +3,20 @@ use serde::Serialize;
 
 use crate::Result;
 
+mod definition;
 mod rest;
+
+pub(crate) use definition::RestDefinition;
+
+pub(crate) trait Connector {
+    fn schema() -> serde_json::Value;
+
+    fn sample(
+        &self,
+        fetch: impl FnOnce(&url::Url, Option<&str>) -> Result<Vec<u8>>,
+    ) -> Result<serde_json::Value>;
+}
+
 pub(crate) const REST_MAX_PAGES: u16 = rest::MAX_PAGES as u16;
 pub(crate) use rest::RestSettings;
 
