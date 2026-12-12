@@ -133,15 +133,9 @@ fn main() -> Result<(), Box<dyn Error>> {
         .ok_or("missing glitch-py workspace package")?;
     let mut pending = vec![binding.manifest_path.clone(), crate_dir.join("Cargo.toml")];
     let mut visited = BTreeSet::new();
-    let mut files: BTreeSet<_> = [
-        "Cargo.toml",
-        "Cargo.lock",
-        "rust-toolchain.toml",
-        "python/pyproject.toml",
-        "python/src/glitch/__init__.py",
-    ]
-    .map(|path| root.join(path))
-    .into();
+    let mut files: BTreeSet<_> = ["Cargo.toml", "Cargo.lock"]
+        .map(|path| root.join(path))
+        .into();
     while let Some(manifest) = pending.pop() {
         if !visited.insert(manifest.clone()) {
             continue;
@@ -174,29 +168,40 @@ fn main() -> Result<(), Box<dyn Error>> {
         );
     }
 
-    let techniques = root.join("python/src/glitch/techniques");
-    collect(
-        &techniques,
-        |path| {
-            path.extension().is_some_and(|ext| ext == "py")
-                && path
-                    .file_stem()
-                    .and_then(|stem| stem.to_str())
-                    .is_some_and(|stem| !stem.ends_with("_test") && !stem.starts_with("test_"))
-        },
-        &mut files,
-    )?;
+    let checkout_python = root.join("python");
+    let python = if checkout_python.is_dir() {
+        checkout_python.as_path()
+    } else {
+        root
+    };
+    let package = python.join("src/glitch");
+    let mut python_files = BTreeSet::from([package.join("__init__.py")]);
+    for library in ["techniques", "lab"] {
+        collect(
+            &package.join(library),
+            |path| {
+                path.extension().is_some_and(|ext| ext == "py")
+                    && path
+                        .file_stem()
+                        .and_then(|stem| stem.to_str())
+                        .is_some_and(|stem| !stem.ends_with("_test") && !stem.starts_with("test_"))
+            },
+            &mut python_files,
+        )?;
+    }
 
+    let rust_files = files.iter().map(|path| (Path::new(""), root, path));
+    let python_files = python_files
+        .iter()
+        .map(|path| (Path::new("python"), python, path));
     let mut hashes = BTreeMap::new();
     let mut includes = String::from("&[\n");
-    for (index, path) in files.into_iter().enumerate() {
-        watch(&path);
-        let name = path
-            .strip_prefix(root)?
-            .to_str()
-            .ok_or("expected a UTF-8 source path")?;
+    for (index, (prefix, source_root, path)) in rust_files.chain(python_files).enumerate() {
+        watch(path);
+        let canonical = prefix.join(path.strip_prefix(source_root)?);
+        let name = canonical.to_str().ok_or("expected a UTF-8 source path")?;
         let name = name.replace(std::path::MAIN_SEPARATOR, "/");
-        let bytes = read_source(root, &path)?;
+        let bytes = read_source(root, path)?;
         hashes.insert(name, sha256_hex(&bytes));
         let snapshot = format!("source-{index}");
         fs::write(out.join(&snapshot), bytes)?;

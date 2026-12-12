@@ -15,6 +15,7 @@ requires = ["maturin==1.16.0"]
 build-backend = "maturin"
 
 [tool.maturin]
+manifest-path = "../crates/glitch-py/Cargo.toml"
 module-name = "glitch._native"
 python-source = "src"
 features = ["pyo3/extension-module", "pyo3/abi3-py312"]
