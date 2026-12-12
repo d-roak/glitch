@@ -171,3 +171,81 @@ fn literal_entry_exit_fees_and_signed_funding() -> Result<(), Error> {
     }
     Ok(())
 }
+
+#[test]
+fn candle_adapter_records_funding_before_terminal_exit() -> Result<(), Box<dyn std::error::Error>> {
+    use glitch_engine::contract::{
+        CANDLE_PERP_V1, CostModel, EngineSpec, Event, FundingPolicy, PitFeed, TerminalPolicy,
+        check_conformance,
+    };
+    use glitch_engine::hourly_paper::{CandleEngine, CandleFeed, CandlePipeline};
+
+    let config = config(true)?;
+    let bars = bars()?;
+    let rate = Dec::parse("-.01")?;
+    let inputs = || {
+        (
+            CandleFeed::new(
+                "BTC".into(),
+                bars.clone(),
+                vec![Funding {
+                    time_ms: 4 * HOUR,
+                    rate,
+                }],
+            ),
+            CandlePipeline {
+                signals: vec![1; 5],
+                initial_cash: config.initial_cash,
+                exposure: config.exposure,
+                min_notional: config.min_notional,
+                size_decimals: config.size_decimals,
+            },
+        )
+    };
+    let mut spec = EngineSpec {
+        engine: CANDLE_PERP_V1.into(),
+        costs: CostModel {
+            fee_bps_taker: Some(config.fee_bps),
+            slippage_bps: config.slippage_bps,
+            funding_policy: FundingPolicy::CreditAndDebit,
+            taker_delay_ms: 0,
+            regime_tag: Some("paper".into()),
+        },
+        terminal_policy: TerminalPolicy::LastCoveredOpenAfterBoundaryFundingNoNewEntry,
+        reconciliation_tolerance: Dec::parse("0")?,
+        seed: None,
+    };
+    let (feed, _) = inputs();
+    assert_eq!(feed.next_open_ms("ETH", 4 * HOUR - 1), None);
+    assert_eq!(feed.next_open_ms("BTC", 4 * HOUR), None);
+    let report = check_conformance(&CandleEngine, &spec, inputs)?;
+    let [
+        Event::Fill(entry),
+        Event::Funding(funding),
+        Event::Fill(exit),
+    ] = report.ledger().events.as_slice()
+    else {
+        return Err("expected entry, funding, exit".into());
+    };
+    assert_eq!(entry.time.decision_ms, HOUR - 1);
+    assert_eq!(entry.time.effective_ms, HOUR);
+    assert_eq!(funding.time.effective_ms, 4 * HOUR);
+    assert_eq!(exit.time.effective_ms, 4 * HOUR);
+    assert!(funding.paid.compare(&Dec::parse("-.24")?).is_eq());
+    assert!(exit.pnl.compare(&Dec::parse("-.48")?).is_eq());
+
+    spec.costs.funding_policy = FundingPolicy::DiscardReceipts;
+    let report = check_conformance(&CandleEngine, &spec, inputs)?;
+    assert!(matches!(
+        report.ledger().events.as_slice(),
+        [Event::Fill(_), Event::Fill(_)]
+    ));
+    assert!(
+        report
+            .reconciliation()
+            .ledger_change
+            .compare(&Dec::parse("-.528")?)
+            .is_eq()
+    );
+    Ok(())
+}
