@@ -21,8 +21,9 @@ with an existing private HTTPS proxy, feeds in **mock** mode, and the
 **strategy-runner** service. The standalone feeds dashboard can display data.
 Completing a dashboard backtest requires the isolated runner.
 
-1. Open **Strategies**, enter a name under **New strategy**, choose **Hourly
-   momentum**, and click **Create strategy**.
+1. Open **Strategies**, enter a name under **New strategy**, choose the **Hourly
+   momentum** template, and click **Create and open editor**. Close the editor
+   window to return to the strategy.
 2. Open **Backtests** and check for the **MOCK** badge. Under **Hourly candle
    feed**, choose `hl-btc-1h`. If it is missing, let the initial mock archive
    sync publish coverage and reload the page.
