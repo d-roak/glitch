@@ -1,0 +1,61 @@
+services:
+  glitch-host:
+    profiles: [admin-gateway]
+    build:
+      context: .
+      dockerfile: deploy/container-inventory.Dockerfile
+    env_file:
+      - path: ${GLITCH_HOST_ENV_FILE:?set GLITCH_HOST_ENV_FILE to the restricted inventory environment file}
+        format: raw
+    environment:
+      GLITCH_HOST_BIND: 0.0.0.0:38740
+      GLITCH_HOST_DOCKER_PROXY: /run/glitch-docker/api.sock
+    depends_on:
+      docker-socket-proxy:
+        condition: service_healthy
+    networks:
+      admin-gateway:
+        aliases: [glitch-host]
+    volumes:
+      - admin-docker-socket:/run/glitch-docker:ro
+    user: "10001:10001"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    cpus: 0.5
+    mem_limit: 128m
+    pids_limit: 64
+    restart: unless-stopped
+
+  docker-socket-proxy:
+    profiles: [admin-gateway]
+    build:
+      context: .
+      dockerfile: deploy/container-socket-proxy.Dockerfile
+    network_mode: none
+    volumes:
+      - admin-docker-socket:/run/glitch-docker
+      - type: bind
+        source: /var/run/docker.sock
+        target: /run/docker.sock
+        read_only: true
+        bind:
+          create_host_path: false
+    user: "10002:10001"
+    group_add:
+      - ${GLITCH_DOCKER_SOCKET_GID:?set GLITCH_DOCKER_SOCKET_GID to the Docker socket group ID}
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    cpus: 0.5
+    mem_limit: 64m
+    pids_limit: 32
+    restart: unless-stopped
+
+networks:
+  admin-gateway:
+    external: true
+    name: ${GLITCH_ADMIN_GATEWAY_NETWORK:?set GLITCH_ADMIN_GATEWAY_NETWORK to the trusted admin gateway bridge}
+
+volumes:
+  admin-docker-socket:

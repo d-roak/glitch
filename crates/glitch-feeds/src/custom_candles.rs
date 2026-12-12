@@ -3,7 +3,7 @@ use serde::Serialize;
 
 use crate::Result;
 
-mod definition;
+pub(crate) mod definition;
 mod rest;
 
 pub(crate) use definition::RestDefinition;

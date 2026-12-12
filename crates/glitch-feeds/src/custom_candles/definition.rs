@@ -127,7 +127,7 @@ fn valid_pair(symbol: &str) -> bool {
     })
 }
 
-fn valid_endpoint(value: &str) -> bool {
+pub(crate) fn valid_endpoint(value: &str) -> bool {
     let Some(address) = value.strip_prefix("https://") else {
         return false;
     };

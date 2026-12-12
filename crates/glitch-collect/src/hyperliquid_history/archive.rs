@@ -8,11 +8,11 @@ use glitch_canon::sha256_hex;
 use serde_json::{Value, json};
 
 use crate::{
-    BudgetScope, CandleWindow, InfoRequest, PublicClient,
+    BudgetScope, InfoRequest, PublicClient,
     client::{RawResponse, epoch_ms},
 };
 
-use super::{FUNDING_SLOTS, Feed, HOUR, HistoryError, Window};
+use super::{Feed, HistoryError, Page, Window};
 
 #[derive(Debug, thiserror::Error)]
 pub enum CaptureError {
@@ -74,44 +74,44 @@ impl Capture<'_, '_> {
     }
 
     fn fetch(&mut self, feed: Feed<'_>, window: Window, output: &Path) -> Result<(), CaptureError> {
-        let mut start = window.start_ms;
-        while start < window.end_ms {
-            let end = match feed.interval {
-                Some(_) => window.end_ms,
-                None => (start + FUNDING_SLOTS * HOUR).min(window.end_ms),
-            };
-            let request = match feed.interval {
-                Some(interval) => InfoRequest::CandleSnapshot {
-                    req: CandleWindow {
-                        coin: feed.market,
-                        interval: interval.as_str(),
-                        start_time: start,
-                        end_time: end - 1,
-                    },
-                },
-                None => InfoRequest::FundingHistory {
-                    coin: feed.market,
-                    start_time: start,
-                    end_time: end - 1,
-                },
-            };
-            let path = output.join(format!("page-{start}"));
-            fs::create_dir(&path)?;
-            let request_bytes = request.body()?;
-            write(&path.join("request.json"), &request_bytes)?;
-            let started_ms = epoch_ms()?;
-            let response = self.client.post_history(&request, self.budget)?;
-            record(
-                feed,
-                Window::new(start, end)?,
-                &path,
-                &request_bytes,
-                started_ms,
-                &response,
-            )?;
-            start = end;
+        for page in feed.pages(window) {
+            let path = output.join(format!("page-{}", page.start_ms));
+            feed.archive_page(page, &path, |request| {
+                self.client.post_history(request, self.budget)
+            })?;
         }
         Ok(())
+    }
+}
+
+pub struct Archived {
+    pub page: Page,
+    pub retrieved_at_ms: u64,
+    pub round_trip_ms: u64,
+}
+
+impl<'a> Feed<'a> {
+    pub fn archive_page(
+        self,
+        window: Window,
+        path: &Path,
+        post: impl FnOnce(&InfoRequest<'a>) -> Result<RawResponse, crate::Error>,
+    ) -> Result<Archived, CaptureError> {
+        if window.end_ms - window.start_ms > self.page_rows() * self.step_ms() {
+            return Err(HistoryError::Window.into());
+        }
+        let request = self.request(window);
+        fs::create_dir(path)?;
+        let request_bytes = request.body()?;
+        write(&path.join("request.json"), &request_bytes)?;
+        let started_ms = epoch_ms()?;
+        let response = post(&request)?;
+        let page = record(self, window, path, &request_bytes, started_ms, &response)?;
+        Ok(Archived {
+            page,
+            retrieved_at_ms: response.received_ms,
+            round_trip_ms: response.round_trip_ms,
+        })
     }
 }
 
@@ -122,7 +122,7 @@ pub(super) fn record(
     request_bytes: &[u8],
     started_ms: u64,
     response: &RawResponse,
-) -> Result<(), CaptureError> {
+) -> Result<Page, CaptureError> {
     let response_path = path.join("response.json");
     let digest = sha256_hex(&response.bytes);
     write(&response_path, &response.bytes)?;
@@ -160,8 +160,7 @@ pub(super) fn record(
             "error": result.as_ref().err().map(ToString::to_string),
         }),
     )?;
-    result?;
-    Ok(())
+    Ok(result?)
 }
 
 pub(super) fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {

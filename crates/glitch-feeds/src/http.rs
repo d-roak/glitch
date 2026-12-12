@@ -383,10 +383,28 @@ impl Api {
                     if header.header("content-type") != Some("application/json") {
                         return error(415, "expected application/json");
                     }
-                    let Ok(edit) = serde_json::from_slice::<Edit>(body) else {
-                        return error(400, "invalid feed edit");
-                    };
-                    Some(edit.enabled)
+                    match serde_json::from_slice::<Edit>(body) {
+                        Ok(Edit::Enabled(edit)) => Some(edit.enabled),
+                        Ok(Edit::Endpoint(edit)) => {
+                            if !user_feeds::valid_subgraph_endpoint(&edit.endpoint) {
+                                return error(
+                                    400,
+                                    "expected a public HTTPS endpoint without credentials, port, query or fragment",
+                                );
+                            }
+                            return internal(self.queue.edit_endpoint(id, &edit.endpoint).map(
+                                |result| match result {
+                                    Mutation::Applied => (200, json!({"updated": true})),
+                                    Mutation::Conflict => error(
+                                        409,
+                                        "only a Uniswap v3 feed that has never synced can change its endpoint; create a new feed ID",
+                                    ),
+                                    Mutation::Missing => error(404, "unknown feed"),
+                                },
+                            ));
+                        }
+                        Err(_) => return error(400, "invalid feed edit"),
+                    }
                 } else {
                     if !body.is_empty() {
                         return error(400, "unexpected body");
@@ -484,6 +502,24 @@ impl Api {
                             409,
                             "period has no completed UTC days within the feed history",
                         ));
+                    }
+                    if feed.closes_each_interval() {
+                        if buckets.is_empty() {
+                            return Ok(error(
+                                409,
+                                "period has no closed buckets within the feed history",
+                            ));
+                        }
+                        if let Some(day) =
+                            crate::hyperliquid::first_retained_day(feed, &buckets, now)?
+                        {
+                            return Ok(error(
+                                409,
+                                &format!(
+                                    "Hyperliquid keeps only the most recent 5000 candles; choose a range starting on or after {day}"
+                                ),
+                            ));
+                        }
                     }
                     Ok(
                         match self.queue.enqueue_enabled(id, period, buckets.len())? {
@@ -858,6 +894,10 @@ impl Api {
             | FetcherName::BinanceUsdMKlines
             | FetcherName::BinanceUsdMMarkPriceKlines
             | FetcherName::BinanceUsdMFunding => crate::binance::capabilities(feed),
+            FetcherName::HyperliquidCandles | FetcherName::HyperliquidFunding => {
+                crate::hyperliquid::capabilities(feed)
+            }
+            FetcherName::UniswapV3 => crate::uniswap::capabilities(feed),
         });
         if enabled == Some(true) && rate_limited(jobs.iter().copied()) {
             drop(value.insert("follow_state".into(), json!("stalled")));
