@@ -283,7 +283,8 @@ glitch-feeds test-rest-endpoint --auth-env auth.env < feed.json
 ```
 
 On Unix, create a regular UTF-8 file with mode `0600` in a directory you
-control. Use two literal assignments, one for the bearer token and one
+control. Pass the file directly. The command rejects a symbolic link or named pipe
+as the auth file. Use two literal assignments, one for the bearer token and one
 for the exact rendered request URL, including its query string:
 
 ```dotenv
