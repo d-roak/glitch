@@ -15,6 +15,7 @@ use serde_json::{Value, json};
 use crate::{
     Period, Queue, Registry, Result, coinbase,
     coverage::{ArchiveCoverage, AssetClass, Buckets, Feed, FetcherName, valid_id},
+    custom_candles::{Connector, RestDefinition},
     freshness::{FetchedWindow, Freshness, calculate, history},
     queue::{Cancel, Job, Noop},
     user_feeds::{self, CreateRequest, Edit, Mutation},
@@ -23,6 +24,8 @@ use crate::{
 const HEADER_LIMIT: usize = 8192;
 const BODY_LIMIT: usize = 1024;
 const FEED_DEFINITION_BODY_LIMIT: usize = 16 * BODY_LIMIT;
+const REST_SCHEMA_PATH: &str = "/api/connectors/rest_candles/schema";
+const CONNECTOR_TEST_PATH: &str = "/api/connectors/test";
 const RESEARCH_BODY_LIMIT: usize = 64 * 1024;
 const NEWS_SOURCE_BODY_LIMIT: usize = 4 * BODY_LIMIT;
 pub(crate) const SERVICE_BODY_LIMIT: usize = 4 * BODY_LIMIT;
@@ -115,7 +118,7 @@ impl<'a> Header<'a> {
             None => 0,
         };
         let path = target.split_once('?').map_or(target, |(path, _)| path);
-        let limit = if (method == "POST" && matches!(target, "/api/feeds" | "/api/connectors/test"))
+        let limit = if (method == "POST" && matches!(target, "/api/feeds" | CONNECTOR_TEST_PATH))
             || (method == "PATCH" && target.strip_prefix("/api/feeds/").is_some_and(valid_id))
         {
             FEED_DEFINITION_BODY_LIMIT
@@ -330,6 +333,13 @@ impl Api {
         let feed_path = path.strip_prefix("/api/feeds/");
         let dataset_path = path.strip_prefix("/api/datasets/");
         let result = match header.method {
+            "POST" if header.target == CONNECTOR_TEST_PATH => {
+                if header.header("content-type") != Some("application/json") {
+                    return error(415, "expected application/json");
+                }
+                return crate::rest_endpoint::http_fixture(body)
+                    .map_or_else(|message| error(400, message), |sample| (200, sample));
+            }
             "POST" if header.target == "/api/feeds" => {
                 if header.header("content-type") != Some("application/json") {
                     return error(415, "expected application/json");
@@ -533,6 +543,9 @@ impl Api {
                 })
             }
             "GET" if body.is_empty() => {
+                if header.target == REST_SCHEMA_PATH {
+                    return (200, RestDefinition::schema());
+                }
                 if header.target == "/api/connectors" {
                     return (200, user_feeds::connectors());
                 }
@@ -1277,6 +1290,66 @@ mod tests {
             "PATCH /api/feeds/user-rest/follow",
             BODY_LIMIT + 1
         ));
+    }
+
+    #[test]
+    fn rest_connector_previews_wire_fixtures_without_registering_a_feed() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let api = Api {
+            registry: Registry::parse(include_str!("../../../config/data-feeds.toml"))?,
+            root: root.path().into(),
+            queue: Queue::new(rusqlite::Connection::open_in_memory()?)?,
+            min_free_bytes: 0,
+            markets: None,
+            live_sources: None,
+            news: None,
+        };
+        let (status, schema) = api.respond(
+            &format!("GET {REST_SCHEMA_PATH} HTTP/1.1\r\nHost: localhost"),
+            b"",
+            "localhost",
+        );
+        assert_eq!(status, 200);
+        let definition = schema
+            .pointer("/examples/0")
+            .ok_or("missing REST example")?;
+        let preview = |body: Value| {
+            let body = body.to_string();
+            api.respond(
+                &format!(
+                    "POST {CONNECTOR_TEST_PATH} HTTP/1.1\r\nHost: localhost\r\nOrigin: http://localhost\r\nContent-Type: application/json\r\nContent-Length: {}",
+                    body.len()
+                ),
+                body.as_bytes(),
+                "localhost",
+            )
+        };
+        let wire_json = json!({"candles": [{
+            "start_ms": 1704067200000_i64, "open": "42", "high": "44",
+            "low": "41", "close": "43", "volume": "5"
+        }]})
+        .to_string();
+        let input = json!({"definition": definition, "wire_json": wire_json});
+        let (status, sample) = preview(input.clone());
+        assert_eq!(status, 200);
+        assert_eq!(sample.get("mock"), Some(&json!(true)));
+        assert_eq!(sample.pointer("/rows/0/close"), Some(&json!("43")));
+        assert_eq!(
+            sample.pointer("/rows/0/end_ms"),
+            Some(&json!(1704070800000_i64))
+        );
+        assert_eq!(preview(json!({"definition": definition})).0, 400);
+        assert_eq!(
+            preview(json!({"definition": definition, "wire_json": "{}"})).0,
+            400
+        );
+        let mut live_request = input.as_object().ok_or("missing request object")?.clone();
+        drop(live_request.insert("mode".into(), json!("public")));
+        assert_eq!(preview(Value::Object(live_request)).0, 400);
+        assert!(api.queue.user_feeds()?.is_empty());
+        assert!(api.queue.list()?.is_empty());
+        assert!(root.path().read_dir()?.next().is_none());
+        Ok(())
     }
 
     #[test]
