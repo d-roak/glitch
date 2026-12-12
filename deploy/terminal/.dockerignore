@@ -8,3 +8,6 @@
 !index.html
 !terminal.js
 !terminal.css
+!terminal-auth/
+!terminal-auth/go.mod
+!terminal-auth/auth.go
