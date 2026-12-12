@@ -49,6 +49,25 @@ fn feeds_use_wire_formats_and_crypto_filters() -> crate::Result<()> {
 }
 
 #[test]
+fn news_lists_and_filters_by_catalog_company() {
+    let (status, data) = fixture(0, "/api/news", "company=bitcoin");
+    assert_eq!(status, 200);
+    assert!(
+        data.get("companies")
+            .and_then(Value::as_array)
+            .is_some_and(|ids| ids.contains(&json!("bitcoin")))
+    );
+    let items = data.get("items").and_then(Value::as_array).unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(data.pointer("/items/0/assets"), Some(&json!(["BTC"])));
+    assert!(
+        data.pointer("/items/0/companies")
+            .and_then(Value::as_array)
+            .is_some_and(|ids| ids.contains(&json!("bitcoin")))
+    );
+}
+
+#[test]
 fn parser_refuses_dtd_and_unsafe_links_and_caps_text() -> crate::Result<()> {
     assert!(parse(b"<!DOCTYPE rss><rss/>", "test").is_err());
     let xml = |link: &str| {
