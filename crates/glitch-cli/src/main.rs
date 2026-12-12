@@ -36,6 +36,7 @@ enum OperatorCommand {
         #[arg(long)]
         artifacts: PathBuf,
     },
+    #[command(about = "Replay a BTC EMA/VWAP signal offline with order proposals disabled")]
     ReplayBtcEmaVwap {
         #[arg(long)]
         record: PathBuf,
